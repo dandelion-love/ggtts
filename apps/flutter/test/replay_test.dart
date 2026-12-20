@@ -30,13 +30,17 @@ Map<String, Object?> options({
   'playback_prebuffer_ms': prebuffer,
 };
 
+const build = '1.1.0 e9620224';
+
 Future<String?> key(
   String text,
   Map<String, Object?> o, [
   Map<String, String>? p,
+  String? engineBuild = build,
 ]) => replayKey(
   text: text,
   options: o,
+  engineBuild: engineBuild,
   pins: p ?? {'model': pin, 'codec': otherPin},
 );
 
@@ -101,6 +105,34 @@ void main() {
   });
 
   group('replayKey', () {
+    test('a key from a different engine build does not replay', () async {
+      final root = Directory.systemTemp.createTempSync('replay_build');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final library = SavedReads(root);
+      final before = await key('text', options(), null, '1.1.0 e9620224');
+      final after = await key('text', options(), null, '1.1.1 0123abcd');
+      expect(before, isNotNull);
+      expect(after, isNot(before));
+      await stage(root, token(1), {replayKeyOption: before});
+      expect((await findReplay(library, before!))?.token, token(1));
+      expect(await findReplay(library, after!), isNull);
+    });
+
+    test('an unknown engine build gives no key, so the read renders', () async {
+      expect(await key('text', options(), null, null), isNull);
+      expect(await key('text', options(), null, '  '), isNull);
+    });
+
+    test('a key made before the build was keyed never matches', () async {
+      final current = jsonDecode((await key('text', options()))!) as Map;
+      expect(current['version'], 2);
+      expect(current['engine_build'], build);
+      final legacy = Map.of(current)
+        ..['version'] = 1
+        ..remove('engine_build');
+      expect(jsonEncode(legacy), isNot(jsonEncode(current)));
+    });
+
     test('adaptive planning changes the replay identity', () async {
       final normal = options();
       final adaptive = options()

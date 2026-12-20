@@ -1779,6 +1779,10 @@ abstract interface class ReplayHandoffObservation {
 
   /// The loaded engine's family (`capabilities.family`), or null before a load.
   String? get loadedFamilyForTesting;
+
+  /// While set, Speak always renders and never replays saved audio, so a
+  /// timed device-flow read reports an RTF.
+  abstract bool renderEveryReadForTesting;
 }
 
 class _ReadPageState extends State<ReadPage>
@@ -1787,6 +1791,12 @@ class _ReadPageState extends State<ReadPage>
   int get readIdForTesting => _queueReadId;
   @override
   String? get loadedFamilyForTesting => _caps?['family'] as String?;
+  @override
+  bool renderEveryReadForTesting = false;
+
+  /// The engine library's build, part of every replay key (null: no replay).
+  late final String? _engineBuild =
+      (widget.libraryBuildOverride ?? libraryBuildNative)();
   @override
   (int, Duration)? get replayHandoffForTesting =>
       _replayed && _firstAudioAfter != null
@@ -4366,6 +4376,7 @@ class _ReadPageState extends State<ReadPage>
         key = await replayKey(
           text: text,
           options: options,
+          engineBuild: _engineBuild,
           pins: _sharedModelLoad == null ? const {} : (_sharedModelPins ?? {}),
         );
       } catch (_) {
@@ -4374,6 +4385,7 @@ class _ReadPageState extends State<ReadPage>
       if (key != null) options[replayKeyOption] = key;
       if (!silent &&
           key != null &&
+          !renderEveryReadForTesting &&
           mayReplayRead(
             renderAgain: renderAgain,
             observeEvidence: observeEvidence,

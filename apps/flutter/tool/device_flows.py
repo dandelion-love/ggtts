@@ -347,15 +347,17 @@ class PickerHelper(threading.Thread):
             else:
                 self.navigate(nodes, "Documents")
             return
-        book = find(nodes, EPUB)
-        if book:
-            self.note(f"pick {EPUB}")
-            self.adb.tap(book)
-            return
+        # The clip first: the audio picker still lists the EPUB in the same folder (greyed out), and tapping it
+        # does nothing, so checking the book first loops on it forever.
         clip = [n for n in nodes if str(n["text"]).startswith(CLIP)]
         if clip:
             self.note(f"pick {clip[0]['text']}")
             self.adb.tap(clip[0])
+            return
+        book = find(nodes, EPUB)
+        if book:
+            self.note(f"pick {EPUB}")
+            self.adb.tap(book)
             return
         folder = find(nodes, FOLDER)
         if folder:

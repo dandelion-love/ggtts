@@ -653,6 +653,8 @@
       }
     }
   },
+  "readerSpeakHint": "Listen as audio is generated, or replay a matching read.",
+  "readerRenderHint": "Generate new audio silently, then press Play to listen.",
   "readerSpeak": "Speak",
   "readerRender": "Render",
   "readerStop": "Stop",
@@ -701,7 +703,9 @@
   "readerFollowOutput": "Following audio sent to output · sound may lag",
   "readerFollowReading": "Follow reading",
   "readerFromChapter": "Read from this chapter",
-  "readerSpeakChapterHint": "Speak starts at the selected chapter and continues to the end.",
+  "readerThisChapterHint": "Speak and Render use only this chapter.",
+  "readerAllChaptersHint": "Speak and Render include this chapter and all later chapters.",
+  "readerStartFailed": "Could not start the read. Try again.",
   "readerText": "Text",
   "readerPaste": "Paste",
   "readerClear": "Clear",

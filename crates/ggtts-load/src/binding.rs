@@ -1282,7 +1282,7 @@ fn refuse_load_settings(
         return Ok(());
     };
     let mut o = Options::default();
-    if engine == "voxcpm" {
+    if caps.flow.is_some() {
         o.load.flow_steps = flow_steps;
     }
     o.load.speaker = speaker.map(str::to_string);
@@ -1412,8 +1412,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         Some("cuda") => Device::Cuda,
         _ => Device::Cpu,
     };
-    // By capability alone: an engine that takes a speaker and an instruction (Qwen3-TTS) passes, any other is refused
-    // in the words `ggtts-render` uses.
+    // Check the engine's declared speaker, instruction and flow options in the words `ggtts-render` uses.
     refuse_load_settings(name, speaker, instruction, req.tuning.flow_steps)?;
     if let Some(held) = test_engine(name, &req.tuning) {
         if req.device != Device::Cpu {
@@ -2130,6 +2129,8 @@ mod tests {
         assert_eq!(take_refused_key().as_deref(), Some("load.flow_steps"));
         assert!(error.contains("2 to 100 steps"), "{error}");
         assert!(refuse_load_settings("voxcpm", None, None, Some(2)).is_ok());
+        assert!(refuse_load_settings("fake-latent", None, None, Some(1)).is_ok());
+        assert!(refuse_load_settings("qwen3-tts", None, None, Some(1)).is_ok());
     }
 
     /// #1187: a speaker or an instruction is refused by the engine's capabilities alone, not by its name. The test

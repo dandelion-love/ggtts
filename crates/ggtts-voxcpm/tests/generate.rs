@@ -140,8 +140,7 @@ fn one_idle_step_cannot_generate_a_patch() {
         .generate(&TOKENS, &s, &mut Seeded(3), &CancelSignal::new(), |_, _| {
             panic!("emitted a patch")
         })
-        .err()
-        .expect("one step must be refused");
+        .expect_err("one step must be refused");
     assert!(error.contains("at least two solver steps"), "{error}");
 }
 

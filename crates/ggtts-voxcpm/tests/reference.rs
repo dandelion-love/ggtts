@@ -536,10 +536,17 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     assert_eq!(e.generator().reference_encodes(), 2);
     // A batch of chunks carrying it encodes nothing more.
     let reqs = [r, other];
-    let out = e
-        .generate_batch(&reqs, None, &mut |_, _| {}, &mut |_, _| {})
-        .unwrap();
-    assert!(matches!(out, ggtts_core::cancel::CancelOutcome::Completed(ref g) if g.len() == 2));
+    {
+        let split = e.split().unwrap();
+        let out = split
+            .generator
+            .generate_batch(&reqs, None, &mut |_, _| {}, &mut |_, _| {})
+            .unwrap();
+        let ggtts_core::cancel::CancelOutcome::Completed(batch) = out else {
+            panic!("a batch nobody cancelled stopped");
+        };
+        assert_eq!(batch.len(), 2);
+    }
     assert_eq!(e.generator().reference_encodes(), 2);
 
     // Refused: on VoxCPM 1.5, on a load that names a voice, and audio too short to take a voice from.

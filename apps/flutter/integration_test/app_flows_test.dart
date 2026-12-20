@@ -766,7 +766,14 @@ Future<String> preparationFailure(Driver d, PublishedModel model) async {
     await d.tester.tap(details.first);
     await d.tester.pumpAndSettle(const Duration(milliseconds: 100));
   }
-  final added = texts().where((t) => !before.contains(t)).toList();
+  final added = [
+    ...texts().where((t) => !before.contains(t)),
+    ...find
+        .byType(SelectableText)
+        .evaluate()
+        .map((e) => (e.widget as SelectableText).data)
+        .whereType<String>(),
+  ];
   final shown = before.where(
     (t) => t.contains('failed') || t.contains('unavailable'),
   );

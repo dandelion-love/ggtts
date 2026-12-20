@@ -341,7 +341,9 @@ void main() {
     try {
       await harness.openContinuousBook();
       expect(
-        find.text('Speak and Render include this chapter and all later chapters.'),
+        find.text(
+          'Speak and Render include this chapter and all later chapters.',
+        ),
         findsOneWidget,
       );
       await harness.speak();
@@ -1674,7 +1676,8 @@ class Harness {
     WidgetTester tester, {
     ResidentWorkerClient? resident,
     Future<VoiceStore> Function() openVoiceStore = VoiceStore.open,
-    Future<Map<String, Object?>> Function(Map<String, Object?>, bool)? sharedDocument,
+    Future<Map<String, Object?>> Function(Map<String, Object?>, bool)?
+    sharedDocument,
     bool holdClose = false,
     bool failClose = false,
     bool holdPause = false,
@@ -1776,6 +1779,7 @@ class Harness {
           residentForTesting: resident,
           openVoiceStore: openVoiceStore,
           sharedDocumentOverride: sharedDocument,
+          libraryBuildOverride: () => '0.0.0-test abc1234',
           replayPlayerForTesting: replayTesting || replayPlay != null
               ? () => ReplayPlayerFake(
                   playFile: replayPlay,
@@ -1864,7 +1868,8 @@ class Harness {
                     () => 1,
                     (_) {},
                     (_) {},
-                    (_, _) async => '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
+                    (_, _) async =>
+                        '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
                   ),
                 )
               : null,

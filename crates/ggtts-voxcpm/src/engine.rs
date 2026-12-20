@@ -199,7 +199,7 @@ impl VoxGenerator {
                 },
             )
             .map_err(EngineError)?;
-        self.record(&out, &settings);
+        self.record(&out);
         if out.stop == generator::Stop::Cancelled {
             return Ok(CancelOutcome::Stopped);
         }
@@ -280,7 +280,7 @@ impl VoxGenerator {
         let mut noises: Vec<&mut dyn Noise> = seeded.iter_mut().map(|s| s as &mut dyn Noise).collect();
         let never = CancelSignal::new();
         let mut framed = vec![0f32; dim * per_patch];
-        let mut ended: Vec<(Output, usize)> = Vec::new();
+        let mut ended: Vec<Output> = Vec::new();
         let this = &*self;
         let outs = this
             .model
@@ -304,12 +304,12 @@ impl VoxGenerator {
                     if out.stop != generator::Stop::Cancelled {
                         on_row_end(i, &this.generated(out));
                     }
-                    ended.push((out.clone(), i));
+                    ended.push(out.clone());
                 },
             )
             .map_err(EngineError)?;
-        for (out, i) in &ended {
-            self.record(out, &settings[*i]);
+        for out in &ended {
+            self.record(out);
         }
         Ok(match outs {
             Some(outs) => CancelOutcome::Completed(outs.iter().map(|o| self.generated(o)).collect()),
@@ -318,9 +318,8 @@ impl VoxGenerator {
     }
 
     /// Add a draw's times to the ones not yet taken.
-    fn record(&mut self, out: &Output, settings: &generator::Settings) {
+    fn record(&mut self, out: &Output) {
         let patches = out.patches as u64;
-        let evals = settings.steps as u64 * if settings.guidance == 1.0 { 1 } else { 2 };
         let t = &out.timings;
         let named = |i: usize, d: std::time::Duration, calls: u64| NamedTiming {
             name: COMPONENTS[i],
@@ -331,7 +330,7 @@ impl VoxGenerator {
             &mut self.times,
             Some(ComponentTimings::of_named(&[
                 named(0, t.prefill, 1),
-                named(1, t.flow, patches * evals),
+                named(1, t.flow, t.flow_rows),
                 named(2, t.encoder, patches.saturating_sub(1)),
                 named(3, t.lm_step, patches.saturating_sub(1)),
             ])),
@@ -570,7 +569,7 @@ impl ChunkDecoder for VoxDecoder {
     }
 }
 
-/// The flow settings the engine takes: 1 to 100 solver steps, and a guidance scale from 1 (off) to 10. Ten steps
+/// The flow settings the engine takes: 2 to 100 solver steps, and a guidance scale from 1 (off) to 10. Ten steps
 /// at scale 2 when a load names neither; a loaded engine states its model file's own scale.
 pub const FLOW: FlowRange = ggtts_core::engines::VOXCPM_FLOW;
 
@@ -625,6 +624,15 @@ impl VoxCpm {
         settings: Settings,
         runtime: &DecoderChoice,
     ) -> Result<Self, String> {
+        if let Some(steps) = settings
+            .flow_steps
+            .filter(|n| !i32::try_from(*n).is_ok_and(|n| FLOW.takes_steps(n)))
+        {
+            return Err(format!(
+                "load.flow_steps {steps}: VoxCPM needs {} to {} solver steps",
+                FLOW.steps.0, FLOW.steps.1
+            ));
+        }
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;

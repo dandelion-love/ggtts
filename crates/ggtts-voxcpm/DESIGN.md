@@ -355,7 +355,7 @@ generator draws the next chunk (see "Every scheduler").
 
 | A render may set | Key | How |
 |---|---|---|
-| Flow steps, 1 to 100 | `flow` | `--flow-steps`; unset is 10 |
+| Flow steps, 2 to 100 | `flow` | `--flow-steps`; unset is 10. The first interval is idle, so one step would return the starting noise. |
 | Flow guidance, 1 to 10 | `flow` | `--flow-guidance`; unset is the file's own scale (2 in the released files). At exactly 1 the unsteered pass is skipped, which halves the flow's work |
 | Temperature | `sampler.temperature` | `--temperature`; what each patch's starting noise is multiplied by; unset is 1 |
 | Length cap | `length_cap` | `--max-frames` or `--max-audio-s`, rounded down to whole patches, never under one; unset is six patches a text token and ten more, the reference's ratio |
@@ -519,9 +519,10 @@ guidance 2):
 | VoxCPM2 | 4 | 776.7 | 194.2 | 40.5 | 10.1 | 21.0 | 5.2 | 14.26 |
 
 The language models' step is where rows share: its cost a row halves at four rows, because the weights are most of
-what a single position reads. The flow head is nine tenths of a draw and does not share: one row already runs it
-twenty times a patch (ten steps, steered and unsteered), each time over several positions, so more rows add work
-in proportion. Four rows are 4% faster than one on VoxCPM 1.5 and 10% faster on VoxCPM2. That is why batching is
+what a single position reads. The flow head is nine tenths of a draw. At ten solver steps, one idle interval
+leaves nine flow head invocations per patch. Each invocation stacks the steered and unsteered sequences at guidance
+2, so `flow_solve.calls` counts 18 estimator rows per patch at guidance 2 and nine at guidance 1. Batches sum the
+estimator rows across live draws. At five solver steps the corresponding counts are eight and four. Four rows are 4% faster than one on VoxCPM 1.5 and 10% faster on VoxCPM2. That is why batching is
 offered and is not what `auto` picks. A phone gets its own measurement before anything is decided there.
 
 **The story through each scheduler.** The same 235-character story as above, Q4_K files, six threads, each read

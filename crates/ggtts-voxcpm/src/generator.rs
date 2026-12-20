@@ -746,6 +746,8 @@ pub struct Timings {
     pub prefill: Duration,
     /// The flow head, over every patch and step.
     pub flow: Duration,
+    /// Steered and, when requested, unsteered estimator rows evaluated for this draw.
+    pub flow_rows: u64,
     /// The local encoder, over every patch.
     pub encoder: Duration,
     /// The two language models' steps, over every patch.
@@ -1420,8 +1422,11 @@ impl Model {
             if let Some(bad) = tokens.iter().find(|t| **t as u64 >= c.vocab) {
                 return Err(format!("token {bad} is not in the model's vocabulary of {}", c.vocab));
             }
-            if settings.steps == 0 || !settings.guidance.is_finite() || !settings.temperature.is_finite() {
-                return Err("the flow needs at least one step, and finite guidance and temperature".into());
+            if settings.steps < crate::engine::FLOW.steps.0 as usize {
+                return Err("the VoxCPM flow needs at least two solver steps: its first step is idle".into());
+            }
+            if !settings.guidance.is_finite() || !settings.temperature.is_finite() {
+                return Err("the flow needs finite guidance and temperature".into());
             }
             if (settings.steps, settings.guidance, settings.temperature)
                 != (first.steps, first.guidance, first.temperature)
@@ -1532,6 +1537,7 @@ impl Model {
                 lane.x = by_frame(&drawn, feat, frames);
                 lane.x.iter_mut().for_each(|v| *v *= first.temperature);
             }
+            let mut flow_rows = 0;
             for step in &schedule {
                 let Some(t) = step.ask else { continue };
                 let xs: Vec<f32> = lanes.iter().flat_map(|l| l.x.iter().copied()).collect();
@@ -1542,6 +1548,7 @@ impl Model {
                 if asked.len() != live * if both { 2 } else { 1 } {
                     return Err("the flow graph gave the wrong outputs".into());
                 }
+                flow_rows += (asked.len() / live) as u64;
                 if let Some(trace) = self.flow_trace.borrow_mut().as_mut() {
                     trace.push(FlowCall {
                         x: xs.clone(),
@@ -1569,6 +1576,7 @@ impl Model {
             for mut lane in std::mem::take(&mut lanes) {
                 let settings = requests[lane.request].settings;
                 lane.out.timings.flow += flow;
+                lane.out.timings.flow_rows += flow_rows;
                 let i = lane.out.patches;
                 let mut patch = by_channel(&lane.x, feat, frames);
                 on_patch(lane.request, i, &mut patch);

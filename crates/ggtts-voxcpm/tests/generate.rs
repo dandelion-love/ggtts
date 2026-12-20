@@ -129,16 +129,43 @@ fn temperature_scales_the_noise_so_zero_leaves_nothing_for_the_seed_to_decide() 
     let a = run(&model, &s, &mut Seeded(1));
     let b = run(&model, &s, &mut Seeded(2));
     assert_eq!(a.latents, b.latents);
-    // One idle step alone moves nothing: with a single step the patch is the noise itself, times the temperature.
+}
+
+#[test]
+fn one_idle_step_cannot_generate_a_patch() {
+    let model = load(Version::One);
     let mut s = settings(1);
     s.steps = 1;
-    s.temperature = 0.5;
-    let size = (model.config.feat_dim * model.config.patch_size) as usize;
-    let mut noise = vec![0f32; size];
-    Seeded(3).fill(0, &mut noise);
-    let out = run(&model, &s, &mut Seeded(3));
-    let scaled: Vec<f32> = noise.iter().map(|v| v * 0.5).collect();
-    assert_eq!(out.latents, scaled);
+    let error = model
+        .generate(&TOKENS, &s, &mut Seeded(3), &CancelSignal::new(), |_, _| {
+            panic!("emitted a patch")
+        })
+        .err()
+        .expect("one step must be refused");
+    assert!(error.contains("at least two solver steps"), "{error}");
+}
+
+#[test]
+fn estimator_rows_match_actual_flow_invocations() {
+    let model = load(Version::Two);
+    for (steps, invocations) in [(2, 1), (5, 4), (10, 9)] {
+        for (guidance, rows) in [(1.0, 1), (2.0, 2)] {
+            model.trace_flow();
+            let out = run(
+                &model,
+                &Settings {
+                    steps,
+                    guidance,
+                    ..settings(2)
+                },
+                &mut Seeded(5),
+            );
+            let trace = model.take_flow_trace();
+            assert_eq!(trace.len(), out.patches * invocations);
+            assert!(trace.iter().all(|call| call.velocities.len() == rows));
+            assert_eq!(out.timings.flow_rows, (trace.len() * rows) as u64);
+        }
+    }
 }
 
 #[test]
@@ -227,7 +254,7 @@ fn requests_the_model_cannot_serve_are_refused_saying_why() {
     assert!(go(&[3, 11], &settings(2)).contains("token 11 is not in the model's vocabulary of 11"));
     let mut s = settings(2);
     s.steps = 0;
-    assert!(go(&TOKENS, &s).contains("at least one step"));
+    assert!(go(&TOKENS, &s).contains("at least two solver steps"));
     s = settings(2);
     s.guidance = f32::NAN;
     assert!(go(&TOKENS, &s).contains("finite"));
@@ -373,7 +400,10 @@ fn a_row_that_stops_is_refilled_and_its_end_is_told_at_once() {
         // Two rows, four requests: the second ends first and the third takes its row, then the first ends and the
         // fourth takes that one.
         let caps = [4, 2, 5, 1];
+        model.trace_flow();
         let b = batch(&model, &caps, 2, None);
+        let trace = model.take_flow_trace();
+        assert_eq!(trace.len(), 7 * 3, "three active solves in each of seven passes");
         let order: Vec<(usize, usize)> = b.ended.iter().map(|e| (e.0, e.2)).collect();
         assert_eq!(order, [(1, 2), (0, 4), (3, 1), (2, 5)]);
         // Each pass hands out one patch a live row, rows in the order they were started.
@@ -395,6 +425,10 @@ fn a_row_that_stops_is_refilled_and_its_end_is_told_at_once() {
             ]
         );
         let outs = b.outs.unwrap();
+        let counted = outs.iter().map(|out| out.timings.flow_rows).sum::<u64>();
+        let evaluated = trace.iter().map(|call| call.velocities.len()).sum::<usize>();
+        assert_eq!(evaluated, 72, "six estimator rows for each of twelve patches");
+        assert_eq!(counted, evaluated as u64);
         for (i, out) in outs.iter().enumerate() {
             let d = apart(out, &alone(&model, i, caps[i]));
             assert!(d <= ROW_TOLERANCE, "refilled request {i} is {d} from its solo draw");

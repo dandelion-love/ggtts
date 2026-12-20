@@ -1269,10 +1269,22 @@ fn render_document_inner(
 /// [`ERR_ARG`], with [`options::check`]'s refusal: the words `ggtts-render` shows for the same option and engine. An
 /// engine name the library does not know is left to the load, which names it.
 pub fn refuse_settings(engine: &str, speaker: Option<&str>, instruction: Option<&str>) -> Result<(), Fail> {
+    refuse_load_settings(engine, speaker, instruction, None)
+}
+
+fn refuse_load_settings(
+    engine: &str,
+    speaker: Option<&str>,
+    instruction: Option<&str>,
+    flow_steps: Option<i32>,
+) -> Result<(), Fail> {
     let Some(caps) = Capabilities::of(engine) else {
         return Ok(());
     };
     let mut o = Options::default();
+    if engine == "voxcpm" {
+        o.load.flow_steps = flow_steps;
+    }
     o.load.speaker = speaker.map(str::to_string);
     o.render.instruction = instruction.map(str::to_string);
     options::check(&o, &caps).map(|_| ()).map_err(refusal_err)
@@ -1402,7 +1414,7 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     };
     // By capability alone: an engine that takes a speaker and an instruction (Qwen3-TTS) passes, any other is refused
     // in the words `ggtts-render` uses.
-    refuse_settings(name, speaker, instruction)?;
+    refuse_load_settings(name, speaker, instruction, req.tuning.flow_steps)?;
     if let Some(held) = test_engine(name, &req.tuning) {
         if req.device != Device::Cpu {
             return Err(arg_err((wording.cpu_only)(name, req.device)));
@@ -2090,6 +2102,34 @@ mod tests {
             &wording(),
             &mut |_| {},
         )
+    }
+
+    #[test]
+    fn voxcpm_refuses_one_flow_step_before_resolving_the_model() {
+        let got = open(
+            Request {
+                engine: "voxcpm",
+                model: Some(PathBuf::from("missing.gguf")),
+                codec: None,
+                voice: None,
+                speaker: None,
+                instruction: None,
+                device: Device::Cpu,
+                threads: 1,
+                models: None,
+                tuning: crate::Tuning {
+                    flow_steps: Some(1),
+                    ..Default::default()
+                },
+            },
+            &wording(),
+            &mut |_| {},
+        );
+        let (code, error) = got.err().expect("one step must be refused");
+        assert_eq!(code, ERR_ARG);
+        assert_eq!(take_refused_key().as_deref(), Some("load.flow_steps"));
+        assert!(error.contains("2 to 100 steps"), "{error}");
+        assert!(refuse_load_settings("voxcpm", None, None, Some(2)).is_ok());
     }
 
     /// #1187: a speaker or an instruction is refused by the engine's capabilities alone, not by its name. The test

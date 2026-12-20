@@ -49,7 +49,7 @@ Future<Duration?> readFlacDuration(File file) async {
 class FlacWriter {
   FlacWriter(File file) : _file = file.openSync(mode: FileMode.write);
   final RandomAccessFile _file;
-  final Float32List _buffer = Float32List(4096);
+  final Int16List _buffer = Int16List(4096);
   int _buffered = 0, _total = 0;
   int _minFrame = 0, _maxFrame = 0;
   int? _rate;
@@ -70,8 +70,32 @@ class FlacWriter {
     for (final x in pcm.samples) {
       if (!x.isFinite) throw ArgumentError('non-finite PCM sample');
     }
+    final samples = Int16List(pcm.samples.length);
+    for (var i = 0; i < samples.length; i++) {
+      samples[i] = (pcm.samples[i].clamp(-1.0, 1.0) * 32767).round();
+    }
+    _append16(samples, pcm.rate);
+  }
+
+  /// Appends 16-bit samples as they are, with no scaling: the rewrite of an
+  /// older stream ([upgradeFlacLayout]) keeps every sample identical.
+  void appendPcm16(Int16List samples, int rate) {
+    if (_closed) throw StateError('FLAC writer is closed');
+    if (rate <= 0 || rate >= (1 << 20)) {
+      throw ArgumentError('invalid FLAC sample rate');
+    }
+    if (_rate != null && _rate != rate) {
+      throw ArgumentError('sample rate changed');
+    }
+    if (_total + samples.length >= (1 << 36)) {
+      throw ArgumentError('too many samples');
+    }
+    _append16(samples, rate);
+  }
+
+  void _append16(Int16List samples, int rate) {
     if (_rate == null) {
-      _rate = pcm.rate;
+      _rate = rate;
       _file.writeFromSync([0x66, 0x4c, 0x61, 0x43]);
       final info = _Bits()
         ..put(1, 1)
@@ -81,7 +105,7 @@ class FlacWriter {
         ..put(4096, 16)
         ..put(0, 24)
         ..put(0, 24)
-        ..put(pcm.rate, 20)
+        ..put(rate, 20)
         ..put(0, 3)
         ..put(15, 5)
         ..put(0, 36)
@@ -90,9 +114,9 @@ class FlacWriter {
       _file.writeFromSync(info.take());
     }
     var at = 0;
-    while (at < pcm.samples.length) {
-      final n = math.min(4096 - _buffered, pcm.samples.length - at);
-      _buffer.setRange(_buffered, _buffered + n, pcm.samples, at);
+    while (at < samples.length) {
+      final n = math.min(4096 - _buffered, samples.length - at);
+      _buffer.setRange(_buffered, _buffered + n, samples, at);
       _buffered += n;
       _total += n;
       at += n;
@@ -117,7 +141,7 @@ class FlacWriter {
     if (count != 4096) frame.add([(count - 1) >> 8, (count - 1) & 255]);
     frame.add([_crc(frame.toBytes(), 8, 0x07), 2]);
     for (var i = 0; i < count; i++) {
-      final value = (_buffer[i].clamp(-1.0, 1.0) * 32767).round();
+      final value = _buffer[i];
       frame.add([(value >> 8) & 255, value & 255]);
     }
     final sum = _crc(frame.toBytes(), 16, 0x8005);
@@ -163,6 +187,191 @@ class FlacWriter {
       _closed = true;
     }
   }
+}
+
+/// What [upgradeFlacLayout] did with a file.
+enum FlacUpgrade {
+  /// Rewritten in the current layout, samples unchanged.
+  upgraded,
+
+  /// Already in the current layout; left alone.
+  current,
+
+  /// Not this writer's verbatim stream (or not a file); left alone.
+  foreign,
+}
+
+/// Rewrites a FLAC written by an earlier [FlacWriter] in the layout Android's
+/// MediaPlayer plays (#895): fixed 4096-sample blocks, frames numbered by
+/// index, and the frame-size bounds recorded in STREAMINFO. Earlier writers
+/// used a variable-block stream, or left the frame-size bounds at 0.
+///
+/// Only this writer's own stream is touched: mono, 16-bit, one STREAMINFO
+/// block, every frame a verbatim subframe whose CRC-8 and CRC-16 check, its
+/// numbering consistent and its sample count matching STREAMINFO. Anything
+/// else is [FlacUpgrade.foreign] and left as it is.
+///
+/// The rewrite goes to a temporary file beside [file] and is renamed over it,
+/// so an interrupted rewrite leaves the original intact and can run again.
+Future<FlacUpgrade> upgradeFlacLayout(File file) async {
+  try {
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return FlacUpgrade.foreign;
+    }
+    final bytes = await file.readAsBytes();
+    final stream = _parseWriterStream(bytes);
+    if (stream == null) return FlacUpgrade.foreign;
+    if (stream.current) return FlacUpgrade.current;
+    final temporary = File('${file.path}.upgrade');
+    final writer = FlacWriter(temporary);
+    try {
+      writer.appendPcm16(stream.samples, stream.rate);
+      writer.finish();
+    } catch (_) {
+      writer.close();
+      if (await temporary.exists()) await temporary.delete();
+      rethrow;
+    }
+    await temporary.rename(file.path);
+    return FlacUpgrade.upgraded;
+  } on FileSystemException {
+    return FlacUpgrade.foreign;
+  }
+}
+
+/// Whether [file]'s header looks like a pre-fix [FlacWriter] stream: mono
+/// 16-bit with one STREAMINFO block, and either variable blocks or no
+/// frame-size bounds. Reads 46 bytes; [upgradeFlacLayout] checks the rest.
+Future<bool> flacLayoutMayNeedUpgrade(File file) async {
+  try {
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    final input = await file.open();
+    final Uint8List bytes;
+    try {
+      bytes = await input.read(46);
+    } finally {
+      await input.close();
+    }
+    if (bytes.length != 46) return false;
+    final head = ByteData.sublistView(bytes);
+    if (head.getUint32(0) != 0x664c6143 || head.getUint32(4) != 0x80000022) {
+      return false;
+    }
+    final upper = head.getUint32(18);
+    if ((upper >> 9) & 7 != 0 || (upper >> 4) & 31 != 15) return false;
+    if (bytes[42] != 0xff || (bytes[43] & 0xfe) != 0xf8) return false;
+    final variable = bytes[43] & 1 == 1;
+    final noFrameSizes =
+        head.getUint32(12) >> 8 == 0 || head.getUint32(15) >> 8 == 0;
+    return variable || noFrameSizes;
+  } on FileSystemException {
+    return false;
+  }
+}
+
+typedef _WriterStream = ({int rate, Int16List samples, bool current});
+
+/// Decodes a stream from any version of [FlacWriter], or returns null.
+_WriterStream? _parseWriterStream(Uint8List bytes) {
+  if (bytes.length < 42 + 8) return null;
+  final head = ByteData.sublistView(bytes);
+  // "fLaC", then STREAMINFO as the last (only) metadata block, 34 bytes.
+  if (head.getUint32(0) != 0x664c6143 || head.getUint32(4) != 0x80000022) {
+    return null;
+  }
+  final minFrameSize = head.getUint32(12) >> 8;
+  final maxFrameSize = head.getUint32(15) >> 8;
+  final upper = head.getUint32(18);
+  final rate = upper >> 12;
+  final channels = ((upper >> 9) & 7) + 1;
+  final bits = ((upper >> 4) & 31) + 1;
+  final total = ((upper & 0xf) << 32) | head.getUint32(22);
+  if (rate == 0 || channels != 1 || bits != 16 || total == 0) return null;
+  final samples = Int16List(total);
+  var offset = 42, decoded = 0, index = 0;
+  bool? variable;
+  while (decoded < total) {
+    if (offset + 6 > bytes.length) return null;
+    final start = offset;
+    // Sync, reserved 0, blocking strategy.
+    if (bytes[offset] != 0xff || (bytes[offset + 1] & 0xfe) != 0xf8) {
+      return null;
+    }
+    final isVariable = (bytes[offset + 1] & 1) == 1;
+    if (variable != null && variable != isVariable) return null;
+    variable = isVariable;
+    final sizeCode = bytes[offset + 2] >> 4;
+    // Rate from STREAMINFO (0), mono (0), 16-bit (4), reserved 0.
+    if ((bytes[offset + 2] & 0xf) != 0 || bytes[offset + 3] != 0x08) {
+      return null;
+    }
+    offset += 4;
+    final number = _readUtf8Number(bytes, offset);
+    if (number == null) return null;
+    offset += number.$2;
+    int count;
+    if (sizeCode == 12) {
+      count = 4096;
+    } else if (sizeCode == 7) {
+      if (offset + 2 > bytes.length) return null;
+      count = ((bytes[offset] << 8) | bytes[offset + 1]) + 1;
+      offset += 2;
+    } else {
+      return null;
+    }
+    // Only the last frame may be shorter than a full block.
+    if (count != 4096 && decoded + count != total) return null;
+    if (count > total - decoded) return null;
+    if (number.$1 != (isVariable ? decoded : index)) return null;
+    if (offset + 2 + count * 2 + 2 > bytes.length) return null;
+    if (_crc(bytes.sublist(start, offset), 8, 0x07) != bytes[offset]) {
+      return null;
+    }
+    offset++;
+    // A verbatim subframe, no wasted bits.
+    if (bytes[offset] != 0x02) return null;
+    offset++;
+    for (var i = 0; i < count; i++) {
+      samples[decoded + i] = head.getInt16(offset + i * 2);
+    }
+    offset += count * 2;
+    final sum = (bytes[offset] << 8) | bytes[offset + 1];
+    if (_crc(bytes.sublist(start, offset), 16, 0x8005) != sum) return null;
+    offset += 2;
+    decoded += count;
+    index++;
+  }
+  if (offset != bytes.length) return null;
+  final block = total >= 4096 ? 4096 : math.max(total, 16);
+  final current =
+      variable == false &&
+      minFrameSize != 0 &&
+      maxFrameSize != 0 &&
+      head.getUint16(8) == block &&
+      head.getUint16(10) == block;
+  return (rate: rate, samples: samples, current: current);
+}
+
+(int, int)? _readUtf8Number(Uint8List bytes, int at) {
+  if (at >= bytes.length) return null;
+  final lead = bytes[at];
+  if (lead < 0x80) return (lead, 1);
+  var width = 0;
+  while (width < 8 && (lead & (0x80 >> width)) != 0) {
+    width++;
+  }
+  if (width < 2 || width > 7 || at + width > bytes.length) return null;
+  var value = lead & (0x7f >> width);
+  for (var i = 1; i < width; i++) {
+    final b = bytes[at + i];
+    if (b & 0xc0 != 0x80) return null;
+    value = (value << 6) | (b & 0x3f);
+  }
+  return (value, width);
 }
 
 int _crc(List<int> bytes, int bits, int polynomial) {

@@ -722,14 +722,71 @@ class GateTest(unittest.TestCase):
     def test_a_waiver_is_recorded_beside_what_the_device_stage_found(self):
         root = Path(__file__).resolve().parents[1]
         path, flows = self.device_report(root, commit="other")
-        args = type("A", (), {"device_serial": None, "device_report": str(path), "device_waiver": "phone away"})()
+        args = type("A", (), {"device_serial": None, "device_report": str(path), "device_waiver": "phone away",
+                              "device_waiver_scope": "stage"})()
         entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
         self.assertEqual(entry["status"], "waived")
         self.assertEqual(entry["waiver"], "phone away")
+        self.assertEqual(entry["scope"], "stage")
         self.assertEqual(entry["without_waiver"]["status"], "incomplete")
         args.device_waiver = None
         args.device_report = None
         self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "incomplete")
+
+    def test_a_speed_only_waiver_refuses_what_a_whole_stage_waiver_passes(self):
+        root = Path(__file__).resolve().parents[1]
+        flows = gate.device_flow_names(root)
+        failed, _ = self.device_report(root, flows=[{"name": n, "passed": n != "story-154"} for n in flows],
+                                       passed=False)
+        other, _ = self.device_report(root, commit="other")
+        dirty, _ = self.device_report(root, dirty=True)
+        partial, _ = self.device_report(root, flows=[{"name": flows[0], "passed": True}])
+        missing = Path(tempfile.mkdtemp()) / "none.json"
+        cases = {"a failed flow": (failed, "fail", "story-154"),
+                 "another commit": (other, "incomplete", "not the gated commit"),
+                 "an uncommitted tree": (dirty, "incomplete", "uncommitted changes"),
+                 "flows not run": (partial, "incomplete", "flows not run"),
+                 "a missing report": (missing, "incomplete", "unreadable device report")}
+        for name, (path, status, why) in cases.items():
+            with self.subTest(name):
+                args = type("A", (), {"device_serial": None, "device_report": str(path),
+                                      "device_waiver": "slow phone", "device_waiver_scope": "speed"})()
+                entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
+                self.assertEqual(entry["status"], status)
+                self.assertIn("a speed-only waiver does not cover", entry["reason"])
+                self.assertIn(why, entry["reason"])
+                self.assertEqual((entry["scope"], entry["waiver"]), ("speed", "slow phone"))
+                self.assertNotEqual(gate.evaluate({}, {}, {}, entry), "pass")
+                args.device_waiver_scope = "stage"
+                entry = gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")
+                self.assertEqual((entry["status"], entry["scope"]), ("waived", "stage"))
+                self.assertEqual(entry["without_waiver"]["status"], status)
+        # No report at all, waived: only a whole-stage waiver covers it.
+        args = type("A", (), {"device_serial": None, "device_report": None, "device_waiver": "no phone",
+                              "device_waiver_scope": "speed"})()
+        self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "incomplete")
+        args.device_waiver_scope = "stage"
+        self.assertEqual(gate.device_stage(args, root, Path(tempfile.mkdtemp()), "abc")["status"], "waived")
+
+    def test_a_speed_only_waiver_passes_a_run_that_missed_only_the_speed_bars(self):
+        root = Path(__file__).resolve().parents[1]
+        path, flows = self.device_report(root, passed=False)
+        slow = lambda data, sizes: {"status": "fail", "problems": ["size 15: RTF 1.54, at or above the bar 1.44"]}
+        entry = gate.check_device_report(path, "abc", flows, slow)
+        self.assertEqual((entry["status"], entry["functional"]), ("fail", "pass"))
+        waived = gate.waive_device(entry, "short reads slow on this phone", "speed")
+        self.assertEqual((waived["status"], waived["scope"]), ("waived", "speed"))
+        self.assertEqual(waived["without_waiver"]["speed"]["status"], "fail")
+        cpu = {k: "pass" for k in ("fmt", "clippy", "build", "test")}
+        self.assertEqual(gate.evaluate(cpu, {}, {}, waived), "incomplete")  # the other stages are unrun here
+        self.assertNotIn("fail", [waived["status"]])
+        # A flow failing as well as the speed bars is still refused.
+        failed, _ = self.device_report(root, flows=[{"name": n, "passed": n != flows[-1]} for n in flows],
+                                       passed=False)
+        entry = gate.check_device_report(failed, "abc", flows, slow)
+        self.assertEqual(gate.waive_device(entry, "slow", "speed")["status"], "fail")
+        with self.assertRaises(ValueError):
+            gate.waive_device(entry, "slow", "everything")
 
     def test_the_device_gate_records_its_run_times(self):
         root = Path(__file__).resolve().parents[1]

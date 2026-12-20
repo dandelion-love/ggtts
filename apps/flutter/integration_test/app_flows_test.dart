@@ -949,11 +949,19 @@ Future<void> importClip(
     );
     await d.tap(find.text('Choose audio file'));
     // The runner's picker helper chooses the clip in the system picker.
-    await d.waitAny(
-      [d.enabled('Continue')],
+    final picked = await d.waitAny(
+      [d.enabled('Continue'), find.textContaining('Could not')],
       const Duration(minutes: 2),
       what: 'the $ext clip to be imported',
     );
+    if (picked == 1) {
+      final said = find
+          .textContaining('Could not')
+          .evaluate()
+          .map((e) => (e.widget as Text).data)
+          .join(' ');
+      throw StateError('The $ext clip was refused on import: $said');
+    }
     await d.tap(find.text('Continue'));
     await d.waitAny(
       [find.text('Voice name')],

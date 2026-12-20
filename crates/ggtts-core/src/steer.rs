@@ -621,6 +621,7 @@ mod tests {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         };
         assert!(refuse_steer(&req, "kitten-tts-2").is_ok());
         req.steer = Some(&s);

@@ -1136,6 +1136,7 @@ fn generate_draw(
         draw: k,
         instruction: opts.instruction.as_deref(),
         steer: opts.steer.as_ref(),
+        reference: None,
     };
     let t0 = tracing.then(std::time::Instant::now);
     if tracing {

@@ -447,6 +447,54 @@ pub fn prepare(voice: &Voice, model: &Path, config: &Config, threads: usize) -> 
     Ok(prepared)
 }
 
+/// Prepare audio handed with a chunk request ([`ggtts_core::engine::ChunkReference`]) as a reference: its first
+/// [`MAX_CLIP_S`] seconds, brought to the encoder's rate, padded after its end and encoded. Nothing is written: a
+/// read's own audio is prepared in memory, once for the read ([`crate::engine::VoxGenerator`] keeps it). Refused on
+/// VoxCPM 1.5, which only continues a clip it has the words of, and for audio shorter than [`MIN_CLIP_S`].
+pub fn prepare_samples(
+    samples: &[f32],
+    rate: u32,
+    model: &Path,
+    config: &Config,
+    threads: usize,
+) -> Result<Prepared, String> {
+    let started = Instant::now();
+    if config.version == Version::One {
+        return Err(
+            "VoxCPM 1.5 takes no chunk reference: it only continues a clip it has the words of, and a chunk's \
+             audio comes without them"
+                .into(),
+        );
+    }
+    if rate == 0 {
+        return Err("the chunk reference states no sample rate".into());
+    }
+    if samples.iter().any(|x| !x.is_finite()) {
+        return Err("the chunk reference holds a sample that is not a number".into());
+    }
+    let keep = ((MAX_CLIP_S * f64::from(rate)) as usize).min(samples.len());
+    let clip_s = keep as f64 / f64::from(rate);
+    if clip_s < MIN_CLIP_S {
+        return Err(format!(
+            "the chunk reference is {clip_s:.2} s long; a voice is cloned from at least {MIN_CLIP_S} s"
+        ));
+    }
+    let (dim, patch_size) = (config.feat_dim as usize, config.patch_size as usize);
+    let encoder = Encoder::load(model, Backend::cpu(threads)?)?;
+    let samples = ggtts_core::clip::resample(&samples[..keep], rate, encoder.sample_rate());
+    let per_patch = encoder.samples_per_frame() * patch_size;
+    let frames = encoder.encode(&pad_to_patches(samples, per_patch, Mode::Reference))?;
+    Ok(Prepared {
+        uses: Use::Reference,
+        transcript: None,
+        reference: frames_to_patches(&frames, dim, patch_size),
+        continuation: Vec::new(),
+        clip_s,
+        cached: false,
+        took: started.elapsed(),
+    })
+}
+
 /// One padding's patches and the clip's length, read from its prepared file or not yet.
 type Read = (Mode, Option<(Vec<f32>, f64)>);
 /// What encoding gave one padding: its patches and the clip's length, or nothing where its file was read.

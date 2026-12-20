@@ -75,6 +75,7 @@ fn render(e: &mut dyn Engine) -> (Vec<f32>, Vec<f32>) {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         })
         .unwrap();
     let frames = drawn.units.as_latents().unwrap().frames.clone();

@@ -52,6 +52,7 @@ impl Engine for Recording {
             draw: req.draw,
             instruction: None,
             steer: None,
+            reference: None,
         };
         self.inner.generate(&plain)
     }

@@ -88,6 +88,7 @@ fn the_same_seed_renders_identically_with_and_without_the_hook() {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         };
         let (mut a, mut b) = (FakeEngine::default(), FakeEngine::default());
         let (hook, _) = EarlyStop::new(0.5);

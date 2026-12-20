@@ -146,6 +146,7 @@ fn first_token_diff(planted: bool, mut hooks: impl FnMut() -> Hooks) -> Option<S
                 draw: *draw,
                 instruction: None,
                 steer: None,
+                reference: None,
             };
             let x = a.generate_hooked(&req, &mut NullEvents, &mut Hooks::new()).unwrap();
             let y = b.generate_hooked(&req, &mut NullEvents, &mut h).unwrap();
@@ -240,6 +241,7 @@ fn the_stop_trace_hook_writes_the_values_the_engine_has() {
         draw: 1,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let buf = Shared::default();
     let mut h = Hooks::new();
@@ -273,6 +275,7 @@ fn a_logits_hook_sees_the_engine_logits() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let seen = Rc::new(RefCell::new(Vec::<f32>::new()));
     struct Logits(Rc<RefCell<Vec<f32>>>);
@@ -486,6 +489,7 @@ fn an_engine_that_exports_nothing_refuses_a_hook_rather_than_starve_it() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     assert!(e.generate_hooked(&req, &mut NullEvents, &mut Hooks::new()).is_ok());
     let mut h = Hooks::new();
@@ -525,6 +529,7 @@ fn unsupported_layers_are_refused_directly_and_by_pipeline() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let error = direct.generate_hooked(&req, &mut NullEvents, &mut hooks()).unwrap_err();
     assert!(

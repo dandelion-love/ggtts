@@ -6,12 +6,12 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{roomy, speaking};
-use ggtts_core::engine::{ChunkRequest, Engine};
+use ggtts_core::engine::{ChunkReference, ChunkRequest, Engine};
 use ggtts_voxcpm::engine::{Settings, VoxCpm};
 use ggtts_voxcpm::layout::{self, Version};
 use ggtts_voxcpm::reference::{
-    frames_to_patches, model_key, pad_to_patches, prepare, prepared_path, Mode, Use, Voice, MAX_CLIP_S, MIN_CLIP_S,
-    RECORD_FORMAT,
+    frames_to_patches, model_key, pad_to_patches, prepare, prepare_samples, prepared_path, Mode, Use, Voice,
+    MAX_CLIP_S, MIN_CLIP_S, RECORD_FORMAT,
 };
 
 const VERSIONS: [Version; 2] = [Version::One, Version::Two];
@@ -69,6 +69,7 @@ fn req(text: &str, seed: u64) -> ChunkRequest<'_> {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     }
 }
 
@@ -488,4 +489,86 @@ fn a_clip_used_both_ways_is_prepared_once_for_each_padding() {
     let mut e = VoxCpm::open_in_voice(&model, Some(&record), 2, quick()).unwrap();
     let f = frames(&mut e, 7);
     assert!(!f.is_empty() && f.iter().all(|x| x.is_finite()));
+}
+
+fn same_bits(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// Audio handed with a chunk request is the chunk's voice, heard as a reference exactly as a load naming the same clip
+/// hears it; the same audio again is not encoded again; and what cannot be served is refused, saying why.
+#[test]
+fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
+    let model = roomy(Version::Two);
+    let d = dir("chunk-reference");
+    clip(&d.join("me.wav"), 16_000, 1.2, 180.0);
+    clip(&d.join("you.wav"), 16_000, 1.2, 233.0);
+    let (me, rate) = ggtts_core::clip::read_wav(&d.join("me.wav")).unwrap();
+    let (you, _) = ggtts_core::clip::read_wav(&d.join("you.wav")).unwrap();
+
+    let mut loaded = VoxCpm::open_in_voice(&model, Some(&d.join("me.wav")), 2, quick()).unwrap();
+    assert_eq!(loaded.generator().voice().unwrap().uses, Use::Reference);
+    let want = frames(&mut loaded, 7);
+
+    let mut e = VoxCpm::open(&model, 2, quick()).unwrap();
+    assert!(e.capabilities().chunk_reference, "VoxCPM2 declares it");
+    let plain = frames(&mut e, 7);
+    let mut r = req(TEXT, 7);
+    r.reference = Some(ChunkReference {
+        samples: &me,
+        sample_rate: rate,
+    });
+    let draw = |e: &mut VoxCpm, r: &ChunkRequest<'_>| e.generate(r).unwrap().units.as_latents().unwrap().frames.clone();
+    let got = draw(&mut e, &r);
+    assert!(same_bits(&got, &want), "a chunk reference is heard as a loaded reference clip is");
+    assert_ne!(got, plain, "the reference changes the draw");
+    assert_eq!(e.generator().reference_encodes(), 1);
+    // The next chunk with the same audio encodes nothing; another audio is encoded once, and the first is still kept.
+    r.seed = 8;
+    let _ = draw(&mut e, &r);
+    assert_eq!(e.generator().reference_encodes(), 1);
+    let mut other = r;
+    other.reference = Some(ChunkReference {
+        samples: &you,
+        sample_rate: rate,
+    });
+    assert_ne!(draw(&mut e, &other), draw(&mut e, &r));
+    assert_eq!(e.generator().reference_encodes(), 2);
+    // A batch of chunks carrying it encodes nothing more.
+    let reqs = [r, other];
+    let out = e
+        .generate_batch(&reqs, None, &mut |_, _| {}, &mut |_, _| {})
+        .unwrap();
+    assert!(matches!(out, ggtts_core::cancel::CancelOutcome::Completed(ref g) if g.len() == 2));
+    assert_eq!(e.generator().reference_encodes(), 2);
+
+    // Refused: on VoxCPM 1.5, on a load that names a voice, and audio too short to take a voice from.
+    let mut one = VoxCpm::open(&roomy(Version::One), 2, quick()).unwrap();
+    assert!(!one.capabilities().chunk_reference);
+    let err = one.generate(&r).unwrap_err().0;
+    assert!(err.contains("VoxCPM 1.5 takes no chunk reference"), "{err}");
+    let err = loaded.generate(&r).unwrap_err().0;
+    assert!(err.contains("names a voice"), "{err}");
+    let short = &me[..(rate as usize / 2)];
+    let mut brief = r;
+    brief.reference = Some(ChunkReference {
+        samples: short,
+        sample_rate: rate,
+    });
+    let err = e.generate(&brief).unwrap_err().0;
+    assert!(err.contains("0.50 s long") && err.contains("at least"), "{err}");
+}
+
+/// Audio longer than the engine takes is trimmed to its first [`MAX_CLIP_S`] seconds, never refused.
+#[test]
+fn a_long_chunk_reference_is_trimmed_to_the_longest_clip() {
+    let model = roomy(Version::Two);
+    let rate = 8_000u32;
+    let long: Vec<f32> = (0..(rate as usize * 31))
+        .map(|i| 0.3 * (i as f32 * 0.07).sin())
+        .collect();
+    let p = prepare_samples(&long, rate, &model, &config(&model), 2).unwrap();
+    assert_eq!((p.uses, p.clip_s), (Use::Reference, MAX_CLIP_S));
+    let trimmed = prepare_samples(&long[..rate as usize * 30], rate, &model, &config(&model), 2).unwrap();
+    assert_eq!(p.reference, trimmed.reference);
 }

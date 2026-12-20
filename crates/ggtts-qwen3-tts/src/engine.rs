@@ -592,6 +592,7 @@ impl Qwen3Tts {
         hold: usize,
         sink: &mut dyn FnMut(&[f32], usize),
     ) -> Result<Generated, EngineError> {
+        ggtts_core::engine::refuse_reference(req, "qwen3-tts")?;
         let QwenGenerator {
             talker,
             voice,
@@ -847,6 +848,9 @@ impl ChunkGenerator for QwenGenerator {
                 self.voice.speculate
             )));
         }
+        for req in reqs {
+            ggtts_core::engine::refuse_reference(req, "qwen3-tts")?;
+        }
         if let Some(i) = reqs.iter().position(|r| r.steer.is_some()) {
             return Err(EngineError(format!("request {i} is steered; a batch cannot steer")));
         }
@@ -901,6 +905,7 @@ impl ChunkGenerator for QwenGenerator {
         signal: &ggtts_core::cancel::CancelSignal,
     ) -> Result<ggtts_core::cancel::CancelOutcome<Generated>, EngineError> {
         use ggtts_core::cancel::CancelOutcome;
+        ggtts_core::engine::refuse_reference(req, "qwen3-tts")?;
         if self.trace.is_some() {
             return Ok(CancelOutcome::Unsupported);
         }
@@ -947,6 +952,7 @@ impl QwenGenerator {
         on_frame: Option<&mut FrameHook<'_>>,
         cancel: Option<&CancelSignal>,
     ) -> Result<CancelOutcome<Generated>, EngineError> {
+        ggtts_core::engine::refuse_reference(req, "qwen3-tts")?;
         let tracing = events.level() > 0;
         let wants = wants_of(hooks, self.trace.is_some() || tracing);
         let layers = hooks.layers();

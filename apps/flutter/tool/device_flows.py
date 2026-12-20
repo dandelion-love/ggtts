@@ -87,6 +87,7 @@ FLOWS = [
     "long-chunks",
     "size-ladder",
     "replay",
+    "every-engine",
     "stop-and-speak-again",
     "voice-and-decoder",
     "epub-chapter",
@@ -94,6 +95,10 @@ FLOWS = [
 # Run only when named in --flows, and never part of a gate: the app's live-read benchmark profile (#1017), whose
 # report and details screenshots are written to DIR/live-benchmark.json and DIR/live-details-N.png.
 OPT_IN_FLOWS = ["live-benchmark"]
+# Functional flows whose reads are never speed: every-engine reads with every engine in the catalog, one after another,
+# so its reads are neither one engine's speed nor comparable with a baseline. check_speed leaves them out; they pass or
+# fail on what they check.
+FUNCTIONAL_FLOWS = {"every-engine"}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 
@@ -501,6 +506,10 @@ def export_timing_traces(report: dict, out: Path) -> None:
         )
         read["timing_trace_file"] = f"timing-traces/{filename}"
 TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test reads it (FLOW_TEXTS_FILE)
+# The prepared Kitten-TTS 2 voice every-engine reads with, pushed beside the texts (FLOW_KITTEN_VOICE names it). It is
+# not in the repository: make one with `ggtts-kitten prepare` (crates/ggtts-kitten) and give it as --kitten-voice or
+# GGTTS_FLOW_KITTEN_VOICE. Without it every-engine fails on Kitten-TTS 2, saying so.
+KITTEN_VOICE_FILE = "kitten-voice.json"
 DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
 
 
@@ -515,7 +524,7 @@ def calibration_filters(chosen: list[str]) -> dict[str, str]:
     return {"FLOW_SIZES": sizes, "FLOW_RENDER": render}
 
 
-def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str, str]:
+def flow_defines(run_id: str, chosen: list[str], cool: bool = False, kitten_voice: bool = False) -> dict[str, str]:
     """The dart-defines the flows run with: short values only, since Flutter passes each to Gradle on its command
     line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE). With
     `cool`, the test waits for the host's signal (CoolHelper) before each flow."""
@@ -523,6 +532,8 @@ def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str
     defines.update(calibration_filters(chosen))
     if cool:
         defines["FLOW_COOL_GATE"] = "true"  # bool.fromEnvironment reads only "true"
+    if kitten_voice:
+        defines["FLOW_KITTEN_VOICE"] = KITTEN_VOICE_FILE
     head = git_head()
     if head:
         defines["GGTTS_GIT_REV"] = head  # the app's reports (the live benchmark's app_revision) name the commit
@@ -825,7 +836,7 @@ def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
     repeated inside one flow gets " #2", " #3"; the ui-benchmark flow contributes its median as one read."""
     out: dict[tuple[str, str], dict[str, object]] = {}
     for flow in report.get("flows", []):
-        if not isinstance(flow, dict) or not flow.get("name"):
+        if not isinstance(flow, dict) or not flow.get("name") or flow["name"] in FUNCTIONAL_FLOWS:
             continue
         reads = [r for r in flow.get("reads") or [] if isinstance(r, dict)]
         rows = [{"label": r.get("label"), "ended": r.get("ended"), "rtf": parse_rtf(r.get("rtf_line")),
@@ -851,7 +862,8 @@ def report_engine(report: dict) -> tuple[str | None, str | None]:
     log named at each read's start (`engine.family`, from attach_engine). A report none of whose reads names one is
     from before the log did, and is DEFAULT_ENGINE's. Reads on more than one family are no one engine's speed, so
     such a report is compared with no baseline."""
-    families = sorted({f for flow in report.get("flows") or [] if isinstance(flow, dict)
+    families = sorted({f for flow in report.get("flows") or []
+                       if isinstance(flow, dict) and flow.get("name") not in FUNCTIONAL_FLOWS
                        for read in flow.get("reads") or [] if isinstance(read, dict)
                        for f in [(read.get("engine") or {}).get("family")] if isinstance(f, str) and f})
     if len(families) > 1:
@@ -1305,6 +1317,9 @@ def main(argv: list[str] | None = None) -> int:
                          "several reports of one phone and commit, each replacing whole flows only. "
                          "A partial size-ladder is refused. See benchmarks/calibration/fold5-30.md for cold repeats.")
     ap.add_argument("--release", help="the release the baseline was measured on")
+    ap.add_argument("--kitten-voice", type=Path, default=os.environ.get("GGTTS_FLOW_KITTEN_VOICE") or None,
+                    help="a prepared Kitten-TTS 2 voice (ggtts-kitten prepare) for every-engine; default "
+                         "$GGTTS_FLOW_KITTEN_VOICE")
     if argv is None:
         argv = sys.argv[1:]
     if "--check-speed" in argv or "--record-baseline" in argv:
@@ -1380,9 +1395,15 @@ def main(argv: list[str] | None = None) -> int:
         app_files = f"/sdcard/Android/data/{PACKAGE}/files"
         adb.shell(f"mkdir -p {app_files}")
         adb.run("push", str(texts_file), f"{app_files}/{TEXTS_FILE}")
+        kitten = args.kitten_voice is not None and "every-engine" in chosen
+        if kitten:
+            if not Path(args.kitten_voice).is_file():
+                say(f"--kitten-voice {args.kitten_voice} is not a file")
+                return 2
+            adb.run("push", str(args.kitten_voice), f"{app_files}/{KITTEN_VOICE_FILE}")
         defines = Path(tmp) / "flows.json"
-        defines.write_text(json.dumps(flow_defines(run_id, chosen, cool=args.cool_to is not None)),
-                           encoding="utf-8")
+        defines.write_text(json.dumps(flow_defines(run_id, chosen, cool=args.cool_to is not None,
+                                                   kitten_voice=kitten)), encoding="utf-8")
         # Kotlin's incremental caches fail to close on a Windows build whose pub cache is on another drive; the flows
         # build is a one-off, so it compiles without them.
         opts = os.environ.get("GRADLE_OPTS", "")

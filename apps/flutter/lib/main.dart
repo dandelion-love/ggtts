@@ -1753,12 +1753,17 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
 abstract interface class ReplayHandoffObservation {
   int get readIdForTesting;
   (int, Duration)? get replayHandoffForTesting;
+
+  /// The loaded engine's family (`capabilities.family`), or null before a load.
+  String? get loadedFamilyForTesting;
 }
 
 class _ReadPageState extends State<ReadPage>
     implements ReplayHandoffObservation {
   @override
   int get readIdForTesting => _queueReadId;
+  @override
+  String? get loadedFamilyForTesting => _caps?['family'] as String?;
   @override
   (int, Duration)? get replayHandoffForTesting =>
       _replayed && _firstAudioAfter != null

@@ -21,6 +21,8 @@ import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
+import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/flac.dart';
 
 import 'flow_display_settings.dart';
 import 'replay_check.dart';
@@ -668,6 +670,122 @@ void flow(
   }, timeout: Timeout(coolGate ? timeout + coolWaitLimit : timeout));
 }
 
+/// The prepared Kitten-TTS 2 voice the runner pushed to the external files
+/// folder (FLOW_KITTEN_VOICE names it), or null when the runner had none.
+Future<String?> kittenVoicePath() async {
+  const name = String.fromEnvironment('FLOW_KITTEN_VOICE');
+  if (name.isEmpty) return null;
+  final dir = await getExternalStorageDirectory();
+  final file = File('${dir?.path}/$name');
+  return await file.exists() ? file.path : null;
+}
+
+/// One release of the every-engine flow: settings, download, load, read,
+/// replay, save.
+Future<void> everyEngineRead(Driver d, PublishedModel model) async {
+  String? voice;
+  if (model.requiresVoice) {
+    voice = await d.tester.runAsync<String?>(kittenVoicePath);
+    if (voice == null) {
+      throw StateError(
+        '${model.id} needs a prepared voice: run tool/device_flows.py with '
+        '--kitten-voice',
+      );
+    }
+  }
+  await withSettings(
+    (s) {
+      final load = Map<String, Object?>.from((s['load'] as Map?) ?? {});
+      load
+        ..remove('speaker')
+        ..remove('voice')
+        ..remove('codec')
+        ..remove('codec_litert')
+        ..remove('codec_runtime')
+        ..['model'] = model.id;
+      if (model.engine == 'qwen3-tts') {
+        load.remove('engine');
+      } else {
+        load['engine'] = model.engine;
+      }
+      if (voice != null) load['voice'] = voice;
+      return {...s, 'load': load};
+    },
+    () async {
+      await d.start();
+      final i = await d.waitAny(
+        [
+          find.text('Download model'),
+          find.text('Download missing model files'),
+          d.enabled('Speak'),
+        ],
+        const Duration(minutes: 3),
+        what: 'the ${model.id} model state',
+        errorFails: false,
+      );
+      if (i < 2) {
+        await d.tap(
+          find.text(i == 0 ? 'Download model' : 'Download missing model files'),
+        );
+        d.record.notes.add('${model.id}: download started');
+      }
+      await d.ready(limit: const Duration(minutes: 40));
+      final family = (d.tester.state(
+        find.byType(ReadPage),
+      ) as ReplayHandoffObservation).loadedFamilyForTesting;
+      if (family != model.engine) {
+        throw StateError(
+          'loaded engine $family, not ${model.engine}: the settings did not '
+          'choose ${model.id}',
+        );
+      }
+      await d.enterText(shortText);
+      final rendered = await d.speak(
+        '${model.id} short line',
+        observeReplayHandoff: true,
+      );
+      d.mustComplete(rendered);
+      final again = await d.speak(
+        '${model.id} short line, again',
+        observeReplayHandoff: true,
+        limit: const Duration(minutes: 3),
+      );
+      if (again['ended'] != 'completed') {
+        throw StateError('The replay ${again['ended']}: ${again['status']}');
+      }
+      requireReplayHandoff(again['replay_handoff_ms'] as int?);
+      await d.tap(find.text('Save read'));
+      await d.waitAny(
+        [find.text('Read saved.')],
+        const Duration(seconds: 30),
+        what: '${model.id}: the read to be saved',
+      );
+      final saved = await d.tester.runAsync(() async {
+        final dir = Directory(
+          '${(await readAppSupportDirectory()).path}/reads',
+        );
+        final flacs =
+            dir
+                .listSync(recursive: true)
+                .whereType<File>()
+                .where((f) => f.path.endsWith('.flac'))
+                .toList()
+              ..sort(
+                (a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+              );
+        return flacs.isEmpty ? null : await readFlacDuration(flacs.first);
+      });
+      if (saved == null || saved.inMilliseconds <= 0) {
+        throw StateError('${model.id}: no saved audio after Save read');
+      }
+      d.record.notes.add(
+        '${model.id}: first audio ${rendered['first_audio_s']} s, saved '
+        '${(saved.inMilliseconds / 1000).toStringAsFixed(1)} s',
+      );
+    },
+  );
+}
+
 Future<File> settingsFile() async =>
     File('${(await readAppSupportDirectory()).path}/options.json');
 
@@ -1040,6 +1158,52 @@ void main() {
       throw StateError('Render again replayed: ${forced['timing_line']}');
     }
   }, timeout: const Duration(minutes: 25));
+
+  // Every release in the engine's own model catalog, one after another: chosen
+  // in the settings, downloaded into the picker-chosen model folder when it is
+  // not there yet, loaded from it, read, read again from the saved audio, and
+  // saved (#1259). The list comes from the catalog, so a new engine or release
+  // is covered without editing this flow. A release that needs a prepared voice
+  // (Kitten-TTS 2) reads with the one the runner pushed (--kitten-voice).
+  flow('every-engine', (d) async {
+    final models = await d.tester.runAsync(loadPublishedModels) ?? const [];
+    if (models.isEmpty) throw StateError('The model catalog is empty');
+    final engines = models.map((m) => m.engine).toSet();
+    d.record.notes.add(
+      'catalog: ${models.map((m) => '${m.id} (${m.engine})').join(', ')}',
+    );
+    final failures = <String>[];
+    for (final model in models) {
+      final label = '${model.id} (${model.engine})';
+      try {
+        await everyEngineRead(d, model);
+        d.record.notes.add('$label: read, replayed and saved');
+      } catch (error) {
+        failures.add('$label: $error');
+        d.record.notes.add('$label FAILED: $error');
+        try {
+          d.record.notes.add(
+            'screenshot ${await d.screenshot('every-engine-${model.id}')}',
+          );
+        } catch (_) {}
+      }
+      // Each release gets a fresh reader, as after a settings change.
+      await d.discard();
+      await d.tester.pumpWidget(const SizedBox());
+      await d.tester.runAsync(
+        () => ResidentWorkerClient.settleForTesting().timeout(
+          const Duration(seconds: 60),
+        ),
+      );
+    }
+    d.record.notes.add('engines: ${engines.join(', ')}');
+    if (failures.isNotEmpty) {
+      throw StateError(
+        '${failures.length} of ${models.length} releases failed: '
+        '${failures.join('; ')}',
+      );
+    }
+  }, timeout: const Duration(minutes: 240));
 
   flow('stop-and-speak-again', (d) async {
     await d.ready();

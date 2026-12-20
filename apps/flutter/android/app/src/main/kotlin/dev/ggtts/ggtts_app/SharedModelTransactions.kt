@@ -123,11 +123,9 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
     /** End a transfer: delete its document, or with [keep] leave the bytes for a later transfer to continue. */
     fun abort(token: String, keep: Boolean = false) {
         val item = checkNotNull(pending[token])
-        try {
-            if (keep && !item.failed) item.document.keep() else item.document.discard()
-        } finally {
-            pending.remove(token)
-        }
+        // Forgotten only once its document is closed or deleted, so a failed cleanup can be retried.
+        if (keep && !item.failed) item.document.keep() else item.document.discard()
+        pending.remove(token)
     }
 
     fun close() {

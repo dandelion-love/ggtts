@@ -1618,7 +1618,20 @@ void main() {
     }
     await d.waitAny([find.text('Speak')], const Duration(seconds: 30));
     await d.enterText(shortText);
-    d.mustComplete(await d.speak('speak again'));
+    var again = await d.speak('speak again', observeReplayHandoff: true);
+    if (again['replay_handoff_ms'] != null) {
+      // An earlier flow (every-engine) saved this line, so it replayed. The
+      // flow checks that the engine renders after a stop: render it anew.
+      again = await d.speak(
+        'speak again, rendered anew',
+        observeReplayHandoff: true,
+        button: 'Render again',
+      );
+    }
+    d.mustComplete(again);
+    if (again['replay_handoff_ms'] != null) {
+      throw StateError('speak again replayed saved audio instead of rendering');
+    }
   });
 
   // Another voice on the page and the ggml decoder in Settings: the next

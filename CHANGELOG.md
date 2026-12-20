@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+VoxCPM now requires at least two flow solver steps. A one-step setting returned the starting noise,
+because the first step is idle. In timing reports, `flow_solve.calls` now counts evaluated estimator rows
+across live draws. At the default ten steps and guidance 2, each patch counts 18 rows. Guidance 1 counts nine.
+
 ## v1.1.0 (2026-12-20)
 
 VoxCPM joins Qwen3-TTS and Kitten-TTS 2 as a third engine. The reader can install VoxCPM2 (multilingual, 48 kHz, 1.52 GB) or VoxCPM 1.5 (Chinese and English, 0.61 GB) and read with a voice cloned from a saved clip. The reader now refuses a download that does not fit the chosen folder, naming what is needed and what is free.

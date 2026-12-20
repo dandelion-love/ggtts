@@ -9,7 +9,9 @@ import org.junit.Test
 class ModelDownloadServiceTest {
     @Test
     fun the_notification_shows_whole_megabytes_and_a_bar() {
+        // Rounded as the reader's screen rounds them: 1,517,531,200 bytes is 1518 MB there too.
         assertEquals("859 / 1518 MB", ModelDownloadNotice.figures(859_400_000, 1_517_531_200))
+        assertEquals("0 / 1 MB", ModelDownloadNotice.figures(499_999, 500_000))
         assertEquals(56, ModelDownloadNotice.percent(859_400_000, 1_517_531_200))
         assertEquals(100, ModelDownloadNotice.percent(1_517_531_200, 1_517_531_200))
         // An unknown size is an indeterminate bar and the bytes alone.

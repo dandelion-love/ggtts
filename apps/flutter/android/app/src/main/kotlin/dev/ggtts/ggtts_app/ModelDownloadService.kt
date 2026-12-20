@@ -25,9 +25,11 @@ import io.flutter.plugin.common.MethodChannel
 
 /** The notification's words and bar for a download, apart from Android so they can be tested. */
 internal object ModelDownloadNotice {
-    /** "859 / 1518 MB", in whole megabytes as the reader's own progress line shows them. */
+    /** "859 / 1518 MB": megabytes rounded to the nearest whole one, as the reader's own progress line shows them. */
     fun figures(received: Long, total: Long): String =
-        if (total > 0) "${received / 1_000_000} / ${total / 1_000_000} MB" else "${received / 1_000_000} MB"
+        if (total > 0) "${mb(received)} / ${mb(total)} MB" else "${mb(received)} MB"
+
+    private fun mb(bytes: Long): Long = (bytes.coerceAtLeast(0) + 500_000) / 1_000_000
 
     /** The bar's position, 0 to 100, or null while the size is unknown (an indeterminate bar). */
     fun percent(received: Long, total: Long): Int? =

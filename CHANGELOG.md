@@ -15,6 +15,8 @@ The model catalog now states the memory a load needs for every release, so the r
 
 A LiteRT CPU load that names a cache folder keys its weight cache on the export's full path and on a sample of its content, as well as its size and modification time. Two exports with the same file name in different folders no longer replace each other's cache on every load, and an export rewritten in place gets a new cache instead of loading the old packed weights. Caches in the older naming are removed on the first load and rebuilt once.
 
+On Android, a LiteRT runtime (`litert-cpu`, `litert-gpu`, `litert-gpu-fp16`) no longer crashes when a thread that ran a model exits after the model is released. LiteRT's runtime and its GPU accelerator library, which LiteRT loads even for a CPU model, now stay loaded for the life of the process. Before, the accelerator's thread-exit cleanup ran after it was unloaded and the process died with a segmentation fault, after the audio was made but before it was written.
+
 ### A third engine: VoxCPM
 
 - `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of

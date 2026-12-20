@@ -348,7 +348,10 @@ impl VoxGenerator {
             ggtts_core::steer::refuse_steer(req, FAMILY)?;
         }
         // Every reference the batch needs is kept while it runs, so a batch holds no more than are kept.
-        let mut keys: Vec<u64> = reqs.iter().filter_map(|r| r.reference.as_ref().map(reference_key)).collect();
+        let mut keys: Vec<u64> = reqs
+            .iter()
+            .filter_map(|r| r.reference.as_ref().map(reference_key))
+            .collect();
         keys.sort_unstable();
         keys.dedup();
         if keys.len() > KEPT_REFERENCES {

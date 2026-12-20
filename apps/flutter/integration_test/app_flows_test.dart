@@ -24,6 +24,7 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/flac.dart';
+import 'package:ggtts_app/voice_reference_store.dart';
 
 import 'clip_fixtures.dart';
 import 'flow_display_settings.dart';
@@ -270,7 +271,7 @@ class Driver {
   }
 
   String statusLine() =>
-      text(find.byKey(const Key('status')).first) ?? '(no status line)';
+      text(find.byKey(const Key('status'))) ?? '(no status line)';
 
   String? errorLine() => text(find.byKey(const Key('error')));
 
@@ -767,6 +768,37 @@ Future<void> openRelease(Driver d, PublishedModel model) async {
   }
 }
 
+/// Chooses [model] on the Settings page and saves, as a person switches
+/// models: unlike [chooseRelease], the saved voice is left as it was.
+Future<void> switchInSettings(Driver d, PublishedModel model) async {
+  await d.tap(find.byTooltip('Settings'));
+  final key = switch (model.id) {
+    'hk-cantonese-1.7b' => 'published',
+    'hk-cantonese-0.6b' => 'compact',
+    final id => id,
+  };
+  final tile = find.byKey(Key('model_source_$key'));
+  await d.waitAny([find.text('Save settings')], const Duration(seconds: 30));
+  if (tile.evaluate().isEmpty) {
+    await d.tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  } else {
+    await d.tester.ensureVisible(tile);
+  }
+  await d.tap(tile);
+  await d.tap(find.text('Save settings'));
+  await d.ready(limit: const Duration(minutes: 40));
+  final family = (d.tester.state(
+    find.byType(ReadPage),
+  ) as ReplayHandoffObservation).loadedFamilyForTesting;
+  if (family != model.engine) {
+    throw StateError('Settings chose ${model.id}, but $family loaded');
+  }
+}
+
 /// What a failed preparation says, technical details included, so a red run
 /// names its cause rather than only "Model preparation failed".
 Future<String> preparationFailure(Driver d, PublishedModel model) async {
@@ -803,6 +835,33 @@ String shownVoice(Driver d) => find
     .map((e) => (e.widget as Text).data)
     .whereType<String>()
     .join(' / ');
+
+/// The names the voice menu lists, read by opening the menu and closing it
+/// with no choice, as a tap outside it does: the reader sees no pick at all,
+/// so a clip voice it set aside stays set aside.
+Future<List<String>> voiceMenuUnpicked(Driver d) async {
+  final before = shownVoice(d);
+  await d.tap(find.byKey(const Key('voice')));
+  await d.pump(500);
+  final items = find.descendant(
+    of: find.byType(Scrollable).last,
+    matching: find.byType(Text),
+  );
+  final names = items
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .whereType<String>()
+      .toSet()
+      .toList();
+  Navigator.of(d.tester.element(items.first)).pop();
+  await d.pump(500);
+  if (shownVoice(d) != before) {
+    throw StateError(
+      'Closing the voice menu changed "$before" to "${shownVoice(d)}"',
+    );
+  }
+  return names;
+}
 
 /// The names the voice menu lists, read by opening it and closing it on the
 /// voice already shown, so the selection is unchanged.
@@ -937,11 +996,23 @@ Future<void> importClip(
     await d.pump(500);
     await d.tap(find.text('Add or manage voices…').last);
     await d.waitAny(
-      [find.text('Import a recording')],
+      [find.text('Voice cloning')],
       const Duration(seconds: 20),
       what: 'the voice references page',
     );
-    await d.tap(find.text('Import a recording'));
+    // The keyboard from the last typed text shrinks the page, and clips saved
+    // by earlier runs fill what is left, so the list may not have built the
+    // import option at all: close the keyboard, then scroll to the option.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await d.pump(1000);
+    final importOption = find.text('Import a recording');
+    await d.tester.scrollUntilVisible(
+      importOption,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await d.pump(500);
+    await d.tap(importOption);
     await d.waitAny(
       [find.text('Choose audio file')],
       const Duration(seconds: 20),
@@ -1457,6 +1528,14 @@ void main() {
       (m) => m.engine != 'qwen3-tts' && !m.requiresVoice,
       orElse: () => throw StateError('The catalog has no clip engine'),
     );
+    // Clips this flow saved on earlier runs would pile up in the voice list
+    // and push its rows and the import option off the page: start without.
+    await d.tester.runAsync(() async {
+      final store = await VoiceStore.open();
+      for (final old in await store.list()) {
+        if (old.name.startsWith('Flow clip ')) await store.remove(old);
+      }
+    });
     await withSettings((s) => chooseRelease(s, model), () async {
       await openRelease(d, model);
       final saved = await readReplaySave(d, '${model.id} clip source');
@@ -1472,6 +1551,47 @@ void main() {
         d.mustComplete(await d.speak('$ext clip short line'));
         d.record.notes.add('$ext clip: imported as "$name" and read');
       }
+      // A clip voice belongs to its own engine. Switch to Qwen3-TTS through
+      // Settings with the clip still chosen, as a person would: its list must
+      // not offer the clip, the page says why, and back on [model] the clip
+      // is chosen again.
+      final clipVoice = shownVoice(d);
+      final qwen = models.firstWhere(
+        (m) => m.id == 'hk-cantonese-0.6b',
+        orElse: () => models.firstWhere(
+          (m) => m.engine == 'qwen3-tts' && !m.requiresVoice,
+          orElse: () => throw StateError('The catalog has no Qwen3-TTS'),
+        ),
+      );
+      await switchInSettings(d, qwen);
+      // Read the list without choosing: a choice here, even of the voice
+      // already shown, would drop the clip voice for good.
+      final qwenVoices = await voiceMenuUnpicked(d);
+      d.record.notes.add('after switching to ${qwen.id}: ${qwenVoices.join(', ')}');
+      final offered = qwenVoices.where((v) => v.startsWith('Flow clip')).toList();
+      if (offered.isNotEmpty) {
+        throw StateError(
+          '${qwen.id} offers clip voices it cannot use: ${offered.join(', ')}',
+        );
+      }
+      if (shownVoice(d).contains(clipVoice)) {
+        throw StateError('${qwen.id} kept the clip voice "$clipVoice" chosen');
+      }
+      if (find
+          .textContaining('so this model reads with its default voice')
+          .evaluate()
+          .isEmpty) {
+        throw StateError(
+          'Switching to ${qwen.id} did not say the clip voice was set aside',
+        );
+      }
+      await switchInSettings(d, model);
+      if (!shownVoice(d).contains(clipVoice)) {
+        throw StateError(
+          'Back on ${model.id} the voice is "${shownVoice(d)}", not "$clipVoice"',
+        );
+      }
+      d.record.notes.add('back on ${model.id}: "$clipVoice" chosen again');
     });
   }, timeout: const Duration(minutes: 60));
 

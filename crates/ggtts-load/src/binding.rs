@@ -1400,9 +1400,9 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         Some("cuda") => Device::Cuda,
         _ => Device::Cpu,
     };
-    if name != "qwen3-tts" {
-        refuse_settings(name, speaker, instruction)?;
-    }
+    // By capability alone: an engine that takes a speaker and an instruction (Qwen3-TTS) passes, any other is refused
+    // in the words `ggtts-render` uses.
+    refuse_settings(name, speaker, instruction)?;
     if let Some(held) = test_engine(name, &req.tuning) {
         if req.device != Device::Cpu {
             return Err(arg_err((wording.cpu_only)(name, req.device)));
@@ -1451,18 +1451,8 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         ));
     }
     #[cfg(feature = "ggml")]
-    if named.is_some_and(|release| release.requires_voice && release.engine == "kitten-tts-2") {
-        let reference = ggtts_kitten::engine::Reference::open(req.voice.as_deref().expect("checked above"))
-            .map_err(|error| key_err("load.voice", format!("load.voice: {error}")))?;
-        if reference.s3.is_none() {
-            return Err(key_err(
-                "load.voice",
-                format!(
-                    "load.voice: the reference has no S3Gen conditioning; {}",
-                    ggtts_kitten::engine::PREPARE_HINT
-                ),
-            ));
-        }
+    if named.is_some_and(|release| release.requires_voice) {
+        check_prepared_voice(name, req.voice.as_deref().expect("checked above"))?;
     }
     let given_model = if named.is_some() { None } else { req.model.clone() };
     let need = |p: &Option<PathBuf>, what: &str| {
@@ -1703,6 +1693,30 @@ fn check_gguf(what: &str, path: &Path) -> Result<(), Fail> {
         Err(e) => Err(engine_err(format!("{what} {path}: {e}"))),
         Ok(()) if &magic != b"GGUF" => Err(engine_err(format!("{what} {path}: not a GGUF file"))),
         Ok(()) => Ok(()),
+    }
+}
+
+/// Refuses, before any model file is read, a prepared reference voice its engine cannot clone from: the check a
+/// release that requires a voice (`Release::requires_voice`) asks of its engine's crate. Dispatched by engine like
+/// [`load_real`]; an engine whose voice needs no check beyond its load passes.
+#[cfg(feature = "ggml")]
+fn check_prepared_voice(engine: &str, voice: &Path) -> Result<(), Fail> {
+    match engine {
+        "kitten-tts-2" => {
+            let reference = ggtts_kitten::engine::Reference::open(voice)
+                .map_err(|error| key_err("load.voice", format!("load.voice: {error}")))?;
+            if reference.s3.is_none() {
+                return Err(key_err(
+                    "load.voice",
+                    format!(
+                        "load.voice: the reference has no S3Gen conditioning; {}",
+                        ggtts_kitten::engine::PREPARE_HINT
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -2076,6 +2090,68 @@ mod tests {
             &wording(),
             &mut |_| {},
         )
+    }
+
+    /// #1187: a speaker or an instruction is refused by the engine's capabilities alone, not by its name. The test
+    /// engines declare neither, so each takes the refusal its capability row words, under its option's key; Qwen3-TTS
+    /// declares both, so the same check passes it; and an empty value is no value.
+    #[test]
+    fn a_speaker_or_instruction_is_refused_by_capability_not_by_name() {
+        for name in ["fake", "fake-latent"] {
+            let caps = Capabilities::of(name).expect("a registry engine");
+            assert!(!caps.speakers && !caps.instruction, "{name} declares neither");
+            for (speaker, instruction, key) in [
+                (Some("anyone"), None, "load.speaker"),
+                (None, Some("calm"), "render.instruction"),
+            ] {
+                let _ = take_refused_key();
+                let got = open(
+                    Request {
+                        engine: name,
+                        model: None,
+                        codec: None,
+                        voice: None,
+                        speaker,
+                        instruction,
+                        device: Device::Cpu,
+                        threads: 0,
+                        models: None,
+                        tuning: Default::default(),
+                    },
+                    &wording(),
+                    &mut |_| {},
+                );
+                let (code, message) = got.err().unwrap_or_else(|| panic!("{name} took {key}"));
+                assert_eq!(code, ERR_ARG, "{name} {key}");
+                assert_eq!(take_refused_key().as_deref(), Some(key), "{name}");
+                let mut o = Options::default();
+                o.load.speaker = speaker.map(str::to_string);
+                o.render.instruction = instruction.map(str::to_string);
+                let Err(refusal) = options::check(&o, &caps) else {
+                    panic!("the capability check takes {key} on {name}");
+                };
+                let words = refusal.to_string();
+                assert_eq!(message, words, "{name} {key}");
+            }
+            let quiet = open(
+                Request {
+                    engine: name,
+                    model: None,
+                    codec: None,
+                    voice: None,
+                    speaker: Some(""),
+                    instruction: Some(""),
+                    device: Device::Cpu,
+                    threads: 0,
+                    models: None,
+                    tuning: Default::default(),
+                },
+                &wording(),
+                &mut |_| {},
+            );
+            assert!(quiet.is_ok(), "{name}: an empty speaker and instruction are none");
+        }
+        assert_eq!(refuse_settings("qwen3-tts", Some("anyone"), Some("calm")), Ok(()));
     }
 
     /// A binding's load gives its positional files to the engine's roles in order, and a further role by key.

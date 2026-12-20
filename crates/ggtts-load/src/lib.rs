@@ -256,7 +256,7 @@ pub fn default_codec_litert(
     // The runtime is matched first, so a load naming ggml or litert-cpu never probes for a driver.
     let unnamed = codec_runtime.is_none_or(|r| r == "auto");
     let gpu = codec_runtime.is_some_and(ggtts_qwen3_tts::opencl::is_gpu_runtime);
-    if (unnamed || gpu) && android_litert() && defaults.engine == "qwen3-tts" && !cuda && !opencl_loadable() {
+    if (unnamed || gpu) && android_litert() && defaults.codec_litert.is_some() && !cuda && !opencl_loadable() {
         if unnamed {
             say(ggtts_qwen3_tts::opencl::SKIPPED_NOTICE);
             return None;
@@ -265,7 +265,7 @@ pub fn default_codec_litert(
     }
     // The cheap conditions first, so a desktop load never hashes its codec.
     if !ggtts_models::codec_litert_default(
-        defaults.engine,
+        defaults.codec_litert,
         codec_litert_given,
         codec_runtime,
         cuda,
@@ -294,7 +294,8 @@ pub fn default_codec_litert(
             return None;
         }
     };
-    ggtts_models::resolve_optional(&ggtts_models::QWEN3_TTS_CODEC_LITERT, &cache, offline, fetch, say)
+    let export = defaults.codec_litert?;
+    ggtts_models::resolve_optional(export, &cache, offline, fetch, say)
 }
 
 /// Open the engine `req` names from its (resolved) paths.

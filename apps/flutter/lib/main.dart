@@ -6350,12 +6350,14 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// The fallback a refused decoder runtime offers: save the settings with the
-  /// default runtime (no LiteRT file, which ggml refuses) and prepare again.
-  Future<void> _useGgmlDecoder() async {
+  /// default runtime (no saved runtime or LiteRT file) and prepare again. The
+  /// default is the fastest runtime that loads, which for a catalog model is
+  /// its LiteRT GPU export, so the button names the default, not ggml.
+  Future<void> _useDefaultDecoder() async {
     setState(() => _busy = true);
     try {
       final store = await widget.openSettingsStore();
-      await store.save(withGgmlDecoder(await store.load()));
+      await store.save(withDefaultDecoder(await store.load()));
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -7318,9 +7320,9 @@ class _ReadPageState extends State<ReadPage>
                                   _caps == null &&
                                   !_preparing)
                                 OutlinedButton(
-                                  key: const Key('use_ggml_decoder'),
-                                  onPressed: _busy ? null : _useGgmlDecoder,
-                                  child: Text(strings.readerUseGgml),
+                                  key: const Key('use_default_decoder'),
+                                  onPressed: _busy ? null : _useDefaultDecoder,
+                                  child: Text(strings.readerUseDefaultDecoder),
                                 ),
                               if (_missingCachedModel)
                                 OutlinedButton(
@@ -7844,7 +7846,7 @@ String codecRuntimeRefusalMessage(GgttsException error) {
 }
 
 /// The saved settings with the default decoder: no runtime and no LiteRT file.
-Map<String, Object?> withGgmlDecoder(Map<String, Object?> saved) {
+Map<String, Object?> withDefaultDecoder(Map<String, Object?> saved) {
   final doc = Map<String, Object?>.from(saved);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
   load.remove('codec_runtime');

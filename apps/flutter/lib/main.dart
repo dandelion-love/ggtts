@@ -2098,11 +2098,12 @@ class _ReadPageState extends State<ReadPage>
       clipPath: _clone?.path,
     );
     await _savePins([..._pins.where((p) => p != _pinned), pin]);
-    if (mounted)
+    if (mounted) {
       setState(() {
         _voiceMenuRevision++;
         _pinned = pin;
       });
+    }
   }
 
   Future<void> _renamePin() async {
@@ -2113,22 +2114,24 @@ class _ReadPageState extends State<ReadPage>
     if (name == null || !mounted) return;
     final renamed = pin.renamed(name);
     await _savePins([for (final p in _pins) p == pin ? renamed : p]);
-    if (mounted)
+    if (mounted) {
       setState(() {
         _voiceMenuRevision++;
         _pinned = renamed;
       });
+    }
   }
 
   Future<void> _deletePin() async {
     final pin = _pinned;
     if (pin == null) return;
     await _savePins([..._pins.where((p) => p != pin)]);
-    if (mounted)
+    if (mounted) {
       setState(() {
         _voiceMenuRevision++;
         _pinned = null;
       });
+    }
   }
 
   Widget _seedRow(BuildContext context) {

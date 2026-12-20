@@ -278,6 +278,7 @@ class FunctionalFlowTest(unittest.TestCase):
                        read("hk-cantonese-kitten-tq1 short line", "kitten-tts-2")]},
         ]}
         self.assertIn("every-engine", flows.FLOWS)
+        self.assertIn("clip-import", flows.FUNCTIONAL_FLOWS)
         self.assertEqual(flows.report_engine(report), ("qwen3-tts", None))
         self.assertEqual([k[0] for k in flows.flow_reads(report)], ["short-line"])
 

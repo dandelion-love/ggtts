@@ -74,6 +74,7 @@ ROOT = APP.parents[1]
 PACKAGE = "dev.ggtts.ggtts_app.uiflows"
 FOLDER = "ggtts-uiflows"  # under the phone's Documents: the model folder and the EPUB
 EPUB = "ggtts-uiflows-story.epub"
+CLIP = "ggtts-uiflows-clip."  # clip-import writes ggtts-uiflows-clip.wav, then .flac, into FOLDER for the audio picker
 STORY = ROOT / "crates/ggtts-qwen3-tts/fixtures/story/outing.txt"
 SHORT = "今日天氣幾好，我哋出去行下啦。"  # the app's own default text
 LONG_CEILING = 120
@@ -88,6 +89,7 @@ FLOWS = [
     "size-ladder",
     "replay",
     "every-engine",
+    "clip-import",
     "stop-and-speak-again",
     "voice-and-decoder",
     "epub-chapter",
@@ -98,7 +100,7 @@ OPT_IN_FLOWS = ["live-benchmark"]
 # Functional flows whose reads are never speed: every-engine reads with every engine in the catalog, one after another,
 # so its reads are neither one engine's speed nor comparable with a baseline. check_speed leaves them out; they pass or
 # fail on what they check.
-FUNCTIONAL_FLOWS = {"every-engine"}
+FUNCTIONAL_FLOWS = {"every-engine", "clip-import"}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 
@@ -288,7 +290,8 @@ class CoolHelper(threading.Thread):
 
 
 class PickerHelper(threading.Thread):
-    """Answers the system document pickers the flows open: chooses FOLDER for the model folder, EPUB for a book.
+    """Answers the system document pickers the flows open: chooses FOLDER for the model folder, EPUB for a book, and
+    the CLIP file clip-import wrote (one at a time) for a voice clip.
 
     It acts only while a DocumentsUI activity is in front, and records each step, so a flow that fails in a picker
     says what the picker showed."""
@@ -348,6 +351,11 @@ class PickerHelper(threading.Thread):
         if book:
             self.note(f"pick {EPUB}")
             self.adb.tap(book)
+            return
+        clip = [n for n in nodes if str(n["text"]).startswith(CLIP)]
+        if clip:
+            self.note(f"pick {clip[0]['text']}")
+            self.adb.tap(clip[0])
             return
         folder = find(nodes, FOLDER)
         if folder:

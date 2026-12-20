@@ -298,6 +298,47 @@ pub fn check(status: c_int, call: &str) -> Result<(), EngineError> {
     }
 }
 
+/// How the runtime and its GPU accelerator are opened. `RTLD_NODELETE` keeps a library mapped after its last
+/// `dlclose`. LiteRT's environment loads the GPU accelerator even for a CPU model, and unloads it when the environment
+/// is destroyed; the accelerator has registered thread-exit destructors (pthread keys) on the threads that ran a model
+/// by then, so on Android a thread that exited after its model dropped called them in an unmapped library and crashed
+/// (SIGSEGV in `pthread_key_clean_all`, #823).
+const OPEN_FLAGS: c_int = libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NODELETE;
+
+/// LiteRT's GPU accelerator library.
+pub const GPU_ACCELERATOR: &str = "libLiteRtClGlAccelerator.so";
+
+/// Keeps LiteRT's GPU accelerator mapped for the life of the process, wherever LiteRT would find it: on the loader's
+/// path and beside the runtime (`symbol` is one of the runtime's). Nothing happens where it is absent.
+fn pin_accelerator(symbol: *const c_void) {
+    let mut names = vec![PathBuf::from(GPU_ACCELERATOR)];
+    if let Some(dir) = library_dir(symbol) {
+        names.push(dir.join(GPU_ACCELERATOR));
+    }
+    for n in names {
+        if let Ok(c) = CString::new(n.to_string_lossy().as_bytes()) {
+            // SAFETY: dlopen with a valid C string. The handle is deliberately never closed: the pin is the point.
+            let _ = unsafe { libc::dlopen(c.as_ptr(), OPEN_FLAGS) };
+        }
+    }
+}
+
+/// Whether `library` is mapped in this process now, without opening it.
+pub fn is_loaded(library: &str) -> bool {
+    let Ok(name) = CString::new(library) else {
+        return false;
+    };
+    // SAFETY: RTLD_NOLOAD only looks the name up; a handle it returns is released at once.
+    unsafe {
+        let h = libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD);
+        if h.is_null() {
+            return false;
+        }
+        libc::dlclose(h);
+        true
+    }
+}
+
 impl Api {
     /// Opens `library` and finds every entry point, or says which is missing.
     // Each transmute's target is the field it is assigned to, whose type is the header's declaration.
@@ -305,7 +346,7 @@ impl Api {
     pub fn open(library: &str) -> Result<Self, EngineError> {
         let name = CString::new(library).map_err(|_| err("the library name has a NUL byte"))?;
         // SAFETY: dlopen with a valid C string; the handle is kept until the model's `Compiled` drops.
-        let lib = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        let lib = unsafe { libc::dlopen(name.as_ptr(), OPEN_FLAGS) };
         if lib.is_null() {
             // SAFETY: dlerror returns a thread-local message or null.
             let why = unsafe {
@@ -339,7 +380,7 @@ impl Api {
                 unsafe { std::mem::transmute::<*mut c_void, _>(p) }
             }};
         }
-        Ok(Self {
+        let api = Self {
             lib,
             create_environment: sym!("LiteRtCreateEnvironment"),
             num_accelerators: sym!("LiteRtGetNumAccelerators"),
@@ -373,7 +414,9 @@ impl Api {
             lock: sym!("LiteRtLockTensorBuffer"),
             unlock: sym!("LiteRtUnlockTensorBuffer"),
             run: sym!("LiteRtRunCompiledModel"),
-        })
+        };
+        pin_accelerator(api.create_environment as *const c_void);
+        Ok(api)
     }
 }
 

@@ -228,6 +228,31 @@ fn a_cached_load_writes_its_weights_once_and_decodes_the_same() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A decoder dropped on a thread that then exits leaves LiteRT's runtime mapped, and the thread ends cleanly. The
+/// destructors LiteRT's GPU accelerator registers run as the thread ends; with it unmapped they crashed on Android (#823).
+#[test]
+fn a_decoder_dropped_on_a_thread_that_then_exits_leaves_the_runtime_mapped() {
+    let Some(file) = var("GGTTS_VOXCPM_LITERT_FILE") else {
+        println!("skipped: set GGTTS_VOXCPM_LITERT_FILE to run");
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut dec = LiteRtVae::load(&file, Accel::Cpu, 2).unwrap();
+        let c = dec.latent_dim();
+        dec.decode_block(&vec![0.1; 4 * c], &mut Vec::new()).unwrap();
+    })
+    .join()
+    .expect("the thread ends cleanly");
+    assert!(
+        ggtts_litert::is_loaded(ggtts_litert::LIBRARY),
+        "the runtime stays mapped after its last model drops"
+    );
+    println!(
+        "GPU accelerator mapped after the drop: {}",
+        ggtts_litert::is_loaded(ggtts_litert::GPU_ACCELERATOR)
+    );
+}
+
 #[test]
 fn a_missing_runtime_library_is_an_error_naming_the_option_and_the_library() {
     // Any file that exists: the library is opened before the file is read.

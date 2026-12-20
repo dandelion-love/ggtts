@@ -1,9 +1,22 @@
 package dev.ggtts.ggtts_app
 
-/** Focus callbacks and route callbacks must report every loss for this session. */
+/** Focus callbacks and route callbacks must report every loss for this session.
+ *  [acquire]'s callback receives whether the loss is transient (a notification,
+ *  a call, an assistant) rather than permanent (another app's playback). */
 internal interface PlaybackFocus {
-    fun acquire(onLoss: () -> Unit): Boolean
+    fun acquire(onLoss: (transient: Boolean) -> Unit): Boolean
     fun release()
+}
+
+/** Why a session stopped other than by Stop, kept through output teardown so
+ *  the reader can say what happened. It never names the other app: Android
+ *  does not report which app took focus, and nothing here asks. */
+internal object InterruptionReason {
+    const val NONE = 0
+    const val FOCUS_TRANSIENT = 1
+    const val FOCUS_PERMANENT = 2
+    const val ACTIVITY_STOPPED = 3
+    const val OUTPUT_FAILED = 4
 }
 
 /** Serialized lifecycle shared by synchronous JNI entry points and interrupt callbacks. */
@@ -20,6 +33,7 @@ internal class PlaybackCoordinator(
     private var state = 0
     private var failed = false
     private var trackingValid = false
+    private var reason = InterruptionReason.NONE
     private var recovery: PresentationRecovery? = null
     private var recoveryReported = false
     private var recoveryGeneration = 0L
@@ -34,6 +48,7 @@ internal class PlaybackCoordinator(
         next = if (next == Long.MAX_VALUE) 0 else next + 1
         state = 0
         failed = false
+        reason = InterruptionReason.NONE
         trackingValid = true
         recovery = null
         recoveryReported = false
@@ -46,13 +61,19 @@ internal class PlaybackCoordinator(
 
     @Synchronized fun init(session: Long, rate: Int): Int {
         if (session != id || id == 0L || state != 0) return -1
-        if (!focus.acquire { invalidate(session, "focus lost") }) return -1
+        if (!focus.acquire { transient ->
+                invalidate(
+                    session,
+                    if (transient) "focus lost (transient)" else "focus lost",
+                    if (transient) InterruptionReason.FOCUS_TRANSIENT else InterruptionReason.FOCUS_PERMANENT,
+                )
+            }) return -1
         return try {
             val created = ControlledPcmSession({ r -> factory(r) { invalidateTracking(session) } })
             inner = created.open(rate)
             bridge = created
             state = 1
-            if (failed) { invalidate(session, "interrupted during initialization"); -1 } else 0
+            if (failed) { invalidate(session, "interrupted during initialization", InterruptionReason.OUTPUT_FAILED); -1 } else 0
         } catch (error: Throwable) {
             trace("initialization failed: ${error.javaClass.simpleName}")
             failed = true
@@ -132,6 +153,16 @@ internal class PlaybackCoordinator(
     @Synchronized fun status(session: Long): Int =
         if (session != id || id == 0L) -1 else if (failed) -2 else state
 
+    /** Why this session failed ([InterruptionReason]), readable until release.
+     *  A failure with no recorded cause is an output failure; a session that
+     *  has not failed, Stop included, reports NONE; another session, -1. */
+    @Synchronized fun reason(session: Long): Int = when {
+        session != id || id == 0L -> -1
+        !failed -> InterruptionReason.NONE
+        reason == InterruptionReason.NONE -> InterruptionReason.OUTPUT_FAILED
+        else -> reason
+    }
+
     @Synchronized fun trackingValid(session: Long): Int {
         if (!valid(session)) return -1
         return if (trackingValid && runCatching { bridge!!.presentationValid(inner) }.getOrDefault(false)) 1 else 0
@@ -176,7 +207,7 @@ internal class PlaybackCoordinator(
         return if (wasFailed) -1 else result
     }
 
-    @Synchronized fun interruptActive() { if (id != 0L) invalidate(id, "activity stopped") }
+    @Synchronized fun interruptActive() { if (id != 0L) invalidate(id, "activity stopped", InterruptionReason.ACTIVITY_STOPPED) }
 
     private fun valid(session: Long) = session != 0L && session == id && !failed && (state == 1 || state == 2)
 
@@ -204,9 +235,13 @@ internal class PlaybackCoordinator(
         }
     }
 
-    @Synchronized private fun invalidate(session: Long, reason: String) {
+    @Synchronized private fun invalidate(session: Long, event: String, cause: Int) {
         if (session != id || id == 0L) return
-        trace(reason)
+        // A clean Stop is final: a late callback does not turn it into a failure.
+        if (state == 3 && !failed) return
+        trace(event)
+        // The first cause wins: teardown after a focus loss is not a new one.
+        if (!failed && reason == InterruptionReason.NONE) reason = cause
         failed = true
         try { if (bridge != null) bridge!!.stop(inner) } catch (_: Throwable) {}
         bridge = null

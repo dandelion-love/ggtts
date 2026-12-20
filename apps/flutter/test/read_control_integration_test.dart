@@ -341,7 +341,9 @@ void main() {
     try {
       await harness.openContinuousBook();
       expect(
-        find.text('Speak and Render include this chapter and all later chapters.'),
+        find.text(
+          'Speak and Render include this chapter and all later chapters.',
+        ),
         findsOneWidget,
       );
       await harness.speak();
@@ -1246,6 +1248,86 @@ void main() {
     },
   );
 
+  testWidgets('an audio-focus loss explains itself and offers Continue', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, realPending: true);
+    Future<List<PendingReadInfo>> pendingReads() async => (await tester
+        .runAsync(() => SavedReads(harness.root).completedPending()))!;
+    final continueReading = find.byKey(const Key('continue_reading'));
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(await pendingReads(), hasLength(1));
+
+      // Each focus cause has its own message and the Continue action.
+      const messages = {
+        'focus-transient': 'Another app took the audio for a moment, such as a call or a notification, so the read stopped. Continue reading starts it again.',
+        'focus': 'Another app started playing audio, so the read stopped. Continue reading starts it again.',
+        'activity-stopped': 'The read stopped when the app left the screen. Continue reading starts it again.',
+      };
+      var workers = 1;
+      for (final entry in messages.entries) {
+        await harness.speak();
+        await harness.waitFor('worker', count: ++workers);
+        harness.worker!.send('interrupt:${entry.key}');
+        await harness.waitText('Read failed.');
+        await harness.waitText(entry.value);
+        await harness.waitSpeakReady();
+        expect(continueReading, findsOneWidget, reason: entry.key);
+        // Nothing resumes on its own.
+        for (var i = 0; i < 20; i++) {
+          await harness.tick();
+        }
+        expect(
+          harness.events.where((e) => e == 'worker'),
+          hasLength(workers),
+          reason: entry.key,
+        );
+        // The earlier completed read is kept.
+        expect(await pendingReads(), hasLength(1), reason: entry.key);
+      }
+
+      // Continue starts a new read on tap, and its button goes away.
+      await tester.ensureVisible(continueReading);
+      await tester.tap(continueReading);
+      await tester.pump();
+      await harness.waitFor('worker', count: ++workers);
+      expect(continueReading, findsNothing);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(continueReading, findsNothing);
+
+      // An output failure keeps the generic message, still with Continue.
+      await harness.speak();
+      await harness.waitFor('worker', count: ++workers);
+      harness.worker!.send('interrupt:output');
+      await harness.waitText('Playback was interrupted. Start the read again.');
+      await harness.waitSpeakReady();
+      expect(continueReading, findsOneWidget);
+
+      // Another failure, and Stop, offer no Continue.
+      await harness.speak();
+      await harness.waitFor('worker', count: ++workers);
+      harness.worker!.send('unsupported');
+      await harness.waitText('Read failed.');
+      await harness.waitSpeakReady();
+      expect(continueReading, findsNothing);
+      await harness.speak();
+      await harness.waitFor('worker', count: ++workers);
+      await harness.tap('Stop');
+      await harness.waitFor('stop');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(continueReading, findsNothing);
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('multiple completed reads survive another failure and restart', (
     tester,
   ) async {
@@ -1674,7 +1756,8 @@ class Harness {
     WidgetTester tester, {
     ResidentWorkerClient? resident,
     Future<VoiceStore> Function() openVoiceStore = VoiceStore.open,
-    Future<Map<String, Object?>> Function(Map<String, Object?>, bool)? sharedDocument,
+    Future<Map<String, Object?>> Function(Map<String, Object?>, bool)?
+    sharedDocument,
     bool holdClose = false,
     bool failClose = false,
     bool holdPause = false,
@@ -1864,7 +1947,8 @@ class Harness {
                     () => 1,
                     (_) {},
                     (_) {},
-                    (_, _) async => '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
+                    (_, _) async =>
+                        '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
                   ),
                 )
               : null,
@@ -2228,6 +2312,12 @@ void Function(Map<String, Object?>) makePendingRender(
         parent.send({'done': true, 'token': pending.finish()});
       } else if (command == 'unsupported') {
         parent.send({'error': 'planted failure'});
+      } else if (command is String && command.startsWith('interrupt:')) {
+        // As PlaybackSession reports a coordinator interruption (#1082).
+        parent.send({
+          'error':
+              'Bad state: Android audio was interrupted (${command.substring(10)}).',
+        });
       } else {
         parent.send({'stopped': true});
       }

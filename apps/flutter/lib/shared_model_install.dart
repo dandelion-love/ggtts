@@ -165,13 +165,15 @@ Stream<List<int>> httpsModelSource(
         final location = response.headers.value(HttpHeaders.locationHeader);
         await response.drain<void>();
         if (location == null || redirects == 5) {
-          throw const HttpException('Invalid model download redirect.');
+          throw const ModelDownloadRefused('Invalid model download redirect.');
         }
         uri = uri.resolve(location);
         continue;
       }
       if (response.statusCode != HttpStatus.ok) {
-        throw HttpException('Model download failed (${response.statusCode}).');
+        throw ModelDownloadRefused(
+          'Model download failed (${response.statusCode}).',
+        );
       }
       if (response.contentLength >= 0 &&
           response.contentLength != file.sizeBytes) {
@@ -182,7 +184,7 @@ Stream<List<int>> httpsModelSource(
       yield* response;
       return;
     }
-    throw const HttpException('Too many model download redirects.');
+    throw const ModelDownloadRefused('Too many model download redirects.');
   } finally {
     client.close(force: true);
   }

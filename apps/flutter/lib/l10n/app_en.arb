@@ -686,6 +686,15 @@
   "readerDownloadModel": "Download model",
   "readerDownloadMissing": "Download missing model files",
   "readerRetryPreparation": "Retry preparation",
+  "readerResumeDownload": "Resume download",
+  "readerDownloadInterruptedStatus": "Model download interrupted.",
+  "readerDownloadInterrupted": "Download interrupted at {received} / {total} MB. Resume to download it again from the start.",
+  "@readerDownloadInterrupted": {
+    "placeholders": {
+      "received": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
   "readerUseFastestScheduler": "Use the fastest available scheduler",
   "readerUseGgml": "Use the ggml decoder",
   "readerChooseModel": "Choose model or files",

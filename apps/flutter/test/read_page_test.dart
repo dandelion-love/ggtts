@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io' show HttpException;
 import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/verified_model_transfer.dart';
 
@@ -713,6 +715,71 @@ void main() {
     expect(find.text('Model ready.'), findsOneWidget);
     expect(attempts, 2);
   });
+  for (final (locale, message, status, resume, details) in [
+    (
+      const Locale('en'),
+      'Download interrupted at 859 / 1518 MB. Resume to download it again '
+          'from the start.',
+      'Model download interrupted.',
+      'Resume download',
+      'Technical details',
+    ),
+    (
+      const Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hant',
+        countryCode: 'HK',
+      ),
+      '下載於 859 / 1518 MB 時中斷。按「繼續下載」會由頭再下載。',
+      '模型下載中斷。',
+      '繼續下載',
+      '技術詳細資料',
+    ),
+  ]) {
+    testWidgets('a dropped download reads as interrupted at the bytes it '
+        'reached and resumes online ($locale)', (tester) async {
+      final offline = <Object?>[];
+      Future<Map<String, Object?>> prepare(Map<String, Object?> doc) async {
+        offline.add((doc['load'] as Map?)?['offline']);
+        if (offline.length == 1) {
+          throw const ModelDownloadInterrupted(
+            859400000,
+            1517531200,
+            HttpException('Connection closed while receiving data'),
+          );
+        }
+        return {
+          'schema': <String, Object?>{},
+          'capabilities': <String, Object?>{},
+        };
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsWidgets);
+      expect(find.text(status), findsWidgets);
+      // Not the generic failure, and the cause is one tap away.
+      expect(find.textContaining('Connection closed'), findsNothing);
+      await tester.tap(find.text(details));
+      await tester.pump();
+      expect(find.textContaining('Connection closed'), findsOneWidget);
+      await tester.tap(find.text(resume));
+      await tester.pumpAndSettle();
+      expect(offline, hasLength(2));
+      expect(offline.last, isNot(true), reason: 'Resume downloads again');
+      expect(find.byKey(const Key('resume_download')), findsNothing);
+    });
+  }
   testWidgets('saved settings are sent in the load options document', (
     tester,
   ) async {

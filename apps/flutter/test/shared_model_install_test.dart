@@ -269,7 +269,12 @@ void main() {
           source: failingSource,
           destination: destination,
         ),
-        throwsA(isA<HttpException>()),
+        // A source that drops before its first byte is an interruption at 0.
+        throwsA(
+          isA<ModelDownloadInterrupted>()
+              .having((e) => e.received, 'received', 0)
+              .having((e) => e.cause, 'cause', isA<HttpException>()),
+        ),
       );
       expect(destinations['talker']!.committed, isTrue);
       expect(destinations['codec']!.aborted, isTrue);

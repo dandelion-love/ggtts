@@ -687,6 +687,8 @@
   "readerDownloadMissing": "Download missing model files",
   "readerRetryPreparation": "Retry preparation",
   "readerResumeDownload": "Resume download",
+  "readerModelDownloadsChannel": "Model downloads",
+  "readerModelDownloadTitle": "Model download",
   "readerDownloadInterruptedStatus": "Model download interrupted.",
   "readerDownloadInterrupted": "Download interrupted at {received} / {total} MB. Resume to download it again from the start.",
   "@readerDownloadInterrupted": {

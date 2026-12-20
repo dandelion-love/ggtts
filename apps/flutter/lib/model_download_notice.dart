@@ -11,7 +11,10 @@ class ModelDownloadNotice {
   });
   final MethodChannel channel;
 
-  Future<void> start(String title) => _say('start', {'title': title});
+  /// [title] names the model and [channel] the notification category, both
+  /// in the reader's display language.
+  Future<void> start(String title, {String? channel}) =>
+      _say('start', {'title': title, 'channel': ?channel});
 
   Future<void> progress(int received, int total) =>
       _say('progress', {'received': received, 'total': total});
@@ -36,9 +39,10 @@ Future<T> withModelDownloadNotice<T>(
   ModelDownloadNotice notice,
   String title,
   Future<T> Function(void Function(int received, int total) onProgress)
-  download,
-) async {
-  await notice.start(title);
+  download, {
+  String? channel,
+}) async {
+  await notice.start(title, channel: channel);
   try {
     return await download((received, total) {
       notice.progress(received, total);

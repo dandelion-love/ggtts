@@ -291,6 +291,8 @@
   "readerDownloadMissing": "下載缺少的模型檔案",
   "readerRetryPreparation": "重試準備",
   "readerResumeDownload": "繼續下載",
+  "readerModelDownloadsChannel": "模型下載",
+  "readerModelDownloadTitle": "下載模型",
   "readerDownloadInterruptedStatus": "模型下載中斷。",
   "readerDownloadInterrupted": "下載於 {received} / {total} MB 時中斷。按「繼續下載」會由頭再下載。",
   "readerUseFastestScheduler": "使用最快的可用排程器",

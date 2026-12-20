@@ -2715,9 +2715,11 @@ class _ReadPageState extends State<ReadPage>
         final progressThrottle = DownloadProgressThrottle();
         // A foreground service with a progress notification keeps the
         // download's connection alive while the reader is in the background.
+        final strings = appStrings(context);
         return withModelDownloadNotice(
           const ModelDownloadNotice(),
-          model.title,
+          model.title.isEmpty ? strings.readerModelDownloadTitle : model.title,
+          channel: strings.readerModelDownloadsChannel,
           (notify) => installSharedModel(
             store: store,
             inventory: inventory,

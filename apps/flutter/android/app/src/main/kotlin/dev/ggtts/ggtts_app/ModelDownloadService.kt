@@ -1,7 +1,8 @@
 // A model download as user-visible background work, on the ggtts/model_download channel. Without it, the reader's
 // download runs on a connection Android is free to close once the app leaves the screen, and a 1.5 GB download
 // switched away from came back as "Connection closed while receiving data".
-// - start {title}: a foreground service of type dataSync, with a notification naming the model. On Android 13 and
+// - start {title, channel}: a foreground service of type dataSync, with a notification naming the model. Both strings
+//   come from the reader, in its display language; channel names the notification category in Android's settings. On Android 13 and
 //   later the notification permission is asked for the first time; a refusal hides the notification and the
 //   download still runs.
 // - progress {received, total}: the notification's bar and figures.
@@ -63,12 +64,21 @@ internal class ModelDownloadState {
         running = false
         return stops
     }
+
+    /**
+     * The service ended on its own (Android 15's daily dataSync limit, or the system destroying it). The next start
+     * must start it again rather than only retitle a service that is gone.
+     */
+    fun ended() {
+        running = false
+    }
 }
 
 class ModelDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        channelName = intent?.getStringExtra(EXTRA_CHANNEL) ?: channelName
         val notice = notification(this, intent?.getStringExtra(EXTRA_TITLE) ?: "", 0, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -81,7 +91,13 @@ class ModelDownloadService : Service() {
 
     /** Android 15 ends a dataSync service after six hours a day; the download is ended with it, not left running. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        state.ended()
         stopSelf()
+    }
+
+    override fun onDestroy() {
+        state.ended()
+        super.onDestroy()
     }
 
     companion object {
@@ -89,6 +105,10 @@ class ModelDownloadService : Service() {
         private const val CHANNEL_ID = "model_downloads"
         private const val NOTIFICATION_ID = 0x6d64
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_CHANNEL = "channel"
+
+        // The reader's name for the notification category; English until the reader sends its own.
+        private var channelName = "Model downloads"
         private const val PERMISSION_REQUEST = 0x6d65
         private val state = ModelDownloadState()
 
@@ -98,9 +118,12 @@ class ModelDownloadService : Service() {
                 when (call.method) {
                     "start" -> {
                         val title = call.argument<String>("title") ?: ""
+                        call.argument<String>("channel")?.takeIf { it.isNotBlank() }?.let { channelName = it }
                         askPermission(activity)
                         if (state.start(title)) {
-                            val intent = Intent(context, ModelDownloadService::class.java).putExtra(EXTRA_TITLE, title)
+                            val intent = Intent(context, ModelDownloadService::class.java)
+                                .putExtra(EXTRA_TITLE, title)
+                                .putExtra(EXTRA_CHANNEL, channelName)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 context.startForegroundService(intent)
                             } else {
@@ -145,7 +168,7 @@ class ModelDownloadService : Service() {
         private fun notification(context: Context, title: String, received: Long, total: Long): Notification {
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 manager(context).createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "Model downloads", NotificationManager.IMPORTANCE_LOW)
+                    NotificationChannel(CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_LOW)
                 )
                 Notification.Builder(context, CHANNEL_ID)
             } else {

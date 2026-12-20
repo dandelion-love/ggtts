@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+The reader offers a clip voice only while a model of the engine it was made for is loaded. Switching to another engine's model selects that model's default voice and says so; switching back selects the clip voice again. Before, the clip voice stayed selected and the read failed.
+
 On Android, VoxCPM loads from a folder picked with the system picker. The app hands such a file over as an open descriptor (`/proc/self/fd/<n>`), and VoxCPM opened that path again, which Android refuses for a file the app may not read directly, so the load failed with "Permission denied". It now reads through the descriptor, as Qwen3-TTS and Kitten-TTS 2 already did. Loads by an ordinary path are unchanged.
 
 VoxCPM renders about 1.5 times as fast on ARM phones. On a CPU with dot product, its 4-bit and 5-bit weights now run through ggml's blocked kernels, as Qwen3-TTS's q4_0 and q8_0 weights already do. On a Galaxy Z Fold3 the flow head went from 57 to 35 ms per call, and a render from 8.6 to 5.7 times real time. The weights and their precision are unchanged, but the arithmetic is not, so output on such phones differs from earlier releases while staying repeatable. `GGTTS_CPU_REPACK=0` restores the earlier path. Desktop x86 output is unchanged.

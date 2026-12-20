@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+The reader offers a clip voice only while a model of the engine it was made for is loaded. Switching to another engine's model selects that model's default voice and says so; switching back selects the clip voice again. Before, the clip voice stayed selected and the read failed.
+
 The reader imports a FLAC or WAV reference clip that the phone's own player cannot play: the clip's length is read from its header. Android's player refuses some valid FLAC files, which stopped the import on a Galaxy Z Fold3. A preview that cannot play now says so, and the clip stays imported. A WAV or FLAC whose header is missing or cut short is refused with a message naming the format.
 
 On Android, VoxCPM loads from a folder picked with the system picker. The app hands such a file over as an open descriptor (`/proc/self/fd/<n>`), and VoxCPM opened that path again, which Android refuses for a file the app may not read directly, so the load failed with "Permission denied". It now reads through the descriptor, as Qwen3-TTS and Kitten-TTS 2 already did. Loads by an ordinary path are unchanged.

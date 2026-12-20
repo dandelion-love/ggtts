@@ -1929,6 +1929,10 @@ class _ReadPageState extends State<ReadPage>
   /// the form the loaded engine reads.
   String _cloneEngine = 'qwen3-tts';
 
+  /// A clip voice a load of another engine family set aside (#1258); a load
+  /// of [_cloneEngine]'s family selects it again.
+  PreparedVoice? _parkedClone;
+
   void _applyClone(Map<String, Object?> document) {
     final clone = _clone;
     if (clone == null) return;
@@ -1977,6 +1981,7 @@ class _ReadPageState extends State<ReadPage>
       // Full invalidation would also close the files in _sharedModelLoad.
       setState(() {
         _clone = selected;
+        _parkedClone = null;
         if (selected != null) _cloneEngine = family;
         _speaker = null;
         _speakerPicked = true;
@@ -3143,6 +3148,21 @@ class _ReadPageState extends State<ReadPage>
         _referenceRate = referenceRateOf(caps);
         _referenceFamily = referenceFamilyOf(caps);
         _referenceNeedsTranscript = referenceNeedsTranscript(caps);
+        final cloneChoice = cloneAfterLoad(
+          clone: _clone,
+          cloneEngine: _cloneEngine,
+          parked: _parkedClone,
+          loadedFamily: caps['family'] as String?,
+        );
+        _clone = cloneChoice.clone;
+        _parkedClone = cloneChoice.parked;
+        if (cloneChoice.setAside != null || cloneChoice.restored != null) {
+          // The voice menu shows the new selection; a set-aside clip falls
+          // back to the model's default voice.
+          _speaker = null;
+          _speakerPicked = cloneChoice.restored != null;
+          _voiceMenuRevision++;
+        }
         _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
@@ -3165,7 +3185,13 @@ class _ReadPageState extends State<ReadPage>
         );
         if (saved != _savedSpeakerSeen) _speakerPicked = false;
         _savedSpeakerSeen = saved;
-        _status = 'Model ready.';
+        final setAside = cloneChoice.setAside;
+        final restored = cloneChoice.restored;
+        _status = setAside != null
+            ? 'Model ready. ${setAside.name} is a ${engineLabel(_cloneEngine)} voice, so this model reads with its default voice.'
+            : restored != null
+            ? 'Model ready. Reading with ${restored.name} again.'
+            : 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
       if (sharedReady && !_prepareStopped) {
@@ -6432,6 +6458,7 @@ class _ReadPageState extends State<ReadPage>
       onManage: () => unawaited(_openVoiceReferences()),
       onSpeaker: (value) => setState(() {
         _clone = null;
+        _parkedClone = null;
         _speaker = value.isEmpty ? null : value;
         _speakerPicked = true;
       }),

@@ -55,6 +55,7 @@ class PublishedModel {
     this.requiresVoice = false,
     this.defaultSpeaker,
     this.files,
+    this.memoryBytes,
   });
   final String id, title, description, engine;
   final int sizeBytes, voices;
@@ -64,6 +65,10 @@ class PublishedModel {
 
   /// Null means the loaded engine predates file metadata in its catalog.
   final List<PublishedModelFile>? files;
+
+  /// The memory a load of this release needs, as the engine's catalog states
+  /// it (`memory_bytes`); null where the catalog does not state it.
+  final int? memoryBytes;
 
   String get details => [
     if (description.isNotEmpty) description,
@@ -195,6 +200,10 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
     if (row.containsKey('requires_voice') && row['requires_voice'] is! bool) {
       throw const FormatException('Invalid model catalog entry');
     }
+    if (row['memory_bytes'] != null &&
+        (row['memory_bytes'] is! int || (row['memory_bytes'] as int) <= 0)) {
+      throw const FormatException('Invalid model memory');
+    }
     if (row['default_speaker'] != null &&
         (row['default_speaker'] is! String ||
             (row['default_speaker'] as String).isEmpty)) {
@@ -225,6 +234,7 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
         files: row.containsKey('files')
             ? _parseFiles(row['files'], row['size_bytes'] as int)
             : null,
+        memoryBytes: row['memory_bytes'] as int?,
       ),
     );
   }

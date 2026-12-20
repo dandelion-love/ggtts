@@ -26,6 +26,39 @@
   "settingsScheduler": "Scheduler",
   "settingsSchedulerHelp": "Prepare the model to list the schedulers it supports.",
   "settingsSchedulerDescription": "How a read draws and decodes its chunks.",
+  "settingsFlowSteps": "Flow steps, {min} to {max} (blank for {own})",
+  "@settingsFlowSteps": {
+    "placeholders": {
+      "min": {"type": "int"},
+      "max": {"type": "int"},
+      "own": {"type": "int"}
+    }
+  },
+  "settingsFlowStepsHelp": "More steps take longer for each piece of audio.",
+  "settingsFlowGuidance": "Flow guidance, {min} to {max} (blank for {own})",
+  "@settingsFlowGuidance": {
+    "placeholders": {
+      "min": {"type": "String"},
+      "max": {"type": "String"},
+      "own": {"type": "String"}
+    }
+  },
+  "settingsFlowGuidanceHelp": "How strongly the audio follows the text. The lowest value turns guidance off and is faster.",
+  "settingsFlowStepsRange": "Flow steps must be a whole number from {min} to {max}.",
+  "@settingsFlowStepsRange": {
+    "placeholders": {
+      "min": {"type": "int"},
+      "max": {"type": "int"}
+    }
+  },
+  "settingsFlowGuidanceRange": "Flow guidance must be a number from {min} to {max}.",
+  "@settingsFlowGuidanceRange": {
+    "placeholders": {
+      "min": {"type": "String"},
+      "max": {"type": "String"}
+    }
+  },
+  "referenceTranscriptOptional": "Optional for this model. If you add one, check every word against the audio.",
   "settingsThreads": "Threads (blank for default)",
   "settingsNeedVoice": "Choose a prepared reference voice for this model.",
   "settingsThreadsNumber": "Threads must be a whole number.",
@@ -620,6 +653,8 @@
       }
     }
   },
+  "readerSpeakHint": "Listen as audio is generated, or replay a matching read.",
+  "readerRenderHint": "Generate new audio silently, then press Play to listen.",
   "readerSpeak": "Speak",
   "readerRender": "Render",
   "readerStop": "Stop",
@@ -668,7 +703,9 @@
   "readerFollowOutput": "Following audio sent to output · sound may lag",
   "readerFollowReading": "Follow reading",
   "readerFromChapter": "Read from this chapter",
-  "readerSpeakChapterHint": "Speak starts at the selected chapter and continues to the end.",
+  "readerThisChapterHint": "Speak and Render use only this chapter.",
+  "readerAllChaptersHint": "Speak and Render include this chapter and all later chapters.",
+  "readerStartFailed": "Could not start the read. Try again.",
   "readerText": "Text",
   "readerPaste": "Paste",
   "readerClear": "Clear",
@@ -1493,7 +1530,38 @@
   "referenceLength": "This clip is unusually short or long. A clear 5–10 second sample is a good starting point.",
   "referenceSave": "Save reference",
   "referenceContinue": "Continue",
+  "referencePreviewUnavailable": "This phone cannot play this file, but it is imported and the model can still read it.",
+  "referenceInvalidHeader": "Could not read this {format} file: its header is missing or cut short. Try another file.",
+  "@referenceInvalidHeader": {
+    "placeholders": {
+      "format": {"type": "String"}
+    }
+  },
   "referenceInvalid": "Could not read this recording. Try another file.",
   "referenceTooLarge": "Choose a file smaller than 32 MB.",
-  "referenceUnsupported": "Choose a WAV, M4A, FLAC or MP3 file."
+  "referenceUnsupported": "Choose a WAV, M4A, FLAC or MP3 file.",
+  "readerStorageTooSmall": "Not enough free storage for this model: it needs {needed} GB and {free} GB is free. Free up space or choose another folder.",
+  "@readerStorageTooSmall": {
+    "placeholders": {
+      "needed": {
+        "type": "String"
+      },
+      "free": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLowMemoryTitle": "Low memory",
+  "readerLowMemoryBody": "This model needs about {needed} GB of memory and {available} GB is available. Loading it may close the app. Close other apps first, or choose a smaller model.",
+  "@readerLowMemoryBody": {
+    "placeholders": {
+      "needed": {
+        "type": "String"
+      },
+      "available": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLowMemoryContinue": "Load anyway"
 }

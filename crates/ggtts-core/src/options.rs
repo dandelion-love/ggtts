@@ -351,8 +351,9 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--temperature"],
-        help: "Qwen3-TTS only: the talker's sampling temperature, above 0 (greedy decoding does not terminate on this \
-               model); unset is 0.9, the reference CLI's.",
+        help: "The sampling temperature. Qwen3-TTS: the talker's, above 0 (greedy decoding does not terminate on this \
+               model); unset is 0.9, the reference CLI's. VoxCPM: what the noise each patch starts from is multiplied \
+               by; unset is 1.",
         needs: Some("sampler.temperature"),
         ..row("temperature", SL, L, Kind::Number { min: None }, "null")
     },
@@ -450,10 +451,11 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--decoder-threads"],
-        help: "Qwen3-TTS only: CPU threads for the codec decoder; unset is load.threads. Given, the talker's and the \
-               decoder's threads together are capped at the CPUs this process may use, since under the overlapped \
-               scheduler they run at once (#595). The decoded samples do not depend on the count.",
-        needs: Some("codec_runtime"),
+        help: "CPU threads for the decoder (Qwen3-TTS's codec decoder, VoxCPM's VAE decoder); unset is load.threads. \
+               Given or not, the generator's and the decoder's threads together are capped at the CPUs this process \
+               may use, since under the overlapped scheduler they run at once (#595). The decoded samples do not \
+               depend on the count.",
+        needs: Some("decoder_threads"),
         ..row(
             "decoder_threads",
             SL,
@@ -498,8 +500,9 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--max-frames"],
-        help: "Qwen3-TTS only: the frame cap of one chunk (12.5 frames a second); unset is 1200, as ggtts has always \
-               rendered.",
+        help: "The frame cap of one chunk, in the engine's own frames. Qwen3-TTS: 12.5 frames a second; unset is 1200, \
+               as ggtts has always rendered. VoxCPM: 25 latent frames a second, capped at the last whole patch of \
+               four; unset is six patches for each text token and ten more.",
         needs: Some("length_cap"),
         ..row(
             "max_frames",
@@ -530,8 +533,8 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--flow-guidance"],
         help: "On an engine that makes audio by a flow-matching solve: the guidance scale of the solve, within the \
-               range the engine declares; 0 turns guidance off, which halves the solver's work. Unset is the model's \
-               own scale.",
+               range the engine declares; the low end of that range turns guidance off, which halves the solver's \
+               work (1 on VoxCPM). Unset is the model's own scale.",
         needs: Some("flow"),
         ..row("flow_guidance", SL, L, Kind::Number { min: Some(0.0) }, "null")
     },
@@ -562,9 +565,11 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--codec-litert"],
-        help: "Qwen3-TTS only: a LiteRT codec decoder file. Whole-window signatures t<N> decode up to N frames; \
-               an optional stateful signature b<N> carries context between blocks, including for longer chunks. \
-               Without a stateful signature, a chunk too long for the file falls back to the ggml codec. \
+        help: "A LiteRT decoder file. Qwen3-TTS: the codec decoder; whole-window signatures t<N> decode up to N \
+               frames, an optional stateful signature b<N> carries context between blocks, including for longer \
+               chunks, and without one a chunk too long for the file falls back to the ggml codec. VoxCPM2: the \
+               audio decoder's stateful export (scripts/litert/voxcpm_vae_export.py, signatures b<N>), held at load \
+               to the ggml decoder on three fixed blocks. \
                Unset, Android builds with LiteRT take the default model's export when \
                the codec is the release's (#818); elsewhere none. Decodes on the fastest LiteRT runtime that loads when load.codec_runtime is unset, \
                or on the one it names (litert-cpu, litert-gpu or litert-gpu-fp16); load.codec still names the codec \
@@ -1114,10 +1119,10 @@ pub struct Load {
     /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Qwen3-TTS's codec decoder runtime ([`CODEC_RUNTIMES`]); ggml when not given.
+    /// The decoder's runtime ([`CODEC_RUNTIMES`]): Qwen3-TTS's codec decoder, VoxCPM's audio decoder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_runtime: Option<String>,
-    /// Qwen3-TTS's codec decoder as a LiteRT file, for a LiteRT `codec_runtime`.
+    /// The decoder as a LiteRT file, for a LiteRT `codec_runtime`: Qwen3-TTS's codec decoder, VoxCPM2's audio decoder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codec_litert: Option<PathBuf>,
     /// Model files by role, each `ROLE=PATH`: a role of the engine that no option of its own names.
@@ -2154,10 +2159,19 @@ fn sampler_refusal(o: &Options, caps: &Capabilities) -> Option<Refusal> {
     }
     // Unset, the engine picks the fastest runtime that loads (#800), so only a named one is checked against the file.
     let runtime = l.codec_runtime.as_deref().unwrap_or("auto");
-    if runtime.starts_with("litert-") && l.codec_litert.is_none() {
+    // A LiteRT file is the decoder's (`load.codec_litert`) or another part's, given by a `load.file` role whose name
+    // ends in `_litert` (VoxCPM2's `flow_litert`): the runtime names where each part with a file runs.
+    let other_part = l
+        .file
+        .iter()
+        .any(|e| e.split_once('=').is_some_and(|(role, _)| role.ends_with("_litert")));
+    if runtime.starts_with("litert-") && l.codec_litert.is_none() && !other_part {
         return Some(Refusal::new(
             "load.codec_runtime",
-            format!("{runtime} needs load.codec_litert, the codec decoder exported to LiteRT"),
+            format!(
+                "{runtime} needs load.codec_litert, the codec decoder exported to LiteRT, or another part's LiteRT \
+                 file (load.file flow_litert=PATH on VoxCPM2)"
+            ),
         ));
     }
     if runtime == "ggml" && l.codec_litert.is_some() {

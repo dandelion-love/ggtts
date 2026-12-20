@@ -1796,7 +1796,8 @@ pub fn options_schema_text() -> String {
 /// This lists installable releases, not arbitrary repositories or local files. A release's `files` are the ones
 /// installing it fetches on this build ([`ggtts_models::install_files`]): on Android with LiteRT, a Qwen3-TTS release
 /// also lists the codec's LiteRT export (role `codec_litert`, #818), which a load takes as `load.codec_litert`. It is
-/// marked `"optional": true` and left out of `size_bytes`: an install without it loads, decoding on ggml.
+/// marked `"optional": true` and left out of `size_bytes`: an install without it loads, decoding on ggml. A release
+/// whose load memory is measured states it as `memory_bytes`, beside `size_bytes`.
 #[no_mangle]
 pub extern "C" fn ggtts_model_catalog() -> *const c_char {
     static CATALOG: OnceLock<CString> = OnceLock::new();
@@ -1811,7 +1812,7 @@ pub fn model_catalog_text(android_litert: bool) -> String {
         .iter()
         .map(|r| {
             let files = ggtts_models::install_files(r, android_litert);
-            serde_json::json!({
+            let mut entry = serde_json::json!({
                 "id": r.name,
                 "title": r.title,
                 "description": r.description,
@@ -1823,7 +1824,9 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                     .sum::<u64>(),
                 "voices": r.speakers.len(),
                 "default_speaker": r.default_speaker,
-                "default": ggtts_models::is_default(r),
+                // One release only: the one a load naming no engine and no model uses. An engine's own default
+                // (`--engine voxcpm` with no model) is not marked here.
+                "default": ggtts_models::is_picker_default(r),
                 "requires_voice": r.requires_voice,
                 "licences": r.licences(),
                 "files": files.iter().map(|f| {
@@ -1843,7 +1846,12 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                     }
                     file
                 }).collect::<Vec<_>>(),
-            })
+            });
+            // The memory a load needs, where it is measured (`Release::memory`); the key is absent where it is not.
+            if let Some(memory) = r.memory {
+                entry["memory_bytes"] = serde_json::json!(memory);
+            }
+            entry
         })
         .collect();
     serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string()

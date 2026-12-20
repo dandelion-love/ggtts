@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart' show ReadPage, renderWithSession;
@@ -185,6 +186,16 @@ void main() {
       expect(replayCalls, 0);
       File(release).writeAsStringSync('finish');
       await waitFor(find.text('Render complete'));
+      // Let the player finish reading and closing the FLAC header before
+      // disposing the widget. Seeking should be available before first Play.
+      await waitFor(
+        find.descendant(
+          of: find.byType(CompletedReadPlayer),
+          matching: find.byWidgetPredicate(
+            (w) => w is Slider && w.onChanged != null,
+          ),
+        ),
+      );
       expect(find.text('Save read'), findsOneWidget);
       expect(replayCalls, 0);
       final completed = await tester.runAsync(

@@ -1,7 +1,7 @@
 //! ggtts-render: text in, FLAC out.
 //!
 //! ```text
-//! ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac [--engine auto|qwen3-tts|kitten-tts-2|fake]
+//! ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac [--engine auto|qwen3-tts|kitten-tts-2|voxcpm|fake]
 //!              [--threads N] [--device cpu|cuda] [--trace trace.jsonl [--trace-level 1|2]] [--timing-report FILE] [--voice REF.json] [--speaker NAME]
 //!              [--instruction TEXT] [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]]
 //!              [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text "..." [--seed S] | --story story.txt)
@@ -201,7 +201,7 @@ impl StreamTiming {
     }
 }
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
-[--engine auto|qwen3-tts|kitten-tts-2|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
+[--engine auto|qwen3-tts|kitten-tts-2|voxcpm|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
 [--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] [--file ROLE=PATH]... \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
@@ -489,6 +489,34 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 e.full_head = a.load.kitten_full_head;
                 Box::new(e) as Box<dyn Engine>
             })
+        }
+        // VoxCPM 1.5 and VoxCPM2: --model is the one GGUF, which holds the language models, the flow head and the VAE.
+        // --codec, when given, is a second VoxCPM GGUF whose audio decoder is used in place of that file's.
+        #[cfg(feature = "ggml")]
+        "voxcpm" => {
+            let settings = ggtts_voxcpm::engine::Settings {
+                flow_steps: a.load.flow_steps.and_then(|n| u32::try_from(n).ok()),
+                flow_guidance: a.load.flow_guidance,
+                temperature: a.load.temperature,
+                max_frames: a.load.max_frames,
+                max_audio_s: a.load.max_audio_s,
+                decoder_threads: a.load.decoder_threads,
+            };
+            let runtime = ggtts_voxcpm::engine::DecoderChoice {
+                runtime: a.load.codec_runtime.clone(),
+                litert: a.load.codec_litert.clone(),
+                flow_litert: ggtts_voxcpm::engine::role_file(&a.load.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
+                litert_cache: ggtts_load::litert_cache(a.load.cache_dir.as_deref()),
+            };
+            ggtts_voxcpm::engine::VoxCpm::open_decoding(
+                model,
+                a.load.codec.as_deref(),
+                a.load.voice.as_deref(),
+                threads as usize,
+                settings,
+                &runtime,
+            )
+            .map(|e| Box::new(e) as Box<dyn Engine>)
         }
         #[cfg(not(feature = "ggml"))]
         name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {
@@ -1676,24 +1704,30 @@ fn render_with_models(
 /// turns these lines into the release's BUILDINFO list and refuses an empty or short one). The fake engine is a test
 /// instrument, always present, and not listed.
 fn engine_lines() -> Vec<String> {
-    let mut backends = Vec::new();
-    if cfg!(feature = "ggml") {
-        backends.push("cpu");
+    engine_lines_for(cfg!(feature = "ggml"), cfg!(feature = "cuda"))
+}
+
+/// [`engine_lines`] for a build with and without the ggml and cuda features. An engine's backends are the build's
+/// that the engine itself runs on (its capabilities' `devices`), so a cuda build does not list cuda for an engine
+/// that refuses it.
+fn engine_lines_for(ggml: bool, cuda: bool) -> Vec<String> {
+    if !ggml {
+        return vec!["engines: none (built without the ggml feature)".into()];
     }
-    if cfg!(feature = "cuda") {
-        backends.push("cuda");
-    }
-    let engines: Vec<&str> = if cfg!(feature = "ggml") {
-        ggtts_core::engines::model_engines()
-    } else {
-        Vec::new()
-    };
+    let engines = ggtts_core::engines::model_engines();
     if engines.is_empty() {
         return vec!["engines: none (built without the ggml feature)".into()];
     }
     engines
         .iter()
-        .map(|e| format!("engine {e} backends {}", backends.join(",")))
+        .map(|e| {
+            let runs_on = ggtts_core::engines::row(e).map_or_else(|| vec!["cpu"], |row| (row.capabilities)().devices);
+            let backends: Vec<&str> = ["cpu", "cuda"]
+                .into_iter()
+                .filter(|b| (*b == "cpu" || cuda) && runs_on.contains(b))
+                .collect();
+            format!("engine {e} backends {}", backends.join(","))
+        })
         .collect()
 }
 
@@ -1804,6 +1838,30 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cuda_build_lists_cuda_only_for_engines_that_run_on_it() {
+        let lines = super::engine_lines_for(true, true);
+        for line in &lines {
+            let mut words = line.split(' ');
+            let engine = words.nth(1).unwrap();
+            let caps = (ggtts_core::engines::row(engine).unwrap().capabilities)();
+            let listed = line.rsplit(' ').next().unwrap();
+            assert_eq!(listed.contains("cuda"), caps.devices.contains(&"cuda"), "{line}");
+        }
+        assert!(
+            lines.contains(&"engine qwen3-tts backends cpu,cuda".to_string()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"engine voxcpm backends cpu".to_string()), "{lines:?}");
+        assert!(super::engine_lines_for(true, false)
+            .iter()
+            .all(|l| l.ends_with(" backends cpu")));
+        assert_eq!(
+            super::engine_lines_for(false, true),
+            ["engines: none (built without the ggml feature)"]
+        );
+    }
+
     use super::*;
     use ggtts_core::engine::{ChunkRequest, EngineError, EngineInfo, Generated, Pcm};
     use ggtts_core::profile::Profile;

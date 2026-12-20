@@ -313,6 +313,10 @@ void main() {
         await tester.ensureVisible(find.byTooltip('Open EPUB'));
         await tester.tap(find.byTooltip('Open EPUB'));
         await tester.pumpAndSettle();
+        expect(
+          find.text('Speak and Render use only this chapter.'),
+          findsOneWidget,
+        );
         await harness.tap(action);
         await harness.waitFor('worker');
         final request = harness.events.whereType<Map>().firstWhere(
@@ -336,6 +340,10 @@ void main() {
     final harness = await Harness.start(tester, book: true);
     try {
       await harness.openContinuousBook();
+      expect(
+        find.text('Speak and Render include this chapter and all later chapters.'),
+        findsOneWidget,
+      );
       await harness.speak();
       await harness.waitFor('worker');
       final request = harness.events.whereType<Map>().firstWhere(
@@ -351,6 +359,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('11 characters in this chapter'), findsOneWidget);
       expect(tester.widget<SwitchListTile>(scope).value, isFalse);
+      expect(
+        find.text('Speak and Render use only this chapter.'),
+        findsOneWidget,
+      );
     } finally {
       await harness.close();
     }

@@ -1,0 +1,24 @@
+{
+ "id": "t25",
+ "architecture": "voxcpm2",
+ "patches": 8,
+ "sample_rate": 48000,
+ "layout": "latents are (1, channels, frames), channel by channel",
+ "arrays": [
+  {
+   "name": "latents",
+   "shape": [
+    1,
+    64,
+    32
+   ]
+  },
+  {
+   "name": "audio",
+   "shape": [
+    1,
+    61440
+   ]
+  }
+ ]
+}

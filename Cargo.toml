@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/ggtts-core",
     "crates/ggtts-ggml-sys",
+    "crates/ggtts-litert",
     "crates/ggtts-fake",
     "crates/ggtts-qwen3-tts",
     "crates/ggtts-cli",
@@ -10,6 +11,7 @@ members = [
     "crates/ggtts-ffi",
     "crates/ggtts-instruments",
     "crates/ggtts-kitten",
+    "crates/ggtts-voxcpm",
     "crates/ggtts-book",
     "crates/ggtts-load",
     "instruments/templates/rust/event",

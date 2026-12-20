@@ -83,26 +83,43 @@ class EpubTokenCleanupException implements Exception {
 /// retained until the worker future completes, even if cancellation is signalled.
 class AndroidEpubInspection {
   AndroidEpubInspection({CancellationApi? cancellation})
-    : this.withCallbacks(
-        cancellation ?? CancellationApi(openGgtts()),
-        (path, token) => Isolate.run(() => inspectEpubNative(path, token)),
-      );
+    : this._native(cancellation ?? CancellationApi(openGgtts()));
 
-  AndroidEpubInspection.withCallbacks(CancellationApi cancellation, this._run)
+  AndroidEpubInspection._native(CancellationApi cancellation)
     : _create = cancellation.create,
       _signal = cancellation.signal,
-      _free = cancellation.free;
+      _free = cancellation.free,
+      _run = inspectBookInWorker;
+
+  // Keep the potentially 16 MiB inspection result and its decoded object
+  // graph in the same worker. Only the finished book crosses isolates.
+  static Future<ImportedBook> inspectBookInWorker(
+    String path,
+    int token, {
+    String Function(String, int) inspectNative = inspectEpubNative,
+  }) => Isolate.run(() => ImportedBook.fromJson(inspectNative(path, token)));
+
+  AndroidEpubInspection.withCallbacks(
+    CancellationApi cancellation,
+    Future<String> Function(String, int) run,
+  ) : this.forTesting(
+        cancellation.create,
+        cancellation.signal,
+        cancellation.free,
+        run,
+      );
 
   AndroidEpubInspection.forTesting(
     this._create,
     this._signal,
     this._free,
-    this._run,
-  );
+    Future<String> Function(String, int) run,
+  ) : _run = ((path, token) async =>
+          ImportedBook.fromJson(await run(path, token)));
 
   final int Function() _create;
   final void Function(int) _signal, _free;
-  final Future<String> Function(String, int) _run;
+  final Future<ImportedBook> Function(String, int) _run;
   int? _token;
   bool _cancelled = false;
 
@@ -113,9 +130,8 @@ class AndroidEpubInspection {
     _token = token;
     ImportedBook book;
     try {
-      final json = await _run(privatePath, token);
+      book = await _run(privatePath, token);
       if (_cancelled) throw StateError('EPUB inspection cancelled.');
-      book = ImportedBook.fromJson(json);
     } catch (error, stack) {
       _token = null;
       try {

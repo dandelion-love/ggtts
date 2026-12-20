@@ -726,11 +726,13 @@ Future<void> openRelease(Driver d, PublishedModel model) async {
       find.text('Download model'),
       find.text('Download missing model files'),
       d.enabled('Speak'),
+      find.text('Retry preparation'),
     ],
     const Duration(minutes: 3),
     what: 'the ${model.id} model state',
     errorFails: false,
   );
+  if (i == 3) throw StateError(await preparationFailure(d, model));
   if (i < 2) {
     await d.tap(
       find.text(i == 0 ? 'Download model' : 'Download missing model files'),
@@ -747,6 +749,28 @@ Future<void> openRelease(Driver d, PublishedModel model) async {
       'choose ${model.id}',
     );
   }
+}
+
+/// What a failed preparation says, technical details included, so a red run
+/// names its cause rather than only "Model preparation failed".
+Future<String> preparationFailure(Driver d, PublishedModel model) async {
+  List<String> texts() => find
+      .byType(Text)
+      .evaluate()
+      .map((e) => (e.widget as Text).data)
+      .whereType<String>()
+      .toList();
+  final before = texts().toSet();
+  final details = find.text('Technical details');
+  if (details.evaluate().isNotEmpty) {
+    await d.tester.tap(details.first);
+    await d.tester.pumpAndSettle(const Duration(milliseconds: 100));
+  }
+  final added = texts().where((t) => !before.contains(t)).toList();
+  final shown = before.where(
+    (t) => t.contains('failed') || t.contains('unavailable'),
+  );
+  return '${model.id} preparation failed: ${[...shown, ...added].join(' | ')}';
 }
 
 /// The text the voice field shows.

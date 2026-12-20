@@ -138,6 +138,7 @@ fn req(text: &str, chunk: u32, seed: u64) -> ChunkRequest<'_> {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     }
 }
 

@@ -236,6 +236,7 @@ fn an_engine_that_does_not_split_is_its_own_halves() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let want = reference.generate(&req).unwrap();
     let want_pcm = reference

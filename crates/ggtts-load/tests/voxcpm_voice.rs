@@ -104,6 +104,7 @@ fn draw(e: &mut dyn Engine) -> Vec<f32> {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     })
     .unwrap()
     .units

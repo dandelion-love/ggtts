@@ -585,7 +585,9 @@ Version 5 lets a binding read these from the library, so it ships no schema file
   no instruction says why in `no_instruction_why`. `full_head` is true for an engine that can compute its whole output
   head (Kitten-TTS 2, `load.kitten_full_head`), and `sampler` for one that takes the sampler settings, frame cap and
   language (Qwen3-TTS, `load.temperature` and the rest). `schedulers` lists the `render.scheduler` values the engine
-  runs; a render document naming another is refused under that key. The fields are the engine's own capabilities, the ones an options
+  runs; a render document naming another is refused under that key. `chunk_reference` is true for an engine that can
+  clone a chunk's voice from audio handed with that chunk's request rather than only from a voice fixed at load:
+  a loaded VoxCPM2, not VoxCPM 1.5 and no other engine. The fields are the engine's own capabilities, the ones an options
   document is checked against. A freed or unknown handle is `GGTTS_ERR_HANDLE`, and `json` is NULL on any error.
 * **`ggtts_last_error_key()`** is the schema key of the option the thread's last call refused, when that call returned
   `GGTTS_ERR_ARG` for one option. Steering on an engine that cannot steer gives `"render.steer"`, and an unknown key

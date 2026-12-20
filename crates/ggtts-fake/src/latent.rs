@@ -223,6 +223,7 @@ impl LatentGenerator {
     fn draw(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
+        ggtts_core::engine::refuse_reference(req, FAMILY)?;
         self.calls.push((req.text.to_string(), req.seed));
         let mut latents = latents_of(req.text, req.seed);
         // The solve shapes the latents: at the model's own steps and guidance they are `latents_of` exactly.

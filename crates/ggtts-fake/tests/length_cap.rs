@@ -15,6 +15,7 @@ fn req() -> ChunkRequest<'static> {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     }
 }
 

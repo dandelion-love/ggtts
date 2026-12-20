@@ -434,6 +434,7 @@ fn trace_identity_holds_and_sees_a_planted_draw() {
                 draw: 0,
                 instruction: None,
                 steer: None,
+                reference: None,
             })
             .collect();
         for level in [1u8, 2] {

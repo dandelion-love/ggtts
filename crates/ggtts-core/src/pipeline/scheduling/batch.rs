@@ -683,6 +683,7 @@ fn batch_draws(
                 draw: 0,
                 instruction: opts.instruction.as_deref(),
                 steer: None,
+                reference: None,
             })
         })
         .collect::<Result<_, EngineError>>()?;

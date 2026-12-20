@@ -2127,7 +2127,10 @@ mod tests {
                 let mut o = Options::default();
                 o.load.speaker = speaker.map(str::to_string);
                 o.render.instruction = instruction.map(str::to_string);
-                let words = options::check(&o, &caps).err().expect("the capability check refuses it").to_string();
+                let Err(refusal) = options::check(&o, &caps) else {
+                    panic!("the capability check takes {key} on {name}");
+                };
+                let words = refusal.to_string();
                 assert_eq!(message, words, "{name} {key}");
             }
             let quiet = open(

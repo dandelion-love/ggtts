@@ -1602,12 +1602,7 @@ mod tests {
         }
         // Which releases bring it is data: every Qwen3-TTS release, and no other.
         for r in RELEASES {
-            assert_eq!(
-                r.codec_litert.is_some(),
-                r.engine == "qwen3-tts",
-                "{}",
-                r.name
-            );
+            assert_eq!(r.codec_litert.is_some(), r.engine == "qwen3-tts", "{}", r.name);
         }
         let p = QWEN3_TTS_CODEC_LITERT;
         assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 228_517_136, 64));

@@ -315,6 +315,7 @@ void _controlWorker(
   final session = audio;
   final cancel = cancellation;
   final cancelToken = token;
+  var stopConfirmed = false;
   final clockId = clock;
   final clockApi = adaptiveApi;
   commands.listen((dynamic message) {
@@ -333,7 +334,13 @@ void _controlWorker(
             throw StateError('Could not resume audio.');
           }
           if (clockId != null) clockApi!.clockPause(clockId, false);
+        case 'confirmStop':
+          // This command queues behind Stop, including the audio stop that
+          // follows the native cancellation signal.
+          reply.send(stopConfirmed);
+          return;
         case 'stop':
+          stopConfirmed = false;
           Object? cancelError;
           try {
             if (clockId != null) clockApi!.clockStop(clockId);
@@ -355,6 +362,7 @@ void _controlWorker(
           if (stopResult != 0 && session!.state() != -1) {
             throw StateError('Could not stop audio.');
           }
+          stopConfirmed = stopResult == 0;
         case 'close':
           Object? cleanupError;
           try {
@@ -406,6 +414,16 @@ void renderWorker(Map<String, Object?> request) async {
     await renderWithSession(request, session, closeSession: true);
   } catch (error) {
     (request['port'] as SendPort).send({'error': error.toString()});
+  }
+}
+
+Future<bool> _confirmStop(SendPort control) async {
+  final reply = ReceivePort();
+  try {
+    control.send({'op': 'confirmStop', 'reply': reply.sendPort});
+    return await reply.first.timeout(const Duration(seconds: 1)) == true;
+  } finally {
+    reply.close();
   }
 }
 
@@ -876,6 +894,9 @@ Future<void> renderWithSession(
               ? (available) => port.send({'boundaryAvailable': available})
               : null,
           requireBoundaries: !silent && request['requireBoundaries'] == true,
+          confirmCancellation: request['stopController'] is SendPort
+              ? () => _confirmStop(request['stopController'] as SendPort)
+              : null,
           stopped: () {
             // Silent reads have no output session. Ask the owner of this
             // request before retaining a model after native cancellation.
@@ -4464,6 +4485,7 @@ class _ReadPageState extends State<ReadPage>
           'text': text,
           if (silent) 'silent': true else 'audio': initial['audio'],
           'token': initial['token'],
+          if (!silent && widget.controlEntry == null) 'stopController': control,
           'cancellable': _cancellable,
           if (adaptive) 'adaptiveClock': initial['adaptiveClock'],
           'queueMonitorManaged': !silent,

@@ -375,6 +375,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _codecRuntimeField() {
     final choices = codecRuntimeChoices(widget.codecRuntimes, _codecRuntime);
+    // A catalog model never binds a LiteRT file the CPU runtime can use, so
+    // litert-cpu can only be refused until the reader names one (#1269).
+    final cpuUnusable = litertCpuUnavailable(
+      catalogModel: _publishedSource,
+      codecLitert: _codecLitert.text,
+    );
     return DropdownButtonFormField<String>(
       key: const Key('codec_runtime'),
       initialValue: _codecRuntime,
@@ -389,9 +395,12 @@ class _SettingsPageState extends State<SettingsPage> {
         for (final runtime in choices)
           DropdownMenuItem(
             value: runtime == fastestCodecRuntime ? null : runtime,
+            enabled: !(cpuUnusable && runtime == 'litert-cpu'),
             child: Text(
               runtime == fastestCodecRuntime
                   ? appStrings(context).settingsFastestDefault
+                  : cpuUnusable && runtime == 'litert-cpu'
+                  ? appStrings(context).settingsNeedsLiteRtCpuFile(runtime)
                   : runtime == 'ggml' || widget.codecRuntimes.contains(runtime)
                   ? runtime
                   : appStrings(context).settingsSavedChoice(runtime),
@@ -921,6 +930,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         TextField(
                           key: const Key('codec_litert_path'),
                           controller: _codecLitert,
+                          onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             labelText: appStrings(context).settingsLiteRtPath,
                             helperText: _codecRuntime == null
@@ -986,6 +996,14 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
   );
 }
+
+/// Whether `litert-cpu` is offered only to fail: a catalog model (whose LiteRT
+/// export is the GPU one, which litert-cpu is never given) with no LiteRT file
+/// named by the reader.
+bool litertCpuUnavailable({
+  required bool catalogModel,
+  required String codecLitert,
+}) => catalogModel && codecLitert.trim().isEmpty;
 
 /// The settings' name for an unset `load.codec_runtime`: the engine's default,
 /// the fastest runtime that loads (#800). It is never saved.

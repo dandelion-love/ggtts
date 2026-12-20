@@ -1586,5 +1586,51 @@
       }
     }
   },
-  "readerLowMemoryContinue": "Load anyway"
+  "readerLowMemoryContinue": "Load anyway",
+  "readerSeedDefault": "Seed: model default",
+  "readerSeed": "Seed {seed}",
+  "@readerSeed": {
+    "placeholders": {
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerPinnedSeed": "{name} · seed {seed}",
+  "@readerPinnedSeed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerRollSeed": "Roll",
+  "readerPinVoice": "Pin voice",
+  "readerPinName": "Name",
+  "readerPinSave": "Save",
+  "readerPinDefaultName": "{voice} · seed {seed}",
+  "@readerPinDefaultName": {
+    "placeholders": {
+      "voice": {
+        "type": "String"
+      },
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerPinnedVoice": "Pinned · {name}",
+  "@readerPinnedVoice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerRenamePin": "Rename",
+  "readerDeletePin": "Delete pin",
+  "readerSeedExportNote": "Audiobook export reads with the default seed."
 }

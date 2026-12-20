@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_strings.dart';
+import 'pinned_voices.dart';
 import 'voice_reference_store.dart';
 
 const _gap = SizedBox(height: 16);
@@ -28,14 +29,23 @@ class ReaderVoicePicker extends StatelessWidget {
     required this.busy,
     required this.onManage,
     required this.onSpeaker,
+    this.pinned = const [],
+    this.pinnedChoice,
+    this.onPinned,
   });
 
   static const _cloneChoice = '\u0000icl';
+  static const _pinPrefix = '\u0000pin:';
   final String? speaker, cloneName;
   final List<String> voiceOptions;
   final bool speakerAvailable, busy;
   final VoidCallback onManage;
   final ValueChanged<String> onSpeaker;
+
+  /// The loaded model's pinned voices (#1308), listed after its speakers.
+  final List<PinnedVoice> pinned;
+  final PinnedVoice? pinnedChoice;
+  final ValueChanged<PinnedVoice>? onPinned;
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +54,11 @@ class ReaderVoicePicker extends StatelessWidget {
     final type = Theme.of(context).textTheme;
     return DropdownButtonFormField<String>(
       key: const Key('voice'),
-      initialValue: cloneName != null ? _cloneChoice : speaker ?? '',
+      initialValue: pinned.contains(pinnedChoice)
+          ? '$_pinPrefix${pinned.indexOf(pinnedChoice!)}'
+          : cloneName != null
+          ? _cloneChoice
+          : speaker ?? '',
       isExpanded: true,
       itemHeight: null,
       decoration: InputDecoration(
@@ -71,6 +85,15 @@ class ReaderVoicePicker extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+        for (final pin in pinned)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              strings.readerPinnedVoice(pin.name),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         const SizedBox.shrink(),
       ],
       items: [
@@ -84,6 +107,15 @@ class ReaderVoicePicker extends StatelessWidget {
             value: name,
             enabled: speakerAvailable || (name.isEmpty && cloneName != null),
             child: Text(name.isEmpty ? strings.readerModelDefault : name),
+          ),
+        for (final (i, pin) in pinned.indexed)
+          DropdownMenuItem<String>(
+            key: Key('pinned_voice_$i'),
+            value: '$_pinPrefix$i',
+            child: Text(
+              strings.readerPinnedVoice(pin.name),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         // null is an action, distinct from the empty model-default speaker.
         DropdownMenuItem<String>(
@@ -116,6 +148,9 @@ class ReaderVoicePicker extends StatelessWidget {
           : (value) {
               if (value == null) {
                 onManage();
+              } else if (value.startsWith(_pinPrefix)) {
+                final i = int.parse(value.substring(_pinPrefix.length));
+                onPinned?.call(pinned[i]);
               } else if (value != _cloneChoice) {
                 onSpeaker(value);
               }

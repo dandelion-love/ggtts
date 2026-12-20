@@ -621,5 +621,17 @@
   "readerStorageTooSmall": "儲存空間不足：此模型需要 {needed} GB，目前只有 {free} GB 可用。請釋放空間或選擇其他資料夾。",
   "readerLowMemoryTitle": "記憶體不足",
   "readerLowMemoryBody": "此模型約需 {needed} GB 記憶體，目前只有 {available} GB 可用。載入時應用程式可能會被關閉。請先關閉其他應用程式，或選擇較小的模型。",
-  "readerLowMemoryContinue": "仍然載入"
+  "readerLowMemoryContinue": "仍然載入",
+  "readerSeedDefault": "種子：模型預設",
+  "readerSeed": "種子 {seed}",
+  "readerPinnedSeed": "{name}・種子 {seed}",
+  "readerRollSeed": "換一個",
+  "readerPinVoice": "釘選聲線",
+  "readerPinName": "名稱",
+  "readerPinSave": "儲存",
+  "readerPinDefaultName": "{voice}・種子 {seed}",
+  "readerPinnedVoice": "已釘選・{name}",
+  "readerRenamePin": "重新命名",
+  "readerDeletePin": "取消釘選",
+  "readerSeedExportNote": "匯出有聲書時使用預設種子。"
 }

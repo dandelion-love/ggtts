@@ -13,6 +13,8 @@ that a merge places under a released heading is caught.
 
 The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.
 
+A LiteRT CPU load that names a cache folder keys its weight cache on the export's full path and on a sample of its content, as well as its size and modification time. Two exports with the same file name in different folders no longer replace each other's cache on every load, and an export rewritten in place gets a new cache instead of loading the old packed weights. Caches in the older naming are removed on the first load and rebuilt once.
+
 ### A third engine: VoxCPM
 
 - `--engine voxcpm` renders with VoxCPM 1.5 or VoxCPM2 from one GGUF (`--model`), in the layout of

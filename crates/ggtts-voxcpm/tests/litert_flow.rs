@@ -190,3 +190,34 @@ fn a_missing_runtime_library_or_export_is_an_error_naming_the_option() {
         "{err}"
     );
 }
+
+/// A load with a weight cache folder writes the flow head's packed weights there, and a second load maps that file;
+/// both answer the traced calls exactly as a load without one. Each load's time is printed.
+#[test]
+fn a_cached_flow_head_answers_the_same_as_an_uncached_one() {
+    let Some((file, calls)) = inputs() else { return };
+    let dir = std::env::temp_dir().join(format!("ggtts-voxcpm-flow-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let timed = |cache: Option<&Path>| {
+        let start = std::time::Instant::now();
+        let flow = LiteRtFlow::load_with(ggtts_litert::LIBRARY, &file, Accel::Cpu, 4, cache).unwrap();
+        (flow, start.elapsed())
+    };
+    let (plain, t_plain) = timed(None);
+    let (first, t_first) = timed(Some(&dir));
+    let written: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(written.len(), 1, "one cache file: {written:?}");
+    let bytes = std::fs::metadata(&written[0]).unwrap().len();
+    let (second, t_second) = timed(Some(&dir));
+    println!(
+        "load without a cache {t_plain:?}, first with one {t_first:?} (writes {bytes} bytes), second {t_second:?}"
+    );
+    for (i, c) in calls.iter().take(20).enumerate() {
+        let want = plain.velocity(&c.x, &c.previous, &[&c.steer], c.t, true).unwrap();
+        for (which, flow) in [("first", &first), ("second", &second)] {
+            let got = flow.velocity(&c.x, &c.previous, &[&c.steer], c.t, true).unwrap();
+            assert_eq!(got, want, "call {i}: the {which} cached load answers the same");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -84,6 +84,9 @@ pub struct Release {
     /// measured. A front end compares it with the device's available memory before a load. A long read can need more,
     /// which depends on the render settings and is not stated here.
     pub memory: Option<u64>,
+    /// The LiteRT export of this release's codec that an Android LiteRT build takes by default (#818,
+    /// [`codec_litert_default`]), or `None` where its codec has none.
+    pub codec_litert: Option<&'static Pinned>,
 }
 
 impl Release {
@@ -142,6 +145,7 @@ pub const QWEN3_TTS: Release = Release {
     speakers: &["hk_voice_343", "hk_voice_777"],
     default_speaker: Some("hk_voice_343"),
     memory: Some(2_304_970_752),
+    codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
 };
 
 /// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT with carried state (#820). Its `b16` signature
@@ -159,25 +163,26 @@ pub const QWEN3_TTS_CODEC_LITERT: Pinned = Pinned {
     licence: "Apache-2.0",
 };
 
-/// Whether a load may take [`QWEN3_TTS_CODEC_LITERT`] as its `load.codec_litert` (#818), on the conditions that need
-/// no file read: the engine is Qwen3-TTS, no LiteRT file is given, `load.codec_runtime` is unset or a GPU one, the
-/// talker is not on CUDA, and the build is for Android with LiteRT (`android_litert`). The codec must also be the
-/// release's: resolved from the cache, or given as a path whose bytes are the pinned codec's ([`is_pinned`]), which
-/// `ggtts_load::default_codec_litert` checks only after this rule passes, so a desktop load never hashes its codec.
 /// The `load.codec_runtime` values under which a load takes the codec's LiteRT export by default
 /// ([`codec_litert_default`]); unset is one too. Published with the export in the C ABI's catalog
 /// (`files[].codec_runtimes`), so a front end that installs and binds the export follows this rule, not a copy of it.
 pub const CODEC_LITERT_RUNTIMES: &[&str] = &["auto", "litert-gpu-fp16", "litert-gpu"];
 
+/// Whether a load may take its release's codec LiteRT export (`export`, [`Release::codec_litert`]) as its
+/// `load.codec_litert` (#818), on the conditions that need no file read: the release's codec has an export, no LiteRT
+/// file is given, `load.codec_runtime` is unset or a GPU one, the talker is not on CUDA, and the build is for Android
+/// with LiteRT (`android_litert`). The codec must also be the release's: resolved from the cache, or given as a path
+/// whose bytes are the pinned codec's ([`is_pinned`]), which `ggtts_load::default_codec_litert` checks only after this
+/// rule passes, so a desktop load never hashes its codec.
 pub fn codec_litert_default(
-    engine: &str,
+    export: Option<&Pinned>,
     codec_litert_given: bool,
     codec_runtime: Option<&str>,
     cuda: bool,
     android_litert: bool,
 ) -> bool {
     android_litert
-        && engine == "qwen3-tts"
+        && export.is_some()
         && !codec_litert_given
         && !cuda
         && codec_runtime.is_none_or(|r| CODEC_LITERT_RUNTIMES.contains(&r))
@@ -190,10 +195,12 @@ pub fn codec_litert_default(
 /// The export is optional ([`is_optional_install`]): a release installed without it loads with the ggml decoder.
 pub fn install_files(release: &'static Release, android_litert: bool) -> Vec<&'static Pinned> {
     let mut files: Vec<&'static Pinned> = release.files.iter().collect();
-    if codec_litert_default(release.engine, false, None, false, android_litert)
-        && release.files.iter().any(|f| f.role == "codec")
-    {
-        files.push(&QWEN3_TTS_CODEC_LITERT);
+    if let Some(export) = release.codec_litert {
+        if codec_litert_default(Some(export), false, None, false, android_litert)
+            && release.files.iter().any(|f| f.role == "codec")
+        {
+            files.push(export);
+        }
     }
     files
 }
@@ -389,6 +396,7 @@ pub const QWEN3_TTS_Q8: Release = Release {
     speakers: &["hk_voice_343", "hk_voice_777"],
     default_speaker: Some("hk_voice_343"),
     memory: Some(3_043_393_536),
+    codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
 };
 
 /// Smaller pre-release Cantonese model, v0.0.1. It has a single baked speaker and has not passed the 1.7B
@@ -421,6 +429,7 @@ pub const QWEN3_TTS_06: Release = Release {
     speakers: &["hk_voice_343"],
     default_speaker: Some("hk_voice_343"),
     memory: Some(2_022_322_176),
+    codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
 };
 
 /// Every named release this build can download, by [`Release::name`]. A new release is one more entry here, pinned
@@ -454,6 +463,7 @@ pub const KITTEN_CANTONESE: Release = Release {
     speakers: &[],
     default_speaker: None,
     memory: Some(3_632_164_864),
+    codec_litert: None,
 };
 
 /// VoxCPM2 (2B), 4-bit: one file of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit
@@ -478,6 +488,7 @@ pub const VOXCPM2: Release = Release {
     speakers: &[],
     default_speaker: None,
     memory: Some(1_601_155_072),
+    codec_litert: None,
 };
 
 /// VoxCPM 1.5 (0.8B), 4-bit, from the same repository and commit as [`VOXCPM2`], converted from
@@ -501,6 +512,7 @@ pub const VOXCPM_1_5: Release = Release {
     speakers: &[],
     default_speaker: None,
     memory: Some(691_400_704),
+    codec_litert: None,
 };
 
 pub const RELEASES: &[&Release] = &[
@@ -1557,7 +1569,7 @@ mod tests {
         );
         for r in RELEASES {
             let with = install_files(r, true);
-            let takes = r.engine == "qwen3-tts" && r.files.iter().any(|f| f.role == "codec");
+            let takes = r.codec_litert.is_some() && r.files.iter().any(|f| f.role == "codec");
             assert_eq!(with.len(), r.files.len() + usize::from(takes), "{}", r.name);
             assert_eq!(install_files(r, false).len(), r.files.len(), "{}", r.name);
         }
@@ -1574,18 +1586,28 @@ mod tests {
     #[test]
     fn the_default_codec_brings_its_litert_export_only_where_it_can_decode_on_the_gpu() {
         let yes = codec_litert_default;
+        let export = QWEN3_TTS.codec_litert;
         for runtime in [None, Some("auto"), Some("litert-gpu-fp16"), Some("litert-gpu")] {
-            assert!(yes("qwen3-tts", false, runtime, false, true), "{runtime:?}");
+            assert!(yes(export, false, runtime, false, true), "{runtime:?}");
         }
+        assert!(!yes(export, false, None, false, false), "not an Android LiteRT build");
         assert!(
-            !yes("qwen3-tts", false, None, false, false),
-            "not an Android LiteRT build"
+            !yes(KITTEN_CANTONESE.codec_litert, false, None, false, true),
+            "a release whose codec has no export"
         );
-        assert!(!yes("kitten-tts-2", false, None, false, true), "another engine");
-        assert!(!yes("qwen3-tts", true, None, false, true), "a given LiteRT file");
-        assert!(!yes("qwen3-tts", false, None, true, true), "a CUDA talker");
+        assert!(!yes(export, true, None, false, true), "a given LiteRT file");
+        assert!(!yes(export, false, None, true, true), "a CUDA talker");
         for runtime in ["ggml", "litert-cpu"] {
-            assert!(!yes("qwen3-tts", false, Some(runtime), false, true), "{runtime}");
+            assert!(!yes(export, false, Some(runtime), false, true), "{runtime}");
+        }
+        // Which releases bring it is data: every Qwen3-TTS release, and no other.
+        for r in RELEASES {
+            assert_eq!(
+                r.codec_litert.is_some(),
+                r.engine == "qwen3-tts",
+                "{}",
+                r.name
+            );
         }
         let p = QWEN3_TTS_CODEC_LITERT;
         assert_eq!((p.role, p.size, p.sha256.len()), ("codec_litert", 228_517_136, 64));

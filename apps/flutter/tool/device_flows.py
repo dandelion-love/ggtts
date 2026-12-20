@@ -74,6 +74,7 @@ ROOT = APP.parents[1]
 PACKAGE = "dev.ggtts.ggtts_app.uiflows"
 FOLDER = "ggtts-uiflows"  # under the phone's Documents: the model folder and the EPUB
 EPUB = "ggtts-uiflows-story.epub"
+CLIP = "ggtts-uiflows-clip."  # clip-import writes ggtts-uiflows-clip.wav, then .flac, into FOLDER for the audio picker
 STORY = ROOT / "crates/ggtts-qwen3-tts/fixtures/story/outing.txt"
 SHORT = "今日天氣幾好，我哋出去行下啦。"  # the app's own default text
 LONG_CEILING = 120
@@ -87,6 +88,8 @@ FLOWS = [
     "long-chunks",
     "size-ladder",
     "replay",
+    "every-engine",
+    "clip-import",
     "stop-and-speak-again",
     "voice-and-decoder",
     "epub-chapter",
@@ -94,8 +97,13 @@ FLOWS = [
 # Run only when named in --flows, and never part of a gate: the app's live-read benchmark profile (#1017), whose
 # report and details screenshots are written to DIR/live-benchmark.json and DIR/live-details-N.png.
 OPT_IN_FLOWS = ["live-benchmark"]
+# Functional flows whose reads are never speed: every-engine reads with every engine in the catalog, one after another,
+# so its reads are neither one engine's speed nor comparable with a baseline. check_speed leaves them out; they pass or
+# fail on what they check.
+FUNCTIONAL_FLOWS = {"every-engine", "clip-import"}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
+SCROLLS_EACH_WAY = 6  # picker swipes toward one end of a long file list before turning back
 
 # The clip-size ladder (#972, #991): the independent fixture's target sizes in characters, three texts at each, all
 # read by the size-ladder flow in an order shuffled per run.
@@ -283,7 +291,8 @@ class CoolHelper(threading.Thread):
 
 
 class PickerHelper(threading.Thread):
-    """Answers the system document pickers the flows open: chooses FOLDER for the model folder, EPUB for a book.
+    """Answers the system document pickers the flows open: chooses FOLDER for the model folder, EPUB for a book, and
+    the CLIP file clip-import wrote (one at a time) for a voice clip.
 
     It acts only while a DocumentsUI activity is in front, and records each step, so a flow that fails in a picker
     says what the picker showed."""
@@ -293,6 +302,7 @@ class PickerHelper(threading.Thread):
         self.adb = adb
         self.stop = threading.Event()
         self.log: list[str] = []
+        self.scrolls = 0
 
     def note(self, msg: str) -> None:
         self.log.append(f"{dt.datetime.now().strftime('%H:%M:%S')} {msg}")
@@ -339,10 +349,23 @@ class PickerHelper(threading.Thread):
             else:
                 self.navigate(nodes, "Documents")
             return
+        # The clip first: the audio picker still lists the EPUB in the same folder (greyed out), and tapping it
+        # does nothing, so checking the book first loops on it forever.
+        clip = [n for n in nodes if str(n["text"]).startswith(CLIP)]
+        if clip:
+            self.note(f"pick {clip[0]['text']}")
+            self.adb.tap(clip[0])
+            return
         book = find(nodes, EPUB)
         if book:
             self.note(f"pick {EPUB}")
             self.adb.tap(book)
+            return
+        if find(nodes, f"files in {FOLDER}"):
+            # Inside the folder already, with neither file in view: the model downloads share this folder and sort
+            # before the clip and the book, so scroll for them. Tapping the folder's own name in the title again
+            # (as this did before) loops forever once the folder holds more files than fit on the screen.
+            self.scroll(nodes)
             return
         folder = find(nodes, FOLDER)
         if folder:
@@ -350,6 +373,17 @@ class PickerHelper(threading.Thread):
             self.adb.tap(folder)
             return
         self.navigate(nodes, "Documents")
+
+    def scroll(self, nodes) -> None:
+        """Swipe the file list by most of its height: down to its end first, then back up, then down again."""
+        self.scrolls += 1
+        ys = [int(n["y"]) for n in nodes if str(n["text"]).startswith("ggtts-")]
+        top, bottom = (min(ys), max(ys)) if len(ys) > 1 else (600, 1600)
+        x = max(int(n["x"]) for n in nodes if str(n["text"]).startswith("ggtts-")) if ys else 500
+        down = (self.scrolls - 1) // SCROLLS_EACH_WAY % 2 == 0
+        a, b = (bottom, top) if down else (top, bottom)
+        self.note(f"scroll the file list {'down' if down else 'up'} for {CLIP}* or {EPUB}")
+        self.adb.shell(f"input swipe {x} {a} {x} {b} 400")
 
     def navigate(self, nodes, name: str) -> None:
         target = find(nodes, name)
@@ -501,6 +535,10 @@ def export_timing_traces(report: dict, out: Path) -> None:
         )
         read["timing_trace_file"] = f"timing-traces/{filename}"
 TEXTS_FILE = "flow_texts.json"  # in the app's external files folder; the test reads it (FLOW_TEXTS_FILE)
+# The prepared Kitten-TTS 2 voice every-engine reads with, pushed beside the texts (FLOW_KITTEN_VOICE names it). It is
+# not in the repository: make one with `ggtts-kitten prepare` (crates/ggtts-kitten) and give it as --kitten-voice or
+# GGTTS_FLOW_KITTEN_VOICE. Without it every-engine fails on Kitten-TTS 2, saying so.
+KITTEN_VOICE_FILE = "kitten-voice.json"
 DEFINES_LIMIT = 1000  # characters of dart-define values, all of which Gradle gets on its command line
 
 
@@ -515,7 +553,7 @@ def calibration_filters(chosen: list[str]) -> dict[str, str]:
     return {"FLOW_SIZES": sizes, "FLOW_RENDER": render}
 
 
-def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str, str]:
+def flow_defines(run_id: str, chosen: list[str], cool: bool = False, kitten_voice: bool = False) -> dict[str, str]:
     """The dart-defines the flows run with: short values only, since Flutter passes each to Gradle on its command
     line, and a Windows command line holds about 8,000 characters. The texts travel as a file (TEXTS_FILE). With
     `cool`, the test waits for the host's signal (CoolHelper) before each flow."""
@@ -523,6 +561,8 @@ def flow_defines(run_id: str, chosen: list[str], cool: bool = False) -> dict[str
     defines.update(calibration_filters(chosen))
     if cool:
         defines["FLOW_COOL_GATE"] = "true"  # bool.fromEnvironment reads only "true"
+    if kitten_voice:
+        defines["FLOW_KITTEN_VOICE"] = KITTEN_VOICE_FILE
     head = git_head()
     if head:
         defines["GGTTS_GIT_REV"] = head  # the app's reports (the live benchmark's app_revision) name the commit
@@ -825,7 +865,7 @@ def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
     repeated inside one flow gets " #2", " #3"; the ui-benchmark flow contributes its median as one read."""
     out: dict[tuple[str, str], dict[str, object]] = {}
     for flow in report.get("flows", []):
-        if not isinstance(flow, dict) or not flow.get("name"):
+        if not isinstance(flow, dict) or not flow.get("name") or flow["name"] in FUNCTIONAL_FLOWS:
             continue
         reads = [r for r in flow.get("reads") or [] if isinstance(r, dict)]
         rows = [{"label": r.get("label"), "ended": r.get("ended"), "rtf": parse_rtf(r.get("rtf_line")),
@@ -851,7 +891,8 @@ def report_engine(report: dict) -> tuple[str | None, str | None]:
     log named at each read's start (`engine.family`, from attach_engine). A report none of whose reads names one is
     from before the log did, and is DEFAULT_ENGINE's. Reads on more than one family are no one engine's speed, so
     such a report is compared with no baseline."""
-    families = sorted({f for flow in report.get("flows") or [] if isinstance(flow, dict)
+    families = sorted({f for flow in report.get("flows") or []
+                       if isinstance(flow, dict) and flow.get("name") not in FUNCTIONAL_FLOWS
                        for read in flow.get("reads") or [] if isinstance(read, dict)
                        for f in [(read.get("engine") or {}).get("family")] if isinstance(f, str) and f})
     if len(families) > 1:
@@ -1305,6 +1346,9 @@ def main(argv: list[str] | None = None) -> int:
                          "several reports of one phone and commit, each replacing whole flows only. "
                          "A partial size-ladder is refused. See benchmarks/calibration/fold5-30.md for cold repeats.")
     ap.add_argument("--release", help="the release the baseline was measured on")
+    ap.add_argument("--kitten-voice", type=Path, default=os.environ.get("GGTTS_FLOW_KITTEN_VOICE") or None,
+                    help="a prepared Kitten-TTS 2 voice (ggtts-kitten prepare) for every-engine; default "
+                         "$GGTTS_FLOW_KITTEN_VOICE")
     if argv is None:
         argv = sys.argv[1:]
     if "--check-speed" in argv or "--record-baseline" in argv:
@@ -1380,9 +1424,15 @@ def main(argv: list[str] | None = None) -> int:
         app_files = f"/sdcard/Android/data/{PACKAGE}/files"
         adb.shell(f"mkdir -p {app_files}")
         adb.run("push", str(texts_file), f"{app_files}/{TEXTS_FILE}")
+        kitten = args.kitten_voice is not None and "every-engine" in chosen
+        if kitten:
+            if not Path(args.kitten_voice).is_file():
+                say(f"--kitten-voice {args.kitten_voice} is not a file")
+                return 2
+            adb.run("push", str(args.kitten_voice), f"{app_files}/{KITTEN_VOICE_FILE}")
         defines = Path(tmp) / "flows.json"
-        defines.write_text(json.dumps(flow_defines(run_id, chosen, cool=args.cool_to is not None)),
-                           encoding="utf-8")
+        defines.write_text(json.dumps(flow_defines(run_id, chosen, cool=args.cool_to is not None,
+                                                   kitten_voice=kitten)), encoding="utf-8")
         # Kotlin's incremental caches fail to close on a Windows build whose pub cache is on another drive; the flows
         # build is a one-off, so it compiles without them.
         opts = os.environ.get("GRADLE_OPTS", "")
@@ -1398,6 +1448,10 @@ def main(argv: list[str] | None = None) -> int:
             f"--dart-define-from-file={defines}",
         ]
         say(" ".join(cmd))
+        # A picker left open by an earlier run (a timed-out flow) sits over the app, so the test never starts and the
+        # helper keeps answering the stale picker. Close any before the run.
+        for picker in PICKERS:
+            adb.shell(f"am force-stop {picker}", check=False)
         helper = PickerHelper(adb)
         helper.start()
         cooler = None

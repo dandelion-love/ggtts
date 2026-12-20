@@ -267,6 +267,8 @@ def device_stage(args, work, scratch, commit):
                                                        "device-native.log"}
         else:
             cmd = [sys.executable, DEVICE_FLOWS_SCRIPT, "--serial", args.device_serial, "--out", str(out), "--fresh"]
+            if args.device_kitten_voice:  # every-engine reads Kitten-TTS 2 with a prepared voice
+                cmd += ["--kitten-voice", str(Path(args.device_kitten_voice).resolve())]
             command(cmd, work, scratch / "device-flows.log")
             entry = check_device_report(out / "report.json", commit, flows, speed)
             entry["command"] = cmd
@@ -645,6 +647,9 @@ def main():
     device = parser.add_mutually_exclusive_group()
     device.add_argument("--device-serial", help="adb serial of a phone attached here: build the app's native "
                                                 "libraries and run its device flows on it from a fresh install")
+    parser.add_argument("--device-kitten-voice",
+                        help="with --device-serial: a prepared Kitten-TTS 2 voice (ggtts-kitten prepare) for the "
+                             "every-engine flow; default $GGTTS_FLOW_KITTEN_VOICE, which device_flows.py reads")
     device.add_argument("--device-report", help="a report from apps/flutter/tool/device_flows.py --fresh, run on "
                                                 "the gated commit on a phone host")
     parser.add_argument("--device-waiver", help="promote without a passing device report; the reason is recorded "

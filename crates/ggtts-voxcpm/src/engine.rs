@@ -24,7 +24,7 @@ use ggtts_core::hooks::Hooks;
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Device};
 use crate::generator::{self, Model, Output, Primed};
 use crate::layout::{Config, Version};
 use crate::noise::{Noise, Seeded};
@@ -65,6 +65,8 @@ pub struct Settings {
     /// decoder's count is capped at every decode so that it and the generator, which run at once under the
     /// overlapped scheduler, ask for no more CPUs than this process may use. The samples do not depend on it.
     pub decoder_threads: Option<i32>,
+    /// Where the generator and the ggml decoder run (`load.device`). A voice is still prepared on the CPU.
+    pub device: Device,
 }
 
 /// The decoder's thread count for a load of `threads` with `load.decoder_threads` `given`, before the cap beside the
@@ -628,13 +630,13 @@ impl VoxCpm {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
-        let mut model = Model::load(path, Backend::cpu(threads)?)?;
+        let mut model = Model::load(path, Backend::new(settings.device, threads, None)?)?;
         let flow_runtime = choose_flow(&mut model, runtime, threads, LITERT_LIBRARY)?;
         let beside = Some(threads.max(1) as i32);
         let from = decoder.unwrap_or(path);
         let vae = Vae::load(
             from,
-            Backend::cpu_beside(decoder_threads, beside)?,
+            Backend::new(settings.device, decoder_threads, beside)?,
             Some(model.config.version),
         )
         .map_err(|e| {
@@ -923,6 +925,7 @@ impl Engine for VoxCpm {
             ..Capabilities::of(FAMILY).expect("voxcpm is a registered engine")
         }
         .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)))
+        .compiled_devices(cfg!(feature = "cuda"))
     }
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {

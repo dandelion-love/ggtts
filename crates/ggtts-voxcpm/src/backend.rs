@@ -1,4 +1,6 @@
-//! The ggml backend the generator's graphs run on: the CPU, with one scheduler.
+//! The ggml backend the generator's graphs run on: the CPU, or the first CUDA device with the CPU as the scheduler's
+//! fallback for any op the CUDA backend lacks (the arrangement Kitten-TTS 2 and Qwen3-TTS use). Weights live in the
+//! device's own buffers, and every graph runs through one scheduler.
 
 use std::ptr;
 use std::rc::Rc;
@@ -8,42 +10,96 @@ use ggtts_ggml_sys as g;
 /// The largest graph the generator builds, in nodes.
 pub const GRAPH_SIZE: usize = 16384;
 
+/// Where the graphs run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Device {
+    #[default]
+    Cpu,
+    /// The first CUDA device. Needs a ggml built with CUDA (this crate's `cuda` feature).
+    Cuda,
+}
+
 pub struct Backend {
+    pub device: Device,
     pub threads: usize,
     /// The threads of a graph that may run at the same time as this backend's (the generator's, beside the
-    /// decoder's under the overlapped scheduler). Given, every compute caps this backend's threads so the two
+    /// decoder's under the overlapped scheduler). Given, every compute caps this backend's CPU threads so the two
     /// together ask for no more CPUs than this process may use ([`g::threads_beside`], the rule Qwen3-TTS's codec
     /// decoder keeps); `None` caps them alone.
     pub beside: Option<i32>,
     pub(crate) backend: g::ggml_backend_t,
+    /// The CPU backend under a CUDA one, for the ops CUDA lacks; null on the CPU.
+    fallback: g::ggml_backend_t,
     pub(crate) sched: g::ggml_backend_sched_t,
 }
 
 impl Backend {
     /// A CPU backend running `threads` threads.
     pub fn cpu(threads: usize) -> Result<Rc<Self>, String> {
-        Self::cpu_beside(threads, None)
+        Self::new(Device::Cpu, threads, None)
     }
 
     /// A CPU backend running `threads` threads, capped at every compute to leave a graph of `beside` threads that
     /// runs at the same time its CPUs ([`Backend::beside`]).
     pub fn cpu_beside(threads: usize, beside: Option<i32>) -> Result<Rc<Self>, String> {
-        // SAFETY: constructors; Self owns both handles and frees them in Drop.
+        Self::new(Device::Cpu, threads, beside)
+    }
+
+    /// A backend on `device`. On CUDA, the CPU backend (with `threads` threads) runs whatever the CUDA backend
+    /// cannot, and `beside` caps only those CPU threads.
+    pub fn new(device: Device, threads: usize, beside: Option<i32>) -> Result<Rc<Self>, String> {
+        let threads = threads.max(1);
+        // SAFETY: constructors; Self owns every handle and frees them in Drop.
         unsafe {
-            let backend = g::cpu_backend_init(threads.max(1) as i32);
+            let cpu = || g::cpu_backend_init(threads as i32);
+            let backend = match device {
+                Device::Cpu => cpu(),
+                Device::Cuda => g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, ptr::null()),
+            };
             if backend.is_null() {
-                return Err("failed to initialise the CPU backend".into());
+                return Err(match device {
+                    Device::Cpu => "failed to initialise the CPU backend".into(),
+                    Device::Cuda => "failed to initialise the CUDA backend: no CUDA device was found, or ggml was \
+                                     built without CUDA"
+                        .into(),
+                });
             }
-            let mut list = [backend];
-            let sched = g::ggml_backend_sched_new(list.as_mut_ptr(), ptr::null_mut(), 1, GRAPH_SIZE, false, true);
+            let fallback = match device {
+                Device::Cpu => ptr::null_mut(),
+                Device::Cuda => {
+                    let f = cpu();
+                    if f.is_null() {
+                        g::ggml_backend_free(backend);
+                        return Err("failed to initialise the CPU backend under CUDA".into());
+                    }
+                    f
+                }
+            };
+            let mut list = vec![backend];
+            if !fallback.is_null() {
+                list.push(fallback);
+            }
+            let sched = g::ggml_backend_sched_new(
+                list.as_mut_ptr(),
+                ptr::null_mut(),
+                list.len() as i32,
+                GRAPH_SIZE,
+                false,
+                true,
+            );
             if sched.is_null() {
                 g::ggml_backend_free(backend);
+                if !fallback.is_null() {
+                    g::ggml_backend_free(fallback);
+                }
                 return Err("failed to create the backend scheduler".into());
             }
             Ok(Rc::new(Backend {
-                threads: threads.max(1),
+                device,
+                threads,
                 beside,
                 backend,
+                fallback,
                 sched,
             }))
         }
@@ -67,10 +123,13 @@ impl Backend {
 
 impl Drop for Backend {
     fn drop(&mut self) {
-        // SAFETY: owned; the scheduler first.
+        // SAFETY: owned; the scheduler first, then the backends it ran on.
         unsafe {
             g::ggml_backend_sched_free(self.sched);
             g::ggml_backend_free(self.backend);
+            if !self.fallback.is_null() {
+                g::ggml_backend_free(self.fallback);
+            }
         }
     }
 }

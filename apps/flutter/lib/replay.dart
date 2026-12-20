@@ -18,13 +18,21 @@ import 'saved_reads.dart';
 ///   not what it renders, and the app flips it between preparing and reading.
 /// * Playback-only options are excluded. Adaptive planning is included because
 ///   its chunk boundaries can change the generated audio.
+/// * The engine build ([engineBuild], the library's `"<version> <commit>"`) is
+///   included, so after an update that changes how audio is rendered the read
+///   renders afresh rather than replaying the old engine's audio. An unknown
+///   build gives no key. Keys made before the build was part of them (version
+///   1) never match a version 2 key, so those reads are no longer replayed;
+///   unsaved ones expire through [pruneCompleted].
 ///
 /// Returns null when the read must render.
 Future<String?> replayKey({
   required String text,
   required Map<String, Object?> options,
+  required String? engineBuild,
   Map<String, String> pins = const {},
 }) async {
+  if (engineBuild == null || engineBuild.trim().isEmpty) return null;
   final loadDocument = options['load_document'];
   final renderDocument = options['render_document'];
   if (loadDocument is! Map || renderDocument is! Map) return null;
@@ -53,7 +61,8 @@ Future<String?> replayKey({
     load['load'] = files;
   }
   return _canonical({
-    'version': 1,
+    'version': 2,
+    'engine_build': engineBuild,
     'text': text,
     'load_document': load,
     'render_document': renderDocument,

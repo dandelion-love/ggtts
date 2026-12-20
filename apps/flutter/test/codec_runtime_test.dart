@@ -111,9 +111,9 @@ void main() {
     expect(codecRuntimesOf({}), ['ggml']);
   });
 
-  test('the ggml fallback drops the runtime and the LiteRT file only', () {
+  test('the default fallback drops the runtime and the LiteRT file only', () {
     expect(
-      withGgmlDecoder({
+      withDefaultDecoder({
         'load': {
           'model': '/m.gguf',
           'codec_runtime': 'litert-cpu',
@@ -298,7 +298,14 @@ void main() {
       findsWidgets,
     );
     expect(find.textContaining('load.codec_runtime'), findsWidgets);
-    final fallback = find.byKey(const Key('use_ggml_decoder'));
+    final fallback = find.byKey(const Key('use_default_decoder'));
+    expect(
+      find.descendant(
+        of: fallback,
+        matching: find.text('Use the default decoder'),
+      ),
+      findsOneWidget,
+    );
     expect(fallback, findsOneWidget);
     await tester.ensureVisible(fallback);
     await tester.tap(fallback);
@@ -307,6 +314,93 @@ void main() {
     expect(loads, hasLength(2));
     expect((loads.last['load'] as Map).containsKey('codec_runtime'), isFalse);
     expect(find.text('Decoder: ggml'), findsOneWidget);
-    expect(find.byKey(const Key('use_ggml_decoder')), findsNothing);
+    expect(find.byKey(const Key('use_default_decoder')), findsNothing);
+  });
+
+  group('litert-cpu for a catalog model', () {
+    const runtimes = ['ggml', 'litert-cpu', 'litert-gpu', 'litert-gpu-fp16'];
+
+    Future<DropdownMenuItem<String?>> cpuItem(
+      WidgetTester tester,
+      Map<String, Object?> load,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(
+            loadModels: () async => legacyModels,
+            store: FakeStore({'load': load}),
+            codecRuntimes: runtimes,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('codec_runtime'));
+      await tester.ensureVisible(field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      final item = tester
+          .widgetList<DropdownMenuItem<String?>>(
+            find.byWidgetPredicate(
+              (w) => w is DropdownMenuItem<String?> && w.value == 'litert-cpu',
+            ),
+          )
+          .last;
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+      return item;
+    }
+
+    testWidgets('is marked unavailable for every catalog release', (
+      tester,
+    ) async {
+      expect(legacyModels, isNotEmpty);
+      for (final model in legacyModels) {
+        final item = await cpuItem(tester, {
+          'model': model.id,
+          'engine': model.engine,
+        });
+        expect(item.enabled, isFalse, reason: model.id);
+        expect(
+          (item.child as Text).data,
+          contains('unavailable'),
+          reason: model.id,
+        );
+      }
+    });
+
+    testWidgets('is offered once the reader names a LiteRT file', (
+      tester,
+    ) async {
+      final model = legacyModels.first;
+      final item = await cpuItem(tester, {
+        'model': model.id,
+        'engine': model.engine,
+        'codec_runtime': 'litert-gpu',
+        'codec_litert': '/data/cpu.tflite',
+      });
+      expect(item.enabled, isTrue);
+      expect((item.child as Text).data, 'litert-cpu');
+    });
+
+    testWidgets('is offered for a model from files', (tester) async {
+      final item = await cpuItem(tester, {'model': '/m.gguf'});
+      expect(item.enabled, isTrue);
+    });
+
+    test('the rule', () {
+      expect(litertCpuUnavailable(catalogModel: true, codecLitert: ''), isTrue);
+      expect(
+        litertCpuUnavailable(catalogModel: true, codecLitert: ' '),
+        isTrue,
+      );
+      expect(
+        litertCpuUnavailable(catalogModel: true, codecLitert: '/c.tflite'),
+        isFalse,
+      );
+      expect(
+        litertCpuUnavailable(catalogModel: false, codecLitert: ''),
+        isFalse,
+      );
+    });
   });
 }

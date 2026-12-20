@@ -98,13 +98,21 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
     );
     assert!(registered.unhandled().is_empty());
     assert!(!registered.instruction && !registered.steering && !registered.speakers);
-    assert_eq!(registered.devices, ["cpu"]);
+    assert_eq!(registered.devices, ["cpu", "cuda"]);
     assert!(registered.carried_blocks);
     assert_eq!(registered.flow, Some(FLOW));
     for version in VERSIONS {
         let e = open(version, quick());
         let loaded = e.capabilities();
         assert_eq!(loaded.declared(), registered.declared());
+        assert_eq!(
+            loaded.devices,
+            if cfg!(feature = "cuda") {
+                &["cpu", "cuda"][..]
+            } else {
+                &["cpu"][..]
+            }
+        );
         // The loaded engine states its own file's guidance scale; the tiny files say 2.
         assert_eq!(loaded.flow.unwrap().default_guidance, 2.0);
         // And what a voice needs of it: its version's, at the rate its encoder reads.
@@ -124,10 +132,11 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
                 reference: registered.reference,
                 ..loaded
             },
-            // A build without LiteRT runs its decoder on ggml alone.
+            // A build without LiteRT runs its decoder on ggml alone, and one without CUDA on the CPU alone.
             registered
                 .clone()
                 .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)))
+                .compiled_devices(cfg!(feature = "cuda"))
         );
         assert!(e.supports_cancellation());
         assert!(e.speakers().is_empty());

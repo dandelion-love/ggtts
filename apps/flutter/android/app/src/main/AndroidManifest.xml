@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- A model download keeps running with the app in the background (ModelDownloadService), with its progress in
+         a notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:fullBackupContent="@xml/voice_backup"
@@ -44,6 +49,11 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <!-- A model download in progress, kept alive while the reader is in the background. Not exported. -->
+        <service
+            android:name="dev.ggtts.ggtts_app.ModelDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- ggtts as Android's system text-to-speech engine (AppTtsService). Only the system may bind it. -->
         <service
             android:name="dev.ggtts.ggtts_app.AppTtsService"

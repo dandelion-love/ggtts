@@ -3320,6 +3320,13 @@ const FLUTTER_CELLS: &[(&str, Cell, &str, &str)] = &[
         "apps/flutter/lib/settings_page.dart",
         "load['codec_litert'] = _codecLitert.text.trim();",
     ),
+    // #1307: the read's seed, from which every chunk's seed is derived.
+    (
+        "render.seed_salt",
+        Carried,
+        "apps/flutter/lib/read_options.dart",
+        "render['seed_salt'] = readSeedSalt(readSeed);",
+    ),
     // #828: the scheduler, offered from the loaded engine's options schema; unset is the engine's auto.
     (
         "render.scheduler",

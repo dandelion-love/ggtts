@@ -1456,7 +1456,7 @@ void main() {
       final source = savedFlacPcm(flac!);
       final clips = {
         'wav': wavOf(source.rate, source.pcm),
-        'flac': unknownFrameSizes(flac),
+        'flac': variableBlockFlac(source.rate, source.pcm),
       };
       for (final MapEntry(key: ext, value: bytes) in clips.entries) {
         final name = 'Flow clip $ext ${DateTime.now().millisecondsSinceEpoch}';

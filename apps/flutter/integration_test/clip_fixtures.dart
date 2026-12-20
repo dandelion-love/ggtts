@@ -1,5 +1,5 @@
 // Clips the clip-import flow makes from its own saved read (#1259): the read's
-// PCM as a WAV, and the read's FLAC with unknown frame sizes. Pure functions,
+// PCM as a WAV, and as a variable-blocksize FLAC. Pure functions,
 // so test/clip_fixtures_test.dart checks them on the host.
 import 'dart:typed_data';
 
@@ -85,7 +85,87 @@ Uint8List wavOf(int rate, Int16List pcm) {
   return out.buffer.asUint8List();
 }
 
-/// [flac] with its STREAMINFO frame-size bounds unknown (0), as many encoders
-/// write them and as Android's MediaPlayer refuses (#1257).
-Uint8List unknownFrameSizes(Uint8List flac) =>
-    Uint8List.fromList(flac)..fillRange(12, 18, 0);
+/// [pcm] as a variable-blocksize FLAC, the form soundfile (libsndfile) writes
+/// and Android's MediaPlayer refuses on a Galaxy Z Fold3 (#1257): frame
+/// headers carry sample numbers (sync FFF9), STREAMINFO declares a minimum
+/// block size of 16 and leaves the frame sizes and MD5 unknown (0). Verbatim
+/// subframes, 4096-sample blocks and a shorter last one.
+Uint8List variableBlockFlac(int rate, Int16List pcm) {
+  final out = BytesBuilder();
+  out.add('fLaC'.codeUnits);
+  final info = ByteData(38)
+    ..setUint8(0, 0x80) // last metadata block, STREAMINFO
+    ..setUint8(3, 34)
+    ..setUint16(4, 16)
+    ..setUint16(6, 4096);
+  // frame sizes (bytes 8..13) and MD5 (22..37) stay 0
+  final packed =
+      (rate << 44) | (0 << 41) | (15 << 36) | (pcm.length & 0xfffffffff);
+  for (var i = 0; i < 8; i++) {
+    info.setUint8(14 + i, (packed >> (56 - 8 * i)) & 0xff);
+  }
+  out.add(info.buffer.asUint8List());
+  for (var start = 0; start < pcm.length; start += 4096) {
+    final count = pcm.length - start < 4096 ? pcm.length - start : 4096;
+    final frame = BytesBuilder()
+      ..add([0xff, 0xf9, count == 4096 ? 0xc0 : 0x70, 0x08])
+      ..add(_codedNumber(start));
+    if (count != 4096) frame.add([(count - 1) >> 8, (count - 1) & 0xff]);
+    frame.addByte(_crc8(frame.toBytes()));
+    frame.addByte(0x02); // verbatim subframe, no wasted bits
+    for (var i = 0; i < count; i++) {
+      final v = pcm[start + i] & 0xffff;
+      frame.add([v >> 8, v & 0xff]);
+    }
+    final crc = _crc16(frame.toBytes());
+    frame.add([crc >> 8, crc & 0xff]);
+    out.add(frame.toBytes());
+  }
+  return out.toBytes();
+}
+
+/// FLAC's UTF-8-style coding of a frame's first sample number.
+List<int> _codedNumber(int v) {
+  if (v < 0x80) return [v];
+  final bytes = v < 0x800
+      ? 2
+      : v < 0x10000
+      ? 3
+      : v < 0x200000
+      ? 4
+      : v < 0x4000000
+      ? 5
+      : v < 0x80000000
+      ? 6
+      : 7;
+  final out = List<int>.filled(bytes, 0);
+  for (var i = bytes - 1; i > 0; i--, v >>= 6) {
+    out[i] = 0x80 | (v & 0x3f);
+  }
+  out[0] = bytes == 7 ? 0xfe : ((0xff00 >> bytes) & 0xff) | v;
+  return out;
+}
+
+int _crc8(List<int> data) {
+  var crc = 0;
+  for (final b in data) {
+    crc ^= b;
+    for (var i = 0; i < 8; i++) {
+      crc = (crc & 0x80) != 0 ? ((crc << 1) ^ 0x07) & 0xff : (crc << 1) & 0xff;
+    }
+  }
+  return crc;
+}
+
+int _crc16(List<int> data) {
+  var crc = 0;
+  for (final b in data) {
+    crc ^= b << 8;
+    for (var i = 0; i < 8; i++) {
+      crc = (crc & 0x8000) != 0
+          ? ((crc << 1) ^ 0x8005) & 0xffff
+          : (crc << 1) & 0xffff;
+    }
+  }
+  return crc;
+}

@@ -47,6 +47,20 @@ void main() {
     },
   );
 
+  test(
+    'the notification category is named in the reader\'s language',
+    () async {
+      final calls = record();
+      await withModelDownloadNotice(
+        const ModelDownloadNotice(),
+        '下載模型',
+        (_) async => null,
+        channel: '模型下載',
+      );
+      expect(calls.first.arguments, {'title': '下載模型', 'channel': '模型下載'});
+    },
+  );
+
   test('a failed or cancelled download still stops the service', () async {
     final calls = record();
     await expectLater(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -28,6 +29,41 @@ class ModelTransferCancellation {
 class ModelTransferCancelled implements Exception {
   const ModelTransferCancelled();
 }
+
+/// The download stopped before the whole file arrived: the connection closed
+/// or dropped, or the body ended short of the pinned size. Unlike a failure,
+/// nothing is wrong with the model or its source, so downloading again can
+/// succeed. The partial file is removed as for any failed transfer.
+class ModelDownloadInterrupted implements Exception {
+  const ModelDownloadInterrupted(this.received, this.total, [this.cause]);
+  final int received, total;
+  final Object? cause;
+
+  /// The reader's message, in the English every reader message starts as
+  /// ([downloadMessage] gives the display language's).
+  String get message =>
+      'Download interrupted at ${wholeMb(received)} / ${wholeMb(total)} MB. '
+      'Resume to download it again from the start.';
+
+  @override
+  String toString() =>
+      'Model download interrupted at $received of $total bytes'
+      '${cause == null ? '' : ': $cause'}';
+}
+
+/// Megabytes rounded to the nearest whole one, as the reader shows them.
+int wholeMb(int bytes) => (bytes.clamp(0, 1 << 62) + 500000) ~/ 1000000;
+
+/// The server refused the download (an HTTP error status or a bad redirect).
+/// A failure, never an interruption: asking again gets the same answer.
+class ModelDownloadRefused extends HttpException {
+  const ModelDownloadRefused(super.message);
+}
+
+/// A source error that means the connection went away mid-transfer.
+bool _interrupts(Object error) =>
+    error is SocketException ||
+    (error is HttpException && error is! ModelDownloadRefused);
 
 class ModelTransferCleanupFailure implements Exception {
   const ModelTransferCleanupFailure(this.cause, this.cleanup);
@@ -81,7 +117,7 @@ Future<Uri> transferVerifiedModel({
       throw const FormatException('Invalid model pin');
     }
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
-    while (await iterator.moveNext()) {
+    while (await _next(iterator, cancellation, received, file.sizeBytes)) {
       if (cancellation.isCancelled) throw const ModelTransferCancelled();
       final bytes = iterator.current;
       if (bytes.length > file.sizeBytes - received) {
@@ -106,6 +142,9 @@ Future<Uri> transferVerifiedModel({
     }
     await closeIterator();
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
+    if (received < file.sizeBytes) {
+      throw ModelDownloadInterrupted(received, file.sizeBytes);
+    }
     hash.close();
     if (received != file.sizeBytes ||
         receiver.value.toString() != file.sha256) {
@@ -132,4 +171,35 @@ Future<Uri> transferVerifiedModel({
       /* handled before commit or in the failure path */
     }
   }
+}
+
+/// The source's next block, with a dropped connection reported as
+/// [ModelDownloadInterrupted] at the bytes already received.
+Future<bool> _next(
+  StreamIterator<List<int>> iterator,
+  ModelTransferCancellation cancellation,
+  int received,
+  int total,
+) async {
+  try {
+    return await iterator.moveNext();
+  } catch (error, stack) {
+    if (cancellation.isCancelled || !_interrupts(error)) rethrow;
+    Error.throwWithStackTrace(
+      ModelDownloadInterrupted(received, total, error),
+      stack,
+    );
+  }
+}
+
+final _interrupted = RegExp(
+  r'^Download interrupted at ([0-9]+) / ([0-9]+) MB\. '
+  r'Resume to download it again from the start\.$',
+);
+
+/// [ModelDownloadInterrupted.message] as its parts, for the display language;
+/// null for any other message.
+(String, String)? interruptedParts(String value) {
+  final match = _interrupted.firstMatch(value);
+  return match == null ? null : (match[1]!, match[2]!);
 }

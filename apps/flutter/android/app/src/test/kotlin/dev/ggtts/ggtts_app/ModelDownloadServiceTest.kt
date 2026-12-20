@@ -43,4 +43,16 @@ class ModelDownloadServiceTest {
         assertFalse("a second stop does nothing", state.stop())
         assertTrue("a later download starts it again", state.start("Kitten"))
     }
+
+    @Test
+    fun a_service_that_ended_on_its_own_is_started_again_by_the_next_download() {
+        // Android 15 ends a dataSync service at its daily limit (onTimeout), or the system destroys it (onDestroy):
+        // the next download must start the service, not only retitle one that is gone.
+        val state = ModelDownloadState()
+        assertTrue(state.start("VoxCPM2 2B"))
+        state.ended()
+        assertFalse(state.accepts())
+        assertTrue("the next start starts the service", state.start("VoxCPM2 2B"))
+        assertTrue(state.stop())
+    }
 }

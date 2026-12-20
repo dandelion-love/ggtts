@@ -1638,6 +1638,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerPrepareNetwork,
   "Downloading model…" => text.readerDownloadingModel,
   "Model preparation stopped." => text.readerPrepareStopped,
+  "Model download interrupted." => text.readerDownloadInterruptedStatus,
   "Setting up for this device…" => text.readerSettingUpDevice,
   "Model ready." => text.readerReady,
   "The temporary model file could not be removed. Check the shared model folder before trying again." =>
@@ -1768,7 +1769,15 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
                 .length,
       ),
     ),
-  _ => roomMessage(text, value) ?? text.readerTechnicalFailure(value),
+  _ =>
+    roomMessage(text, value) ??
+        switch (interruptedParts(value)) {
+          (final received, final total) => text.readerDownloadInterrupted(
+            received,
+            total,
+          ),
+          null => text.readerTechnicalFailure(value),
+        },
 };
 
 /// Read-only test observation of the saved player's completed handoff.
@@ -1889,6 +1898,8 @@ class _ReadPageState extends State<ReadPage>
   bool _missingSharedModel = false;
   bool _sharedFolderChosen = false;
   SharedModelUnavailable? _unavailableSharedModel;
+  // The last preparation's download stopped partway; Resume downloads again.
+  bool _interruptedDownload = false;
   String? _modelLocation;
   // The last loaded engine's capabilities.codec_runtimes, kept after a failed
   // load so the settings still offer them; the runtime the loaded model decodes
@@ -2714,9 +2725,11 @@ class _ReadPageState extends State<ReadPage>
         final progressThrottle = DownloadProgressThrottle();
         // A foreground service with a progress notification keeps the
         // download's connection alive while the reader is in the background.
+        final strings = appStrings(context);
         return withModelDownloadNotice(
           const ModelDownloadNotice(),
-          model.title,
+          model.title.isEmpty ? strings.readerModelDownloadTitle : model.title,
+          channel: strings.readerModelDownloadsChannel,
           (notify) => installSharedModel(
             store: store,
             inventory: inventory,
@@ -3058,6 +3071,7 @@ class _ReadPageState extends State<ReadPage>
       _missingSharedModel = false;
       _sharedFolderChosen = false;
       _unavailableSharedModel = null;
+      _interruptedDownload = false;
       _codecRuntimeRefused = false;
       _activeCodecRuntime = null;
       _caps = null;
@@ -3279,6 +3293,15 @@ class _ReadPageState extends State<ReadPage>
               _missingSharedModel = true;
             }
             _status = 'Model preparation stopped.';
+          } else if (error is ModelDownloadInterrupted) {
+            // A dropped connection, not a broken model: say how far it got
+            // and offer to download again.
+            _interruptedDownload = true;
+            _error = error.message;
+            _errorDetails = error.toString();
+            _detailsErrorLabel = _error;
+            _showErrorDetails = false;
+            _status = 'Model download interrupted.';
           } else {
             if (error is SharedModelUnavailable) {
               _unavailableSharedModel = error;
@@ -7323,6 +7346,14 @@ class _ReadPageState extends State<ReadPage>
                                         ? strings.readerDownloadModel
                                         : strings.readerDownloadMissing,
                                   ),
+                                )
+                              else if (_interruptedDownload && !_preparing)
+                                FilledButton(
+                                  key: const Key('resume_download'),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _prepare(offline: false),
+                                  child: Text(strings.readerResumeDownload),
                                 )
                               else if (_caps == null && !_preparing)
                                 FilledButton(

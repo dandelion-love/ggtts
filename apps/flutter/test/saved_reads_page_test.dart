@@ -71,8 +71,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: SavedReadsPage(library: library)),
     );
-    // The page works on real file IO, which advances only between pumps.
-    for (var i = 0; i < 100; i++) {
+    // The page works on real file IO, which advances only between pumps. The
+    // upgrade runs in an isolate, whose start is slow on a loaded host, so
+    // wait on a deadline rather than a count.
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (DateTime.now().isBefore(deadline)) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );

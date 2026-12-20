@@ -836,15 +836,16 @@ Future<List<String>> voiceMenu(Driver d) async {
 /// Returns the saved audio file.
 Future<File> readReplaySave(Driver d, String label) async {
   await d.enterText(shortText);
-  await d.pump();
-  // A read of this text saved by an earlier run would replay, and a replay of
-  // saved audio never offers Save read: render it anew instead.
-  final cached = find.text('Render again').evaluate().isNotEmpty;
-  final rendered = await d.speak(
-    label,
-    observeReplayHandoff: true,
-    button: cached ? 'Render again' : 'Speak',
-  );
+  var rendered = await d.speak(label, observeReplayHandoff: true);
+  if (rendered['replay_handoff_ms'] != null) {
+    // A read of this text saved by an earlier run replayed, and a replay of
+    // saved audio never offers Save read: render it anew.
+    rendered = await d.speak(
+      '$label, rendered anew',
+      observeReplayHandoff: true,
+      button: 'Render again',
+    );
+  }
   d.mustComplete(rendered);
   if (rendered['replay_handoff_ms'] != null) {
     throw StateError('$label: the first read replayed saved audio');

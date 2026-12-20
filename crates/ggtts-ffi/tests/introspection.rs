@@ -93,6 +93,7 @@ fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
         "keys": caps.keys,
         "flow": serde_json::Value::Null,
         "reference": serde_json::Value::Null,
+        "chunk_reference": caps.chunk_reference,
         "schedulers": caps.schedulers,
         "stream_units": caps.stream_units,
         "codec_runtimes": caps.codec_runtimes,

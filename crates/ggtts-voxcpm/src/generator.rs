@@ -778,7 +778,7 @@ impl Model {
         let layout = layout::inspect(path).map_err(|e| e.to_string())?;
         let config = layout.config.clone();
         let wanted = layout::generator_tensors(&config);
-        let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut file = ggtts_core::fdpath::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         // SAFETY: a no-alloc context for the weights' headers; the model owns it and its buffer.
         let ctx = unsafe {
             g::ggml_init(g::ggml_init_params {

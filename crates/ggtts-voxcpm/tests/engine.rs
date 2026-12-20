@@ -459,3 +459,32 @@ fn a_file_with_no_tokenizer_is_refused_at_load() {
     let err = VoxCpm::open(&path, 1, Settings::default()).map(|_| ()).unwrap_err();
     assert!(err.contains("tokenizer.ggml.tokens"), "{err}");
 }
+
+/// Android hands a model in a folder the user picked as `/proc/self/fd/<n>`: the descriptor is readable, and opening
+/// that path again is refused because the app may not read the file underneath. A file whose mode refuses every
+/// reader stands in for that here: the engine loads it through the descriptor, never by reopening the path.
+#[cfg(unix)]
+#[test]
+fn a_model_given_as_an_open_descriptor_loads_without_reopening_its_path() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("ggtts-voxcpm-fd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for version in VERSIONS {
+        let copy = dir.join(format!("{}.gguf", version.name()));
+        std::fs::copy(speaking(version), &copy).unwrap();
+        let held = std::fs::File::open(&copy).unwrap();
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let by_fd = std::path::PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+        // A process that can still reopen it (root ignores the mode) cannot show the fault; say so and skip.
+        if std::fs::File::open(&by_fd).is_ok() {
+            eprintln!("skipped: this process may reopen a file whose mode refuses every reader");
+            break;
+        }
+        let mut e = VoxCpm::open(&by_fd, 2, quick()).unwrap_or_else(|why| panic!("{}: {why}", version.name()));
+        let drawn = e.generate(&req(TEXT, 7));
+        assert!(drawn.is_ok(), "{}: {:?}", version.name(), drawn.err());
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

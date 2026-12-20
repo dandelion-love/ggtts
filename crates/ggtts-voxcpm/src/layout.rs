@@ -955,6 +955,9 @@ pub fn inspect_decoder(path: &Path) -> Result<Layout, Refusal> {
 /// Read and check the model file at `path`. Only its header is read.
 pub fn inspect(path: &Path) -> Result<Layout, Refusal> {
     let header = gguf_meta::header(path).map_err(|e| Refusal::Unreadable { why: e.to_string() })?;
-    let file_len = std::fs::metadata(path).ok().map(|m| m.len());
+    let file_len = ggtts_core::fdpath::open(path)
+        .and_then(|f| f.metadata())
+        .ok()
+        .map(|m| m.len());
     check(&header, file_len)
 }

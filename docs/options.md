@@ -230,6 +230,12 @@ Three keys, three meanings; no key means two things.
 | `render.seed_salt` | the story seed derivation's salt, appended to every chunk's seed key | the `seed` argument of every binding's render |
 | `book.seed_root` | a book's root, from which every chunk's seed is derived | `ggtts-book --seed-root` |
 
+`render.seed_salt` is the **read's seed**
+([#1307](https://github.com/dandelion-love/ggtts/issues/1307)): one value for the whole plan, from which every chunk's
+seed is derived as above, so the same salt, text, model and settings give the same chunk seeds on every front end. The
+Flutter reader writes a read seed `N` as the salt `"N"` (`readSeedSalt`); unset keeps the seeds earlier reads used.
+`crates/ggtts-core/tests/read_seed.rs` holds the derivation.
+
 A one-chunk render at an exact seed is built in one place, `ggtts_core::pipeline::exact`, which `ggtts-render --text`
 and every binding's render document use, so the same text, seed, model and settings give the same samples on each.
 

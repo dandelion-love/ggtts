@@ -140,7 +140,7 @@ impl Voice {
         let mut head = [0u8; 16];
         let n = {
             use std::io::Read;
-            let mut f = std::fs::File::open(path).map_err(|e| format!("the voice {}: {e}", path.display()))?;
+            let mut f = ggtts_core::fdpath::open(path).map_err(|e| format!("the voice {}: {e}", path.display()))?;
             f.read(&mut head)
                 .map_err(|e| format!("the voice {}: {e}", path.display()))?
         };
@@ -152,7 +152,7 @@ impl Voice {
                 uses: None,
             });
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("the voice {}: {e}", path.display()))?;
+        let bytes = ggtts_core::fdpath::read(path).map_err(|e| format!("the voice {}: {e}", path.display()))?;
         let v: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|e| format!("the voice record {}: {e}", path.display()))?;
         let format = v.get("format").and_then(|f| f.as_str()).unwrap_or("");
@@ -252,7 +252,7 @@ fn hex(bytes: &[u8]) -> String {
 pub fn model_key(model: &Path) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
     let err = |e: std::io::Error| format!("{}: {e}", model.display());
-    let mut f = std::fs::File::open(model).map_err(err)?;
+    let mut f = ggtts_core::fdpath::open(model).map_err(err)?;
     let len = f.metadata().map_err(err)?.len();
     let mut h = Sha256::new();
     h.update(len.to_le_bytes());
@@ -389,7 +389,7 @@ pub fn prepare(voice: &Voice, model: &Path, config: &Config, threads: usize) -> 
     let started = Instant::now();
     let uses = voice.uses(config.version)?;
     let clip = &voice.clip;
-    let bytes = std::fs::read(clip).map_err(|e| format!("the voice clip {}: {e}", clip.display()))?;
+    let bytes = ggtts_core::fdpath::read(clip).map_err(|e| format!("the voice clip {}: {e}", clip.display()))?;
     let (dim, patch_size) = (config.feat_dim as usize, config.patch_size as usize);
     let (clip_sha, key) = (hex(&Sha256::digest(&bytes)), model_key(model)?);
     drop(bytes);

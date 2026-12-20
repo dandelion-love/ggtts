@@ -259,7 +259,10 @@ impl Vae {
                 generator.name()
             ));
         }
-        let file_len = std::fs::metadata(path).map(|m| m.len()).ok();
+        let file_len = ggtts_core::fdpath::open(path)
+            .and_then(|f| f.metadata())
+            .map(|m| m.len())
+            .ok();
         layout::check_decoder(&layout, file_len).map_err(|e| e.to_string())?;
         if config.vae_latent_dim != config.feat_dim {
             return Err(format!(
@@ -269,7 +272,7 @@ impl Vae {
                 config.vae_latent_dim
             ));
         }
-        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = ggtts_core::fdpath::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tensors = 64 + config.decoder_rates.len() * 64;
         // SAFETY: a no-alloc context for the weights' headers; the decoder owns it and its buffer.
         let ctx = unsafe {

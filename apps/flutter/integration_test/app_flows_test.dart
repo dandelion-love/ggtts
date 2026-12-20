@@ -713,6 +713,20 @@ Future<void> openRelease(Driver d, PublishedModel model) async {
   // The flow already runs a reader on the old settings. Starting another
   // in its place would keep its state, model and all: unmount it, wait for
   // its worker to give up the model, then start one that reads the settings.
+  // The old reader first settles: a preparation still running when it is
+  // unmounted opens its model lease after the worker settled, and the new
+  // reader's lease is then refused (IllegalStateException on Android).
+  await d.waitAny(
+    [
+      find.text('Download model'),
+      find.text('Download missing model files'),
+      d.enabled('Speak'),
+      find.text('Retry preparation'),
+    ],
+    const Duration(minutes: 10),
+    what: 'the previous reader to settle',
+    errorFails: false,
+  );
   await d.discard();
   await d.tester.pumpWidget(const SizedBox());
   await d.tester.runAsync(

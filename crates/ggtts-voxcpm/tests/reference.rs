@@ -520,7 +520,10 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     });
     let draw = |e: &mut VoxCpm, r: &ChunkRequest<'_>| e.generate(r).unwrap().units.as_latents().unwrap().frames.clone();
     let got = draw(&mut e, &r);
-    assert!(same_bits(&got, &want), "a chunk reference is heard as a loaded reference clip is");
+    assert!(
+        same_bits(&got, &want),
+        "a chunk reference is heard as a loaded reference clip is"
+    );
     assert_ne!(got, plain, "the reference changes the draw");
     assert_eq!(e.generator().reference_encodes(), 1);
     // The next chunk with the same audio encodes nothing; another audio is encoded once, and the first is still kept.

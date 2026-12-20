@@ -77,12 +77,17 @@ fn run() -> Result<(), String> {
             .decode(&DecodeRequest::new(&drawn.units, seed))
             .map_err(|e| e.0)?;
         let at = format!("{out}-{}.flac", i + 1);
-        ggtts_core::flac::write_flac(Path::new(&at), &pcm.samples, pcm.sample_rate).map_err(|e| format!("{at}: {e}"))?;
+        ggtts_core::flac::write_flac(Path::new(&at), &pcm.samples, pcm.sample_rate)
+            .map_err(|e| format!("{at}: {e}"))?;
         println!(
             "chunk {}: {:.2} s of audio, drawn in {drew:.2} s{}; {}",
             i + 1,
             pcm.samples.len() as f64 / f64::from(pcm.sample_rate),
-            if reference.is_some() { ", cloned from chunk 1" } else { "" },
+            if reference.is_some() {
+                ", cloned from chunk 1"
+            } else {
+                ""
+            },
             memory()
         );
         previous = Some((pcm.samples, pcm.sample_rate));

@@ -246,6 +246,7 @@ class SharedEngineSession {
     bool Function(Pcm) onPiece, {
     required int? cancellationToken,
     required FutureOr<bool> Function() stopped,
+    Future<bool> Function()? confirmCancellation,
     void Function(int handle)? onReady,
     int Function(int Function())? measureLoad,
     void Function(EvidencePiece)? onEvidence,
@@ -468,17 +469,37 @@ class SharedEngineSession {
       },
       cancelled: stopped,
       retainOnFailure: (error) async {
-        if (!renderEntered ||
-            callbackFailed ||
-            cancellationToken == null ||
-            error is! GgttsException ||
-            error.code != -5 ||
-            (device != null && device != 'cpu') ||
-            !await stopped()) {
+        bool evict(String reason) {
+          debugPrint('ggtts-read: evict, $reason');
           return false;
         }
-        final caps = api.capabilities(renderHandle!);
-        return caps['family'] == 'qwen3-tts' && caps['cancellable'] == true;
+
+        if (!renderEntered) return evict('before render');
+        if (callbackFailed) return evict('callback failed');
+        if (error is ResidentStopped) return evict('late stop');
+        if (cancellationToken == null) return evict('no token');
+        if (error is! GgttsException || error.code != -5) {
+          return evict('render failed');
+        }
+        if (device != null && device != 'cpu') return evict('non-CPU');
+        try {
+          if (confirmCancellation != null && !await confirmCancellation()) {
+            return evict('controller did not confirm stop');
+          }
+          if (!await stopped()) return evict('stop not observed');
+        } catch (_) {
+          return evict('stop check unavailable');
+        }
+        try {
+          final caps = api.capabilities(renderHandle!);
+          if (caps['family'] != 'qwen3-tts' || caps['cancellable'] != true) {
+            return evict('unsupported engine');
+          }
+        } catch (_) {
+          return evict('capabilities unavailable');
+        }
+        debugPrint('ggtts-read: retain, confirmed native stop');
+        return true;
       },
     );
   }

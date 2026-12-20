@@ -66,6 +66,8 @@ pub struct Model {
     be: Rc<Backend>,
     ctx: *mut g::ggml_context,
     buf: g::ggml_backend_buffer_t,
+    /// The weights placed in ggml's CPU repack buffer ([`alloc_repacked`]); null when none are.
+    repacked: g::ggml_backend_buffer_t,
     pub config: Config,
     embed: T,
     base: Weights,
@@ -104,12 +106,109 @@ pub struct FlowCall {
     pub velocities: Vec<Vec<f32>>,
 }
 
+/// Whether ggml repacks a weight of `type_` with `rows` rows on an ARM CPU with `features`: q4_K and q5_K, when the
+/// rows are a multiple of 8, with NEON and int8 matrix multiply (`8x8`) or dot product (`8x4`)
+/// (`ggml_repack_get_optimal_repack_type`). x86 keeps its plain path.
+fn repacks_k<S: AsRef<str>>(type_: g::ggml_type, rows: i64, features: &[S]) -> bool {
+    let has = |f: &str| features.iter().any(|x| x.as_ref() == f);
+    matches!(type_, g::GGML_TYPE_Q4_K | g::GGML_TYPE_Q5_K)
+        && rows > 0
+        && rows % 8 == 0
+        && has("NEON")
+        && (has("MATMUL_INT8") || has("DOTPROD"))
+}
+
+/// Whether only `mul_mat` reads the weight `name` of a model whose tensors are `names`: a layer's projections and
+/// feed-forward weights (`Layer`), and a linear layer's weight, the `.weight` that has a `.bias` beside it
+/// (`Linear`). The embedding, the norms and the stop head are read otherwise and stay on the plain buffer.
+fn read_by_mul_mat_only(name: &str, has: impl Fn(&str) -> bool) -> bool {
+    const LAYER: [&str; 7] = [
+        "attn_q",
+        "attn_k",
+        "attn_v",
+        "attn_output",
+        "ffn_gate",
+        "ffn_up",
+        "ffn_down",
+    ];
+    let Some(stem) = name.strip_suffix(".weight") else {
+        return false;
+    };
+    if let Some(at) = stem.find("blk.") {
+        let rest = &stem[at + 4..];
+        return rest.split_once('.').is_some_and(|(_, n)| LAYER.contains(&n));
+    }
+    has(&format!("{stem}.bias"))
+}
+
+/// Place the weights ggml can repack on this CPU in one CPU_REPACK buffer, before the rest are allocated, so ggml's
+/// blocked kernels run their `mul_mat`s. `GGTTS_CPU_REPACK=0` turns it off; `GGTTS_CPU_REPACK_PREFIX` limits it to
+/// weights whose names start with it. Null when nothing is repacked.
+///
+/// # Safety
+/// Every tensor in `made` belongs to a live no-alloc context and is not yet allocated.
+unsafe fn alloc_repacked(made: &BTreeMap<String, T>) -> Result<g::ggml_backend_buffer_t, String> {
+    if std::env::var("GGTTS_CPU_REPACK").as_deref() == Ok("0") {
+        return Ok(ptr::null_mut());
+    }
+    // SAFETY: registry calls, and allocation of tensors the caller owns.
+    unsafe {
+        let buft = g::cpu_repack_buffer_type();
+        if buft.is_null() {
+            return Ok(ptr::null_mut());
+        }
+        let features = g::cpu_features();
+        let prefix = std::env::var("GGTTS_CPU_REPACK_PREFIX").ok();
+        let chosen: Vec<(&String, T)> = made
+            .iter()
+            .filter(|(name, t)| {
+                read_by_mul_mat_only(name, |n| made.contains_key(n))
+                    && repacks_k((***t).type_, (***t).ne[1], &features)
+                    && prefix.as_deref().is_none_or(|p| name.starts_with(p))
+            })
+            .map(|(n, t)| (n, *t))
+            .collect();
+        if chosen.is_empty() {
+            return Ok(ptr::null_mut());
+        }
+        let align = g::ggml_backend_buft_get_alignment(buft);
+        let total: usize = chosen
+            .iter()
+            .map(|(_, t)| g::ggml_backend_buft_get_alloc_size(buft, *t).div_ceil(align) * align)
+            .sum();
+        let buffer = g::ggml_backend_buft_alloc_buffer(buft, total);
+        if buffer.is_null() {
+            return Err("failed to allocate the CPU repack buffer".into());
+        }
+        g::ggml_backend_buffer_set_usage(buffer, g::GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+        let mut talloc = g::ggml_tallocr_new(buffer);
+        for (name, t) in &chosen {
+            if g::ggml_tallocr_alloc(&mut talloc, *t) != g::GGML_STATUS_SUCCESS {
+                g::ggml_backend_buffer_free(buffer);
+                return Err(format!("failed to place {name} in the CPU repack buffer"));
+            }
+        }
+        tracing::info!(
+            target: "ggtts",
+            component = "voxcpm",
+            event = "cpu_repack",
+            "{} weights ({:.0} MB) repacked for ggml's ARM kernels (GGTTS_CPU_REPACK=0 turns it off)",
+            chosen.len(),
+            total as f64 / 1e6
+        );
+        Ok(buffer)
+    }
+}
+
 impl Drop for Model {
     fn drop(&mut self) {
         // SAFETY: owned by this model; nothing else holds them once it is dropped.
         unsafe {
             if !self.buf.is_null() {
                 g::ggml_backend_buffer_free(self.buf);
+            }
+            if !self.repacked.is_null() {
+                g::ggml_backend_buffer_free(self.repacked);
             }
             g::ggml_free(self.ctx);
         }
@@ -705,10 +804,23 @@ impl Model {
             unsafe { g::ggml_set_name(t, cname.as_ptr()) };
             made.insert(name.clone(), t);
         }
+        // SAFETY: every tensor in `made` belongs to `ctx`, a live no-alloc context, and none is allocated yet.
+        let repacked = match unsafe { alloc_repacked(&made) } {
+            Ok(r) => r,
+            Err(e) => {
+                unsafe { g::ggml_free(ctx) };
+                return Err(e);
+            }
+        };
         let buf = match be.alloc(ctx) {
             Ok(buf) => buf,
             Err(e) => {
-                unsafe { g::ggml_free(ctx) };
+                unsafe {
+                    if !repacked.is_null() {
+                        g::ggml_backend_buffer_free(repacked);
+                    }
+                    g::ggml_free(ctx)
+                };
                 return Err(e);
             }
         };
@@ -767,6 +879,7 @@ impl Model {
             be,
             ctx,
             buf,
+            repacked,
             config,
         };
         // From here the model owns the context and the buffer, so an early return frees them.
@@ -1541,5 +1654,54 @@ impl crate::runtime::FlowHead for Model {
         both: bool,
     ) -> Result<Vec<Vec<f32>>, String> {
         self.velocity_ggml(x, previous, steers, t, both)
+    }
+}
+
+#[cfg(test)]
+mod repack_tests {
+    use super::*;
+
+    #[test]
+    fn only_weights_mul_mat_alone_reads_are_repacked() {
+        let names = ["locdit.in_proj.weight", "locdit.in_proj.bias", "stop.stop_head.weight"];
+        let has = |n: &str| names.contains(&n);
+        for yes in [
+            "locdit.blk.0.attn_q.weight",
+            "blk.11.ffn_down.weight",
+            "residual_lm.blk.3.attn_output.weight",
+            "locdit.in_proj.weight",
+        ] {
+            assert!(read_by_mul_mat_only(yes, has), "{yes}");
+        }
+        for no in [
+            "locdit.blk.0.attn_norm.weight",
+            "blk.0.ffn_norm.weight",
+            "output_norm.weight",
+            "token_embd.weight",
+            "stop.stop_head.weight",
+            "locenc.special_token",
+            "locdit.in_proj.bias",
+        ] {
+            assert!(!read_by_mul_mat_only(no, has), "{no}");
+        }
+    }
+
+    #[test]
+    fn q4_k_and_q5_k_repack_only_on_arm_with_dot_product_and_rows_of_eight() {
+        let dot = ["NEON", "DOTPROD"];
+        let i8mm = ["NEON", "MATMUL_INT8"];
+        let x86 = ["AVX2", "FMA", "F16C"];
+        let neon = ["NEON"];
+        for ty in [g::GGML_TYPE_Q4_K, g::GGML_TYPE_Q5_K] {
+            assert!(repacks_k(ty, 1024, &dot));
+            assert!(repacks_k(ty, 1024, &i8mm));
+            assert!(!repacks_k(ty, 1024, &x86), "x86 keeps the plain path");
+            assert!(!repacks_k(ty, 1024, &neon), "no dot product");
+            assert!(!repacks_k(ty, 1020, &dot), "rows not a multiple of 8");
+            assert!(!repacks_k(ty, 0, &dot));
+        }
+        for ty in [g::GGML_TYPE_Q8_0, g::GGML_TYPE_Q6_K, g::GGML_TYPE_F16, g::GGML_TYPE_F32] {
+            assert!(!repacks_k(ty, 1024, &dot));
+        }
     }
 }

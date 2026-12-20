@@ -2,7 +2,7 @@
 
 The five-step candidate changes the flow solve and its output. This run measures
 offline render speed for [#1251](https://github.com/dandelion-love/ggtts/issues/1251).
-The float trace comparison, Cantonese ASR round trip, and blind listening decision
+The float trace comparison and blind listening decision
 are still open. These results provide no basis for changing the default.
 
 ## Setup
@@ -77,6 +77,26 @@ differed between settings for each text.
 | hk-015-a | `2645111b4de3fa888017ff5e0871d88d36f948fcc710e71c13432ee6b830e28d` | `620a5c685a0bda28406d5076af24a8470495dd2cbb9a04e20926da69652ad338` |
 | hk-030-a | `1267cd541b748c9caf8f6203075ab2ccf9ccfd8c96b352b05e5984b8e0f036c8` | `fcdcba7f19ca30f32eac8e45d16de93e99e838a9c50ddf343e7cfcaf04d7706b` |
 | hk-060-a | `ced2b0e6165d949e2e48b391b66e36d9fa93bcbfea630589ae33c23d40b92bae` | `d2bfc3cf5a6168cc32e52a1e4a4d7bdfd20ba24965aaeb24d9816499d0612051` |
+
+## Cantonese transcription screen
+
+We checked the six unique first-repeat FLACs against their fixture texts with
+[the Cantonese judge](../../instruments/examples/python/asr-qwen/judge_worker.py)
+on CPU, qwen-asr 0.0.6 and Qwen3-ASR-1.7B revision
+`7278e1e70fe206f11671096ffdd38061171dd6e5`. Each second repeat was byte-identical
+to its first. We applied Unicode NFKC, case folding and alphanumeric filtering
+to each side before measuring character edit distance. The second count also
+applies OpenCC t2s to both sides to reduce script differences.
+
+| Text | Reference characters | Edits (10 / 5) | Edits after t2s (10 / 5) |
+| --- | ---: | ---: | ---: |
+| hk-015-a | 13 | 5 / 5 | 2 / 2 |
+| hk-030-a | 27 | 6 / 6 | 3 / 3 |
+| hk-060-a | 54 | 16 / 16 | 2 / 2 |
+
+Both settings scored 7 edits over 94 reference characters after script conversion.
+Equal counts on three texts cannot establish equal pronunciation, pacing or
+completeness. Recognizer errors and spelling variants can affect both counts.
 
 The candidate remains unqualified. Render time and file duration cannot identify
 dropped text, repetition or silence. A trace comparison also needs a shared

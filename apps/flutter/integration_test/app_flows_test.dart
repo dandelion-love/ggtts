@@ -767,6 +767,37 @@ Future<void> openRelease(Driver d, PublishedModel model) async {
   }
 }
 
+/// Chooses [model] on the Settings page and saves, as a person switches
+/// models: unlike [chooseRelease], the saved voice is left as it was.
+Future<void> switchInSettings(Driver d, PublishedModel model) async {
+  await d.tap(find.byTooltip('Settings'));
+  final key = switch (model.id) {
+    'hk-cantonese-1.7b' => 'published',
+    'hk-cantonese-0.6b' => 'compact',
+    final id => id,
+  };
+  final tile = find.byKey(Key('model_source_$key'));
+  await d.waitAny([find.text('Save settings')], const Duration(seconds: 30));
+  if (tile.evaluate().isEmpty) {
+    await d.tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  } else {
+    await d.tester.ensureVisible(tile);
+  }
+  await d.tap(tile);
+  await d.tap(find.text('Save settings'));
+  await d.ready(limit: const Duration(minutes: 40));
+  final family = (d.tester.state(
+    find.byType(ReadPage),
+  ) as ReplayHandoffObservation).loadedFamilyForTesting;
+  if (family != model.engine) {
+    throw StateError('Settings chose ${model.id}, but $family loaded');
+  }
+}
+
 /// What a failed preparation says, technical details included, so a red run
 /// names its cause rather than only "Model preparation failed".
 Future<String> preparationFailure(Driver d, PublishedModel model) async {
@@ -1472,6 +1503,45 @@ void main() {
         d.mustComplete(await d.speak('$ext clip short line'));
         d.record.notes.add('$ext clip: imported as "$name" and read');
       }
+      // A clip voice belongs to its own engine. Switch to Qwen3-TTS through
+      // Settings with the clip still chosen, as a person would: its list must
+      // not offer the clip, the page says why, and back on [model] the clip
+      // is chosen again.
+      final clipVoice = shownVoice(d);
+      final qwen = models.firstWhere(
+        (m) => m.id == 'hk-cantonese-0.6b',
+        orElse: () => models.firstWhere(
+          (m) => m.engine == 'qwen3-tts' && !m.requiresVoice,
+          orElse: () => throw StateError('The catalog has no Qwen3-TTS'),
+        ),
+      );
+      await switchInSettings(d, qwen);
+      final qwenVoices = await voiceMenu(d);
+      d.record.notes.add('after switching to ${qwen.id}: ${qwenVoices.join(', ')}');
+      final offered = qwenVoices.where((v) => v.startsWith('Flow clip')).toList();
+      if (offered.isNotEmpty) {
+        throw StateError(
+          '${qwen.id} offers clip voices it cannot use: ${offered.join(', ')}',
+        );
+      }
+      if (shownVoice(d).contains(clipVoice)) {
+        throw StateError('${qwen.id} kept the clip voice "$clipVoice" chosen');
+      }
+      if (find
+          .textContaining('so this model reads with its default voice')
+          .evaluate()
+          .isEmpty) {
+        throw StateError(
+          'Switching to ${qwen.id} did not say the clip voice was set aside',
+        );
+      }
+      await switchInSettings(d, model);
+      if (!shownVoice(d).contains(clipVoice)) {
+        throw StateError(
+          'Back on ${model.id} the voice is "${shownVoice(d)}", not "$clipVoice"',
+        );
+      }
+      d.record.notes.add('back on ${model.id}: "$clipVoice" chosen again');
     });
   }, timeout: const Duration(minutes: 60));
 

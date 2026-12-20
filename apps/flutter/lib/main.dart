@@ -315,6 +315,7 @@ void _controlWorker(
   final session = audio;
   final cancel = cancellation;
   final cancelToken = token;
+  var stopConfirmed = false;
   final clockId = clock;
   final clockApi = adaptiveApi;
   commands.listen((dynamic message) {
@@ -333,7 +334,13 @@ void _controlWorker(
             throw StateError('Could not resume audio.');
           }
           if (clockId != null) clockApi!.clockPause(clockId, false);
+        case 'confirmStop':
+          // This command queues behind Stop, including the audio stop that
+          // follows the native cancellation signal.
+          reply.send(stopConfirmed);
+          return;
         case 'stop':
+          stopConfirmed = false;
           Object? cancelError;
           try {
             if (clockId != null) clockApi!.clockStop(clockId);
@@ -355,6 +362,7 @@ void _controlWorker(
           if (stopResult != 0 && session!.state() != -1) {
             throw StateError('Could not stop audio.');
           }
+          stopConfirmed = stopResult == 0;
         case 'close':
           Object? cleanupError;
           try {
@@ -406,6 +414,16 @@ void renderWorker(Map<String, Object?> request) async {
     await renderWithSession(request, session, closeSession: true);
   } catch (error) {
     (request['port'] as SendPort).send({'error': error.toString()});
+  }
+}
+
+Future<bool> _confirmStop(SendPort control) async {
+  final reply = ReceivePort();
+  try {
+    control.send({'op': 'confirmStop', 'reply': reply.sendPort});
+    return await reply.first.timeout(const Duration(seconds: 1)) == true;
+  } finally {
+    reply.close();
   }
 }
 
@@ -876,6 +894,9 @@ Future<void> renderWithSession(
               ? (available) => port.send({'boundaryAvailable': available})
               : null,
           requireBoundaries: !silent && request['requireBoundaries'] == true,
+          confirmCancellation: request['stopController'] is SendPort
+              ? () => _confirmStop(request['stopController'] as SendPort)
+              : null,
           stopped: () {
             // Silent reads have no output session. Ask the owner of this
             // request before retaining a model after native cancellation.
@@ -1606,6 +1627,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerSystemPrepareBusy,
   "Android's text-to-speech is reading with ggtts. Try again when it ends." =>
     text.readerSystemReadBusy,
+  'Could not start the read. Try again.' => text.readerStartFailed,
   "A session could not be safely closed. Restart the app before another read." =>
     text.readerSessionUnavailable,
   "Model preparation unavailable." => text.readerModelPreparationUnavailable,
@@ -1934,6 +1956,10 @@ class _ReadPageState extends State<ReadPage>
   /// the form the loaded engine reads.
   String _cloneEngine = 'qwen3-tts';
 
+  /// A clip voice a load of another engine family set aside (#1258); a load
+  /// of [_cloneEngine]'s family selects it again.
+  PreparedVoice? _parkedClone;
+
   void _applyClone(Map<String, Object?> document) {
     final clone = _clone;
     if (clone == null) return;
@@ -1982,6 +2008,7 @@ class _ReadPageState extends State<ReadPage>
       // Full invalidation would also close the files in _sharedModelLoad.
       setState(() {
         _clone = selected;
+        _parkedClone = null;
         if (selected != null) _cloneEngine = family;
         _speaker = null;
         _speakerPicked = true;
@@ -2085,6 +2112,7 @@ class _ReadPageState extends State<ReadPage>
   bool? _modelReused;
   Duration? _firstAudioAfter;
   Timer? _readTicker;
+  final _readTick = ValueNotifier<int>(0);
   bool _silentRead = false;
   int? _silentGenerationMs, _silentAudioMs;
   int _silentPieces = 0;
@@ -3148,6 +3176,21 @@ class _ReadPageState extends State<ReadPage>
         _referenceRate = referenceRateOf(caps);
         _referenceFamily = referenceFamilyOf(caps);
         _referenceNeedsTranscript = referenceNeedsTranscript(caps);
+        final cloneChoice = cloneAfterLoad(
+          clone: _clone,
+          cloneEngine: _cloneEngine,
+          parked: _parkedClone,
+          loadedFamily: caps['family'] as String?,
+        );
+        _clone = cloneChoice.clone;
+        _parkedClone = cloneChoice.parked;
+        if (cloneChoice.setAside != null || cloneChoice.restored != null) {
+          // The voice menu shows the new selection; a set-aside clip falls
+          // back to the model's default voice.
+          _speaker = null;
+          _speakerPicked = cloneChoice.restored != null;
+          _voiceMenuRevision++;
+        }
         _activeCodecRuntime = activeCodecRuntimeOf(caps, runtime);
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
@@ -3170,7 +3213,13 @@ class _ReadPageState extends State<ReadPage>
         );
         if (saved != _savedSpeakerSeen) _speakerPicked = false;
         _savedSpeakerSeen = saved;
-        _status = 'Model ready.';
+        final setAside = cloneChoice.setAside;
+        final restored = cloneChoice.restored;
+        _status = setAside != null
+            ? 'Model ready. ${setAside.name} is a ${engineLabel(_cloneEngine)} voice, so this model reads with its default voice.'
+            : restored != null
+            ? 'Model ready. Reading with ${restored.name} again.'
+            : 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
       if (sharedReady && !_prepareStopped) {
@@ -3579,10 +3628,13 @@ class _ReadPageState extends State<ReadPage>
     _nativeLoadDuration = null;
     _modelReused = null;
     _firstAudioAfter = null;
-    // Redraws the elapsed wait until the first audio arrives.
-    _readTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (mounted) setState(() {});
-    });
+    // Render reports actual piece progress. Only live time labels and the
+    // adaptive freshness indicator need periodic updates while waiting.
+    _readTicker = _silentRead
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 250), (_) {
+            _readTick.value++;
+          });
   }
 
   void _stopReadTicker() {
@@ -3959,15 +4011,44 @@ class _ReadPageState extends State<ReadPage>
     bool silent = false,
     String? benchmarkText,
   }) async {
-    if (!await _systemEngine.readStarted()) {
-      if (mounted) {
-        setState(
-          () => _error = "Android's text-to-speech is reading with ggtts. Try again when it ends.",
-        );
-      }
-      return;
+    // Reserve the UI before the platform round trip. Two taps can arrive
+    // before Flutter paints the disabled buttons.
+    if (!mounted || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _errorDetails = null;
+      _detailsErrorLabel = null;
+      _showErrorDetails = false;
+    });
+    if (benchmarkText == null) {
+      FocusScope.of(context).unfocus();
+      if (_activityScroll.hasClients) _activityScroll.jumpTo(0);
     }
     try {
+      if (!await _systemEngine.readStarted()) {
+        if (mounted) {
+          setState(
+            () => _error = "Android's text-to-speech is reading with ggtts. Try again when it ends.",
+          );
+        }
+        return;
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'Could not start the read. Try again.';
+          _detailsErrorLabel = _error;
+          _errorDetails = error.toString();
+        });
+      }
+      return;
+    } finally {
+      // _speakTurn validates the options and takes over synchronously.
+      if (mounted) setState(() => _busy = false);
+    }
+    try {
+      if (!mounted) return;
       await _speakTurn(
         observeEvidence: observeEvidence,
         renderAgain: renderAgain,
@@ -4409,6 +4490,7 @@ class _ReadPageState extends State<ReadPage>
           'text': text,
           if (silent) 'silent': true else 'audio': initial['audio'],
           'token': initial['token'],
+          if (!silent && widget.controlEntry == null) 'stopController': control,
           'cancellable': _cancellable,
           if (adaptive) 'adaptiveClock': initial['adaptiveClock'],
           'queueMonitorManaged': !silent,
@@ -6400,6 +6482,7 @@ class _ReadPageState extends State<ReadPage>
       }),
     );
     _readTicker?.cancel();
+    _readTick.dispose();
     _text.dispose();
     _steering.dispose();
     super.dispose();
@@ -6437,6 +6520,7 @@ class _ReadPageState extends State<ReadPage>
       onManage: () => unawaited(_openVoiceReferences()),
       onSpeaker: (value) => setState(() {
         _clone = null;
+        _parkedClone = null;
         _speaker = value.isEmpty ? null : value;
         _speakerPicked = true;
       }),
@@ -6604,40 +6688,48 @@ class _ReadPageState extends State<ReadPage>
                                 if (!_preparing &&
                                     !_replayActive &&
                                     !(_busy && _control != null))
-                                  FilledButton.icon(
-                                    style: _pendingToken == null
-                                        ? null
-                                        : FilledButton.styleFrom(
-                                            backgroundColor: Theme.of(context)
-                                                .colorScheme
-                                                .secondaryContainer,
-                                            foregroundColor: Theme.of(context)
-                                                .colorScheme
-                                                .onSecondaryContainer,
-                                          ),
-                                    onPressed:
-                                        !_busy &&
-                                            !_savingStreamChoice &&
-                                            _caps != null &&
-                                            _countedReadable
-                                        ? _speak
-                                        : null,
-                                    icon: const Icon(Icons.play_arrow),
-                                    label: Text(strings.readerSpeak),
+                                  Tooltip(
+                                    message: strings.readerSpeakHint,
+                                    child: FilledButton.icon(
+                                      style: _pendingToken == null
+                                          ? null
+                                          : FilledButton.styleFrom(
+                                              backgroundColor: Theme.of(context)
+                                                  .colorScheme
+                                                  .secondaryContainer,
+                                              foregroundColor: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSecondaryContainer,
+                                            ),
+                                      onPressed:
+                                          !_busy &&
+                                              !_savingStreamChoice &&
+                                              _caps != null &&
+                                              _countedReadable
+                                          ? _speak
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.volume_up_outlined,
+                                      ),
+                                      label: Text(strings.readerSpeak),
+                                    ),
                                   ),
                                 if (!_preparing &&
                                     !_replayActive &&
                                     !(_busy && _control != null))
-                                  OutlinedButton.icon(
-                                    onPressed:
-                                        !_busy &&
-                                            !_savingStreamChoice &&
-                                            _caps != null &&
-                                            _countedReadable
-                                        ? () => _speak(silent: true)
-                                        : null,
-                                    icon: const Icon(Icons.multitrack_audio),
-                                    label: Text(strings.readerRender),
+                                  Tooltip(
+                                    message: strings.readerRenderHint,
+                                    child: OutlinedButton.icon(
+                                      onPressed:
+                                          !_busy &&
+                                              !_savingStreamChoice &&
+                                              _caps != null &&
+                                              _countedReadable
+                                          ? () => _speak(silent: true)
+                                          : null,
+                                      icon: const Icon(Icons.multitrack_audio),
+                                      label: Text(strings.readerRender),
+                                    ),
                                   ),
                                 if (_offlineExport != null)
                                   TextButton(
@@ -6813,21 +6905,28 @@ class _ReadPageState extends State<ReadPage>
                                     _adaptiveTrial &&
                                     (_queue.visible ||
                                         _adaptiveMetricsAtUs != null))
-                                  AdaptiveBufferStatus(
-                                    pending: _adaptivePending,
-                                    target: _adaptiveTarget,
-                                    rateMillionths: _adaptiveRateMillionths,
-                                    rateStale: _adaptiveRateStale,
-                                    fresh:
-                                        _adaptiveMetricsAtUs != null &&
-                                        Timeline.now >= _adaptiveMetricsAtUs! &&
-                                        Timeline.now - _adaptiveMetricsAtUs! <=
-                                            1000000,
-                                    paused: _paused,
-                                    lastObserved:
-                                        _gate.terminal ||
-                                        _gate.stopRequested ||
-                                        !_busy,
+                                  AnimatedBuilder(
+                                    animation: _readTick,
+                                    builder: (context, _) =>
+                                        AdaptiveBufferStatus(
+                                          pending: _adaptivePending,
+                                          target: _adaptiveTarget,
+                                          rateMillionths:
+                                              _adaptiveRateMillionths,
+                                          rateStale: _adaptiveRateStale,
+                                          fresh:
+                                              _adaptiveMetricsAtUs != null &&
+                                              Timeline.now >=
+                                                  _adaptiveMetricsAtUs! &&
+                                              Timeline.now -
+                                                      _adaptiveMetricsAtUs! <=
+                                                  1000000,
+                                          paused: _paused,
+                                          lastObserved:
+                                              _gate.terminal ||
+                                              _gate.stopRequested ||
+                                              !_busy,
+                                        ),
                                   ),
                               ],
                             ),
@@ -6849,18 +6948,22 @@ class _ReadPageState extends State<ReadPage>
                                 !_gate.stopRequested &&
                                 _deliveryTimings.length < maxDeliveries) ...[
                               const SizedBox(height: 10),
-                              Text(
-                                readProgress(
-                                  _deliveryTimings.length,
-                                  _plannedPieces,
-                                  _paused ? null : _generationEndMs,
-                                  _planStreamStartUs == null
-                                      ? null
-                                      : (Timeline.now - _planStreamStartUs!) ~/
-                                            1000,
-                                  strings: strings,
+                              AnimatedBuilder(
+                                animation: _readTick,
+                                builder: (context, _) => Text(
+                                  readProgress(
+                                    _deliveryTimings.length,
+                                    _plannedPieces,
+                                    _paused ? null : _generationEndMs,
+                                    _planStreamStartUs == null
+                                        ? null
+                                        : (Timeline.now -
+                                                  _planStreamStartUs!) ~/
+                                              1000,
+                                    strings: strings,
+                                  ),
+                                  key: const Key('read_progress'),
                                 ),
-                                key: const Key('read_progress'),
                               ),
                             ] else if (_busy && !_paused && !_replayed) ...[
                               const SizedBox(height: 10),
@@ -6888,9 +6991,12 @@ class _ReadPageState extends State<ReadPage>
                               if (_readTimingText() != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 12),
-                                  child: Text(
-                                    _readTimingText()!,
-                                    key: const Key('read_timing'),
+                                  child: AnimatedBuilder(
+                                    animation: _readTick,
+                                    builder: (context, _) => Text(
+                                      _readTimingText()!,
+                                      key: const Key('read_timing'),
+                                    ),
                                   ),
                                 ),
                               PlaybackTimeline(
@@ -7350,6 +7456,11 @@ class _ReadPageState extends State<ReadPage>
                         key: const Key('read_to_end'),
                         contentPadding: EdgeInsets.zero,
                         title: Text(strings.readerReadToEnd),
+                        subtitle: Text(
+                          _readToEnd
+                              ? strings.readerAllChaptersHint
+                              : strings.readerThisChapterHint,
+                        ),
                         value: _readToEnd,
                         onChanged: _busy
                             ? null
@@ -7429,8 +7540,6 @@ class _ReadPageState extends State<ReadPage>
                             : null,
                       ),
                     ),
-                    if (!(_busy && _control != null && _cancellable))
-                      Text(strings.readerSpeakChapterHint),
                   ] else
                     TextField(
                       key: const Key('text'),

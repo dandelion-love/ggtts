@@ -414,6 +414,9 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       error = switch (e.message) {
         'format' => appStrings(context).referenceUnsupported,
         'size' => appStrings(context).referenceTooLarge,
+        'preview' => appStrings(context).referencePreviewUnavailable,
+        'invalid:wav' => appStrings(context).referenceInvalidHeader('WAV'),
+        'invalid:flac' => appStrings(context).referenceInvalidHeader('FLAC'),
         _ => appStrings(context).referenceInvalid,
       };
     } catch (_) {
@@ -840,4 +843,64 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+/// The clip voice a load leaves selected (#1258). A clip voice is prepared for
+/// one engine family ([cloneEngine]), so a load of another family sets it aside
+/// and the reader falls back to the model's default voice; a later load of the
+/// family it was prepared for selects it again, unless the reader chose another
+/// voice in between (which clears [parked]). An unknown [loadedFamily] keeps the
+/// selection as it is.
+typedef CloneSelection = ({
+  PreparedVoice? clone,
+  String cloneEngine,
+  PreparedVoice? parked,
+
+  /// The clip voice set aside by this load, for the one-line notice.
+  PreparedVoice? setAside,
+
+  /// The clip voice this load selected again.
+  PreparedVoice? restored,
+});
+
+CloneSelection cloneAfterLoad({
+  required PreparedVoice? clone,
+  required String cloneEngine,
+  required PreparedVoice? parked,
+  required String? loadedFamily,
+}) {
+  if (loadedFamily == null) {
+    return (
+      clone: clone,
+      cloneEngine: cloneEngine,
+      parked: parked,
+      setAside: null,
+      restored: null,
+    );
+  }
+  if (clone != null && cloneEngine != loadedFamily) {
+    return (
+      clone: null,
+      cloneEngine: cloneEngine,
+      parked: clone,
+      setAside: clone,
+      restored: null,
+    );
+  }
+  if (clone == null && parked != null && cloneEngine == loadedFamily) {
+    return (
+      clone: parked,
+      cloneEngine: cloneEngine,
+      parked: null,
+      setAside: null,
+      restored: parked,
+    );
+  }
+  return (
+    clone: clone,
+    cloneEngine: cloneEngine,
+    parked: parked,
+    setAside: null,
+    restored: null,
+  );
 }

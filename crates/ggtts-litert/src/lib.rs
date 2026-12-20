@@ -220,9 +220,18 @@ fn library_dir(symbol: *const c_void) -> Option<PathBuf> {
 /// `<stem>-<key>.xnnpack` form, which every export now replaces. None, and so no cache, when `dir` cannot be made or
 /// the file cannot be read: the export then packs its weights in memory, as without a cache, which is slower to load
 /// and larger but answers the same.
+///
+/// An export given as an open descriptor (`/proc/self/fd/<n>`, [`ggtts_core::fdpath`]) is read through that
+/// descriptor, never reopened by path, and named by the file the descriptor points at, so it gets the key it would
+/// get by that path (#1256).
 pub fn cache_file(dir: &Path, tflite: &Path) -> Option<PathBuf> {
-    let meta = std::fs::metadata(tflite).ok()?;
-    let full = std::fs::canonicalize(tflite).ok()?;
+    let mut file = ggtts_core::fdpath::open(tflite).ok()?;
+    let meta = file.metadata().ok()?;
+    let full = if ggtts_core::fdpath::fd_of(tflite).is_some() {
+        std::fs::read_link(tflite).ok()?
+    } else {
+        std::fs::canonicalize(tflite).ok()?
+    };
     let modified = meta
         .modified()
         .ok()?
@@ -231,10 +240,10 @@ pub fn cache_file(dir: &Path, tflite: &Path) -> Option<PathBuf> {
         .as_nanos();
     let place = fnv1a(FNV_START, full.to_string_lossy().as_bytes());
     let mut content = fnv1a(FNV_START, format!("{}\0{modified}\0", meta.len()).as_bytes());
-    for chunk in edges(tflite, meta.len())? {
+    for chunk in edges(&mut file, meta.len())? {
         content = fnv1a(content, &chunk);
     }
-    let stem = tflite.file_stem()?.to_string_lossy().into_owned();
+    let stem = full.file_stem()?.to_string_lossy().into_owned();
     std::fs::create_dir_all(dir).ok()?;
     let mine = format!("{stem}-{place:016x}-");
     let name = format!("{mine}{content:016x}.xnnpack");
@@ -261,9 +270,8 @@ pub fn cache_file(dir: &Path, tflite: &Path) -> Option<PathBuf> {
 /// The cache key's sample of an export: its first and last 64 KiB (the whole file when it is shorter than 128 KiB).
 const EDGE: u64 = 64 * 1024;
 
-fn edges(file: &Path, len: u64) -> Option<Vec<Vec<u8>>> {
+fn edges(f: &mut std::fs::File, len: u64) -> Option<Vec<Vec<u8>>> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(file).ok()?;
     let mut read = |from: u64, n: u64| -> Option<Vec<u8>> {
         f.seek(SeekFrom::Start(from)).ok()?;
         let mut buf = vec![0u8; n as usize];
@@ -1009,6 +1017,39 @@ mod tests {
         assert!(unrelated.exists(), "another file's cache is kept");
         assert_eq!(cache_file(&cache, &dir.join("missing.tflite")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An export given as `/proc/self/fd/<n>`, whose file no one may open by path, gets the cache it would get by
+    /// path (#1256). Before, `cache_file` reopened the path and returned None, so every load packed its weights again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_export_given_as_a_descriptor_keeps_its_cache_key() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ggtts-litert-cache-fd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = dir.join("litert");
+        let f = dir.join("picked").join("decoder.tflite");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, vec![3u8; 3 * EDGE as usize]).unwrap();
+        let by_path = cache_file(&cache, &f).expect("a cache file by path");
+        let held = std::fs::File::open(&f).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let fd = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd()));
+        let refused = std::fs::File::open(&fd).is_err();
+        let by_fd = cache_file(&cache, &fd);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // Root opens any file; anyone else is refused the path, as an app is refused a picked document.
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(refused, "the test file must refuse a reopen by path");
+        }
+        assert_eq!(
+            by_fd,
+            Some(by_path),
+            "the descriptor's export keeps the key its path has"
+        );
     }
 
     #[test]

@@ -111,7 +111,7 @@ void main() {
       wants: profile.wants,
       destination: (_, f) async =>
           _Destination(Uri.parse('content://provider/document/${f.role}')),
-      source: (f, _) async* {
+      source: (f, _, {from = 0}) async* {
         fetched.add(f.role);
         yield switch (f.role) {
           'talker' => [1, 2, 3],
@@ -230,7 +230,7 @@ void main() {
         wants: wants,
         destination: (_, f) async =>
             _Destination(Uri.parse('content://provider/document/${f.role}')),
-        source: (f, _) async* {
+        source: (f, _, {from = 0}) async* {
           fetched.add(f.role);
           yield switch (f.role) {
             'talker' => [1, 2, 3],

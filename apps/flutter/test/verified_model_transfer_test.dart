@@ -290,7 +290,7 @@ void main() {
       expect(
         e.message,
         'Download interrupted at 859 / 1518 MB. '
-        'Resume to download it again from the start.',
+        'Resume to continue from there.',
       );
       expect(interruptedParts(e.message), ('859', '1518'));
       expect(interruptedParts('Model download interrupted.'), isNull);

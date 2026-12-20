@@ -17,6 +17,19 @@ abstract interface class ModelWriteTransaction {
   Future<void> abort();
 }
 
+/// A transaction that can continue from bytes an earlier, interrupted
+/// transfer of the same pinned file kept. Its [commit] must verify every
+/// stored byte against the pin, because the transfer's own hash never saw the
+/// kept ones.
+abstract interface class ResumableModelWriteTransaction
+    implements ModelWriteTransaction {
+  /// The bytes already in place, which the transfer continues after.
+  int get kept;
+
+  /// Close and leave the bytes written so far, for a later transfer.
+  Future<void> keep();
+}
+
 class ModelTransferCancellation {
   final _signal = Completer<void>();
   bool get isCancelled => _signal.isCompleted;
@@ -43,7 +56,7 @@ class ModelDownloadInterrupted implements Exception {
   /// ([downloadMessage] gives the display language's).
   String get message =>
       'Download interrupted at ${wholeMb(received)} / ${wholeMb(total)} MB. '
-      'Resume to download it again from the start.';
+      'Resume to continue from there.';
 
   @override
   String toString() =>
@@ -110,13 +123,20 @@ Future<Uri> transferVerifiedModel({
   );
   final receiver = _DigestReceiver();
   final hash = sha256.startChunkedConversion(receiver);
-  var received = 0;
+  final kept = transaction is ResumableModelWriteTransaction
+      ? transaction.kept
+      : 0;
+  var received = kept;
   try {
     if (file.sizeBytes <= 0 ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(file.sha256)) {
       throw const FormatException('Invalid model pin');
     }
+    if (kept < 0 || kept >= file.sizeBytes) {
+      throw StateError('Invalid kept model bytes');
+    }
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
+    if (kept > 0) onProgress?.call(kept, file.sizeBytes);
     while (await _next(iterator, cancellation, received, file.sizeBytes)) {
       if (cancellation.isCancelled) throw const ModelTransferCancelled();
       final bytes = iterator.current;
@@ -146,8 +166,10 @@ Future<Uri> transferVerifiedModel({
       throw ModelDownloadInterrupted(received, file.sizeBytes);
     }
     hash.close();
+    // Continued after kept bytes, the hash here covers only the rest: the
+    // transaction's commit verifies the whole stored file instead.
     if (received != file.sizeBytes ||
-        receiver.value.toString() != file.sha256) {
+        (kept == 0 && receiver.value.toString() != file.sha256)) {
       throw const FormatException(
         'Model does not match its pinned size and SHA-256',
       );
@@ -156,7 +178,15 @@ Future<Uri> transferVerifiedModel({
     return await transaction.commit();
   } catch (error, stack) {
     try {
-      await transaction.abort();
+      // An interruption keeps what arrived, for Resume to continue from; any
+      // other end deletes it.
+      if (error is ModelDownloadInterrupted &&
+          transaction is ResumableModelWriteTransaction &&
+          received > 0) {
+        await transaction.keep();
+      } else {
+        await transaction.abort();
+      }
     } catch (cleanup) {
       Error.throwWithStackTrace(
         ModelTemporaryFileCleanupFailure(error, cleanup),
@@ -194,7 +224,7 @@ Future<bool> _next(
 
 final _interrupted = RegExp(
   r'^Download interrupted at ([0-9]+) / ([0-9]+) MB\. '
-  r'Resume to download it again from the start\.$',
+  r'Resume to continue from there\.$',
 );
 
 /// [ModelDownloadInterrupted.message] as its parts, for the display language;

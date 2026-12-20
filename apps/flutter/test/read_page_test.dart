@@ -718,8 +718,7 @@ void main() {
   for (final (locale, message, status, resume, details) in [
     (
       const Locale('en'),
-      'Download interrupted at 859 / 1518 MB. Resume to download it again '
-          'from the start.',
+      'Download interrupted at 859 / 1518 MB. Resume to continue from there.',
       'Model download interrupted.',
       'Resume download',
       'Technical details',
@@ -730,7 +729,7 @@ void main() {
         scriptCode: 'Hant',
         countryCode: 'HK',
       ),
-      '下載於 859 / 1518 MB 時中斷。按「繼續下載」會由頭再下載。',
+      '下載於 859 / 1518 MB 時中斷。按「繼續下載」會由中斷處繼續。',
       '模型下載中斷。',
       '繼續下載',
       '技術詳細資料',

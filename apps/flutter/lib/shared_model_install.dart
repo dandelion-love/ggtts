@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'android_shared_model_storage.dart';
 import 'device_room.dart';
@@ -10,10 +11,23 @@ import 'model_catalog.dart';
 import 'shared_model_inventory.dart';
 import 'verified_model_transfer.dart';
 
+/// The bytes of [file] from byte [from] on. A source asked for a later start
+/// that can only give the whole file throws [ModelRangeRefused].
 typedef ModelSource = Stream<List<int>> Function(
   PublishedModelFile file,
-  ModelTransferCancellation cancellation,
-);
+  ModelTransferCancellation cancellation, {
+  int from,
+});
+
+/// The source could not continue from the kept bytes (a server that ignores
+/// Range, or a `Content-Range` that does not match): start again from zero.
+class ModelRangeRefused implements Exception {
+  const ModelRangeRefused(this.reason);
+  final String reason;
+  @override
+  String toString() => 'Model download cannot continue: $reason';
+}
+
 typedef ModelDestination = Future<ModelWriteTransaction> Function(
   Uri tree,
   PublishedModelFile file,
@@ -66,18 +80,46 @@ Future<SharedModelInventory> installSharedModel({
   for (final file in inventory.missingFilesFor(tree, model)) {
     if (wants != null && !wants(file)) continue;
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
-    final transaction = await destination(tree, file);
-    final uri = await transferVerifiedModel(
-      file: file,
-      // Defer even a synchronously throwing source until the transfer owns
-      // cleanup of the temporary destination.
-      source: (() async* {
-        yield* source(file, cancellation);
-      })(),
-      transaction: transaction,
-      cancellation: cancellation,
-      onProgress: (received, total) => onProgress?.call(file, received, total),
-    );
+    Future<Uri> attempt() async {
+      final transaction = await destination(tree, file);
+      final from = transaction is ResumableModelWriteTransaction
+          ? transaction.kept
+          : 0;
+      try {
+        return await transferVerifiedModel(
+          file: file,
+          // Defer even a synchronously throwing source until the transfer owns
+          // cleanup of the temporary destination.
+          source: (() async* {
+            yield* source(file, cancellation, from: from);
+          })(),
+          transaction: transaction,
+          cancellation: cancellation,
+          onProgress: (received, total) =>
+              onProgress?.call(file, received, total),
+        );
+      } catch (error, stack) {
+        // A continued transfer that could not continue, or whose kept bytes
+        // turned out not to belong to this file, is retried once from zero:
+        // the failed transfer has already deleted its bytes.
+        if (from > 0 &&
+            error is! ModelTransferCancelled &&
+            error is! ModelDownloadInterrupted &&
+            error is! ModelTransferCleanupFailure &&
+            !cancellation.isCancelled) {
+          throw _RestartFromZero(error, stack);
+        }
+        rethrow;
+      }
+    }
+
+    Uri uri;
+    try {
+      uri = await attempt();
+    } on _RestartFromZero {
+      if (cancellation.isCancelled) throw const ModelTransferCancelled();
+      uri = await attempt();
+    }
     inventory = inventory.record(tree, model, file, uri);
     await store.save(inventory);
     // Publication is atomic from the transfer's perspective. Record the
@@ -88,10 +130,20 @@ Future<SharedModelInventory> installSharedModel({
   return inventory;
 }
 
+class _RestartFromZero implements Exception {
+  const _RestartFromZero(this.cause, this.stack);
+  final Object cause;
+  final StackTrace stack;
+}
+
 Future<ModelWriteTransaction> _androidDestination(
   Uri tree,
   PublishedModelFile file,
-) => AndroidSharedModelTransaction.begin(tree: tree, file: file);
+) => AndroidSharedModelTransaction.begin(
+  tree: tree,
+  file: file,
+  resumable: true,
+);
 
 /// Prefer an existing engine cache file if its bytes still match the release.
 /// The transfer checks the pin again while copying, so replacement between
@@ -99,7 +151,7 @@ Future<ModelWriteTransaction> _androidDestination(
 ModelSource preferCachedModelSource(
   Directory cache, {
   ModelSource fallback = httpsModelSource,
-}) => (file, cancellation) async* {
+}) => (file, cancellation, {int from = 0}) async* {
   if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(file.sha256) ||
       !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$').hasMatch(file.filename)) {
     throw const FormatException('Invalid model cache entry.');
@@ -131,9 +183,9 @@ ModelSource preferCachedModelSource(
   }
   if (cancellation.isCancelled) throw const ModelTransferCancelled();
   if (valid) {
-    yield* cached.openRead();
+    yield* cached.openRead(from);
   } else {
-    yield* fallback(file, cancellation);
+    yield* fallback(file, cancellation, from: from);
   }
 };
 
@@ -141,8 +193,49 @@ ModelSource preferCachedModelSource(
 /// subject to the catalog's size and SHA-256 pins before they are published.
 Stream<List<int>> httpsModelSource(
   PublishedModelFile file,
+  ModelTransferCancellation cancellation, {
+  int from = 0,
+}) => _fetchModel(
+  file,
+  cancellation,
+  from,
+  allowed: (uri) =>
+      uri.scheme == 'https' &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      !uri.hasFragment,
+);
+
+/// [httpsModelSource] against a local test server: plain HTTP, and only to the
+/// loopback address. The shipped source stays HTTPS only.
+@visibleForTesting
+Stream<List<int>> loopbackModelSource(
+  PublishedModelFile file,
+  ModelTransferCancellation cancellation, {
+  int from = 0,
+}) => _fetchModel(
+  file,
+  cancellation,
+  from,
+  allowed: (uri) =>
+      uri.scheme == 'http' &&
+      uri.host == InternetAddress.loopbackIPv4.address &&
+      uri.userInfo.isEmpty,
+);
+
+/// `bytes <from>-<size - 1>/<size>`, the only answer that continues the file.
+bool _continues(String? range, int from, int size) =>
+    range == 'bytes $from-${size - 1}/$size';
+
+Stream<List<int>> _fetchModel(
+  PublishedModelFile file,
   ModelTransferCancellation cancellation,
-) async* {
+  int from, {
+  required bool Function(Uri uri) allowed,
+}) async* {
+  if (from < 0 || from >= file.sizeBytes) {
+    throw ArgumentError.value(from, 'from', 'Outside the pinned file');
+  }
   final client = HttpClient();
   // Pins describe the repository bytes, not a transparently decompressed body.
   client.autoUncompress = false;
@@ -151,15 +244,14 @@ Stream<List<int>> httpsModelSource(
     var uri = file.url;
     for (var redirects = 0; redirects <= 5; redirects++) {
       if (cancellation.isCancelled) throw const ModelTransferCancelled();
-      if (uri.scheme != 'https' ||
-          uri.host.isEmpty ||
-          uri.userInfo.isNotEmpty ||
-          uri.hasFragment) {
+      if (!allowed(uri)) {
         throw const FormatException('Invalid model download URL.');
       }
       final request = await client.getUrl(uri);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      if (from > 0)
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-');
       final response = await request.close();
       if (response.isRedirect) {
         final location = response.headers.value(HttpHeaders.locationHeader);
@@ -169,6 +261,22 @@ Stream<List<int>> httpsModelSource(
         }
         uri = uri.resolve(location);
         continue;
+      }
+      if (from > 0) {
+        // Continue only on a 206 for exactly the rest of the file. A server
+        // that sends the whole file (200) or another range cannot continue it.
+        final range = response.headers.value(HttpHeaders.contentRangeHeader);
+        if (response.statusCode != HttpStatus.partialContent ||
+            !_continues(range, from, file.sizeBytes) ||
+            (response.contentLength >= 0 &&
+                response.contentLength != file.sizeBytes - from)) {
+          await response.drain<void>().catchError((_) {});
+          throw ModelRangeRefused(
+            '${response.statusCode} ${range ?? 'without Content-Range'}',
+          );
+        }
+        yield* response;
+        return;
       }
       if (response.statusCode != HttpStatus.ok) {
         throw ModelDownloadRefused(

@@ -32,12 +32,45 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
         }
         return SafPendingModel(resolver, created, stream)
     }
+
+    /** The tree's own document named [temporaryName], reopened to append, with the bytes it already holds. */
+    override fun resume(tree: String, temporaryName: String): PendingSharedModel? {
+        val treeUri = Uri.parse(tree)
+        require(treeUri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(treeUri))
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        val (id, size) = resolver.query(children, columns, null, null, null)?.use { cursor ->
+            var found: Pair<String, Long>? = null
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == temporaryName && !cursor.isNull(2)) {
+                    found = cursor.getString(0) to cursor.getLong(2)
+                    break
+                }
+            }
+            found
+        } ?: return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+        check(uri.authority == treeUri.authority)
+        // "wa" appends: the kept bytes stay as they are and the rest follows them. A provider that cannot append
+        // loses the partial, and the transfer starts again from zero under the same name.
+        val stream = runCatching { resolver.openOutputStream(uri, "wa") }.getOrNull()
+        if (stream == null) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            return null
+        }
+        return SafPendingModel(resolver, uri, stream, size)
+    }
 }
 
 private class SafPendingModel(
     private val resolver: ContentResolver,
     private val uri: Uri,
     private var stream: OutputStream?,
+    override val kept: Long = 0,
 ) : PendingSharedModel {
     override fun write(bytes: ByteArray) { checkNotNull(stream).write(bytes) }
 
@@ -75,6 +108,13 @@ private class SafPendingModel(
             ?: error("The provider could not publish the verified document")
         check(published.scheme == ContentResolver.SCHEME_CONTENT && published.authority == uri.authority)
         return published.toString()
+    }
+
+    override fun keep() {
+        val old = stream
+        stream = null
+        old?.flush()
+        old?.close()
     }
 
     override fun discard() {

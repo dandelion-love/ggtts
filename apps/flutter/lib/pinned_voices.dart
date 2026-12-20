@@ -31,6 +31,23 @@ class PinnedVoice {
   final String? clipName, clipPath;
   final String storyId;
 
+  /// Pins are values: a reload of the store gives new instances of the same
+  /// pins, and the reader must still find the one it chose.
+  @override
+  bool operator ==(Object other) =>
+      other is PinnedVoice &&
+      other.name == name &&
+      other.model == model &&
+      other.seed == seed &&
+      other.speaker == speaker &&
+      other.clipName == clipName &&
+      other.clipPath == clipPath &&
+      other.storyId == storyId;
+
+  @override
+  int get hashCode =>
+      Object.hash(name, model, seed, speaker, clipName, clipPath, storyId);
+
   PinnedVoice renamed(String to) => PinnedVoice(
     name: to,
     model: model,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
@@ -186,6 +187,61 @@ void main() {
       await tester.pumpAndSettle();
       await readAndStop(harness, 1);
       expect(renderOf(renderRequests(harness).last)['seed_salt'], '51');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('a chosen pin survives a re-prepare: rename still finds it', (
+    tester,
+  ) async {
+    final store = CountingPinnedVoiceStore(const [
+      PinnedVoice(
+        name: 'Kept',
+        model: '/models/fixture',
+        seed: 51,
+        speaker: 'hk_voice_343',
+      ),
+    ]);
+    final harness = await Harness.start(
+      tester,
+      seedSalt: true,
+      pinnedVoices: store,
+    );
+    try {
+      for (var i = 0; i < 20 && store.lists < 1; i++) {
+        await harness.tick();
+      }
+      await chooseVoice(tester, 'Pinned · Kept');
+      expect(find.text('Kept · seed 51'), findsOneWidget);
+
+      // The same model prepared again reloads the pins as new instances.
+      final page =
+          tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+      unawaited(page.prepareForTesting());
+      for (var i = 0; i < 100 && store.lists < 2; i++) {
+        await harness.tick();
+      }
+      expect(store.lists, 2);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.text('Kept · seed 51'), findsOneWidget);
+
+      await press(tester, 'rename_pin');
+      await nameIt(tester, 'Renamed');
+      expect(store.voices.single.name, 'Renamed');
+      expect(find.text('Renamed · seed 51'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('voice')));
+      await tester.tap(find.byKey(const Key('voice')));
+      await tester.pumpAndSettle();
+      expect(find.text('Pinned · Renamed'), findsWidgets);
+      expect(find.text('Pinned · Kept'), findsNothing);
+      await tester.tap(find.text('Pinned · Renamed').last);
+      await tester.pumpAndSettle();
+
+      await press(tester, 'delete_pin');
+      expect(store.voices, isEmpty);
     } finally {
       await harness.close();
     }
@@ -1949,6 +2005,21 @@ void main() {
         await harness.close();
       },
     );
+  }
+}
+
+class CountingPinnedVoiceStore extends MemoryPinnedVoiceStore {
+  CountingPinnedVoiceStore(super.voices);
+  int lists = 0;
+
+  @override
+  Future<List<PinnedVoice>> list() async {
+    lists++;
+    // Each read of the store gives new instances, as the file store does.
+    return [
+      for (final voice in voices)
+        PinnedVoice.fromJson(jsonDecode(jsonEncode(voice.toJson())))!,
+    ];
   }
 }
 

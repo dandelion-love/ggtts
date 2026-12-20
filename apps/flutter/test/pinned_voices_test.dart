@@ -61,6 +61,15 @@ void main() {
     }
   });
 
+  test('a pin read back from the store equals the pin that was saved', () {
+    const pin = PinnedVoice(name: 'a', model: 'm', seed: 1, speaker: 's');
+    final back = PinnedVoice.fromJson(pin.toJson())!;
+    expect(identical(back, pin), isFalse);
+    expect(back, pin);
+    expect(back.hashCode, pin.hashCode);
+    expect(back.renamed('b'), isNot(pin));
+  });
+
   test('pins are listed for their own model only', () {
     const a = PinnedVoice(name: 'a', model: 'm1', seed: 1);
     const b = PinnedVoice(name: 'b', model: 'm2', seed: 2);

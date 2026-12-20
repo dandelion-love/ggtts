@@ -1827,6 +1827,9 @@ abstract interface class ReplayHandoffObservation {
   /// While set, Speak always renders and never replays saved audio, so a
   /// timed device-flow read reports an RTF.
   abstract bool renderEveryReadForTesting;
+
+  /// Prepares the selected model again, as a settings save does.
+  Future<void> prepareForTesting();
 }
 
 class _ReadPageState extends State<ReadPage>
@@ -1837,6 +1840,9 @@ class _ReadPageState extends State<ReadPage>
   String? get loadedFamilyForTesting => _caps?['family'] as String?;
   @override
   bool renderEveryReadForTesting = false;
+
+  @override
+  Future<void> prepareForTesting() => _prepare();
 
   /// The engine library's build, part of every replay key (null: no replay).
   late final String? _engineBuild =
@@ -2039,7 +2045,18 @@ class _ReadPageState extends State<ReadPage>
     try {
       final store = _pinStore ??= await widget.openPinnedVoices();
       final pins = await store.list();
-      if (mounted) setState(() => _pins = pins);
+      if (!mounted) return;
+      setState(() {
+        _pins = pins;
+        // A re-prepare of the same model keeps the chosen pin: point it at
+        // the reloaded record, or drop it if the record is gone.
+        final chosen = _pinned;
+        if (chosen != null) {
+          final i = pins.indexOf(chosen);
+          _pinned = i < 0 ? null : pins[i];
+        }
+        _voiceMenuRevision++;
+      });
     } catch (_) {
       // Pins are a convenience: a store that cannot be read leaves none.
     }

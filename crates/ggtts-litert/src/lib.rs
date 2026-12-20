@@ -212,11 +212,14 @@ fn library_dir(symbol: *const c_void) -> Option<PathBuf> {
     }
 }
 
-/// The weight cache file for `tflite` in `dir`: named by the decoder file's name, and keyed by its full path, size and
-/// modification time, so a changed or replaced file never maps another file's packed weights. Older caches of the same
-/// name are removed when a new key is made, so a replaced decoder does not leave its cache behind. None, and so no
-/// cache, when `dir` cannot be made or the file cannot be read: the decoder then packs its weights in memory, as
-/// without a cache, which is slower to load and larger but decodes the same.
+/// The weight cache file for `tflite` in `dir`, named `<stem>-<place>-<content>.xnnpack`. `place` hashes the file's
+/// full path, so two exports with the same name in different folders keep separate caches. `content` hashes its size,
+/// modification time and its first and last 64 KiB, so an export rewritten in place gets a new cache even when its
+/// size and modification time are kept. Older caches of the same export (same stem and place) are removed when a new
+/// key is made, so a replaced export does not leave its cache behind; so are caches of the same stem in the older
+/// `<stem>-<key>.xnnpack` form, which every export now replaces. None, and so no cache, when `dir` cannot be made or
+/// the file cannot be read: the export then packs its weights in memory, as without a cache, which is slower to load
+/// and larger but answers the same.
 pub fn cache_file(dir: &Path, tflite: &Path) -> Option<PathBuf> {
     let meta = std::fs::metadata(tflite).ok()?;
     let full = std::fs::canonicalize(tflite).ok()?;
@@ -226,27 +229,61 @@ pub fn cache_file(dir: &Path, tflite: &Path) -> Option<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    // FNV-1a, 64-bit: stable across Rust versions, unlike std's DefaultHasher.
-    let mut key: u64 = 0xcbf2_9ce4_8422_2325;
-    let id = format!("{}\0{}\0{modified}", full.to_string_lossy(), meta.len());
-    for b in id.as_bytes() {
-        key = (key ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    let place = fnv1a(FNV_START, full.to_string_lossy().as_bytes());
+    let mut content = fnv1a(FNV_START, format!("{}\0{modified}\0", meta.len()).as_bytes());
+    for chunk in edges(tflite, meta.len())? {
+        content = fnv1a(content, &chunk);
     }
     let stem = tflite.file_stem()?.to_string_lossy().into_owned();
     std::fs::create_dir_all(dir).ok()?;
-    let name = format!("{stem}-{key:016x}.xnnpack");
+    let mine = format!("{stem}-{place:016x}-");
+    let name = format!("{mine}{content:016x}.xnnpack");
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             let other = e.file_name().to_string_lossy().into_owned();
-            let older = other
+            let Some(key) = other
                 .strip_prefix(&format!("{stem}-"))
-                .and_then(|k| k.strip_suffix(".xnnpack"));
-            if older.is_some_and(|k| k.len() == 16 && other != name) {
+                .and_then(|k| k.strip_suffix(".xnnpack"))
+            else {
+                continue;
+            };
+            let hex = |k: &str| k.len() == 16 && k.bytes().all(|b| b.is_ascii_hexdigit());
+            let older_form = hex(key);
+            let older_of_mine = other.starts_with(&mine) && other != name && key.len() == 33;
+            if older_form || older_of_mine {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
     Some(dir.join(name))
+}
+
+/// The cache key's sample of an export: its first and last 64 KiB (the whole file when it is shorter than 128 KiB).
+const EDGE: u64 = 64 * 1024;
+
+fn edges(file: &Path, len: u64) -> Option<Vec<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(file).ok()?;
+    let mut read = |from: u64, n: u64| -> Option<Vec<u8>> {
+        f.seek(SeekFrom::Start(from)).ok()?;
+        let mut buf = vec![0u8; n as usize];
+        f.read_exact(&mut buf).ok()?;
+        Some(buf)
+    };
+    if len <= 2 * EDGE {
+        return Some(vec![read(0, len)?]);
+    }
+    Some(vec![read(0, EDGE)?, read(len - EDGE, EDGE)?])
+}
+
+// FNV-1a, 64-bit: stable across Rust versions, unlike std's DefaultHasher.
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn fnv1a(mut key: u64, bytes: &[u8]) -> u64 {
+    for b in bytes {
+        key = (key ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    key
 }
 
 pub fn err(what: impl std::fmt::Display) -> EngineError {
@@ -907,16 +944,20 @@ mod tests {
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, b"one").unwrap();
         let cache = dir.join("litert");
+        std::fs::create_dir_all(&cache).unwrap();
+        let legacy = cache.join("codec-0123456789abcdef.xnnpack");
+        std::fs::write(&legacy, b"old form").unwrap();
         let first = cache_file(&cache, &f).expect("a cache file");
         assert_eq!(
             cache_file(&cache, &f),
             Some(first.clone()),
             "the same file keeps its key"
         );
+        assert!(!legacy.exists(), "a cache in the older form is removed");
         let name = first.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("codec-") && name.ends_with(".xnnpack"), "{name}");
         std::fs::write(&first, b"packed").unwrap();
-        let unrelated = cache.join("other-0123456789abcdef.xnnpack");
+        let unrelated = cache.join("other-0123456789abcdef-0123456789abcdef.xnnpack");
         std::fs::write(&unrelated, b"x").unwrap();
         std::fs::write(&f, b"a different, longer file").unwrap();
         let second = cache_file(&cache, &f).expect("a cache file");
@@ -924,6 +965,55 @@ mod tests {
         assert!(!first.exists(), "the older cache of the same file is removed");
         assert!(unrelated.exists(), "another file's cache is kept");
         assert_eq!(cache_file(&cache, &dir.join("missing.tflite")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_exports_with_one_name_in_two_folders_keep_their_own_caches() {
+        let dir = std::env::temp_dir().join(format!("ggtts-litert-cache-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = dir.join("litert");
+        let a = dir.join("a").join("decoder.tflite");
+        let b = dir.join("b").join("decoder.tflite");
+        for (f, body) in [(&a, b"first export".as_slice()), (&b, b"other export".as_slice())] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, body).unwrap();
+        }
+        let ca = cache_file(&cache, &a).expect("a cache file");
+        std::fs::write(&ca, b"packed a").unwrap();
+        let cb = cache_file(&cache, &b).expect("a cache file");
+        std::fs::write(&cb, b"packed b").unwrap();
+        assert_ne!(ca, cb, "each folder's export has its own cache");
+        assert_eq!(cache_file(&cache, &a), Some(ca.clone()));
+        assert!(ca.exists() && cb.exists(), "loading one never removes the other's");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_export_rewritten_in_place_with_its_size_and_time_kept_gets_a_new_cache() {
+        let dir = std::env::temp_dir().join(format!("ggtts-litert-cache-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = dir.join("litert");
+        let f = dir.join("flow.tflite");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Longer than two edges, so the change at the end is in the sampled tail, not a whole-file hash.
+        let mut body = vec![7u8; 3 * EDGE as usize];
+        std::fs::write(&f, &body).unwrap();
+        let when = std::fs::metadata(&f).unwrap().modified().unwrap();
+        let first = cache_file(&cache, &f).expect("a cache file");
+        *body.last_mut().unwrap() = 8;
+        std::fs::write(&f, &body).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        let meta = std::fs::metadata(&f).unwrap();
+        assert_eq!(meta.len(), 3 * EDGE, "same size");
+        assert_eq!(meta.modified().unwrap(), when, "same modification time");
+        let second = cache_file(&cache, &f).expect("a cache file");
+        assert_ne!(second, first, "new content, new cache");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

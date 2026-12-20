@@ -5,6 +5,7 @@ import 'dart:ui' show SemanticsFlag;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/model_catalog.dart';
@@ -338,6 +339,32 @@ void main() {
       readFailureMessage(interruption, restartRequired: true, hasBook: true),
       contains('Restart the app'),
     );
+  });
+  test('an Android interruption names its cause, never another app', () {
+    String message(int code, {bool hasBook = false}) => readFailureMessage(
+      StateError(androidInterruptionMessage(code)),
+      restartRequired: false,
+      hasBook: hasBook,
+    );
+    expect(message(1), startsWith('Another app took the audio for a moment'));
+    expect(message(2), startsWith('Another app started playing audio'));
+    expect(message(3), startsWith('The read stopped when the app left'));
+    // An output failure, or a cause this build does not know, is generic.
+    expect(message(4), 'Playback was interrupted. Start the read again.');
+    expect(message(-1), 'Playback was interrupted. Start the read again.');
+    expect(
+      message(4, hasBook: true),
+      'Playback was interrupted. Start again from the selected chapter.',
+    );
+    expect(androidInterruptionMessage(1), contains('(focus-transient)'));
+    expect(androidInterruptionMessage(2), contains('(focus)'));
+    expect(androidInterruptionMessage(3), contains('(activity-stopped)'));
+    expect(androidInterruptionMessage(4), contains('(output)'));
+    for (final code in [1, 2, 3, 4, -1]) {
+      final error = StateError(androidInterruptionMessage(code));
+      expect(isAndroidInterruption(error), isTrue);
+    }
+    expect(isAndroidInterruption(StateError('planted failure')), isFalse);
   });
   testWidgets(
     'invalid prepared voice gives a useful action instead of a native log',

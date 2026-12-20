@@ -1599,13 +1599,33 @@ String readFailureMessage(
   if (restartRequired || detail.contains('Restart the app')) {
     return 'The audio session could not be closed safely. Restart the app before another read.';
   }
-  if (detail.contains('Android audio was interrupted.')) {
+  if (isAndroidInterruption(error)) {
+    switch (androidInterruptionCause(error)) {
+      case 'focus-transient':
+        return 'Another app took the audio for a moment, such as a call or a notification, so the read stopped. Continue reading starts it again.';
+      case 'focus':
+        return 'Another app started playing audio, so the read stopped. Continue reading starts it again.';
+      case 'activity-stopped':
+        return 'The read stopped when the app left the screen. Continue reading starts it again.';
+    }
     return hasBook
         ? 'Playback was interrupted. Start again from the selected chapter.'
         : 'Playback was interrupted. Start the read again.';
   }
   return 'The read could not be completed. Check your settings and try again.';
 }
+
+/// Whether a read failed because Android's audio output was interrupted
+/// (focus lost, the app left the screen, or the output failed), not Stop.
+bool isAndroidInterruption(Object error) =>
+    error.toString().contains('Android audio was interrupted');
+
+/// The cause `PlaybackSession` named for an Android interruption (#1082), or
+/// null when it named none.
+String? androidInterruptionCause(Object error) =>
+    RegExp(r'Android audio was interrupted \(([a-z-]+)\)')
+        .firstMatch(error.toString())
+        ?.group(1);
 
 String _displayOptimizeNote(AppLocalizations text, String value) {
   if (value == 'Could not set up for this device; the install is unchanged.') {
@@ -1707,6 +1727,12 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "Playback was interrupted. Start again from the selected chapter." =>
     text.readerInterruptedChapter,
   "Playback was interrupted. Start the read again." => text.readerInterrupted,
+  "Another app took the audio for a moment, such as a call or a notification, so the read stopped. Continue reading starts it again." =>
+    text.readerInterruptedFocusTransient,
+  "Another app started playing audio, so the read stopped. Continue reading starts it again." =>
+    text.readerInterruptedFocus,
+  "The read stopped when the app left the screen. Continue reading starts it again." =>
+    text.readerInterruptedAppLeft,
   "The read could not be completed. Check your settings and try again." =>
     text.readerReadCouldNotComplete,
   "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset." =>
@@ -1938,6 +1964,10 @@ class _ReadPageState extends State<ReadPage>
   // The last load or read was refused for its saved `render.scheduler`; the
   // page offers the default (#828 AC3).
   bool _schedulerRefused = false;
+
+  /// The last read stopped because Android's audio was interrupted: the
+  /// reader offers Continue reading. Nothing resumes until it is tapped.
+  bool _readInterrupted = false;
   bool _prepareStopped = false;
   PrepareCancellation? _prepareCancellation;
   ModelTransferCancellation? _modelTransferCancellation;
@@ -4062,6 +4092,7 @@ class _ReadPageState extends State<ReadPage>
     if (!mounted || _busy) return;
     setState(() {
       _busy = true;
+      _readInterrupted = false;
       _error = null;
       _errorDetails = null;
       _detailsErrorLabel = null;
@@ -5277,6 +5308,9 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) {
         setState(() {
           _schedulerRefused = isSchedulerRefusal(error);
+          _readInterrupted =
+              isAndroidInterruption(error) &&
+              !ResidentWorkerClient.requiresRestart;
           _error = readFailureMessage(
             error,
             restartRequired: ResidentWorkerClient.requiresRestart,
@@ -7361,6 +7395,14 @@ class _ReadPageState extends State<ReadPage>
                                       ? null
                                       : () => _prepare(offline: true),
                                   child: Text(strings.readerRetryPreparation),
+                                ),
+                              if (_readInterrupted &&
+                                  _caps != null &&
+                                  !_preparing)
+                                FilledButton(
+                                  key: const Key('continue_reading'),
+                                  onPressed: _busy ? null : () => _speak(),
+                                  child: Text(strings.readerContinueReading),
                                 ),
                               if (_schedulerRefused && !_preparing)
                                 OutlinedButton(

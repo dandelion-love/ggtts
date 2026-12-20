@@ -101,6 +101,18 @@ abstract interface class PlaybackRecoverySource {
   PlaybackRecoveryCandidate? recoveryCandidate();
 }
 
+/// The error text for an Android interruption with coordinator reason [code]
+/// (`InterruptionReason` in PlaybackCoordinator.kt).
+String androidInterruptionMessage(int code) {
+  final cause = switch (code) {
+    1 => 'focus-transient',
+    2 => 'focus',
+    3 => 'activity-stopped',
+    _ => 'output',
+  };
+  return 'Android audio was interrupted ($cause).';
+}
+
 /// Synchronous per-read output. Other platforms use miniaudio.
 class PlaybackSession
     implements
@@ -244,8 +256,23 @@ class PlaybackSession
   @override
   int state() {
     final value = _native?.state() ?? _callInt('status', '(J)I', [id]);
-    if (value == -2) throw StateError('Android audio was interrupted.');
+    if (value == -2) throw StateError(_interruption());
     return value;
+  }
+
+  /// The interruption with its cause, as the coordinator kept it through
+  /// teardown (#1082): `focus-transient` (a call, a notification), `focus`
+  /// (another app's playback), `activity-stopped` (the app left the screen)
+  /// or `output`. No other app is named; Android does not say which.
+  String _interruption() {
+    if (_native != null) return 'Android audio was interrupted.';
+    int code;
+    try {
+      code = _callInt('reason', '(J)I', [id]);
+    } catch (_) {
+      code = -1;
+    }
+    return androidInterruptionMessage(code);
   }
 
   /// Coherent AudioTrack head snapshot at a validated route revision.
@@ -342,7 +369,7 @@ class PlaybackSession
         buffer.release();
       }
       if (written == -5) return -5;
-      if (written == -3) throw StateError('Android audio was interrupted.');
+      if (written == -3) throw StateError(_interruption());
       if (written < 0) throw StateError('Android audio write failed.');
       if (written == 0) {
         sleep(const Duration(milliseconds: 10));

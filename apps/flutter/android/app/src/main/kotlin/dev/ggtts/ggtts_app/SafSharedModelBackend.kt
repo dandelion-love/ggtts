@@ -33,6 +33,33 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
         return SafPendingModel(resolver, created, stream)
     }
 
+    override fun keptPartials(tree: String): List<String> = children(tree).map { it.second }.filter(::isKeptPartial)
+
+    override fun deletePartial(tree: String, name: String) {
+        require(isKeptPartial(name))
+        val treeUri = Uri.parse(tree)
+        val id = children(tree).firstOrNull { it.second == name }?.first ?: return
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+        check(uri.authority == treeUri.authority)
+        check(DocumentsContract.deleteDocument(resolver, uri)) { "Partial document cleanup failed" }
+    }
+
+    /** The document id and display name of each child of the tree's root. */
+    private fun children(tree: String): List<Pair<String, String>> {
+        val treeUri = Uri.parse(tree)
+        require(treeUri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(treeUri))
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        return resolver.query(uri, columns, null, null, null)?.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(1) ?: continue
+                    add(cursor.getString(0) to name)
+                }
+            }
+        } ?: emptyList()
+    }
+
     /** The tree's own document named [temporaryName], reopened to append, with the bytes it already holds. */
     override fun resume(tree: String, temporaryName: String): PendingSharedModel? {
         val treeUri = Uri.parse(tree)

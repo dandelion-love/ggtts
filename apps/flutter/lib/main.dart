@@ -41,6 +41,7 @@ import 'diagnostic_steering.dart';
 import 'device_profile.dart';
 import 'device_room.dart';
 import 'download_progress.dart';
+import 'model_download_notice.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
@@ -1804,6 +1805,10 @@ abstract interface class ReplayHandoffObservation {
 
   /// The loaded engine's family (`capabilities.family`), or null before a load.
   String? get loadedFamilyForTesting;
+
+  /// While set, Speak always renders and never replays saved audio, so a
+  /// timed device-flow read reports an RTF.
+  abstract bool renderEveryReadForTesting;
 }
 
 class _ReadPageState extends State<ReadPage>
@@ -1812,6 +1817,12 @@ class _ReadPageState extends State<ReadPage>
   int get readIdForTesting => _queueReadId;
   @override
   String? get loadedFamilyForTesting => _caps?['family'] as String?;
+  @override
+  bool renderEveryReadForTesting = false;
+
+  /// The engine library's build, part of every replay key (null: no replay).
+  late final String? _engineBuild =
+      (widget.libraryBuildOverride ?? libraryBuildNative)();
   @override
   (int, Duration)? get replayHandoffForTesting =>
       _replayed && _firstAudioAfter != null
@@ -2731,36 +2742,48 @@ class _ReadPageState extends State<ReadPage>
             ModelTransferCancellation();
         final progressClock = Stopwatch()..start();
         final progressThrottle = DownloadProgressThrottle();
-        return installSharedModel(
-          store: store,
-          inventory: inventory,
-          tree: installTree,
-          model: model,
-          cancellation: cancellation,
-          wants: wants,
-          source: load['cache_dir'] is String
-              ? preferCachedModelSource(Directory(load['cache_dir'] as String))
-              : httpsModelSource,
-          onProgress: (file, received, total) {
-            if (mounted &&
-                !_prepareStopped &&
-                progressThrottle.shouldShow(
-                  file.role,
-                  received,
-                  total,
-                  progressClock.elapsed,
-                )) {
-              setState(() {
-                _downloadProgress = DownloadProgress(
-                  received / 1000000,
-                  total / 1000000,
-                  (received * 100 ~/ total).clamp(0, 100),
-                  0,
-                );
-                _status = 'Preparing model files…';
-              });
-            }
-          },
+        // A foreground service with a progress notification keeps the
+        // download's connection alive while the reader is in the background.
+        return withModelDownloadNotice(
+          const ModelDownloadNotice(),
+          model.title,
+          (notify) => installSharedModel(
+            store: store,
+            inventory: inventory,
+            tree: installTree,
+            model: model,
+            cancellation: cancellation,
+            wants: wants,
+            source: load['cache_dir'] is String
+                ? preferCachedModelSource(
+                    Directory(load['cache_dir'] as String),
+                  )
+                : httpsModelSource,
+            onProgress: (file, received, total) {
+              if (!progressThrottle.shouldShow(
+                file.role,
+                received,
+                total,
+                progressClock.elapsed,
+              )) {
+                return;
+              }
+              // The notification follows the bytes whether or not the
+              // screen is showing them.
+              notify(received, total);
+              if (mounted && !_prepareStopped) {
+                setState(() {
+                  _downloadProgress = DownloadProgress(
+                    received / 1000000,
+                    total / 1000000,
+                    (received * 100 ~/ total).clamp(0, 100),
+                    0,
+                  );
+                  _status = 'Preparing model files…';
+                });
+              }
+            },
+          ),
         );
       },
     );
@@ -4384,6 +4407,7 @@ class _ReadPageState extends State<ReadPage>
         key = await replayKey(
           text: text,
           options: options,
+          engineBuild: _engineBuild,
           pins: _sharedModelLoad == null ? const {} : (_sharedModelPins ?? {}),
         );
       } catch (_) {
@@ -4392,6 +4416,7 @@ class _ReadPageState extends State<ReadPage>
       if (key != null) options[replayKeyOption] = key;
       if (!silent &&
           key != null &&
+          !renderEveryReadForTesting &&
           mayReplayRead(
             renderAgain: renderAgain,
             observeEvidence: observeEvidence,
@@ -6384,12 +6409,14 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// The fallback a refused decoder runtime offers: save the settings with the
-  /// default runtime (no LiteRT file, which ggml refuses) and prepare again.
-  Future<void> _useGgmlDecoder() async {
+  /// default runtime (no saved runtime or LiteRT file) and prepare again. The
+  /// default is the fastest runtime that loads, which for a catalog model is
+  /// its LiteRT GPU export, so the button names the default, not ggml.
+  Future<void> _useDefaultDecoder() async {
     setState(() => _busy = true);
     try {
       final store = await widget.openSettingsStore();
-      await store.save(withGgmlDecoder(await store.load()));
+      await store.save(withDefaultDecoder(await store.load()));
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -7360,9 +7387,9 @@ class _ReadPageState extends State<ReadPage>
                                   _caps == null &&
                                   !_preparing)
                                 OutlinedButton(
-                                  key: const Key('use_ggml_decoder'),
-                                  onPressed: _busy ? null : _useGgmlDecoder,
-                                  child: Text(strings.readerUseGgml),
+                                  key: const Key('use_default_decoder'),
+                                  onPressed: _busy ? null : _useDefaultDecoder,
+                                  child: Text(strings.readerUseDefaultDecoder),
                                 ),
                               if (_missingCachedModel)
                                 OutlinedButton(
@@ -7886,7 +7913,7 @@ String codecRuntimeRefusalMessage(GgttsException error) {
 }
 
 /// The saved settings with the default decoder: no runtime and no LiteRT file.
-Map<String, Object?> withGgmlDecoder(Map<String, Object?> saved) {
+Map<String, Object?> withDefaultDecoder(Map<String, Object?> saved) {
   final doc = Map<String, Object?>.from(saved);
   final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
   load.remove('codec_runtime');

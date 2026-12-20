@@ -16,6 +16,14 @@
   "settingsDecoderRuntimeHelp": "Prepare the model to list the runtimes it supports.",
   "settingsFastestDefault": "Fastest available (default)",
   "settingsSavedChoice": "{choice} (saved)",
+  "settingsNeedsLiteRtCpuFile": "{choice} (unavailable: needs a LiteRT file for the CPU, which this model does not ship)",
+  "@settingsNeedsLiteRtCpuFile": {
+    "placeholders": {
+      "choice": {
+        "type": "String"
+      }
+    }
+  },
   "@settingsSavedChoice": {
     "placeholders": {
       "choice": {
@@ -687,7 +695,7 @@
   "readerDownloadMissing": "Download missing model files",
   "readerRetryPreparation": "Retry preparation",
   "readerUseFastestScheduler": "Use the fastest available scheduler",
-  "readerUseGgml": "Use the ggml decoder",
+  "readerUseDefaultDecoder": "Use the default decoder",
   "readerChooseModel": "Choose model or files",
   "readerUseSharedText": "Use shared text",
   "readerDiscardSharedText": "Discard shared text",

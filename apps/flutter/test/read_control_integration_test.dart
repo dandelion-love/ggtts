@@ -1859,6 +1859,7 @@ class Harness {
           residentForTesting: resident,
           openVoiceStore: openVoiceStore,
           sharedDocumentOverride: sharedDocument,
+          libraryBuildOverride: () => '0.0.0-test abc1234',
           replayPlayerForTesting: replayTesting || replayPlay != null
               ? () => ReplayPlayerFake(
                   playFile: replayPlay,

@@ -501,6 +501,10 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 max_frames: a.load.max_frames,
                 max_audio_s: a.load.max_audio_s,
                 decoder_threads: a.load.decoder_threads,
+                device: match a.load.device.as_deref().unwrap_or("cpu") {
+                    "cuda" => ggtts_voxcpm::backend::Device::Cuda,
+                    _ => ggtts_voxcpm::backend::Device::Cpu,
+                },
             };
             let runtime = ggtts_voxcpm::engine::DecoderChoice {
                 runtime: a.load.codec_runtime.clone(),
@@ -1852,7 +1856,10 @@ mod tests {
             lines.contains(&"engine qwen3-tts backends cpu,cuda".to_string()),
             "{lines:?}"
         );
-        assert!(lines.contains(&"engine voxcpm backends cpu".to_string()), "{lines:?}");
+        assert!(
+            lines.contains(&"engine voxcpm backends cpu,cuda".to_string()),
+            "{lines:?}"
+        );
         assert!(super::engine_lines_for(true, false)
             .iter()
             .all(|l| l.ends_with(" backends cpu")));

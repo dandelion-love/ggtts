@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use ggtts_core::cancel::CancelSignal;
 use ggtts_ggml_sys as g;
 
-use crate::backend::{Backend, GRAPH_SIZE};
+use crate::backend::{Backend, Device, GRAPH_SIZE};
 use crate::layout::{self, Config, Stack, Version};
 use crate::noise::Noise;
 use crate::solver;
@@ -139,6 +139,13 @@ fn read_by_mul_mat_only(name: &str, has: impl Fn(&str) -> bool) -> bool {
         return rest.split_once('.').is_some_and(|(_, n)| LAYER.contains(&n));
     }
     has(&format!("{stem}.bias"))
+}
+
+/// Whether the weights for a backend on `device` go to ggml's CPU repack buffer: on the CPU only. A CUDA backend
+/// keeps every weight in its own buffer, since a weight left in the CPU's repack buffer would run its `mul_mat` on
+/// the CPU fallback (Qwen3-TTS's loader keeps the same rule).
+pub(crate) fn repacks_on(device: Device) -> bool {
+    device == Device::Cpu
 }
 
 /// Place the weights ggml can repack on this CPU in one CPU_REPACK buffer, before the rest are allocated, so ggml's
@@ -804,8 +811,12 @@ impl Model {
             unsafe { g::ggml_set_name(t, cname.as_ptr()) };
             made.insert(name.clone(), t);
         }
-        // SAFETY: every tensor in `made` belongs to `ctx`, a live no-alloc context, and none is allocated yet.
-        let repacked = match unsafe { alloc_repacked(&made) } {
+        let repacked = match repacks_on(be.device) {
+            // SAFETY: every tensor in `made` belongs to `ctx`, a live no-alloc context, and none is allocated yet.
+            true => unsafe { alloc_repacked(&made) },
+            false => Ok(ptr::null_mut()),
+        };
+        let repacked = match repacked {
             Ok(r) => r,
             Err(e) => {
                 unsafe { g::ggml_free(ctx) };
@@ -1660,6 +1671,14 @@ impl crate::runtime::FlowHead for Model {
 #[cfg(test)]
 mod repack_tests {
     use super::*;
+
+    /// On CUDA nothing goes to the CPU repack buffer, or those weights' products would run on the CPU fallback.
+    #[test]
+    fn weights_are_repacked_on_the_cpu_and_never_on_cuda() {
+        assert!(repacks_on(Device::Cpu));
+        assert!(!repacks_on(Device::Cuda));
+        assert!(repacks_on(Device::default()));
+    }
 
     #[test]
     fn only_weights_mul_mat_alone_reads_are_repacked() {

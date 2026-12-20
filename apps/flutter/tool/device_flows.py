@@ -103,6 +103,7 @@ OPT_IN_FLOWS = ["live-benchmark"]
 FUNCTIONAL_FLOWS = {"every-engine", "clip-import"}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
+SCROLLS_EACH_WAY = 6  # picker swipes toward one end of a long file list before turning back
 
 # The clip-size ladder (#972, #991): the independent fixture's target sizes in characters, three texts at each, all
 # read by the size-ladder flow in an order shuffled per run.
@@ -301,6 +302,7 @@ class PickerHelper(threading.Thread):
         self.adb = adb
         self.stop = threading.Event()
         self.log: list[str] = []
+        self.scrolls = 0
 
     def note(self, msg: str) -> None:
         self.log.append(f"{dt.datetime.now().strftime('%H:%M:%S')} {msg}")
@@ -359,12 +361,29 @@ class PickerHelper(threading.Thread):
             self.note(f"pick {EPUB}")
             self.adb.tap(book)
             return
+        if find(nodes, f"files in {FOLDER}"):
+            # Inside the folder already, with neither file in view: the model downloads share this folder and sort
+            # before the clip and the book, so scroll for them. Tapping the folder's own name in the title again
+            # (as this did before) loops forever once the folder holds more files than fit on the screen.
+            self.scroll(nodes)
+            return
         folder = find(nodes, FOLDER)
         if folder:
             self.note(f"open folder {FOLDER}")
             self.adb.tap(folder)
             return
         self.navigate(nodes, "Documents")
+
+    def scroll(self, nodes) -> None:
+        """Swipe the file list by most of its height: down to its end first, then back up, then down again."""
+        self.scrolls += 1
+        ys = [int(n["y"]) for n in nodes if str(n["text"]).startswith("ggtts-")]
+        top, bottom = (min(ys), max(ys)) if len(ys) > 1 else (600, 1600)
+        x = max(int(n["x"]) for n in nodes if str(n["text"]).startswith("ggtts-")) if ys else 500
+        down = (self.scrolls - 1) // SCROLLS_EACH_WAY % 2 == 0
+        a, b = (bottom, top) if down else (top, bottom)
+        self.note(f"scroll the file list {'down' if down else 'up'} for {CLIP}* or {EPUB}")
+        self.adb.shell(f"input swipe {x} {a} {x} {b} 400")
 
     def navigate(self, nodes, name: str) -> None:
         target = find(nodes, name)

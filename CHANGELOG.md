@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+VoxCPM renders about 1.5 times as fast on ARM phones. On a CPU with dot product, its 4-bit and 5-bit weights now run through ggml's blocked kernels, as Qwen3-TTS's q4_0 and q8_0 weights already do. On a Galaxy Z Fold3 the flow head went from 57 to 35 ms per call, and a render from 8.6 to 5.7 times real time. The weights and their precision are unchanged, but the arithmetic is not, so output on such phones differs from earlier releases while staying repeatable. `GGTTS_CPU_REPACK=0` restores the earlier path. Desktop x86 output is unchanged.
+
 VoxCPM2's LiteRT flow head now loads on phones whose CPU flow head differs a little more from the desktop's. Its load check allows a difference of 1e-1, up from 2e-2, which a correct export on a Galaxy Z Fold3 exceeded (2.05e-2). The new figure sits between what correct exports reach and what a planted fault does (0.77 at the smallest), so a flow head with other weights (0.78) or LiteRT's GPU at fp16 (1.68) is still refused.
 
 The model catalog now states the memory a load needs for every release, so the reader's low-memory warning also covers the 0.6B Cantonese model (about 2.0 GB) and the Cantonese Kitten-TTS 2 model (about 3.6 GB). Each figure is the peak resident memory of a load and a 20-character read on a desktop CPU with 4 threads.

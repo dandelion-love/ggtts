@@ -128,9 +128,13 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
         );
         assert_eq!(voice.sample_rate, Some(16_000));
         assert_eq!(registered.reference.unwrap().sample_rate, None);
+        // VoxCPM2 clones a chunk from audio handed with its request; by name, before its version is known, no.
+        assert_eq!(loaded.chunk_reference, version == Version::Two);
+        assert!(!registered.chunk_reference);
         assert_eq!(
             ggtts_core::capabilities::Capabilities {
                 reference: registered.reference,
+                chunk_reference: registered.chunk_reference,
                 ..loaded
             },
             // A build without LiteRT runs its decoder on ggml alone, and one without CUDA on the CPU alone.

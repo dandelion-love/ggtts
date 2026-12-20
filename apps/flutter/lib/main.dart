@@ -41,6 +41,7 @@ import 'diagnostic_steering.dart';
 import 'device_profile.dart';
 import 'device_room.dart';
 import 'download_progress.dart';
+import 'model_download_notice.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
@@ -2701,36 +2702,48 @@ class _ReadPageState extends State<ReadPage>
             ModelTransferCancellation();
         final progressClock = Stopwatch()..start();
         final progressThrottle = DownloadProgressThrottle();
-        return installSharedModel(
-          store: store,
-          inventory: inventory,
-          tree: installTree,
-          model: model,
-          cancellation: cancellation,
-          wants: wants,
-          source: load['cache_dir'] is String
-              ? preferCachedModelSource(Directory(load['cache_dir'] as String))
-              : httpsModelSource,
-          onProgress: (file, received, total) {
-            if (mounted &&
-                !_prepareStopped &&
-                progressThrottle.shouldShow(
-                  file.role,
-                  received,
-                  total,
-                  progressClock.elapsed,
-                )) {
-              setState(() {
-                _downloadProgress = DownloadProgress(
-                  received / 1000000,
-                  total / 1000000,
-                  (received * 100 ~/ total).clamp(0, 100),
-                  0,
-                );
-                _status = 'Preparing model files…';
-              });
-            }
-          },
+        // A foreground service with a progress notification keeps the
+        // download's connection alive while the reader is in the background.
+        return withModelDownloadNotice(
+          const ModelDownloadNotice(),
+          model.title,
+          (notify) => installSharedModel(
+            store: store,
+            inventory: inventory,
+            tree: installTree,
+            model: model,
+            cancellation: cancellation,
+            wants: wants,
+            source: load['cache_dir'] is String
+                ? preferCachedModelSource(
+                    Directory(load['cache_dir'] as String),
+                  )
+                : httpsModelSource,
+            onProgress: (file, received, total) {
+              if (!progressThrottle.shouldShow(
+                file.role,
+                received,
+                total,
+                progressClock.elapsed,
+              )) {
+                return;
+              }
+              // The notification follows the bytes whether or not the
+              // screen is showing them.
+              notify(received, total);
+              if (mounted && !_prepareStopped) {
+                setState(() {
+                  _downloadProgress = DownloadProgress(
+                    received / 1000000,
+                    total / 1000000,
+                    (received * 100 ~/ total).clamp(0, 100),
+                    0,
+                  );
+                  _status = 'Preparing model files…';
+                });
+              }
+            },
+          ),
         );
       },
     );

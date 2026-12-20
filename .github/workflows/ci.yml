@@ -172,7 +172,7 @@ jobs:
         run: cargo test --workspace --features ggtts-cli/ggml --locked -- --nocapture
       - name: The C ABI's tests with its engines (the options-document tests behind ggtts-ffi's ggml feature)
         run: cargo test --locked -p ggtts-ffi --features ggml -- --nocapture
-      - name: The VoxCPM generator on tiny synthetic models (no CLI feature turns its ggml feature on yet)
+      - name: The VoxCPM generator on tiny synthetic models (its own clippy and tests; ggtts-cli's ggml feature also turns it on)
         run: |
           cargo clippy --locked -p ggtts-voxcpm --all-targets --features ggml -- -D warnings
           cargo test --locked -p ggtts-voxcpm --features ggml -- --nocapture

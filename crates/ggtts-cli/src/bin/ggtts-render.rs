@@ -501,6 +501,10 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
                 max_frames: a.load.max_frames,
                 max_audio_s: a.load.max_audio_s,
                 decoder_threads: a.load.decoder_threads,
+                device: match a.load.device.as_deref().unwrap_or("cpu") {
+                    "cuda" => ggtts_voxcpm::backend::Device::Cuda,
+                    _ => ggtts_voxcpm::backend::Device::Cpu,
+                },
             };
             let runtime = ggtts_voxcpm::engine::DecoderChoice {
                 runtime: a.load.codec_runtime.clone(),

@@ -1762,9 +1762,6 @@ fn load_real(
                 .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         "voxcpm" => {
-            if device != Device::Cpu {
-                return Err(arg_err((wording.cpu_only)(engine, device)));
-            }
             let settings = ggtts_voxcpm::engine::Settings {
                 flow_steps: tuning.flow_steps.and_then(|n| u32::try_from(n).ok()),
                 flow_guidance: tuning.flow_guidance,
@@ -1772,6 +1769,10 @@ fn load_real(
                 max_frames: tuning.max_frames,
                 max_audio_s: tuning.max_audio_s,
                 decoder_threads: tuning.decoder_threads,
+                device: match device {
+                    Device::Cpu => ggtts_voxcpm::backend::Device::Cpu,
+                    Device::Cuda => ggtts_voxcpm::backend::Device::Cuda,
+                },
             };
             // `codec` is the model file itself unless a second file was given for the decoder.
             let decoder = (codec != model).then_some(codec);
@@ -1785,8 +1786,8 @@ fn load_real(
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
                 // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
                 // a reference to its parts that outlives a call, so the clones always move together and their
-                // counts are only ever touched by the one thread using the engine. The CPU backend keeps no
-                // per-thread state between graph runs. It takes no instruction (refused before loading).
+                // counts are only ever touched by the one thread using the engine. Neither backend keeps per-thread
+                // state between graph runs (as for Qwen3-TTS). It takes no instruction (refused before loading).
                 .map(|e| unsafe { Held::assume_send(Box::new(e), None) })
                 .map_err(engine_err)
         }

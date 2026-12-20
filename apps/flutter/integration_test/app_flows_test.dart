@@ -477,6 +477,8 @@ class Driver {
         // Save read shows, disabled, from the start of a read: only an
         // enabled one means the read finished.
         enabled('Save read'),
+        // A replay of a read already saved ends without offering Save read.
+        find.text('Replay complete.'),
         find.text('Read stopped.'),
         find.byKey(const Key('error')),
       ],
@@ -518,9 +520,9 @@ class Driver {
     final read = <String, Object?>{
       'label': label,
       'characters': text(find.byKey(const Key('char_count'))),
-      'ended': ['completed', 'stopped', 'failed'][end],
+      'ended': ['completed', 'completed', 'stopped', 'failed'][end],
       'status': statusLine(),
-      'error': end == 2 ? errorLine() : null,
+      'error': end == 3 ? errorLine() : null,
       'rtf_line': rtf,
       if (observeAdaptiveRtf) 'adaptive_rtf_during_read': adaptiveRtf,
       if (observeAdaptiveRtf) 'adaptive_status_at_end': text(adaptiveStatus),
@@ -834,8 +836,19 @@ Future<List<String>> voiceMenu(Driver d) async {
 /// Returns the saved audio file.
 Future<File> readReplaySave(Driver d, String label) async {
   await d.enterText(shortText);
-  final rendered = await d.speak(label, observeReplayHandoff: true);
+  await d.pump();
+  // A read of this text saved by an earlier run would replay, and a replay of
+  // saved audio never offers Save read: render it anew instead.
+  final cached = find.text('Render again').evaluate().isNotEmpty;
+  final rendered = await d.speak(
+    label,
+    observeReplayHandoff: true,
+    button: cached ? 'Render again' : 'Speak',
+  );
   d.mustComplete(rendered);
+  if (rendered['replay_handoff_ms'] != null) {
+    throw StateError('$label: the first read replayed saved audio');
+  }
   final again = await d.speak(
     '$label, again',
     observeReplayHandoff: true,

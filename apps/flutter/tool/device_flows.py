@@ -1429,6 +1429,10 @@ def main(argv: list[str] | None = None) -> int:
             f"--dart-define-from-file={defines}",
         ]
         say(" ".join(cmd))
+        # A picker left open by an earlier run (a timed-out flow) sits over the app, so the test never starts and the
+        # helper keeps answering the stale picker. Close any before the run.
+        for picker in PICKERS:
+            adb.shell(f"am force-stop {picker}", check=False)
         helper = PickerHelper(adb)
         helper.start()
         cooler = None

@@ -965,9 +965,36 @@ Future<void> importClip(
       matching: find.byType(TextField),
     );
     await d.tester.enterText(field, name);
-    await d.pump();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await d.pump(500);
+    // The review step is a lazy list: below the fold its widgets are not
+    // built until scrolled to.
+    Future<void> reach(Finder target) async {
+      if (target.evaluate().isEmpty) {
+        await d.tester.scrollUntilVisible(
+          target,
+          200,
+          scrollable: find
+              .descendant(
+                of: find
+                    .ancestor(
+                      of: find.text('Voice name'),
+                      matching: find.byType(ListView),
+                    )
+                    .first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+      } else {
+        await d.tester.ensureVisible(target);
+      }
+      await d.pump();
+    }
+
+    await reach(find.byType(CheckboxListTile));
     await d.tap(find.byType(CheckboxListTile));
-    await d.tester.ensureVisible(find.text('Save reference'));
+    await reach(find.text('Save reference'));
     await d.tap(find.text('Save reference'));
     final row = find.ancestor(
       of: find.text(name),

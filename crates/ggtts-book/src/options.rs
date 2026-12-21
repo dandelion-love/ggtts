@@ -110,6 +110,9 @@ pub fn refusal(key: &str) -> &'static str {
         | "render.rtf_tie" => {
             "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks"
         }
+        "render.anchor_clip" | "render.anchor_out" => {
+            "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file"
+        }
         _ => "a book does not take it",
     }
 }

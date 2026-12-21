@@ -896,6 +896,24 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "anchor_clip": {
+          "description": "A clip (WAV or FLAC) every chunk is cloned from as the read's voice anchor, so the read keeps a narrator an earlier read chose (one written with --anchor-out); no new anchor is set. It does nothing where the read does not anchor (see --anchor).",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--anchor-clip"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "anchor_out": {
+          "description": "A new file the read's voice anchor is written to, as 32-bit float WAV holding its samples exactly, the moment a chunk sets it and before that chunk is handed on. Nothing is written when the anchor was given (--anchor-clip) or none was set.",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--anchor-out"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "batch_decode": {
           "description": "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are generated, through the decoder's carried-state signature, so the decode runs beside generation instead of after it. The codes are the same; on the default LiteRT decoder file the samples are too, since its whole decode of a long chunk is the same carried stream. auto, unset: carried where the decoder has a carried-state signature, else whole. Other schedulers decode whole.",
           "enum": [

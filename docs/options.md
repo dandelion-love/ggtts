@@ -432,6 +432,18 @@ resumed on this one anchors only its new chunks. On the core API a read returns 
 and `render_kept_plan`'s result), hands it to `Observers::on_anchor` the moment a chunk sets it, and takes a given one
 as `RenderOptions::anchor_clip`.
 
+`render.anchor_clip` and `render.anchor_out` ([#1323](https://github.com/dandelion-love/ggtts/issues/1323)): type path;
+unset is none; phase render, flags `--anchor-clip FILE` and `--anchor-out FILE`, document keys as named. They keep a
+narrator across reads. `render.anchor_out` names a new file the read's anchor is written to, as mono 32-bit float WAV
+holding its samples exactly, the moment a chunk sets it and before that chunk's audio is handed on; an existing file is
+refused. `render.anchor_clip` names a clip (WAV or FLAC, read as every reference clip is) given to every chunk as the
+read's anchor, so no new one is set and nothing is written to `render.anchor_out`. Where the read does not anchor (the
+option off, or an engine without `chunk_reference`) neither does anything. A front end keeps a read's narrator by
+naming `render.anchor_out` on the first read and giving that file as `render.anchor_clip` to the next: rendering
+chapter 3 with `--anchor-out narrator.wav`, then chapter 1 with `--anchor-clip narrator.wav`, reads both with one
+voice. Front ends: `ggtts-render` and every binding (C ABI, Kotlin, Python, and Dart through the C ABI) carry both in
+the render document. A book refuses both: it keeps its anchor in its work directory.
+
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's
 `Profile::objectives` (0.8 s, 10 s and 0.05 for every voice today); phase render, flags `--max-gap-s S`,

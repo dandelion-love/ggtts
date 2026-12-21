@@ -370,3 +370,126 @@ fn a_given_anchor_is_carried_by_every_chunk_and_none_is_set() {
         assert_eq!(read.anchor, None);
     }
 }
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("ggtts-anchor-files-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The render options of a render document on `engine`, as every front end builds them.
+fn options_of(engine: &LatentFake, doc: serde_json::Value, scheduler: &str) -> RenderOptions {
+    let mut o = ggtts_core::options::Options::from_value(doc)
+        .unwrap()
+        .render_options(engine.profile())
+        .unwrap();
+    o.scheduler = scheduler.into();
+    o.level = false;
+    o
+}
+
+/// #1323: `render.anchor_out` writes the anchor a read sets, exactly the samples later chunks were cloned from, and a
+/// second read given that file as `render.anchor_clip` is cloned from it in every chunk, so its chunks after the
+/// anchoring one are the first read's, through every scheduler. Given an anchor, a read writes none.
+#[test]
+fn an_anchor_written_out_and_given_back_keeps_the_narrator() {
+    for (scheduler, rows) in SCHEDULERS {
+        let dir = scratch(scheduler);
+        let out = dir.join("narrator.wav");
+        let mut first = LatentFake::new(rows).anchored();
+        let o = options_of(&first, serde_json::json!({"render": {"anchor_out": out}}), scheduler);
+        let read = render(&mut first, &o);
+        let (samples, rate) = ggtts_core::clip::read_wav(&out).unwrap();
+        assert_eq!(
+            Some((samples.clone(), rate)),
+            first.generator.references[1],
+            "{scheduler}: the file holds exactly what chunk 1 was cloned from"
+        );
+        assert_eq!(
+            read.anchor.as_ref().map(|a| (&a.samples, a.sample_rate)),
+            Some((&samples, rate))
+        );
+
+        let again = dir.join("again.wav");
+        let mut second = LatentFake::new(rows).anchored();
+        let o = options_of(
+            &second,
+            serde_json::json!({"render": {"anchor_clip": out, "anchor_out": again}}),
+            scheduler,
+        );
+        let reread = render(&mut second, &o);
+        assert!(
+            second
+                .generator
+                .references
+                .iter()
+                .all(|r| *r == Some((samples.clone(), rate))),
+            "{scheduler}: every chunk is cloned from the given narrator"
+        );
+        assert_eq!(
+            read.chunks[1..],
+            reread.chunks[1..],
+            "{scheduler}: the chunks after the anchor are the same"
+        );
+        // And so is their audio: the kept samples of chunks 1 on end both reads.
+        let tail: usize = read.chunks[1..]
+            .iter()
+            .map(|c| c.decoded_samples - c.trim_lead_samples - c.trim_tail_samples)
+            .sum();
+        assert!(tail > 0);
+        assert_eq!(
+            read.samples[read.samples.len() - tail..],
+            reread.samples[reread.samples.len() - tail..],
+            "{scheduler}"
+        );
+        assert!(!again.exists(), "{scheduler}: a given anchor is not written out");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// #1323 AC3: where the read does not anchor (an engine without the capability, or `render.anchor` off), nothing is
+/// written and a given clip is not used. A missing clip and a taken output file are refused by their keys.
+#[test]
+fn anchor_files_do_nothing_where_the_read_does_not_anchor_and_are_checked() {
+    let dir = scratch("plain");
+    let clip = dir.join("given.wav");
+    ggtts_core::clip::write_float_wav(&clip, &[0.25; 24_000], 24_000).unwrap();
+    for (anchored, doc) in [
+        (
+            false,
+            serde_json::json!({"render": {"anchor_clip": clip, "anchor_out": dir.join("a.wav")}}),
+        ),
+        (
+            true,
+            serde_json::json!({"render": {"anchor": false, "anchor_clip": clip, "anchor_out": dir.join("b.wav")}}),
+        ),
+    ] {
+        let mut e = if anchored {
+            LatentFake::new(1).anchored()
+        } else {
+            LatentFake::new(1)
+        };
+        let o = options_of(&e, doc, "sequential");
+        let read = render(&mut e, &o);
+        assert!(e.generator.references.iter().all(Option::is_none));
+        assert_eq!(read.anchor, None);
+    }
+    assert!(!dir.join("a.wav").exists() && !dir.join("b.wav").exists());
+
+    let e = LatentFake::new(1).anchored();
+    let refusal = |doc: serde_json::Value| {
+        ggtts_core::options::Options::from_value(doc)
+            .unwrap()
+            .render_options(e.profile())
+            .unwrap_err()
+            .to_string()
+    };
+    let missing = dir.join("missing.wav");
+    assert!(refusal(serde_json::json!({"render": {"anchor_clip": missing}})).starts_with("render.anchor_clip: "));
+    assert_eq!(
+        refusal(serde_json::json!({"render": {"anchor_out": clip}})),
+        format!("render.anchor_out: {} exists: give a new file", clip.display())
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -495,6 +495,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
         #[cfg(feature = "ggml")]
         "voxcpm" => {
             let settings = ggtts_voxcpm::engine::Settings {
+                persistent_pool: a.load.cpu_threadpool.as_deref() == Some("persistent"),
                 flow_steps: a.load.flow_steps.and_then(|n| u32::try_from(n).ok()),
                 flow_guidance: a.load.flow_guidance,
                 temperature: a.load.temperature,

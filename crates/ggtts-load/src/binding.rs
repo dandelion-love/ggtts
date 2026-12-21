@@ -1778,6 +1778,7 @@ fn load_real(
         }
         "voxcpm" => {
             let settings = ggtts_voxcpm::engine::Settings {
+                persistent_pool: tuning.persistent_pool.unwrap_or(false),
                 flow_steps: tuning.flow_steps.and_then(|n| u32::try_from(n).ok()),
                 flow_guidance: tuning.flow_guidance,
                 temperature: tuning.temperature,

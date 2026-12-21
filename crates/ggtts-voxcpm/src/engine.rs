@@ -65,6 +65,8 @@ pub struct Settings {
     /// decoder's count is capped at every decode so that it and the generator, which run at once under the
     /// overlapped scheduler, ask for no more CPUs than this process may use. The samples do not depend on it.
     pub decoder_threads: Option<i32>,
+    /// Reuse sleeping CPU workers between graphs. Off by default.
+    pub persistent_pool: bool,
     /// Where the generator and the ggml decoder run (`load.device`). A voice is still prepared on the CPU.
     pub device: Device,
 }
@@ -736,13 +738,16 @@ impl VoxCpm {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
-        let mut model = Model::load(path, Backend::new(settings.device, threads, None)?)?;
+        let mut model = Model::load(
+            path,
+            Backend::new_with_pool(settings.device, threads, None, settings.persistent_pool)?,
+        )?;
         let flow_runtime = choose_flow(&mut model, runtime, threads, LITERT_LIBRARY)?;
         let beside = Some(threads.max(1) as i32);
         let from = decoder.unwrap_or(path);
         let vae = Vae::load(
             from,
-            Backend::new(settings.device, decoder_threads, beside)?,
+            Backend::new_with_pool(settings.device, decoder_threads, beside, settings.persistent_pool)?,
             Some(model.config.version),
         )
         .map_err(|e| {

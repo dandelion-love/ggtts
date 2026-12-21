@@ -86,7 +86,7 @@
           "x-ggtts-phase": "load"
         },
         "cpu_threadpool": {
-          "description": "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+          "description": "CPU workers for Qwen3-TTS and VoxCPM. per_compute starts workers for each graph. persistent reuses one pool per CPU backend. VoxCPM requires CPU for persistent and sleeps between graphs. Only Qwen3-TTS on Android defaults to persistent. Other loads default to per_compute (identity class exact).",
           "enum": [
             "per_compute",
             "persistent"

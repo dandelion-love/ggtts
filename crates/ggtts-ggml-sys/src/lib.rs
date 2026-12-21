@@ -375,11 +375,27 @@ impl ThreadPool {
     /// # Safety
     /// Plain registry calls. The pool is freed on drop, which must come after every backend it is attached to is freed.
     pub unsafe fn new(threads: i32) -> Result<Self, String> {
+        Self::new_with_sleep(threads, false)
+    }
+
+    /// A pool that starts paused until its first graph and sleeps between graphs.
+    ///
+    /// # Safety
+    /// The pool must outlive every backend it is attached to.
+    pub unsafe fn new_sleeping(threads: i32) -> Result<Self, String> {
+        Self::new_with_sleep(threads, true)
+    }
+
+    unsafe fn new_with_sleep(threads: i32, sleep_when_idle: bool) -> Result<Self, String> {
         if !(1..=512).contains(&threads) {
             return Err(format!("a CPU threadpool needs 1 to 512 threads, not {threads}"));
         }
         let (new, free, set) = threadpool_procs()?;
         let mut params = ggml_threadpool_params_default(threads);
+        if sleep_when_idle {
+            params.poll = 0;
+            params.paused = true;
+        }
         let pool = new(&mut params);
         if pool.is_null() {
             return Err(format!("ggml could not start a pool of {threads} threads"));

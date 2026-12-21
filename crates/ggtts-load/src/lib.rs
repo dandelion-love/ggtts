@@ -365,6 +365,7 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 other => return Err(format!("--device must be cpu or cuda, not {other}")),
             };
             let settings = ggtts_voxcpm::engine::Settings {
+                persistent_pool: req.cpu_threadpool.as_deref() == Some("persistent"),
                 flow_steps: req.flow_steps.and_then(|n| u32::try_from(n).ok()),
                 flow_guidance: req.flow_guidance,
                 temperature: req.temperature,

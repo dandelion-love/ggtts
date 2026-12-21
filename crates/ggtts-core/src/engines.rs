@@ -218,7 +218,13 @@ pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::Flo
 fn voxcpm() -> Capabilities {
     Capabilities {
         devices: vec!["cpu", "cuda"],
-        keys: vec!["sampler.temperature", "length_cap", "codec_runtime", "decoder_threads"],
+        keys: vec![
+            "sampler.temperature",
+            "length_cap",
+            "codec_runtime",
+            "decoder_threads",
+            "threadpool",
+        ],
         codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         flow: Some(VOXCPM_FLOW),
         carried_blocks: true,
@@ -384,7 +390,11 @@ pub const REGISTRY: &[EngineRow] = &[
         device_profiles: None,
         capabilities: voxcpm,
         profile: &VOXCPM_PROFILE,
-        variants: SPLIT,
+        variants: &[
+            ("render.scheduler", &["overlapped", "batched"]),
+            ("render.stream_unit", &["frame", "frame_all"]),
+            ("load.cpu_threadpool", &["persistent"]),
+        ],
         qualifiers: &[],
     },
     // The token fake renders on the Qwen3-TTS profile, joined: the default of every variant option.

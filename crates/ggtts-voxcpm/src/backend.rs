@@ -131,6 +131,17 @@ impl Backend {
                 }
             };
             if backend.is_null() {
+                if device == Device::Cuda {
+                    // No fallback to the CPU (#1278): the engine lists `cuda` as a device, so a load that asked
+                    // for it and cannot have it is refused, and the log says so beside the error.
+                    tracing::warn!(
+                        target: "ggtts",
+                        component = "load",
+                        event = "device_refused",
+                        fields_json = %r#"{"engine":"voxcpm","device":"cuda"}"#,
+                        "load refused: voxcpm on cuda: no CUDA device was found"
+                    );
+                }
                 return Err(match device {
                     Device::Cpu => "failed to initialise the CPU backend".into(),
                     Device::Cuda => "failed to initialise the CUDA backend: no CUDA device was found, or ggml was \

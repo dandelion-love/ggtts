@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run CPU checks and both real-engine CUDA probes for promotion.
+"""Run CPU checks and every real-engine CUDA probe (Qwen3-TTS, Kitten-TTS 2, VoxCPM) for promotion.
 
 Two stages may be taken from earlier evidence instead of rerun (CONTRIBUTING.md, "Promotion"):
 
@@ -54,6 +54,9 @@ PROBES = {
     "kitten": {"script": "crates/ggtts-kitten/scripts/cuda_probe.sh", "packages": ("ggtts-kitten", "ggtts-cli"),
                "extra": ("instruments", "docs/instruments"),
                "env": ["GGML_LIB_DIR", "KITTEN_REPO", "S3_GGUF", "REF_LM", "REF_S3", "REF_COND", "VOICE"]},
+    # The parity dumps it reads are the crate's own fixtures; ggtts-cli renders and is refused a device.
+    "voxcpm": {"script": "crates/ggtts-voxcpm/scripts/cuda_probe.sh", "packages": ("ggtts-voxcpm", "ggtts-cli"),
+               "extra": ("instruments", "docs/instruments"), "env": ["VOXCPM_PARITY_MODEL", "VOXCPM_GGUF"]},
 }
 # The machine fields every probe's inputs carry. A difference in any of them refuses reuse, naming it.
 MACHINE_KEYS = ("gpu", "driver", "cuda_home", "cuda_toolkit", "rustflags", "cargo_encoded_rustflags")

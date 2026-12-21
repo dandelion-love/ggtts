@@ -44,27 +44,31 @@ class GateTest(unittest.TestCase):
         cpu = dict.fromkeys(("fmt", "clippy", "build", "test"), "pass")
         proof = {"cpu": {"status": "pass"}, "cuda": {"status": "pass"}}
         kitten = {"status": "pass", "tq1": {"status": "pass"}}
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, proof, DEVICE_OK), "pass")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"},
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"}, "kitten": kitten}, proof, DEVICE_OK), "pass")
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"},
                                              "kitten": {"status": "incomplete", "tq1": {"status": "pass"}}}, proof, DEVICE_OK), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "fail"}, "kitten": kitten}, {}, DEVICE_OK), "fail")
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "fail"}, "kitten": kitten}, {}, DEVICE_OK), "fail")
         self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}}, proof, DEVICE_OK), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, {}, DEVICE_OK), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten},
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"}, "kitten": kitten}, {}, DEVICE_OK), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"}, "kitten": kitten},
                                        {"cpu": {"status": "pass"}, "cuda": {"status": "fail"}}, DEVICE_OK), "fail")
         # The Kitten probe passing without its TQ1_0 checks is not a pass: unrun or unreported is incomplete.
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": {"status": "pass"}}, proof, DEVICE_OK), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"},
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"}, "kitten": {"status": "pass"}}, proof, DEVICE_OK), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"},
                                              "kitten": {"status": "pass", "tq1": {"status": "incomplete"}}}, proof, DEVICE_OK), "incomplete")
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"},
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"},
                                              "kitten": {"status": "pass", "tq1": {"status": "fail"}}}, proof, DEVICE_OK), "fail")
+        # VoxCPM's probe is required like the others: missing is incomplete, failed is a failure.
+        both = {"qwen": {"status": "pass"}, "kitten": kitten}
+        self.assertEqual(gate.evaluate(cpu, both, proof, DEVICE_OK), "incomplete")
+        self.assertEqual(gate.evaluate(cpu, dict(both, voxcpm={"status": "fail"}), proof, DEVICE_OK), "fail")
         cpu["fmt"] = "fail"
-        self.assertEqual(gate.evaluate(cpu, {"qwen": {"status": "pass"}, "kitten": kitten}, proof, DEVICE_OK), "fail")
+        self.assertEqual(gate.evaluate(cpu, {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"}, "kitten": kitten}, proof, DEVICE_OK), "fail")
 
     def test_the_device_stage_must_pass_or_be_waived(self):
         cpu = dict.fromkeys(("fmt", "clippy", "build", "test"), "pass")
         proof = {"cpu": {"status": "pass"}, "cuda": {"status": "pass"}}
-        gpu = {"qwen": {"status": "pass"}, "kitten": {"status": "pass", "tq1": {"status": "pass"}}}
+        gpu = {"voxcpm": {"status": "pass"}, "qwen": {"status": "pass"}, "kitten": {"status": "pass", "tq1": {"status": "pass"}}}
         self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "pass"}), "pass")
         self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "waived", "waiver": "no phone"}), "pass")
         self.assertEqual(gate.evaluate(cpu, gpu, proof, {"status": "fail"}), "fail")
@@ -858,7 +862,7 @@ class GateTest(unittest.TestCase):
             root = Path(d)
             (root / "rust-toolchain.toml").write_text('channel = "1.2.3"\n')
             paths = ["QWEN3_TTS_CPP", "QWEN3_TTS_BUILD", "TALKER", "CODEC", "GGML_LIB_DIR",
-                     "KITTEN_REPO", "S3_GGUF", "REF_LM", "REF_S3", "REF_COND", "VOICE"]
+                     "KITTEN_REPO", "S3_GGUF", "REF_LM", "REF_S3", "REF_COND", "VOICE", "VOXCPM_PARITY_MODEL", "VOXCPM_GGUF"]
             env = {}
             for name in paths:
                 p = root / name
@@ -941,7 +945,8 @@ def make_repo(path):
     files = {"rust-toolchain.toml": 'channel = "1.2.3"\n', "Cargo.lock": "lock\n", "Cargo.toml": "[workspace]\n",
              "crates/ggtts-core/src/lib.rs": "core\n", "crates/ggtts-qwen3-tts/src/lib.rs": "qwen\n",
              "crates/ggtts-qwen3-tts/scripts/cuda_probe.sh": "probe\n", "crates/ggtts-kitten/src/lib.rs": "kitten\n",
-             "crates/ggtts-kitten/scripts/cuda_probe.sh": "probe\n", "docs/notes.md": "notes\n"}
+             "crates/ggtts-kitten/scripts/cuda_probe.sh": "probe\n", "crates/ggtts-voxcpm/src/lib.rs": "voxcpm\n",
+             "crates/ggtts-voxcpm/scripts/cuda_probe.sh": "probe\n", "docs/notes.md": "notes\n"}
     for rel, text in files.items():
         (path / rel).parent.mkdir(parents=True, exist_ok=True)
         (path / rel).write_text(text)
@@ -1215,12 +1220,12 @@ class MainTest(unittest.TestCase):
         self.repo = self.top / "repo"
         self.base = make_repo(self.repo)
         names = ["QWEN3_TTS_CPP", "QWEN3_TTS_BUILD", "TALKER", "CODEC", "GGML_LIB_DIR", "KITTEN_REPO", "S3_GGUF",
-                 "REF_LM", "REF_S3", "REF_COND", "VOICE"]
+                 "REF_LM", "REF_S3", "REF_COND", "VOICE", "VOXCPM_PARITY_MODEL", "VOXCPM_GGUF"]
         # The real environment (git on Windows needs it), less anything the gate reads.
         self.env = {k: v for k, v in os.environ.items()
                     if k not in names and not k.startswith(("TQ1_", "GGTTS_", "GPU_WAIT"))}
         for name in ["QWEN3_TTS_CPP", "QWEN3_TTS_BUILD", "TALKER", "CODEC", "GGML_LIB_DIR", "KITTEN_REPO", "S3_GGUF",
-                     "REF_LM", "REF_S3", "REF_COND", "VOICE"]:
+                     "REF_LM", "REF_S3", "REF_COND", "VOICE", "VOXCPM_PARITY_MODEL", "VOXCPM_GGUF"]:
             p = self.top / "inputs" / name
             p.mkdir(parents=True)
             (p / "fixture").write_text(name)
@@ -1281,12 +1286,12 @@ class MainTest(unittest.TestCase):
     def test_reuse_skips_unchanged_probes_and_reruns_touched_ones(self):
         code, report, probes, _ = self.run_gate()
         self.assertEqual((code, report["result"], report["schema"]), (0, "pass", gate.SCHEMA))
-        self.assertEqual(len(probes), 2)
+        self.assertEqual(len(probes), len(gate.PROBES))
         self.assertIn("no earlier report", report["reuse"]["refused"])
         commit(self.repo, "docs", **{"docs/notes.md": "x\n"})
         code, report, probes, _ = self.run_gate()
         self.assertEqual((code, report["result"], probes), (0, "pass", []))
-        for name in ("qwen", "kitten"):
+        for name in ("qwen", "kitten", "voxcpm"):
             self.assertTrue(report["gpu"][name]["note"].startswith(f"reused from {self.base} ("), report["gpu"][name])
             self.assertTrue(Path(report["gpu"][name]["reused"]["report"]).is_file())
         commit(self.repo, "kitten", **{"crates/ggtts-kitten/src/lib.rs": "kitten 2\n"})
@@ -1296,7 +1301,7 @@ class MainTest(unittest.TestCase):
         self.assertIn("crates/ggtts-kitten", report["gpu"]["kitten"]["reuse_refused"])
         self.assertIn("reused", report["gpu"]["qwen"])
         code, report, probes, _ = self.run_gate("--no-reuse")
-        self.assertEqual((code, len(probes), report["reuse"]["refused"]), (0, 2, "--no-reuse"))
+        self.assertEqual((code, len(probes), report["reuse"]["refused"]), (0, len(gate.PROBES), "--no-reuse"))
         # A changed model hash reruns the probe that reads it.
         (Path(self.env["TALKER"]) / "fixture").write_text("another talker")
         code, report, probes, _ = self.run_gate()
@@ -1305,14 +1310,14 @@ class MainTest(unittest.TestCase):
 
     def assert_reruns(self, probes, report, names, reason):
         self.assertEqual(sorted(p.split("/")[1] for p in probes), sorted(f"ggtts-{n}" for n in names))
-        for name, crate in (("qwen", "qwen3-tts"), ("kitten", "kitten")):
+        for name, crate in (("qwen", "qwen3-tts"), ("kitten", "kitten"), ("voxcpm", "voxcpm")):
             if crate in names:
                 self.assertIn(reason, report["gpu"][name]["reuse_refused"])
             else:
                 self.assertIn("reused", report["gpu"][name])
 
     def test_the_machine_is_an_input(self):
-        names = ("qwen3-tts", "kitten")
+        names = ("qwen3-tts", "kitten", "voxcpm")
         self.run_gate()
         code, report, probes, _ = self.run_gate()
         self.assertEqual((code, probes), (0, []))
@@ -1336,11 +1341,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual(probes, [])
 
     def test_nvcc_or_nvidia_smi_missing_in_both_runs_reruns(self):
-        names = ("qwen3-tts", "kitten")
+        names = ("qwen3-tts", "kitten", "voxcpm")
         # No nvcc under CUDA_HOME in either run (a prebuilt GGML_LIB_DIR lets the probes pass without one).
         self.toolkit = "unavailable (FileNotFoundError)"
         code, report, probes, _ = self.run_gate()
-        self.assertEqual((code, report["result"], len(probes)), (0, "pass", 2))
+        self.assertEqual((code, report["result"], len(probes)), (0, "pass", len(gate.PROBES)))
         code, report, probes, _ = self.run_gate()
         self.assertEqual(report["result"], "pass")
         self.assert_reruns(probes, report, names, "cuda_toolkit (earlier and now)")
@@ -1356,11 +1361,12 @@ class MainTest(unittest.TestCase):
         self.run_gate()
         commit(self.repo, "cargo config", **{".cargo/config.toml": '[build]\nrustflags = ["-C", "target-cpu=native"]\n'})
         code, report, probes, _ = self.run_gate()
-        self.assert_reruns(probes, report, ("qwen3-tts", "kitten"), ".cargo/config.toml")
+        self.assert_reruns(probes, report, ("qwen3-tts", "kitten", "voxcpm"), ".cargo/config.toml")
         for rel in ("instruments/instruments.yaml", "docs/instruments/instruments.schema.json"):
             commit(self.repo, rel, **{rel: "changed\n"})
             code, report, probes, _ = self.run_gate()
-            self.assert_reruns(probes, report, ("kitten",), rel)
+            # Kitten and VoxCPM both build ggtts-cli, which reads the instrument catalogue.
+            self.assert_reruns(probes, report, ("kitten", "voxcpm"), rel)
         # Files only the crates' own tests read are not inputs.
         commit(self.repo, "scripts", **{"scripts/elsewhere.py": "x\n"})
         code, report, probes, _ = self.run_gate()

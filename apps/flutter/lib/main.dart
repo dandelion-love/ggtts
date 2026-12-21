@@ -2129,6 +2129,22 @@ class _ReadPageState extends State<ReadPage>
     _pinned = null;
   });
 
+  /// Whether Roll can play a preview (#1325): a model is ready and its
+  /// render options can cap a read's length, so the loaded model reads it.
+  bool get _previewAvailable =>
+      _caps != null &&
+      _schema != null &&
+      hasSchemaOption(_schema!, 'render', 'max_read_s');
+
+  /// Roll, then hear a few seconds of the new voice when nothing reads.
+  void _rollAndPreview() {
+    if (_busy) return;
+    _rollSeed();
+    if (_previewAvailable) {
+      unawaited(_speak(previewText: appStrings(context).readerPreviewSentence));
+    }
+  }
+
   void _choosePinned(PinnedVoice pin) => setState(() {
     final clipPath = pin.clipPath;
     _clone = clipPath != null && pin.clipName != null
@@ -2236,7 +2252,7 @@ class _ReadPageState extends State<ReadPage>
           ),
           OutlinedButton.icon(
             key: const Key('roll_seed'),
-            onPressed: _busy ? null : _rollSeed,
+            onPressed: _busy ? null : _rollAndPreview,
             icon: const Icon(Icons.casino_outlined),
             label: Text(strings.readerRollSeed),
           ),
@@ -4378,6 +4394,7 @@ class _ReadPageState extends State<ReadPage>
     bool renderAgain = false,
     bool silent = false,
     String? benchmarkText,
+    String? previewText,
   }) async {
     // Reserve the UI before the platform round trip. Two taps can arrive
     // before Flutter paints the disabled buttons.
@@ -4423,6 +4440,7 @@ class _ReadPageState extends State<ReadPage>
         renderAgain: renderAgain,
         silent: silent,
         benchmarkText: benchmarkText,
+        previewText: previewText,
       );
     } finally {
       await _systemEngine.readEnded();
@@ -4434,6 +4452,7 @@ class _ReadPageState extends State<ReadPage>
     bool renderAgain = false,
     bool silent = false,
     String? benchmarkText,
+    String? previewText,
   }) async {
     final adaptive = !silent && _adaptiveTrial;
     _epubGeneration++;
@@ -4504,9 +4523,12 @@ class _ReadPageState extends State<ReadPage>
       _status = silent ? 'Preparing render…' : 'Preparing read…';
       _startReadClock();
     });
-    final book = benchmarkText == null ? _importedBook : null;
+    final book = benchmarkText == null && previewText == null
+        ? _importedBook
+        : null;
     final text =
         benchmarkText ??
+        previewText ??
         (book != null && book.chapterOffsets.length == book.chapterTitles.length
             ? (_readToEnd
                   ? book.fromChapter(_chapter)
@@ -4634,6 +4656,10 @@ class _ReadPageState extends State<ReadPage>
         readSeed: _seedAvailable ? _readSeed : null,
       );
       matchPreparedOffline(load, render, _preparedOffline);
+      // A preview of a rolled voice (#1325) reads at most a few seconds.
+      if (previewText != null) {
+        (render['render'] as Map)['max_read_s'] = previewSeconds;
+      }
       final prebufferMs = silent
           ? 0
           : effectivePlaybackPrebufferMs(
@@ -4731,6 +4757,7 @@ class _ReadPageState extends State<ReadPage>
       }
       if (key != null) options[replayKeyOption] = key;
       if (!silent &&
+          previewText == null &&
           key != null &&
           !renderEveryReadForTesting &&
           mayReplayRead(
@@ -5597,7 +5624,18 @@ class _ReadPageState extends State<ReadPage>
           _queue.completed();
           _readCompleted = true;
           final kept = _pendingToken;
-          if (kept != null && benchmarkText == null) {
+          // A preview is heard and never kept as a read.
+          if (kept != null && previewText != null) {
+            _pendingToken = null;
+            completedStatus = mounted
+                ? appStrings(context).readerPreviewPlayed
+                : completedStatus;
+            try {
+              await library.discardPending(kept);
+            } catch (_) {
+              // A stage that cannot be removed now is pruned on a later read.
+            }
+          } else if (kept != null && benchmarkText == null) {
             bool isCurrent() =>
                 mounted &&
                 _queueReadId == queueReadId &&

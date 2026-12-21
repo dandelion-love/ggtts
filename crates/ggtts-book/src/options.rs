@@ -113,6 +113,7 @@ pub fn refusal(key: &str) -> &'static str {
         "render.anchor_clip" | "render.anchor_out" => {
             "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file"
         }
+        "render.max_read_s" => "a book renders whole chapters: cap a preview with ggtts-render or a binding",
         _ => "a book does not take it",
     }
 }

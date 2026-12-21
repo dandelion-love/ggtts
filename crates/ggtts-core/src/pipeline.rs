@@ -88,6 +88,11 @@ pub struct RenderOptions {
     /// chunk is handed on: a front end keeps the narrator by giving the file back as `render.anchor_clip`. Nothing is
     /// written for a given anchor.
     pub anchor_out: Option<std::path::PathBuf>,
+    /// The longest a read's audio may be, in seconds (`render.max_read_s`): the chunk that reaches it is cut there
+    /// and is the read's last, and no later chunk is drawn. `None` reads the whole plan. A preview of a voice reads
+    /// with one ([#1325](https://github.com/dandelion-love/ggtts/issues/1325)); unlike `load.max_audio_s`, which caps
+    /// one chunk's draw and is fixed when the engine loads, it is per read.
+    pub max_read_s: Option<f64>,
     /// What a live read's opening is chosen for (#1003): the profile's [`objectives`](Profile::objectives), with
     /// `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie` over them. The planner takes the same.
     pub objectives: crate::planning::Objectives,
@@ -131,6 +136,7 @@ impl RenderOptions {
             anchor: true,
             anchor_clip: None,
             anchor_out: None,
+            max_read_s: None,
             objectives: profile.objectives,
             clock: ReadClock::default(),
         }
@@ -1772,7 +1778,9 @@ pub(crate) fn render_plan_with_offset(
     // into a raw stream with no read progress, and only where the engine's rate predicts no silence.
     let settled;
     let opts = if opts.stream_unit == crate::variants::AUTO_STREAM_UNIT {
+        // A capped read is cut where a kept chunk reaches the cap, so it streams by chunk.
         let frames_ok = obs.on_progress.is_none()
+            && opts.max_read_s.is_none()
             && matches!(
                 output,
                 Output::Stream {
@@ -1789,6 +1797,13 @@ pub(crate) fn render_plan_with_offset(
         opts
     };
     check_contract(engine, opts)?;
+    if opts.max_read_s.is_some() && opts.frame_streams() {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.max_read_s",
+            "a capped read is cut where a kept chunk reaches the cap, and a chunk streamed by frame is heard before \
+             it is kept: stream by chunk",
+        )));
+    }
     // `auto` runs every-chunk frame streaming in order, as sequential does (#800).
     if opts.all_frame_streams() && !matches!(scheduler.name(), "sequential" | "auto") {
         return Err(RenderError::Refused(crate::options::Refusal::new(
@@ -1928,7 +1943,9 @@ pub(crate) fn render_plan_with_offset(
         _ => None,
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
-    let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
+    // Where a capped read ends (`max_read_s`): set by the chunk that reaches the cap, which then stops the scheduler.
+    let capped = std::cell::Cell::new(false);
+    let mut keep = |obs: &mut Observers<'_>, i: usize, mut kept: KeptChunk| -> Result<(), RenderError> {
         if opts.all_frame_streams() && (i != frame_next.get() || !frame_active.get()) {
             return Err(RenderError::Engine(EngineError(
                 "frame_all requires ordered sequential chunks".into(),
@@ -1981,6 +1998,18 @@ pub(crate) fn render_plan_with_offset(
         if i == 0 && lead_s > 0.0 {
             samples.resize(samples.len() + held(lead_s), 0.0);
         }
+        // A capped read keeps what fits: the chunk that reaches the cap is cut there and is the last.
+        let cap = opts
+            .max_read_s
+            .map(|s| (s * f64::from(kept.sample_rate)).round() as usize);
+        let mut capped_here = false;
+        if let Some(cap) = cap {
+            let room = cap.saturating_sub(samples.len());
+            if kept.samples.len() >= room {
+                kept.samples.truncate(room);
+                capped_here = true;
+            }
+        }
         // Join as each chunk is kept: the chunk, then its gap unless it is the last.
         let start = samples.len();
         samples.extend_from_slice(&kept.samples);
@@ -1998,11 +2027,20 @@ pub(crate) fn render_plan_with_offset(
                 "frame and kept sample counts differ".into(),
             )));
         }
-        let trailing_hold_samples = if i + 1 < n { held(hold_s) } else { 0 };
-        if i + 1 < n {
-            let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + trailing_hold_samples;
+        let trailing_hold_samples = if i + 1 < n && !capped_here { held(hold_s) } else { 0 };
+        if i + 1 < n && !capped_here {
+            let mut gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + trailing_hold_samples;
+            // A gap that reaches the cap ends the read there too.
+            if let Some(cap) = cap {
+                let room = cap.saturating_sub(samples.len());
+                if gap >= room {
+                    gap = room;
+                    capped_here = true;
+                }
+            }
             samples.resize(samples.len() + gap, 0.0);
         }
+        let is_last = i + 1 == n || capped_here;
         if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
         }
@@ -2049,7 +2087,7 @@ pub(crate) fn render_plan_with_offset(
                 (span.1, samples.len()),
                 boundary.sentence_end,
                 boundary.paragraph_end,
-                i + 1 == n,
+                is_last,
             )?;
         }
         if opts.all_frame_streams() {
@@ -2084,6 +2122,11 @@ pub(crate) fn render_plan_with_offset(
             span,
             stop: last.stop,
         });
+        if capped_here {
+            // Ends the scheduler: no later chunk is drawn, and the read is returned as it stands.
+            capped.set(true);
+            return Err(RenderError::Stopped);
+        }
         Ok(())
     };
     let ran = scheduler.resolve(&mut work);
@@ -2111,7 +2154,10 @@ pub(crate) fn render_plan_with_offset(
             return Err(RenderError::Stopped);
         }
     }
-    scheduler.run(&mut work, &mut keep)?;
+    match scheduler.run(&mut work, &mut keep) {
+        Err(RenderError::Stopped) if capped.get() => {}
+        r => r?,
+    }
     let batches = std::mem::take(&mut work.batches);
     let batch_decode = work.batch_decode;
     let anchor = work.anchor.take();

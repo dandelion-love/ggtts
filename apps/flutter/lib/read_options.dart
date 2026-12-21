@@ -147,6 +147,9 @@ Map<String, Object?> loadOptions(
 }) => composeLoadDocument({}, cacheDir, offline: offline, speaker: speaker);
 
 /// Carry the caller's shared render and output options without mutating settings.
+/// How long Roll's preview of a voice is, in seconds (`render.max_read_s`).
+const previewSeconds = 5.0;
+
 Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,

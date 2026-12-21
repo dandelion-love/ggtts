@@ -2029,6 +2029,56 @@ class _ReadPageState extends State<ReadPage>
   /// The pinned voice the reader chose, while its voice and seed are unchanged.
   PinnedVoice? _pinned;
 
+  /// The saved clip voices the voice menu lists, for a model that declares
+  /// references (#1314).
+  List<VoiceReference> _clips = const [];
+
+  Future<void> _loadClips() async {
+    if (_referenceFamily == null) {
+      if (_clips.isNotEmpty) setState(() => _clips = const []);
+      return;
+    }
+    try {
+      final clips = await (await widget.openVoiceStore()).list();
+      if (!mounted) return;
+      setState(() {
+        _clips = clips;
+        _voiceMenuRevision++;
+      });
+    } catch (_) {
+      // The menu still offers Manage voices, which reports the error.
+    }
+  }
+
+  /// Choose a saved clip voice from the menu: it is prepared for the loaded
+  /// engine as Manage voices prepares it.
+  Future<void> _chooseClip(VoiceReference item) async {
+    final family = _referenceFamily;
+    if (family == null) return;
+    setState(() => _voiceMenuRevision++);
+    try {
+      final path = await prepareVoiceReference(
+        item,
+        family == 'qwen3-tts' ? null : writeClipVoiceRecord,
+      );
+      if (!mounted) return;
+      setState(() {
+        _clone = (name: item.name, path: path);
+        _parkedClone = null;
+        _pinned = null;
+        _cloneEngine = family;
+        _speaker = null;
+        _speakerPicked = true;
+        _voiceMenuRevision++;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(appStrings(context).referencePrepareFailed)),
+      );
+    }
+  }
+
   bool get _seedAvailable =>
       _schema != null && hasSchemaOption(_schema!, 'render', 'seed_salt');
 
@@ -2254,6 +2304,8 @@ class _ReadPageState extends State<ReadPage>
         ),
       );
       if (!mounted) return;
+      // Manage voices may have added or deleted clips the menu lists.
+      unawaited(_loadClips());
       final previous = _clone;
       if (selected == null &&
           (previous == null || await File(previous.path).exists())) {
@@ -3512,6 +3564,7 @@ class _ReadPageState extends State<ReadPage>
         debugPrint('ggtts-read: model ready');
       });
       if (_seedAvailable) unawaited(_loadPins());
+      unawaited(_loadClips());
       if (sharedReady && !_prepareStopped) {
         final backend = caps['backend'];
         if (backend is String &&
@@ -6803,9 +6856,8 @@ class _ReadPageState extends State<ReadPage>
   Widget build(BuildContext context) {
     final strings = appStrings(context);
     _updateTextCounts();
-    final names =
-        (_caps?['speaker_names'] as List?)?.whereType<String>().toList() ??
-        <String>[];
+    final choices = voiceChoicesOf(_caps, seedAvailable: _seedAvailable);
+    final names = choices.speakers;
     final voiceOptions = [
       '',
       ...names,
@@ -6832,6 +6884,10 @@ class _ReadPageState extends State<ReadPage>
       busy: _busy,
       onManage: () => unawaited(_openVoiceReferences()),
       onPinned: _choosePinned,
+      clips: choices.clips ? _clips : const [],
+      onClip: (item) => unawaited(_chooseClip(item)),
+      generated: choices.generated,
+      generatedSeed: _readSeed,
       onSpeaker: (value) => setState(() {
         _clone = null;
         _parkedClone = null;

@@ -331,6 +331,33 @@ struct Graph<'m> {
     inputs: Vec<(T, Vec<u8>)>,
 }
 
+// One fixed batch for the duration of one patch. The backend scheduler is shared:
+// do not run another graph between the allocation and the final Euler step.
+struct PatchGraph<'m> {
+    graph: Graph<'m>,
+    outputs: Vec<T>,
+    noisy: usize,
+    time: usize,
+}
+
+impl PatchGraph<'_> {
+    fn refresh(&mut self, x: &[f32], t: f32) -> Result<Vec<Vec<f32>>, String> {
+        let width = self.graph.model.config.flow.hidden as usize;
+        let embedding = solver::time_embedding(t, width);
+        for (slot, data) in [(self.noisy, x), (self.time, embedding.as_slice())] {
+            let bytes = &mut self.graph.inputs[slot].1;
+            if bytes.len() != std::mem::size_of_val(data) {
+                return Err("flow input changed shape within one patch".into());
+            }
+            // SAFETY: a slice of initialized f32 values covers exactly this many bytes.
+            bytes.copy_from_slice(unsafe {
+                std::slice::from_raw_parts(data.as_ptr().cast(), std::mem::size_of_val(data))
+            });
+        }
+        self.graph.compute(&self.outputs)
+    }
+}
+
 impl Drop for Graph<'_> {
     fn drop(&mut self) {
         // SAFETY: owned.
@@ -595,12 +622,25 @@ impl<'m> Graph<'m> {
 
     /// Allocate, set the inputs, compute, and read `outputs` back.
     fn run(self, outputs: &[T]) -> Result<Vec<Vec<f32>>, String> {
+        self.allocate()?;
+        self.compute(outputs)
+    }
+
+    fn allocate(&self) -> Result<(), String> {
         let be = &self.model.be;
         unsafe {
             g::ggml_backend_sched_reset(be.sched);
             if !g::ggml_backend_sched_alloc_graph(be.sched, self.gf) {
                 return Err("ggml_backend_sched_alloc_graph failed".into());
             }
+        }
+        Ok(())
+    }
+
+    // ggml may recycle even input storage after its last reader. Restore every input.
+    fn compute(&self, outputs: &[T]) -> Result<Vec<Vec<f32>>, String> {
+        let be = &self.model.be;
+        unsafe {
             for (x, bytes) in &self.inputs {
                 g::ggml_backend_tensor_set(*x, bytes.as_ptr().cast(), 0, bytes.len());
             }
@@ -1276,11 +1316,24 @@ impl Model {
         t: f32,
         both: bool,
     ) -> Result<Vec<Vec<f32>>, String> {
+        let patch = self.patch_graph(x, previous, steers, t, both)?;
+        patch.graph.run(&patch.outputs)
+    }
+
+    fn patch_graph(
+        &self,
+        x: &[f32],
+        previous: &[f32],
+        steers: &[&[f32]],
+        t: f32,
+        both: bool,
+    ) -> Result<PatchGraph<'_>, String> {
         let c = &self.config;
         let (feat, frames, width) = (c.feat_dim as usize, c.patch_size as usize, c.flow.hidden as usize);
         let r = steers.len();
         let mut gr = Graph::new(self)?;
         let ctx = gr.ctx;
+        let noisy_slot = gr.inputs.len();
         let x = gr.input(&[feat, frames * r], x);
         let previous = gr.input(&[feat, frames * r], previous);
         let embed = |gr: &mut Graph, t: f32, mlp: &[Linear; 2]| {
@@ -1289,6 +1342,7 @@ impl Model {
             gr.linear(mlp[1], h)
         };
         // The second embedding is of a time difference the released models always leave at zero.
+        let time_slot = gr.inputs.len();
         let time = embed(&mut gr, t, &self.time);
         let delta = embed(&mut gr, 0.0, &self.delta_time);
         let time = unsafe { g::ggml_add(ctx, time, delta) };
@@ -1341,7 +1395,12 @@ impl Model {
         let outs: Vec<T> = (0..sequences)
             .map(|si| gr.output(gr.linear(self.flow_out, gr.columns(read, si * n + lead, frames))))
             .collect();
-        gr.run(&outs)
+        Ok(PatchGraph {
+            graph: gr,
+            outputs: outs,
+            noisy: noisy_slot,
+            time: time_slot,
+        })
     }
 
     /// Generate latent patches for `tokens` (a request: the text's tokens, then the audio-start token).
@@ -1555,13 +1614,24 @@ impl Model {
                 lane.x.iter_mut().for_each(|v| *v *= first.temperature);
             }
             let mut flow_rows = 0;
+            let mut patch: Option<PatchGraph<'_>> = None;
             for step in &schedule {
                 let Some(t) = step.ask else { continue };
                 let xs: Vec<f32> = lanes.iter().flat_map(|l| l.x.iter().copied()).collect();
                 let previous: Vec<f32> = lanes.iter().flat_map(|l| l.previous.iter().copied()).collect();
                 let steers: Vec<&[f32]> = lanes.iter().map(|l| l.steer.as_slice()).collect();
                 // At guidance 1 the guided velocity is the steered one, so the unsteered half is not asked for.
-                let asked = self.velocity(&xs, &previous, &steers, t, both)?;
+                let asked = if self.be.device != Device::Cpu || self.flow_head.is_some() {
+                    self.velocity(&xs, &previous, &steers, t, both)?
+                } else if let Some(graph) = patch.as_mut() {
+                    graph.refresh(&xs, t)?
+                } else {
+                    let graph = self.patch_graph(&xs, &previous, &steers, t, both)?;
+                    graph.graph.allocate()?;
+                    let result = graph.graph.compute(&graph.outputs)?;
+                    patch = Some(graph);
+                    result
+                };
                 if asked.len() != live * if both { 2 } else { 1 } {
                     return Err("the flow graph gave the wrong outputs".into());
                 }
@@ -1586,6 +1656,7 @@ impl Model {
                     }
                 }
             }
+            drop(patch);
             let flow = share(started.elapsed());
 
             // Each row's patch is finished: hand it out, and see which rows go on.

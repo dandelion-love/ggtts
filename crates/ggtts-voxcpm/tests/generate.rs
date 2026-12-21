@@ -749,3 +749,30 @@ fn a_primed_voice_draws_what_the_voice_read_afresh_draws() {
         }
     }
 }
+
+// A fresh graph per step is the independent reference for every velocity.
+// Include row replacement and shrinking batches, then switch guidance on the same model.
+#[test]
+fn every_step_matches_a_fresh_flow_graph() {
+    for version in [Version::One, Version::Two] {
+        let model = load(version);
+        model.trace_flow();
+        let _ = batch(&model, &[2, 4, 1], 2, None);
+        for guidance in [1.0, 2.0] {
+            let mut s = settings(2);
+            s.steps = 10;
+            s.guidance = guidance;
+            run(&model, &s, &mut Seeded(55));
+        }
+        let calls = model.take_flow_trace();
+        assert!(calls.iter().any(|c| c.steers.len() == 2));
+        assert!(calls.iter().any(|c| !c.both));
+        for call in calls {
+            let steers: Vec<_> = call.steers.iter().map(Vec::as_slice).collect();
+            let fresh = model
+                .velocity_ggml(&call.x, &call.previous, &steers, call.t, call.both)
+                .unwrap();
+            assert_eq!(call.velocities, fresh);
+        }
+    }
+}

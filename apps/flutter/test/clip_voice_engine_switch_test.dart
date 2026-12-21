@@ -90,6 +90,7 @@ void main() {
       await t.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: store.load,
             openSettingsStore: () async => store,
             openVoiceStore: () async => OneVoice(

@@ -1643,6 +1643,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             prepare: (_) async => {
               'schema': <String, Object?>{},
               'capabilities': <String, Object?>{},
@@ -2149,6 +2150,7 @@ class Harness {
               )
             : null,
         home: ReadPage(
+          collapseModelWhenReady: false,
           residentForTesting: resident,
           openVoiceStore: openVoiceStore,
           openPinnedVoices: () async =>

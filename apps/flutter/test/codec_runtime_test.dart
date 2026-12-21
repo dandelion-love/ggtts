@@ -238,6 +238,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: store.load,
           openSettingsStore: () async => store,
           prepare: (document) async {
@@ -270,6 +271,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: store.load,
           openSettingsStore: () async => store,
           prepare: (document) async {

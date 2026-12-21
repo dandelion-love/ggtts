@@ -2248,6 +2248,7 @@ class _ReadPageState extends State<ReadPage>
     final pin = _pinned;
     if (pin == null) return;
     await _savePins([..._pins.where((p) => p != pin)]);
+    await dropPinAnchor(pin.anchorPath);
     if (mounted) {
       setState(() {
         _voiceMenuRevision++;

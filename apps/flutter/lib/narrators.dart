@@ -135,6 +135,25 @@ Future<String> keepPinAnchor(String from, Directory root) async {
   return to;
 }
 
+/// Delete the narrator a deleted pin kept ([keepPinAnchor]): only a pin's
+/// own copy, `narrators/pin-*.wav`, never a read's or a book's.
+Future<void> dropPinAnchor(String? path) async {
+  if (path == null) return;
+  final file = File(path);
+  final name = file.uri.pathSegments.last;
+  final folder = file.parent.uri.pathSegments.where((s) => s.isNotEmpty).last;
+  if (folder != 'narrators' ||
+      !name.startsWith('pin-') ||
+      !name.endsWith('.wav')) {
+    return;
+  }
+  try {
+    await file.delete();
+  } on FileSystemException {
+    // Already gone, or held open: nothing reads it once the pin is deleted.
+  }
+}
+
 /// Keep [from] at [to] if nothing is there yet, through a temporary file and
 /// a rename so a reader never sees half a narrator. A narrator already at
 /// [to] wins: a book keeps the first one it was given.

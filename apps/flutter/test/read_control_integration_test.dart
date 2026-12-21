@@ -314,6 +314,24 @@ void main() {
       expect(request['anchorClip'], pin.anchorPath);
       expect(renderOf(request)['anchor_clip'], pin.anchorPath);
       expect(renderOf(request)['seed_salt'], '$seed');
+
+      // Deleting the pin deletes its narrator, and not a book's beside it.
+      final book = File(
+        '${File(pin.anchorPath!).parent.path}${Platform.pathSeparator}book-x.wav',
+      )..writeAsStringSync('book');
+      final others = [book];
+      await press(tester, 'delete_pin');
+      for (var i = 0; i < 50 && File(pin.anchorPath!).existsSync(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(store.voices, isEmpty);
+      expect(File(pin.anchorPath!).existsSync(), isFalse);
+      for (final other in others) {
+        expect(other.existsSync(), isTrue, reason: other.path);
+      }
     } finally {
       await harness.close();
     }

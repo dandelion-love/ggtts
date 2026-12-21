@@ -1966,6 +1966,10 @@ class _ReadPageState extends State<ReadPage>
   bool _adaptiveMonitorClosing = false;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
   final _steering = TextEditingController();
+
+  /// The voice description (#1372), sent as render.instruction when the
+  /// loaded model takes one ([takesDescription]).
+  final _description = TextEditingController();
   String? _steeringPreset;
   SendPort? _control;
   ReadControlGate _gate = ReadControlGate();
@@ -2146,6 +2150,15 @@ class _ReadPageState extends State<ReadPage>
   bool get _seedAvailable =>
       _schema != null && hasSchemaOption(_schema!, 'render', 'seed_salt');
 
+  bool get _descriptionAvailable => takesDescription(_schema, _caps);
+
+  /// The description a read sends: the field's, on a model that takes one.
+  String? get _readDescription {
+    if (!_descriptionAvailable) return null;
+    final text = _description.text.trim();
+    return text.isEmpty ? null : text;
+  }
+
   /// The model a pin belongs to: the catalog release, or the files' path.
   String? get _pinModel {
     final published = _selectedPublishedModel?.id;
@@ -2216,6 +2229,7 @@ class _ReadPageState extends State<ReadPage>
     _speaker = _clone == null ? pin.speaker : null;
     _speakerPicked = true;
     _readSeed = pin.seed;
+    _description.text = pin.description ?? '';
     _pinned = pin;
     _voiceMenuRevision++;
   });
@@ -2254,6 +2268,7 @@ class _ReadPageState extends State<ReadPage>
       clipName: _clone?.name,
       clipPath: _clone?.path,
       anchorPath: anchorPath,
+      description: _readDescription,
     );
     await _savePins([..._pins.where((p) => p != _pinned), pin]);
     if (mounted) {
@@ -2291,6 +2306,49 @@ class _ReadPageState extends State<ReadPage>
         _pinned = null;
       });
     }
+  }
+
+  /// The voice description field (#1372) on a model that takes one. On one
+  /// that does not, nothing, unless a description is set (a pinned voice's, or
+  /// one typed for another model): then a line says it is not used.
+  Widget _descriptionRow(BuildContext context) {
+    final strings = appStrings(context);
+    if (!_descriptionAvailable) {
+      if (_description.text.trim().isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(
+          key: const Key('voice_description_none'),
+          strings.readerNoVoiceDescription,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextField(
+        key: const Key('voice_description'),
+        controller: _description,
+        enabled: !_busy,
+        maxLines: 2,
+        minLines: 1,
+        decoration: InputDecoration(
+          labelText: strings.readerVoiceDescription,
+          hintText: strings.readerVoiceDescriptionHint,
+          border: const OutlineInputBorder(),
+        ),
+        // A pinned voice is its description too: editing it is a new voice.
+        onChanged: (text) {
+          final pinned = _pinned;
+          if (pinned != null && (pinned.description ?? '') != text.trim()) {
+            setState(() {
+              _pinned = null;
+              _voiceMenuRevision++;
+            });
+          }
+        },
+      ),
+    );
   }
 
   Widget _seedRow(BuildContext context) {
@@ -4109,6 +4167,7 @@ class _ReadPageState extends State<ReadPage>
       supportsStreamUnit:
           _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
       readSeed: _seedAvailable ? _readSeed : null,
+      instruction: _readDescription,
     );
     matchPreparedOffline(load, render, _preparedOffline);
     return (load, render);
@@ -4193,6 +4252,7 @@ class _ReadPageState extends State<ReadPage>
       supportsStreamUnit:
           _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
       readSeed: _seedAvailable ? _readSeed : null,
+      instruction: _readDescription,
     );
     render.remove('output');
     (render['render'] as Map)['first_chunk_ceiling'] = 0;
@@ -7516,6 +7576,7 @@ class _ReadPageState extends State<ReadPage>
     _readTick.dispose();
     _text.dispose();
     _steering.dispose();
+    _description.dispose();
     super.dispose();
   }
 
@@ -8347,6 +8408,7 @@ class _ReadPageState extends State<ReadPage>
                                   ),
                                   if (_caps != null && _seedAvailable)
                                     _seedRow(context),
+                                  if (_caps != null) _descriptionRow(context),
                                   if (_deviceProfile != null || _caps != null)
                                     Wrap(
                                       key: const Key('device_profile'),

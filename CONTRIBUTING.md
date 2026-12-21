@@ -138,8 +138,15 @@ gate one of:
   of the gated commit (for example when the GPU host cannot reach the phone). Add `--cool-to 33` to measure each
   flow on a cool phone: a phone that heats over a full run reads its later flows slower. The gate's `device` entry
   then carries the report's `cool_downs`.
-* `--device-waiver "REASON"`: promote without a passing device report. The report's `device` stage then reads
-  `waived`, with the reason, who gave it, when, and whatever the device stage found without it.
+* `--device-waiver "REASON"`: promote despite the device stage, with `--device-waiver-scope` saying what it covers:
+  * `speed` (the default) covers only the speed bars and baseline comparisons. The report must still be readable,
+    on the gated commit, from a clean checkout, with every flow run and passed. If it is not, the stage keeps its
+    `fail` or `incomplete`, and its reason starts "a speed-only waiver does not cover".
+  * `stage` covers the whole device stage, including a missing report or a failed flow. Use it only when the
+    maintainer has waived the device checks themselves, not just their speed.
+
+  A waiver that applies makes the `device` stage read `waived`, with the reason, its scope, who gave it, when, and
+  whatever the device stage found without it (`without_waiver`).
 
 With none of them, or a report from another commit, a checkout with changes, or with a flow missing, the stage is
 incomplete; a failed flow fails it. The gate also holds the report to the speed bars in `apps/flutter/tool/device_flows.py`, loaded

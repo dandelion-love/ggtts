@@ -130,6 +130,12 @@ class SharedModelTransactionsTest {
             val doc = docs[temporaryName] ?: return null
             return tracked(temporaryName, doc, doc.bytes.size().toLong())
         }
+        val undeletable = mutableSetOf<String>()
+        override fun keptPartials(tree: String) = docs.keys.toList()
+        override fun deletePartial(tree: String, name: String) {
+            check(name !in undeletable) { "delete failed" }
+            docs.remove(name)
+        }
         private fun tracked(name: String, doc: Document, from: Long) = object : PendingSharedModel by doc {
             override val kept: Long = from
             override fun keep() { this@Folder.kept[name] = true }
@@ -200,5 +206,57 @@ class SharedModelTransactionsTest {
         // A failed transfer is never kept: the next starts from zero.
         tx.abort(second.token, keep = true)
         assertEquals(0L, tx.begin("tree", "model.gguf", new.size.toLong(), pin, resumable = true).kept)
+    }
+
+    private fun keptPartial(folder: Folder, tx: SharedModelTransactions, bytes: ByteArray, upTo: Int): String {
+        val begun = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true)
+        tx.write(begun.token, bytes.copyOfRange(0, upTo))
+        tx.abort(begun.token, keep = true)
+        return resumableName(bytes.size.toLong(), digest(bytes))
+    }
+
+    @Test fun retiring_deletes_only_partials_no_offered_model_still_uses() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val wanted = "a model still offered".toByteArray()
+        val dropped = "a model the catalog dropped".toByteArray()
+        val keep = keptPartial(folder, tx, wanted, 5)
+        val stale = keptPartial(folder, tx, dropped, 5)
+        // Other documents in the user's folder are never touched, whatever they are named.
+        for (other in listOf("model.gguf", ".ggtts-1234.part", "ggtts-abc-model.gguf", ".ggtts-${"0".repeat(16)}-x.part")) {
+            folder.docs[other] = Document()
+        }
+        val retired = tx.retire("tree", listOf(wanted.size.toLong() to digest(wanted)))
+        assertEquals(listOf(stale), retired.deleted)
+        assertTrue(retired.failed.isEmpty())
+        assertTrue(keep in folder.docs)
+        assertFalse(stale in folder.docs)
+        assertEquals(5, folder.docs.size)
+        // The kept one still resumes.
+        assertEquals(5L, tx.begin("tree", "model.gguf", wanted.size.toLong(), digest(wanted), resumable = true).kept)
+    }
+
+    @Test fun retiring_never_deletes_a_partial_a_running_transfer_is_writing() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "a model being downloaded now".toByteArray()
+        val running = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes), resumable = true)
+        tx.write(running.token, bytes.copyOfRange(0, 4))
+        val retired = tx.retire("tree", emptyList())
+        assertTrue(retired.deleted.isEmpty())
+        tx.write(running.token, bytes.copyOfRange(4, bytes.size))
+        tx.commit(running.token)
+    }
+
+    @Test fun a_partial_that_cannot_be_deleted_is_reported_and_the_rest_still_go() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val first = keptPartial(folder, tx, "first dropped model".toByteArray(), 3)
+        val second = keptPartial(folder, tx, "second dropped model".toByteArray(), 3)
+        folder.undeletable += first
+        val retired = tx.retire("tree", emptyList())
+        assertEquals(listOf(first), retired.failed)
+        assertEquals(listOf(second), retired.deleted)
+        assertEquals(setOf(first), folder.docs.keys)
     }
 }

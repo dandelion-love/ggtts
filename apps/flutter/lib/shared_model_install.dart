@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 import 'android_shared_model_storage.dart';
 import 'device_room.dart';
@@ -75,8 +75,18 @@ Future<SharedModelInventory> installSharedModel({
   ModelDestination destination = _androidDestination,
   void Function(PublishedModelFile file, int received, int total)? onProgress,
   bool Function(PublishedModelFile file)? wants,
+  Future<void> Function(Uri tree)? retirePartials,
 }) async {
   if (cancellation.isCancelled) throw const ModelTransferCancelled();
+  // Partials an interrupted download kept for a model no longer offered are
+  // deleted here. Cleanup never stands between the user and their model.
+  if (retirePartials != null) {
+    try {
+      await retirePartials(tree);
+    } catch (error) {
+      debugPrint('ggtts: kept partial cleanup failed: $error');
+    }
+  }
   for (final file in inventory.missingFilesFor(tree, model)) {
     if (wants != null && !wants(file)) continue;
     if (cancellation.isCancelled) throw const ModelTransferCancelled();

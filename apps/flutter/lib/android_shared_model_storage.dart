@@ -47,6 +47,39 @@ Future<Uri?> findVerifiedSharedModel(
   return uri;
 }
 
+/// What [retireKeptPartials] did: the kept partials it deleted, and those it
+/// could not delete.
+class RetiredPartials {
+  const RetiredPartials(this.deleted, this.failed);
+  final List<String> deleted;
+  final List<String> failed;
+}
+
+/// Delete the partial downloads kept in [tree] whose pinned file is none of
+/// [keep]. A partial a running transfer is writing is never deleted.
+Future<RetiredPartials> retireKeptPartials({
+  required Uri tree,
+  required Iterable<PublishedModelFile> keep,
+  MethodChannel channel = const MethodChannel('ggtts/shared_model_storage'),
+}) async {
+  if (tree.scheme != 'content' || tree.authority.isEmpty) {
+    throw ArgumentError.value(tree, 'tree', 'Expected a document tree URI');
+  }
+  final result = await channel.invokeMapMethod<String, Object?>(
+    'retirePartials',
+    {
+      'tree': tree.toString(),
+      'keep': [
+        for (final file in keep)
+          {'size': file.sizeBytes, 'sha256': file.sha256},
+      ],
+    },
+  );
+  List<String> names(Object? value) =>
+      value is List ? value.whereType<String>().toList() : const [];
+  return RetiredPartials(names(result?['deleted']), names(result?['failed']));
+}
+
 class SharedModelDocument {
   const SharedModelDocument({
     required this.role,

@@ -2973,6 +2973,21 @@ class _ReadPageState extends State<ReadPage>
             model: model,
             cancellation: cancellation,
             wants: wants,
+            retirePartials: (tree) async {
+              final retired = await retireKeptPartials(
+                tree: tree,
+                keep: [
+                  ...?model.files,
+                  for (final offered in _catalog) ...?offered.files,
+                ],
+              );
+              if (retired.failed.isNotEmpty) {
+                debugPrint(
+                  'ggtts: could not delete kept partials: '
+                  '${retired.failed.join(', ')}',
+                );
+              }
+            },
             source: load['cache_dir'] is String
                 ? preferCachedModelSource(
                     Directory(load['cache_dir'] as String),

@@ -23,7 +23,7 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
     init { ProcessSharedModelLeases.configure(resolver); ProcessManualModelLeases.configure(resolver) }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("findVerified", "begin", "write", "commit", "abort", "openLease", "claimLease", "releaseLease", "openManualLease", "claimManualLease", "releaseManualLease", "deleteDiagnosticDocument", "deleteRetiredDecoder")) {
+        if (call.method !in setOf("findVerified", "retirePartials", "begin", "write", "commit", "abort", "openLease", "claimLease", "releaseLease", "openManualLease", "claimManualLease", "releaseManualLease", "deleteDiagnosticDocument", "deleteRetiredDecoder")) {
             result.notImplemented(); return
         }
         if (closed) { result.error("closed", "Shared storage is unavailable.", null); return }
@@ -58,6 +58,14 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
                             requireNotNull(call.argument<ByteArray>("bytes"))); null }
                         "commit" -> transactions.commit(requireNotNull(call.argument<String>("token"))).also {
                             if (diagnostics) diagnosticDocuments.add(it)
+                        }
+                        "retirePartials" -> {
+                            val wanted = requireNotNull(call.argument<List<*>>("keep")).map { raw ->
+                                val item = raw as Map<*, *>
+                                (item["size"] as Number).toLong() to (item["sha256"] as String)
+                            }
+                            transactions.retire(requireNotNull(call.argument<String>("tree")), wanted)
+                                .let { mapOf("deleted" to it.deleted, "failed" to it.failed) }
                         }
                         "abort" -> { transactions.abort(requireNotNull(call.argument<String>("token")),
                             keep = call.argument<Boolean>("keep") == true); null }

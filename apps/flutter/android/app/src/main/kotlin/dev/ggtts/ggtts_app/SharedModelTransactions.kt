@@ -20,7 +20,19 @@ internal fun interface SharedModelBackend {
     fun create(tree: String, temporaryName: String): PendingSharedModel
     /** Reopen an existing temporary document to append to it, or null if there is none. */
     fun resume(tree: String, temporaryName: String): PendingSharedModel? = null
+    /** The names of the tree's own documents that look like kept partials ([isKeptPartial]). */
+    fun keptPartials(tree: String): List<String> = emptyList()
+    /** Delete the tree's document with this exact name. */
+    fun deletePartial(tree: String, name: String) {}
 }
+
+private val keptPartialName = Regex("\\.ggtts-[0-9a-f]{16}-[0-9]{1,19}\\.part")
+
+/** Whether [name] is a partial a resumable transfer kept, as opposed to a single-use temporary or a model. */
+internal fun isKeptPartial(name: String) = keptPartialName.matches(name)
+
+/** What [SharedModelTransactions.retire] did: the partials it deleted, and those it could not. */
+internal data class Retired(val deleted: List<String>, val failed: List<String>)
 
 /**
  * The temporary name a resumable transfer of one pinned file uses, the same in every process, so a retry after a
@@ -118,6 +130,28 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
             item.failed = true
             throw error
         }
+    }
+
+    /**
+     * Delete the kept partials in [tree] whose pin is not one of [wanted] (pairs of size and SHA-256), never one a
+     * running transfer is writing. A partial that cannot be deleted is reported, not thrown, so preparation goes on.
+     */
+    fun retire(tree: String, wanted: Collection<Pair<Long, String>>): Retired {
+        check(!closed)
+        val keep = wanted.map { (size, sha256) -> resumableName(size, sha256) }.toSet() +
+            pending.values.map { it.temporaryName }
+        val deleted = mutableListOf<String>()
+        val failed = mutableListOf<String>()
+        for (name in backend.keptPartials(tree)) {
+            if (!isKeptPartial(name) || name in keep) continue
+            try {
+                backend.deletePartial(tree, name)
+                deleted += name
+            } catch (error: Exception) {
+                failed += name
+            }
+        }
+        return Retired(deleted, failed)
     }
 
     /** End a transfer: delete its document, or with [keep] leave the bytes for a later transfer to continue. */

@@ -619,4 +619,64 @@ void main() {
       expect(store, isEmpty);
     });
   });
+
+  group('retiring kept partials', () {
+    Future<Destination> install({
+      required Future<void> Function(Uri tree) retire,
+      required List<String> order,
+    }) async {
+      final dir = await Directory.systemTemp.createTemp('ggtts-retire-');
+      addTearDown(() => dir.delete(recursive: true));
+      final destination = Destination(
+        Uri.parse('content://provider/document/talker'),
+      );
+      final single = PublishedModel(
+        id: 'test',
+        title: 'Test',
+        description: '',
+        engine: 'qwen3-tts',
+        sizeBytes: talker.sizeBytes,
+        voices: 1,
+        isDefault: true,
+        files: [talker],
+      );
+      await installSharedModel(
+        store: SharedModelInventoryStore(File('${dir.path}/i.json')),
+        inventory: SharedModelInventory.empty(),
+        tree: tree,
+        model: single,
+        cancellation: ModelTransferCancellation(),
+        retirePartials: retire,
+        destination: (_, _) async => destination,
+        source: (_, _, {from = 0}) async* {
+          order.add('download');
+          yield [1, 2, 3];
+        },
+      );
+      return destination;
+    }
+
+    test('runs for the chosen folder before any download', () async {
+      final order = <String>[];
+      final destination = await install(
+        order: order,
+        retire: (t) async {
+          expect(t, tree);
+          order.add('retire');
+        },
+      );
+      expect(order, ['retire', 'download']);
+      expect(destination.committed, isTrue);
+    });
+
+    test('a failed cleanup is logged and the model still installs', () async {
+      final order = <String>[];
+      final destination = await install(
+        order: order,
+        retire: (_) async => throw StateError('provider refused'),
+      );
+      expect(order, ['download']);
+      expect(destination.committed, isTrue);
+    });
+  });
 }

@@ -909,6 +909,9 @@ Future<void> renderWithSession(
             // Silent reads have no output session. Ask the owner of this
             // request before retaining a model after native cancellation.
             if (silent) return _silentStopRequested(port);
+            // An output Android interrupted has stopped; that is no reason
+            // to drop a model whose render stopped cleanly (#1342).
+            if (pendingOutputInterruption(audio) != null) return true;
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
             return state == 3;

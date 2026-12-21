@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/main.dart';
@@ -26,7 +27,10 @@ class FakeEngine implements SharedModelApi {
   @override
   Map<String, Object?> schema() => {};
   @override
-  Map<String, Object?> capabilities(int handle) => {'cancellable': true};
+  Map<String, Object?> capabilities(int handle) => {
+    'cancellable': true,
+    'family': 'qwen3-tts',
+  };
   @override
   void render(
     int handle,
@@ -316,6 +320,33 @@ void main() {
       reason: '$messages',
     );
     expect(messages.any((e) => e is Map && e['stopped'] == true), isTrue);
+  });
+
+  // #1342: the model is kept after that Stop, as after any confirmed Stop.
+  // The output being interrupted says nothing about the model, and reading
+  // its state must not make the stop check fail.
+  test('stop after an output interruption keeps the model', () async {
+    final logs = <String>[];
+    final print = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add('$message');
+    try {
+      await runReader(
+        prebufferMs: 0,
+        beforePiece: (audio, piece) {
+          if (piece == 1) {
+            audio.interrupted = true;
+            throw GgttsException(-5, 'stopped');
+          }
+        },
+      );
+    } finally {
+      debugPrint = print;
+    }
+    expect(
+      logs,
+      contains('ggtts-read: retain, confirmed native stop'),
+      reason: '$logs',
+    );
   });
 
   // #1342 AC2: with no Stop, an interruption first seen at release names its

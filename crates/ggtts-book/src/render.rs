@@ -71,7 +71,12 @@ impl BookRender {
     pub fn for_profile(profile: &Profile) -> Self {
         Self {
             include_skippable: false,
-            opts: RenderOptions::for_profile(profile),
+            opts: RenderOptions {
+                // A resumed chapter must draw the samples the first pass drew, and the anchor is not kept across a
+                // resume yet: a book draws every chunk on its own ([`crate::options::refusal`]).
+                anchor: false,
+                ..RenderOptions::for_profile(profile)
+            },
         }
     }
 }
@@ -476,6 +481,8 @@ pub fn render_command_options(
     // A book's batched chapters decode whole (#977): its resume manifest records the scheduler, not the decode, so a
     // resumed chapter must draw the samples the first pass drew.
     opts.batch_decode = "whole".into();
+    // The anchor is not kept across a resume yet, so a book draws every chunk on its own.
+    opts.anchor = false;
     let settings = BookRender {
         include_skippable: options.book.include_skippable,
         opts,

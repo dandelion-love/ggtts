@@ -73,6 +73,12 @@ pub struct RenderOptions {
     /// Whether a live plan's streamed read holds unavoidable silence at the marks between its chunks
     /// (`render.pause_holds`, #1003, [`crate::planning::LiveHolds`]). A read returned whole never holds.
     pub pause_holds: bool,
+    /// Whether a read anchors its voice on its first chunk (`render.anchor`): on an engine that clones a chunk from
+    /// audio handed with its request ([`Capabilities::chunk_reference`](crate::capabilities::Capabilities::chunk_reference),
+    /// so a model with no speaker and no voice at load), the first chunk long enough sets the voice and every later
+    /// chunk is cloned from its first [`ANCHOR_S`] seconds ([`Work::open_anchor`]). Off, or on any other engine, each
+    /// chunk is drawn as before.
+    pub anchor: bool,
     /// What a live read's opening is chosen for (#1003): the profile's [`objectives`](Profile::objectives), with
     /// `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie` over them. The planner takes the same.
     pub objectives: crate::planning::Objectives,
@@ -113,6 +119,7 @@ impl RenderOptions {
             batch_decode: "auto".into(),
             live_plan: false,
             pause_holds: false,
+            anchor: true,
             objectives: profile.objectives,
             clock: ReadClock::default(),
         }
@@ -686,6 +693,36 @@ pub struct Work<'w, 'o> {
     /// of its first chunks are drawn alone. The `auto` scheduler draws by it and the read's holds
     /// ([`crate::planning::LiveHolds`]) are planned on it, so the two cannot disagree (#1003). `None` off a live plan.
     opening: Option<(usize, usize)>,
+    /// Whether this read anchors its voice ([`RenderOptions::anchor`] on an engine that takes a chunk reference).
+    anchoring: bool,
+    /// The voice every later chunk is cloned from, once a chunk has set it: its first [`ANCHOR_S`] seconds of kept
+    /// samples, and their rate.
+    anchor: Option<(Vec<f32>, u32)>,
+}
+
+/// How much of the anchoring chunk's kept audio later chunks are cloned from, in seconds: enough voice to take, and
+/// few positions of the model's context.
+pub const ANCHOR_S: f64 = 10.0;
+/// The shortest kept chunk a read anchors on, in seconds: a shorter one (a chapter's title, say) is kept as it is and
+/// the next chunk is tried.
+pub const ANCHOR_MIN_S: f64 = 1.0;
+
+/// The first [`ANCHOR_S`] seconds of a kept chunk, when it is at least [`ANCHOR_MIN_S`] long.
+fn anchor_of(kept: &KeptChunk) -> Option<(Vec<f32>, u32)> {
+    let rate = kept.sample_rate;
+    if rate == 0 || (kept.samples.len() as f64) < ANCHOR_MIN_S * f64::from(rate) {
+        return None;
+    }
+    let n = ((ANCHOR_S * f64::from(rate)) as usize).min(kept.samples.len());
+    Some((kept.samples[..n].to_vec(), rate))
+}
+
+/// The chunk reference a request carries for `anchor`.
+fn reference_of(anchor: &Option<(Vec<f32>, u32)>) -> Option<crate::engine::ChunkReference<'_>> {
+    anchor.as_ref().map(|(samples, rate)| crate::engine::ChunkReference {
+        samples,
+        sample_rate: *rate,
+    })
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -722,7 +759,7 @@ impl<'o> Work<'_, 'o> {
         } else {
             None
         };
-        draw_chunk(
+        let kept = draw_chunk(
             &mut self.halves,
             &self.profile,
             &self.chunks[i].text,
@@ -733,7 +770,30 @@ impl<'o> Work<'_, 'o> {
             &mut *self.obs,
             self.stop_on_abort,
             frame_out,
-        )
+            reference_of(&self.anchor),
+        )?;
+        if self.anchoring && self.anchor.is_none() {
+            self.anchor = anchor_of(&kept);
+        }
+        Ok(kept)
+    }
+
+    /// Whether this read anchors its voice and has not yet: a scheduler must not draw ahead of the chunk that sets it.
+    pub fn awaits_anchor(&self) -> bool {
+        self.anchoring && self.anchor.is_none()
+    }
+
+    /// Render and keep chunks from `first`, in order, until one sets the read's anchor (or the plan ends), and return
+    /// the next chunk to draw. A scheduler calls it before drawing ahead, so no chunk is requested before the voice
+    /// it is cloned from is kept. A read that does not anchor returns `first` at once.
+    pub fn open_anchor(&mut self, first: usize, keep: &mut Keep<'_, 'o>) -> Result<usize, RenderError> {
+        let mut i = first;
+        while self.awaits_anchor() && i < self.len() {
+            let kept = self.render_chunk(i)?;
+            keep(self.observers(), i, kept)?;
+            i += 1;
+        }
+        Ok(i)
     }
 
     /// The render's observers, for `keep`.
@@ -943,6 +1003,7 @@ pub fn render_chunk(
         obs,
         false,
         frame_out,
+        None,
     )
 }
 
@@ -972,6 +1033,7 @@ fn draw_chunk(
     obs: &mut Observers<'_>,
     stop_on_abort: bool,
     mut frame_out: Option<&mut FrameOut<'_>>,
+    reference: Option<crate::engine::ChunkReference<'_>>,
 ) -> Result<KeptChunk, RenderError> {
     // A chunk streamed by frame is heard as it is generated, before the judge sees it: it is drawn once, kept
     // whatever the verdict, and not trimmed, since the trim reads the whole draw's loudest window (contract C6).
@@ -996,6 +1058,7 @@ fn draw_chunk(
                     stop_on_abort,
                     &mut acc,
                     None,
+                    reference,
                 )?;
                 (draw, pcm)
             }
@@ -1011,6 +1074,7 @@ fn draw_chunk(
                 stop_on_abort,
                 &mut acc,
                 None,
+                reference,
             )?,
         };
         // Streamed by frame, the decode ran inside the generation: its time is in the generate stage, and is
@@ -1123,6 +1187,7 @@ fn generate_draw(
     stop_on_abort: bool,
     acc: &mut ChunkDraws,
     request_index: Option<usize>,
+    reference: Option<crate::engine::ChunkReference<'_>>,
 ) -> Result<(GeneratedDraw, Option<(Pcm, Duration)>), RenderError> {
     let cancel = obs.cancel;
     let events = &mut *obs.events;
@@ -1136,7 +1201,7 @@ fn generate_draw(
         draw: k,
         instruction: opts.instruction.as_deref(),
         steer: opts.steer.as_ref(),
-        reference: None,
+        reference,
     };
     let t0 = tracing.then(std::time::Instant::now);
     if tracing {
@@ -1551,6 +1616,7 @@ pub fn render_kept_plan(
     let profile = *engine.profile();
     let frame_next = std::cell::Cell::new(0usize);
     let frame_active = std::cell::Cell::new(false);
+    let anchoring = opts.anchor && engine.capabilities().chunk_reference;
     let mut work = Work {
         halves: Halves::of(engine),
         profile,
@@ -1568,6 +1634,8 @@ pub fn render_kept_plan(
         batch_decode: None,
         live: false,
         opening: None,
+        anchoring,
+        anchor: None,
     };
     let mut scheduler: Box<dyn Scheduler> = if opts.scheduler == "auto" {
         if Auto::overlaps(&mut work) {
@@ -1709,6 +1777,7 @@ pub(crate) fn render_plan_with_offset(
             Some(Streamer::new(StreamSink::Boundaries(sink), StreamMode::Raw, &profile))
         }
     });
+    let engine_anchors = engine.capabilities().chunk_reference;
     check_layer_hooks(engine, obs)?;
     let n = chunks.len();
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
@@ -1779,6 +1848,8 @@ pub(crate) fn render_plan_with_offset(
         batch_decode: None,
         live: stream.borrow().is_some(),
         opening: None,
+        anchoring: opts.anchor && engine_anchors,
+        anchor: None,
     };
     work.opening = Auto::live_opening(&work);
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as

@@ -587,7 +587,8 @@ Version 5 lets a binding read these from the library, so it ships no schema file
   language (Qwen3-TTS, `load.temperature` and the rest). `schedulers` lists the `render.scheduler` values the engine
   runs; a render document naming another is refused under that key. `chunk_reference` is true for an engine that can
   clone a chunk's voice from audio handed with that chunk's request rather than only from a voice fixed at load:
-  a loaded VoxCPM2, not VoxCPM 1.5 and no other engine. The fields are the engine's own capabilities, the ones an options
+  a VoxCPM2 loaded with no voice, not one loaded with a voice, not VoxCPM 1.5 and no other engine. `render.anchor`
+  reads it. The fields are the engine's own capabilities, the ones an options
   document is checked against. A freed or unknown handle is `GGTTS_ERR_HANDLE`, and `json` is NULL on any error.
 * **`ggtts_last_error_key()`** is the schema key of the option the thread's last call refused, when that call returned
   `GGTTS_ERR_ARG` for one option. Steering on an engine that cannot steer gives `"render.steer"`, and an unknown key

@@ -20,7 +20,7 @@ internal fun interface SharedModelBackend {
     fun create(tree: String, temporaryName: String): PendingSharedModel
     /** Reopen an existing temporary document to append to it, or null if there is none. */
     fun resume(tree: String, temporaryName: String): PendingSharedModel? = null
-    /** The names of the tree's own documents that look like kept partials ([isKeptPartial]). */
+    /** The names of the tree's own documents that look like partials this app wrote ([isRetirable]). */
     fun keptPartials(tree: String): List<String> = emptyList()
     /** Delete the tree's document with this exact name. */
     fun deletePartial(tree: String, name: String) {}
@@ -34,6 +34,19 @@ private val keptPartialName = Regex("\\.?ggtts-([0-9a-f]{16})-([0-9]{1,19})(?:-[
 
 /** Whether [name] is a partial a resumable transfer kept, as opposed to a single-use temporary or a model. */
 internal fun isKeptPartial(name: String) = keptPartialName.matches(name)
+
+/**
+ * A one-off transfer's temporary: `ggtts-<uuid>.part`, or the dot name used before #1341. Its name is unique per
+ * transfer, so a leftover never blocks another one, but nothing else would ever delete it.
+ */
+private val singleUseTemporaryName =
+    Regex("\\.?ggtts-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.part")
+
+/** Whether [name] is a one-off transfer's temporary ([singleUseTemporaryName]). */
+internal fun isSingleUseTemporary(name: String) = singleUseTemporaryName.matches(name)
+
+/** Whether [name] is a partial this app wrote and [SharedModelTransactions.retire] may delete. */
+internal fun isRetirable(name: String) = isKeptPartial(name) || isSingleUseTemporary(name)
 
 /** Whether the kept partial [name] holds bytes of the model pinned by [size] and [sha256]. */
 internal fun isPartialOf(name: String, size: Long, sha256: String): Boolean {
@@ -91,7 +104,8 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         val token = UUID.randomUUID().toString()
         val finalName = "ggtts-${sha256.take(12)}-$token-$filename"
         if (!resumable) {
-            val temporaryName = ".ggtts-$token.part"
+            // No leading dot (#1341): a provider that hides dot-files would hide a leftover from retire too.
+            val temporaryName = "ggtts-$token.part"
             pending[token] = Pending(backend.create(tree, temporaryName), finalName, size, sha256, temporaryName)
             return Begun(token, 0)
         }
@@ -167,8 +181,8 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
     }
 
     /**
-     * Delete the kept partials in [tree] whose pin is not one of [wanted] (pairs of size and SHA-256), never one a
-     * running transfer is writing. A partial that cannot be deleted is reported, not thrown, so preparation goes on.
+     * Delete the kept partials in [tree] whose pin is not one of [wanted] (pairs of size and SHA-256), and leftover
+     * one-off temporaries, never one a running transfer is writing. A partial that cannot be deleted is reported, not thrown, so preparation goes on.
      */
     fun retire(tree: String, wanted: Collection<Pair<Long, String>>): Retired {
         check(!closed)
@@ -176,7 +190,7 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         val deleted = mutableListOf<String>()
         val failed = mutableListOf<String>()
         for (name in backend.keptPartials(tree)) {
-            if (!isKeptPartial(name) || name in writing) continue
+            if (!isRetirable(name) || name in writing) continue
             if (wanted.any { (size, sha256) -> isPartialOf(name, size, sha256) }) continue
             try {
                 backend.deletePartial(tree, name)

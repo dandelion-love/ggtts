@@ -343,4 +343,33 @@ class SharedModelTransactionsTest {
         assertEquals(listOf(oldDot), retired.deleted)
         assertEquals(setOf(fallback), folder.docs.keys)
     }
+
+    @Test fun a_one_off_transfer_temporary_has_no_leading_dot_so_a_hiding_folder_still_lists_it() {
+        val folder = HidingFolder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "a one-off transfer".toByteArray()
+        val token = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes))
+        val name = folder.docs.keys.single()
+        assertFalse(name.startsWith("."))
+        assertTrue(isSingleUseTemporary(name))
+        assertEquals(listOf(name), folder.keptPartials("tree"))
+        tx.abort(token)
+    }
+
+    @Test fun retire_deletes_leftover_one_off_temporaries_but_never_one_being_written() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "a one-off transfer still running".toByteArray()
+        val running = tx.begin("tree", "model.gguf", bytes.size.toLong(), digest(bytes))
+        val writing = folder.docs.keys.single()
+        val leftover = "ggtts-0123abcd-0123-4567-89ab-0123456789ab.part"
+        val oldDot = ".ggtts-fedcba98-7654-3210-fedc-ba9876543210.part"
+        val unrelated = listOf("ggtts-not-a-uuid.part", ".ggtts-1234.part", "model.gguf")
+        for (name in listOf(leftover, oldDot) + unrelated) folder.docs[name] = Document()
+        val retired = tx.retire("tree", emptyList())
+        assertEquals(setOf(leftover, oldDot), retired.deleted.toSet())
+        assertEquals(setOf(writing) + unrelated, folder.docs.keys)
+        tx.write(running, bytes)
+        tx.commit(running)
+    }
 }

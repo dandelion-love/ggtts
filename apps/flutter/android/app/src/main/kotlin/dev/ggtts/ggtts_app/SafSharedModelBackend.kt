@@ -33,10 +33,10 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
         return SafPendingModel(resolver, created, stream)
     }
 
-    override fun keptPartials(tree: String): List<String> = children(tree).map { it.second }.filter(::isKeptPartial)
+    override fun keptPartials(tree: String): List<String> = children(tree).map { it.second }.filter(::isRetirable)
 
     override fun deletePartial(tree: String, name: String) {
-        require(isKeptPartial(name))
+        require(isRetirable(name))
         val treeUri = Uri.parse(tree)
         val id = children(tree).firstOrNull { it.second == name }?.first ?: return
         val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)

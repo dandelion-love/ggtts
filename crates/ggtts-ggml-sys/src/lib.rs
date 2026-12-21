@@ -121,6 +121,43 @@ pub unsafe fn cpu_backend_init(threads: i32) -> ggml_backend_t {
     b
 }
 
+/// The environment variable NVIDIA's libraries read to override TF32 tensor-core math; `0` disables it in cuBLAS.
+pub const TF32_OVERRIDE: &str = "NVIDIA_TF32_OVERRIDE";
+
+/// ggml's CUDA switch for its graph fusions: `1` turns them off (`ggml-cuda/ggml-cuda.cu`, read once into a static at
+/// the first graph a process computes).
+pub const DISABLE_FUSION: &str = "GGML_CUDA_DISABLE_FUSION";
+
+static CUDA_PRECISION: std::sync::Once = std::sync::Once::new();
+
+/// A CUDA backend: the one call every engine makes one with (#1332). Null if ggml has no CUDA device or no CUDA
+/// backend.
+///
+/// The first call in the process asks for full f32 math before any CUDA state exists: [`TF32_OVERRIDE`] `0`
+/// (ggml puts every cuBLAS handle in TF32 tensor-op mode, rounding f32 products of more than 16 columns to a 10-bit
+/// mantissa) and [`DISABLE_FUSION`] `1` (a fused one-column product and add reads its precision from the add, losing
+/// the product's). Both are read once per process, by cuBLAS and by ggml, so setting them when one engine opens
+/// CUDA after another has run there does nothing: setting them here, at the first CUDA backend of any engine, makes
+/// the order engines open in irrelevant. A value the caller set is kept, so `NVIDIA_TF32_OVERRIDE=1` reproduces
+/// ggml's TF32 behaviour. Every engine on CUDA then runs with both, Qwen3-TTS included. A host that opened CUDA
+/// itself before any ggtts engine is outside this: the variables are then the host's to set at its start.
+///
+/// # Safety
+/// The caller owns the returned handle and frees it with `ggml_backend_free`. The first call sets two environment
+/// variables; it must not race another thread reading or writing the environment, which holds where the engines
+/// call it, on the thread that loads the engine and before that engine starts any.
+#[cfg(feature = "ggml")]
+pub unsafe fn cuda_backend_init() -> ggml_backend_t {
+    CUDA_PRECISION.call_once(|| {
+        for (name, value) in [(TF32_OVERRIDE, "0"), (DISABLE_FUSION, "1")] {
+            if std::env::var_os(name).is_none() {
+                std::env::set_var(name, value);
+            }
+        }
+    });
+    ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, std::ptr::null())
+}
+
 /// Whether `b` runs on the CPU. Asked of the backend's device, so it holds whether the CPU code is linked in or
 /// loaded as a variant (`ggml_backend_is_cpu` lives in the CPU code, which a variant build does not link).
 ///

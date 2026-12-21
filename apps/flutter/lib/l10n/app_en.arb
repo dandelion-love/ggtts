@@ -1672,7 +1672,7 @@
   },
   "readerRenamePin": "Rename",
   "readerDeletePin": "Delete pin",
-  "readerSeedExportNote": "Audiobook export reads with the default seed.",
+  "readerSeedExportNote": "Audiobook export draws the book from this seed.",
   "readerGeneratedSeed": "Generated · seed {seed}",
   "@readerGeneratedSeed": {
     "placeholders": {

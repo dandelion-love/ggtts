@@ -649,7 +649,7 @@
   "readerPinnedVoice": "已釘選・{name}",
   "readerRenamePin": "重新命名",
   "readerDeletePin": "取消釘選",
-  "readerSeedExportNote": "匯出有聲書時使用預設種子。",
+  "readerSeedExportNote": "匯出有聲書時會以此種子生成。",
   "readerGeneratedSeed": "生成聲線・種子 {seed}",
   "readerGeneratedDefault": "生成聲線・預設種子"
 }

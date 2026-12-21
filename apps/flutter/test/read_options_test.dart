@@ -373,4 +373,38 @@ void main() {
     expect(hasSchemaOption(schema, 'render', 'steer'), false);
     expect(hasSchemaOption({}, 'load', 'speaker'), false);
   });
+
+  test('a book export takes the read seed as its seed root, and nothing '
+      'else changes', () {
+    final read = {
+      'render': {'seed_salt': '51', 'chunk_ceiling': 45},
+      'output': {'stream': 'raw'},
+    };
+    expect(bookRenderDocument(read), {
+      'render': {'chunk_ceiling': 45},
+      'output': {'stream': 'raw'},
+      'book': {'seed_root': '51'},
+    });
+    expect(
+      read['render'],
+      containsPair('seed_salt', '51'),
+      reason: 'the read document is not changed',
+    );
+    expect(
+      bookRenderDocument({
+        'render': {'chunk_ceiling': 45},
+      }),
+      {
+        'render': {'chunk_ceiling': 45},
+      },
+      reason: 'no read seed keeps the book default root',
+    );
+    expect(
+      bookRenderDocument({
+        'render': {'seed_salt': '9'},
+        'book': {'include_skippable': true},
+      })['book'],
+      {'include_skippable': true, 'seed_root': '9'},
+    );
+  });
 }

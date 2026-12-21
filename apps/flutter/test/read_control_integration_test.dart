@@ -497,7 +497,7 @@ void main() {
     }
   });
 
-  testWidgets('an audiobook export carries no read seed: a book refuses it', (
+  testWidgets('an audiobook export takes the read seed as its book seed root', (
     tester,
   ) async {
     final temp = Directory.systemTemp.createTempSync('ggtts-export-seed-');
@@ -524,8 +524,9 @@ void main() {
     );
     try {
       await press(tester, 'roll_seed');
+      final rolled = '${shownSeed(tester)}';
       expect(
-        find.text('Audiobook export reads with the default seed.'),
+        find.text('Audiobook export draws the book from this seed.'),
         findsOneWidget,
       );
       await tester.ensureVisible(find.byKey(const Key('export_book')));
@@ -535,6 +536,8 @@ void main() {
       }
       expect(capturedRender, isNotNull);
       expect(capturedRender!['render'] as Map, isNot(contains('seed_salt')));
+      // The rolled seed reaches the book as its seed root (#1350).
+      expect((capturedRender!['book'] as Map)['seed_root'], rolled);
       await harness.tap('Stop export');
       await harness.waitText('Export stopped. Progress is kept for resuming.');
     } finally {

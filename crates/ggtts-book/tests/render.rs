@@ -353,6 +353,7 @@ fn lazy_chapter_planning_preserves_audio_and_resume() {
             &PROFILE,
             &serde_json::Value::Null,
             &serde_json::Value::Null,
+            DEFAULT_SEED_ROOT,
             &lazy_dir,
             &settings,
             &mut DurationJudge,
@@ -384,6 +385,7 @@ fn lazy_render_refuses_tracing_before_creating_output() {
         &PROFILE,
         &serde_json::Value::Null,
         &serde_json::Value::Null,
+        DEFAULT_SEED_ROOT,
         &out,
         &BookRender::for_profile(&PROFILE),
         &mut DurationJudge,
@@ -409,6 +411,7 @@ fn lazy_render_refuses_inexact_scheduler_before_creating_output() {
         &PROFILE,
         &serde_json::Value::Null,
         &serde_json::Value::Null,
+        DEFAULT_SEED_ROOT,
         &out,
         &settings,
         &mut DurationJudge,
@@ -417,4 +420,65 @@ fn lazy_render_refuses_inexact_scheduler_before_creating_output() {
     );
     assert!(result.unwrap_err().contains("exact schedulers"));
     assert!(!out.exists());
+}
+
+/// A work directory rendered under one seed root, then rendered again under another (a reader whose narrator was
+/// rolled again, or exported a second time with other settings): the second run does not refuse the work it finds or
+/// keep any chunk drawn under the old root. It renders every chunk again at the new root's seeds and ends with the
+/// chapters a fresh render under that root gives, whether the first run finished or stopped partway.
+#[test]
+fn another_seed_root_over_an_existing_work_directory_renders_again() {
+    use ggtts_book::render::{render_book_lazy_cancellable, BookRender};
+    use ggtts_core::pipeline::DurationJudge;
+    use ggtts_core::trace::NullEvents;
+    let book = Book::read(nested().bytes()).unwrap();
+    let settings = BookRender::for_profile(&PROFILE);
+    let run = |engine: &mut Counting, root: &str, out: &Path| {
+        render_book_lazy_cancellable(
+            engine,
+            &book,
+            &PROFILE,
+            &serde_json::Value::Null,
+            &serde_json::Value::Null,
+            root,
+            out,
+            &settings,
+            &mut DurationJudge,
+            &mut NullEvents,
+            None,
+        )
+    };
+    let fresh_dir = dir("root-fresh");
+    let mut fresh_engine = Counting::new(None);
+    let fresh = chapter_files(&run(&mut fresh_engine, "another root", &fresh_dir).unwrap());
+    let total = fresh_engine.calls;
+    assert_eq!(total, total_chunks());
+
+    for first_run_stops_at in [None, Some(total / 2)] {
+        let out = dir(&format!("root-change-{first_run_stops_at:?}"));
+        let first = run(&mut Counting::new(first_run_stops_at), DEFAULT_SEED_ROOT, &out);
+        assert_eq!(first.is_err(), first_run_stops_at.is_some());
+        let mut engine = Counting::new(None);
+        let again = run(&mut engine, "another root", &out).unwrap();
+        // Every chunk is drawn again, at the new root's seeds, in reading order.
+        assert_eq!(engine.calls, total, "first run stopped at {first_run_stops_at:?}");
+        assert_eq!(engine.requests, fresh_engine.requests, "first run stopped at {first_run_stops_at:?}");
+        let resumed: usize = again
+            .iter()
+            .map(|r| match &r.outcome {
+                ChapterOutcome::Written { resumed, .. } => *resumed,
+                ChapterOutcome::Skipped { .. } => 0,
+            })
+            .sum();
+        assert_eq!(resumed, 0, "no chunk drawn under the old root is kept");
+        assert_eq!(chapter_files(&again), fresh);
+        // And back again: the old root's chapters come back exactly, from the same directory.
+        let back = run(&mut Counting::new(None), DEFAULT_SEED_ROOT, &out).unwrap();
+        let default_dir = dir(&format!("root-default-{first_run_stops_at:?}"));
+        let default = chapter_files(&run(&mut Counting::new(None), DEFAULT_SEED_ROOT, &default_dir).unwrap());
+        assert_eq!(chapter_files(&back), default);
+        std::fs::remove_dir_all(&out).ok();
+        std::fs::remove_dir_all(&default_dir).ok();
+    }
+    std::fs::remove_dir_all(&fresh_dir).ok();
 }

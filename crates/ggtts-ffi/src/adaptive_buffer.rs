@@ -889,6 +889,49 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
         assert_eq!(value["manifest"]["engine"]["speaker"], "another-voice");
         assert_eq!(super::super::ggtts_cancel_free(next_token), 0);
+        // A reader's seed reaches the book as book.seed_root: the same work directory renders again under it, every
+        // chapter planned from the new root, rather than refusing the work it already holds.
+        let seeded = std::ffi::CString::new(r#"{"book":{"seed_root":"7"}}"#).unwrap();
+        let mut seeded_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut seeded_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                seeded.as_ptr(),
+                seeded_token,
+            )
+        };
+        assert_eq!(rc, 0, "{}", super::super::last_error());
+        let manifests: Vec<serde_json::Value> = std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("manifest.json"))
+            .filter(|path| path.is_file())
+            .map(|path| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
+            .collect();
+        assert!(!manifests.is_empty());
+        for m in &manifests {
+            assert_eq!(m["manifest"]["seed_root"], "7", "{m}");
+        }
+        assert_eq!(super::super::ggtts_cancel_free(seeded_token), 0);
+        // A salt would be silently unused by a book, so it is refused with where the seed goes instead.
+        let salted = std::ffi::CString::new(r#"{"render":{"seed_salt":"7"}}"#).unwrap();
+        let mut salted_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut salted_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                salted.as_ptr(),
+                salted_token,
+            )
+        };
+        assert_eq!(rc, GGTTS_ERR_ARG);
+        assert!(super::super::last_error().contains("book.seed_root"), "{}", super::super::last_error());
+        assert_eq!(super::super::ggtts_cancel_free(salted_token), 0);
         let target = out.with_extension("flac");
         let target_c = std::ffi::CString::new(target.to_str().unwrap()).unwrap();
         let mut export_token = 0;

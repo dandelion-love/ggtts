@@ -965,6 +965,11 @@ pub fn render_book_judged_cancellable(
 /// names all speakable chapters before output begins, so incomplete work is
 /// never mistaken for a finished export. A later planning failure can occur
 /// after earlier chapters have been saved and can be resumed.
+///
+/// Every chunk's seed comes from `seed_root` and its place in the book
+/// ([`DEFAULT_SEED_ROOT`] where the caller has none). A chapter saved under
+/// another seed root, engine or render identity does not match its new plan,
+/// so it is rendered again rather than refused.
 #[allow(clippy::too_many_arguments)]
 pub fn render_book_lazy_cancellable(
     engine: &mut dyn Engine,
@@ -972,6 +977,7 @@ pub fn render_book_lazy_cancellable(
     profile: &Profile,
     engine_identity: &serde_json::Value,
     render_identity: &serde_json::Value,
+    seed_root: &str,
     out: &Path,
     settings: &BookRender,
     judge: &mut dyn Judge,
@@ -1015,7 +1021,7 @@ pub fn render_book_lazy_cancellable(
         book.chapters.len(),
         true,
         &mut |_, chapter| {
-            let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, DEFAULT_SEED_ROOT)?;
+            let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, seed_root)?;
             plan.engine = engine_identity.clone();
             plan.render = render_identity.clone();
             Ok(plan)

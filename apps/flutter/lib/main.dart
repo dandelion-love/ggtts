@@ -4093,14 +4093,15 @@ class _ReadPageState extends State<ReadPage>
       streamUnit: 'chunk',
       supportsStreamUnit:
           _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      readSeed: _seedAvailable ? _readSeed : null,
     );
     render.remove('output');
     (render['render'] as Map)['first_chunk_ceiling'] = 0;
-    // A book derives its seeds from book.seed_root and refuses
-    // render.seed_salt, so an export reads with the default seeds (#1308).
-    (render['render'] as Map).remove('seed_salt');
-    matchPreparedOffline(load, render, _preparedOffline);
-    return (load, render);
+    // The read's seed becomes the book's seed root (#1350), so a rolled or
+    // pinned seed reaches the audiobook.
+    final book = bookRenderDocument(render);
+    matchPreparedOffline(load, book, _preparedOffline);
+    return (load, book);
   }
 
   Future<String?> _chooseExportFormat() {

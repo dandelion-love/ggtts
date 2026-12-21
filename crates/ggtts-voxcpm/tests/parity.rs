@@ -180,6 +180,48 @@ fn a_model_file_not_in_32_bit_floats_is_refused_by_name() {
     }
 }
 
+/// What another engine leaves behind once it has rendered on CUDA (#1332): an open CUDA backend that has run a
+/// graph with an f32 product of 32 columns (handed to cuBLAS, which makes its handle) and a one-column product with
+/// an add after it (the pattern ggml fuses, read from its fusion switch at the first graph). `how` says how it opened
+/// CUDA: `fast` through the entry at `Fast`, as Qwen3-TTS does; `f32` through the entry at `F32`, as VoxCPM and
+/// Kitten-TTS 2 do; `raw` straight through ggml, as an engine did before the entry existed.
+fn another_engine_ran_on_cuda(how: &str) -> usize {
+    use ggtts_ggml_sys as g;
+    let raw = how == "raw";
+    // SAFETY: a backend, a context and a graph made, filled and run here; the backend is kept open on purpose.
+    unsafe {
+        let backend = match how {
+            "raw" => g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, std::ptr::null()),
+            "fast" => g::cuda_backend_init(g::CudaPrecision::Fast).unwrap(),
+            "f32" => g::cuda_backend_init(g::CudaPrecision::F32).unwrap(),
+            other => panic!("GGTTS_VOXCPM_PARITY_CUDA_FIRST={other}: fast, f32 or raw"),
+        };
+        assert!(!backend.is_null(), "no CUDA backend for the first engine");
+        let ctx = g::ggml_init(g::ggml_init_params {
+            mem_size: 64 * 1024 * 1024,
+            mem_buffer: std::ptr::null_mut(),
+            no_alloc: true,
+        });
+        let w = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, 64, 64);
+        let wide = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, 64, 32);
+        let one = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, 64, 1);
+        let bias = g::ggml_new_tensor_2d(ctx, g::GGML_TYPE_F32, 64, 1);
+        let graph = g::ggml_new_graph(ctx);
+        g::ggml_build_forward_expand(graph, g::ggml_mul_mat(ctx, w, wide));
+        g::ggml_build_forward_expand(graph, g::ggml_add(ctx, g::ggml_mul_mat(ctx, w, one), bias));
+        assert!(!g::ggml_backend_alloc_ctx_tensors(ctx, backend).is_null());
+        for t in [w, wide, one, bias] {
+            let n = g::ggml_nelements(t) as usize;
+            let data: Vec<f32> = (0..n).map(|i| (i % 7) as f32 * 0.1).collect();
+            g::ggml_backend_tensor_set(t, data.as_ptr().cast(), 0, n * 4);
+        }
+        assert_eq!(g::ggml_backend_graph_compute(backend, graph), g::GGML_STATUS_SUCCESS);
+        let _ = raw;
+        println!("another engine ran on CUDA ({how})");
+        backend as usize
+    }
+}
+
 #[test]
 fn the_generator_matches_the_reference() {
     let Ok(model) = std::env::var("GGTTS_VOXCPM_PARITY_MODEL") else {
@@ -196,7 +238,25 @@ fn the_generator_matches_the_reference() {
         Ok(other) => panic!("GGTTS_VOXCPM_PARITY_DEVICE={other}: cpu or cuda"),
     };
     println!("parity on {device:?}");
-    let model = Model::load(Path::new(&model), Backend::new(device, threads, None).unwrap()).unwrap();
+    // #1332: another engine in this process opened CUDA and ran on it first, the way a reader that switches
+    // engines does. Its backend stays open, as that engine's would.
+    let first = std::env::var("GGTTS_VOXCPM_PARITY_CUDA_FIRST")
+        .ok()
+        .filter(|_| device == Device::Cuda);
+    let started_f32 = ggtts_ggml_sys::env_asks_f32();
+    let _first = first.as_deref().map(another_engine_ran_on_cuda);
+    let backend = Backend::new(device, threads, None);
+    if first.as_deref() == Some("fast") && !started_f32 {
+        // A TF32 engine opened CUDA first and the process did not start asking for f32: VoxCPM cannot get its
+        // precision, and must say so rather than run at TF32 (#1332).
+        let e = backend
+            .err()
+            .expect("VoxCPM loaded on CUDA after a TF32 engine opened it");
+        assert!(e.contains("NVIDIA_TF32_OVERRIDE=0"), "{e}");
+        println!("refused, as it should be: {e}");
+        return;
+    }
+    let model = Model::load(Path::new(&model), backend.unwrap()).unwrap();
     let dumps = std::env::var("GGTTS_VOXCPM_PARITY_DUMPS")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -320,4 +380,8 @@ fn the_generator_matches_the_reference() {
     }
     assert!(ran > 0, "no case ran");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    if device == Device::Cuda {
+        // The other order (#1332): a TF32 engine opened after VoxCPM still runs, at f32.
+        another_engine_ran_on_cuda("fast");
+    }
 }

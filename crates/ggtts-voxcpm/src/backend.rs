@@ -19,11 +19,8 @@ pub enum Device {
     Cuda,
 }
 
-/// The environment variable NVIDIA's libraries read to override TF32 tensor-core math; `0` disables it in cuBLAS.
-pub const TF32_OVERRIDE: &str = "NVIDIA_TF32_OVERRIDE";
-
-/// ggml's CUDA switch for its graph fusions: `1` turns them off.
-pub const DISABLE_FUSION: &str = "GGML_CUDA_DISABLE_FUSION";
+/// The process-wide precision switches, set by [`g::cuda_backend_init`] for an `F32` request (#1332).
+pub use g::{DISABLE_FUSION, TF32_OVERRIDE};
 
 /// The widest product ggml's CUDA backend sends to its small-batch `mmf` kernel (`ggml-cuda/mmf.cu`,
 /// `ggml_cuda_should_use_mmf`). On Ampere and later that kernel multiplies an f32 matrix on TF32 tensor cores
@@ -32,20 +29,6 @@ pub const DISABLE_FUSION: &str = "GGML_CUDA_DISABLE_FUSION";
 /// many to cuBLAS, which honours [`TF32_OVERRIDE`]; so a product of 2 to 16 columns is padded to one more than this.
 /// Kitten-TTS 2 does the same (`ggtts-kitten`'s `CUDA_MMF_MAX_COLS`).
 pub const CUDA_MMF_MAX_COLS: i64 = 16;
-
-/// Ask cuBLAS for full f32 math and turn ggml's CUDA fusions off, before this process's CUDA backend exists, unless
-/// the caller set either. ggml puts every cuBLAS handle in TF32 tensor-op mode, and a fused one-column product and
-/// add reads its precision from the add, losing the product's. Both moved VoxCPM's CUDA latents past the parity
-/// tolerance of the CPU path (`tests/parity.rs` with `GGTTS_VOXCPM_PARITY_DEVICE=cuda`). A value the caller set is
-/// respected, so `NVIDIA_TF32_OVERRIDE=1` reproduces ggml's TF32 behaviour for comparison.
-fn full_f32_on_cuda() {
-    for (name, value) in [(TF32_OVERRIDE, "0"), (DISABLE_FUSION, "1")] {
-        if std::env::var_os(name).is_none() {
-            // Before any CUDA or cuBLAS state exists: ggml reads both at its first product and first graph.
-            std::env::set_var(name, value);
-        }
-    }
-}
 
 /// `a` times `b` (`ggml_mul_mat`), held to f32 on CUDA: an unquantized product asks for f32 precision, and one of 2
 /// to [`CUDA_MMF_MAX_COLS`] columns is padded with zero columns past the TF32 small-batch kernel, then cut back.
@@ -125,10 +108,7 @@ impl Backend {
             let cpu = || g::cpu_backend_init(threads as i32);
             let backend = match device {
                 Device::Cpu => cpu(),
-                Device::Cuda => {
-                    full_f32_on_cuda();
-                    g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, ptr::null())
-                }
+                Device::Cuda => g::cuda_backend_init(g::CudaPrecision::F32)?,
             };
             if backend.is_null() {
                 if device == Device::Cuda {

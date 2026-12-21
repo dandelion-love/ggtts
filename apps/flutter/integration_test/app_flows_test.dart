@@ -859,11 +859,15 @@ String shownVoice(Driver d) => find
 /// The names the voice menu lists, read by opening the menu and closing it
 /// with no choice, as a tap outside it does: the reader sees no pick at all,
 /// so a clip voice it set aside stays set aside.
-Future<List<String>> voiceMenuUnpicked(Driver d) async {
+Future<List<String>> voiceMenuUnpicked(
+  Driver d, {
+  void Function()? whileOpen,
+}) async {
   await d.openModelCard();
   final before = shownVoice(d);
   await d.tap(find.byKey(const Key('voice')));
   await d.pump(500);
+  whileOpen?.call();
   final items = find.descendant(
     of: find.byType(Scrollable).last,
     matching: find.byType(Text),
@@ -1567,18 +1571,20 @@ void main() {
         'wav': wavOf(source.rate, source.pcm),
         'flac': variableBlockFlac(source.rate, source.pcm),
       };
+      final imported = <String>[];
       for (final MapEntry(key: ext, value: bytes) in clips.entries) {
         final name = 'Flow clip $ext ${DateTime.now().millisecondsSinceEpoch}';
+        imported.add(name);
         await importClip(d, name, ext, bytes);
         d.mustComplete(await d.speak('$ext clip short line'));
         d.record.notes.add('$ext clip: imported as "$name" and read');
       }
       // A prepared clip voice belongs to its own engine. Switch to Qwen3-TTS
       // through Settings with the clip still chosen, as a person would: the
-      // chosen clip is set aside, the page says why, and back on [model] the
-      // clip is chosen again. A model that declares references lists every
-      // saved clip (#1314), so Qwen3-TTS may offer the clips themselves, to be
-      // prepared for it if picked.
+      // prepared voice is set aside and the page says why, and back on [model]
+      // the clip is chosen again. The saved clips themselves are not tied to
+      // an engine: a model that declares references lists them, and choosing
+      // one prepares it for that model (#1314), so Qwen3-TTS offers both.
       final clipVoice = shownVoice(d);
       final qwen = models.firstWhere(
         (m) => m.id == 'hk-cantonese-0.6b',
@@ -1590,10 +1596,36 @@ void main() {
       await switchInSettings(d, qwen);
       // Read the list without choosing: a choice here, even of the voice
       // already shown, would drop the clip voice for good.
-      final qwenVoices = await voiceMenuUnpicked(d);
+      final disabled = <String>[];
+      final qwenVoices = await voiceMenuUnpicked(
+        d,
+        whileOpen: () {
+          for (final item in d.tester.widgetList<DropdownMenuItem<String>>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is DropdownMenuItem<String> &&
+                  w.key is ValueKey<String> &&
+                  (w.key! as ValueKey<String>).value.startsWith('clip_voice_'),
+            ),
+          )) {
+            if (!item.enabled) disabled.add('${item.key}');
+          }
+        },
+      );
       d.record.notes.add(
         'after switching to ${qwen.id}: ${qwenVoices.join(', ')}',
       );
+      final missing = imported.where((n) => !qwenVoices.contains(n)).toList();
+      if (missing.isNotEmpty) {
+        throw StateError(
+          '${qwen.id} does not list the saved clip voices ${missing.join(', ')}',
+        );
+      }
+      if (disabled.isNotEmpty) {
+        throw StateError(
+          '${qwen.id} lists clip voices it will not let you choose: ${disabled.join(', ')}',
+        );
+      }
       if (shownVoice(d).contains(clipVoice)) {
         throw StateError('${qwen.id} kept the clip voice "$clipVoice" chosen');
       }

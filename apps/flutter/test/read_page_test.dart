@@ -36,6 +36,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) => pending.future,
         ),
@@ -62,6 +63,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'model': 'hk-cantonese-0.6b'},
           },
@@ -96,6 +98,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           sharedDocumentOverride: (_, _) => pending.future,
           prepare: (_) async => {},
@@ -136,6 +139,7 @@ void main() {
           child: child!,
         ),
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) async => {
             'schema': {
@@ -174,6 +178,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) async => {
             'schema': {
@@ -220,6 +225,7 @@ void main() {
           child: child!,
         ),
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (doc) async {
             if ((doc['load'] as Map)['offline'] == true) {
@@ -259,6 +265,7 @@ void main() {
           child: child!,
         ),
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) async => {
             'schema': {
@@ -310,6 +317,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'model': model.id},
           },
@@ -372,6 +380,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (_) async => throw GgttsException(
               -1,
@@ -397,6 +406,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (_) async => {
               'schema': {
@@ -445,6 +455,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {
               'model': '/chosen/model.gguf',
@@ -483,6 +494,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (doc) async {
               final offline = (doc['load'] as Map)['offline'] as bool;
@@ -534,6 +546,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'model': model.id},
           },
@@ -573,6 +586,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepareWithProgress: prepare,
             createPrepareCancellation: () {
@@ -613,6 +627,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepareWithProgress: (_, onProgress) {
             notice = onProgress;
@@ -677,7 +692,11 @@ void main() {
       };
       await tester.pumpWidget(
         MaterialApp(
-          home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+          home: ReadPage(
+            collapseModelWhenReady: false,
+            prepare: prepare,
+            loadSettings: () async => {},
+          ),
         ),
       );
       await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
@@ -725,7 +744,11 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+        home: ReadPage(
+          collapseModelWhenReady: false,
+          prepare: prepare,
+          loadSettings: () async => {},
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -788,7 +811,11 @@ void main() {
             ...GlobalMaterialLocalizations.delegates,
           ],
           supportedLocales: AppLocalizations.supportedLocales,
-          home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+          home: ReadPage(
+            collapseModelWhenReady: false,
+            prepare: prepare,
+            loadSettings: () async => {},
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -821,6 +848,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           prepare: prepare,
           loadSettings: () async => {
             'load': {'device': 'cpu', 'threads': 3, 'cache_dir': '/chosen'},
@@ -849,6 +877,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           prepare: (doc) async {
             observed = doc;
             return {

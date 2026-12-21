@@ -62,6 +62,7 @@ Future<void> openPage(WidgetTester t, String model, Directory dir) async {
   await t.pumpWidget(
     MaterialApp(
       home: ReadPage(
+        collapseModelWhenReady: false,
         loadSettings: Settings().load,
         openSettingsStore: () async => Settings(),
         openVoiceStore: () async => Clips([

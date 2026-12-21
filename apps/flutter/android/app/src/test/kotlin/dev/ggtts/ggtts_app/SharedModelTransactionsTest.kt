@@ -372,4 +372,51 @@ class SharedModelTransactionsTest {
         tx.write(running, bytes)
         tx.commit(running)
     }
+
+    /** A provider whose delete throws although the document is gone, as Android 15's did on Stop (#1339). */
+    private class VanishingFolder : SharedModelBackend {
+        val docs = mutableMapOf<String, Document>()
+        override fun create(tree: String, temporaryName: String): PendingSharedModel {
+            check(temporaryName !in docs) { "Failed to touch $temporaryName" }
+            val doc = Document().also { docs[temporaryName] = it }
+            return object : PendingSharedModel by doc {
+                override fun keep() {}
+                override fun discard() {
+                    docs.remove(temporaryName)
+                    throw IllegalStateException("Failed to delete $temporaryName")
+                }
+            }
+        }
+        override fun keptPartials(tree: String) = docs.keys.toList()
+    }
+
+    @Test fun a_stop_whose_cleanup_throws_never_refuses_the_next_download_in_the_same_process() {
+        val folder = VanishingFolder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "a model stopped part way through".toByteArray()
+        val pin = digest(bytes)
+        val first = tx.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        tx.write(first.token, bytes.copyOfRange(0, 6))
+        // Stop: the delete throws, and nothing retries it.
+        expectFailure { tx.abort(first.token) }
+        assertTrue(folder.docs.isEmpty())
+        // Download again, in the same process.
+        val next = tx.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        assertEquals(0L, next.kept)
+        tx.write(next.token, bytes)
+        assertTrue(tx.commit(next.token).startsWith("content://test/ggtts-"))
+        tx.close()
+    }
+
+    @Test fun a_failed_cleanup_is_still_retried_by_close() {
+        val docs = mutableListOf<Document>()
+        val tx = SharedModelTransactions { _, _ -> Document().also(docs::add) }
+        val bytes = "x".toByteArray()
+        val first = tx.begin("tree", "a.gguf", 1, digest(bytes), resumable = true)
+        docs[0].failDiscard = true
+        expectFailure { tx.abort(first.token) }
+        docs[0].failDiscard = false
+        tx.close()
+        assertTrue(docs[0].discarded)
+    }
 }

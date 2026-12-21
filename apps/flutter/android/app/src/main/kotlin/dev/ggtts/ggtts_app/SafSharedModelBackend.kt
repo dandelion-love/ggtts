@@ -24,7 +24,7 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
             resolver.openOutputStream(created, "w") ?: error("The provider did not open the temporary document")
         } catch (error: Exception) {
             try {
-                check(DocumentsContract.deleteDocument(resolver, created)) { "Temporary document cleanup failed" }
+                resolver.deleteOrGone(created, "Temporary document cleanup failed")
             } catch (cleanup: Exception) {
                 error.addSuppressed(cleanup)
             }
@@ -41,7 +41,7 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
         val id = children(tree).firstOrNull { it.second == name }?.first ?: return
         val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
         check(uri.authority == treeUri.authority)
-        check(DocumentsContract.deleteDocument(resolver, uri)) { "Partial document cleanup failed" }
+        resolver.deleteOrGone(uri, "Partial document cleanup failed")
     }
 
     /** The document id and display name of each child of the tree's root. */
@@ -149,9 +149,42 @@ private class SafPendingModel(
         stream = null
         closeAndDiscard(
             close = { old?.close() },
-            discard = { check(DocumentsContract.deleteDocument(resolver, uri)) { "Temporary document cleanup failed" } },
+            discard = { resolver.deleteOrGone(uri, "Temporary document cleanup failed") },
         )
     }
+}
+
+/** Delete the document at [uri], counting one that is already gone as deleted ([deleteOrGone]). */
+private fun ContentResolver.deleteOrGone(uri: Uri, failure: String) = deleteOrGone(
+    delete = { DocumentsContract.deleteDocument(this, uri) },
+    // A DocumentsProvider answers a query for a missing document with no cursor.
+    exists = {
+        query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            ?.use { it.moveToFirst() } ?: false
+    },
+    failure = failure,
+)
+
+/**
+ * Delete, and count a document that is no longer there as deleted. On Android 15 the external storage provider can
+ * throw "Failed to delete" for a file already gone from the folder (#1339), and a Stop whose cleanup failed that way
+ * was reported as a failure. Only a document still present after a failed delete is an error. If presence cannot be
+ * read, it is assumed present.
+ */
+internal fun deleteOrGone(delete: () -> Boolean, exists: () -> Boolean, failure: String) {
+    val error = try {
+        if (delete()) return
+        null
+    } catch (thrown: Exception) {
+        thrown
+    }
+    val present = try {
+        exists()
+    } catch (check: Exception) {
+        error?.addSuppressed(check)
+        true
+    }
+    if (present) throw error ?: IllegalStateException(failure)
 }
 
 /** Attempt both operations and retain both failures if either one fails. */

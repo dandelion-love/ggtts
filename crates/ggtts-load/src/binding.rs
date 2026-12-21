@@ -1360,6 +1360,19 @@ pub fn saved_ignored_notice(picked: &str, why: &str) -> String {
     format!("profile: the saved profile was not used ({why}); auto picked {picked}")
 }
 
+/// The log line for a load refused its device (#1278): every engine's capabilities list `cuda` only where it is
+/// built, and no engine falls back to the CPU on its own, so a load that asked for CUDA where none runs is refused,
+/// and says so in the log as well as in its error.
+fn log_device_refused(engine: &str, message: &str) {
+    tracing::warn!(
+        target: "ggtts",
+        component = "load",
+        event = "device_refused",
+        fields_json = %serde_json::json!({"engine": engine, "device": "cuda"}),
+        "load refused: {engine} on cuda: {message}"
+    );
+}
+
 /// Load an engine. `notice` receives the download notice and progress of a default model file. Every refusal comes
 /// before any text is rendered; a setting the engine does not take, and `cuda` on a build without it, before any file
 /// is read or downloaded.
@@ -1436,10 +1449,12 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     }
     // Refused before any file is read or downloaded.
     if req.device == Device::Cuda && !cfg!(feature = "cuda") {
-        return Err(engine_err(format!(
+        let message = format!(
             "this build has no CUDA backend (built without the cuda feature): {} cuda is not available; use cpu",
             wording.device_setting
-        )));
+        );
+        log_device_refused(name, &message);
+        return Err(engine_err(message));
     }
     let mut speaker = speaker.map(String::from);
     // A model named by release is that release's files, resolved like a default: the name is no path.
@@ -2272,6 +2287,55 @@ mod tests {
             ..Default::default()
         };
         assert!(open_fake(cuda, Device::Cuda).is_err(), "explicit cuda kept");
+    }
+
+    /// #1278 AC4: VoxCPM's capabilities list `cuda` only where it is built, and it never falls back to the CPU on
+    /// its own, so `load.device cuda` on a build without CUDA is refused before any file is read, with a log line.
+    #[cfg(not(feature = "cuda"))]
+    #[test]
+    fn voxcpm_on_cuda_without_cuda_is_refused_with_a_log_line() {
+        assert!(!ggtts_core::capabilities::Capabilities::of("voxcpm")
+            .unwrap()
+            .compiled_devices(false)
+            .devices
+            .contains(&"cuda"));
+        let mut got = None;
+        let rows = logged(|| {
+            got = Some(open(
+                Request {
+                    engine: "voxcpm",
+                    model: Some(PathBuf::from("/nowhere/voxcpm.gguf")),
+                    codec: None,
+                    voice: None,
+                    speaker: None,
+                    instruction: None,
+                    device: Device::Cuda,
+                    threads: 0,
+                    models: None,
+                    tuning: crate::Tuning {
+                        device: Some("cuda".into()),
+                        ..Default::default()
+                    },
+                },
+                &wording(),
+                &mut |_| {},
+            ));
+        });
+        let e = got.unwrap().err().expect("cuda without the backend is refused");
+        assert_eq!(e.0, ERR_ENGINE, "{e:?}");
+        assert!(
+            e.1.starts_with("this build has no CUDA backend (built without the cuda feature)"),
+            "{e:?}"
+        );
+        let (_, message, fields) = rows
+            .iter()
+            .find(|(event, ..)| event == "device_refused")
+            .unwrap_or_else(|| panic!("no device_refused line in {rows:?}"));
+        assert!(message.contains("voxcpm on cuda"), "{message}");
+        assert_eq!(
+            (fields["engine"].as_str(), fields["device"].as_str()),
+            (Some("voxcpm"), Some("cuda"))
+        );
     }
 
     /// A second call while the engine renders is busy; a panic marks it dead and runs `on_panic` once.

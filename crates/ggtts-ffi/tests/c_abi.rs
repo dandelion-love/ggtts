@@ -925,7 +925,7 @@ fn the_device_is_cpu_unless_asked_and_a_missing_backend_is_refused() {
     // The library's engines and backends are ggtts-load's, whose features cargo may unify on from another crate in
     // the same build (`--workspace --features ggtts-cli/ggml`): ask the library, not this crate's own features.
     if !ggtts_load::cuda_built() {
-        for engine in ["qwen3-tts", "kitten-tts-2"] {
+        for engine in ["qwen3-tts", "kitten-tts-2", "voxcpm"] {
             let (code, h) = load_on(engine, "cuda");
             assert_eq!((code, h), (GGTTS_ERR_ENGINE, 0), "{engine}: {}", last_error());
             assert!(

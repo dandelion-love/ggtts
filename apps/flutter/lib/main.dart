@@ -368,10 +368,8 @@ void _controlWorker(
           }
           final stopResult = session?.stop() ?? 0;
           if (cancelError != null) throw cancelError;
-          if (stopResult != 0 && session!.state() != -1) {
-            throw StateError('Could not stop audio.');
-          }
-          stopConfirmed = stopResult == 0;
+          stopConfirmed =
+              session == null || confirmOutputStop(session, stopResult);
         case 'close':
           Object? cleanupError;
           try {

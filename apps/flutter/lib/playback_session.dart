@@ -139,6 +139,17 @@ AndroidOutputInterrupted? pendingOutputInterruption(ReadPlayback audio) {
   }
 }
 
+/// Whether Stop left [session]'s output stopped, given the result of its
+/// stop. Throws when the output is live and would not stop. An output
+/// Android already interrupted has nothing left to stop, so Stop is
+/// confirmed: the coordinator refuses to stop a failed session (#1342).
+bool confirmOutputStop(ReadPlayback session, int stopResult) {
+  if (stopResult == 0) return true;
+  if (pendingOutputInterruption(session) != null) return true;
+  if (session.state() != -1) throw StateError('Could not stop audio.');
+  return false;
+}
+
 /// Synchronous per-read output. Other platforms use miniaudio.
 class PlaybackSession
     implements

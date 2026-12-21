@@ -1573,10 +1573,12 @@ void main() {
         d.mustComplete(await d.speak('$ext clip short line'));
         d.record.notes.add('$ext clip: imported as "$name" and read');
       }
-      // A clip voice belongs to its own engine. Switch to Qwen3-TTS through
-      // Settings with the clip still chosen, as a person would: its list must
-      // not offer the clip, the page says why, and back on [model] the clip
-      // is chosen again.
+      // A prepared clip voice belongs to its own engine. Switch to Qwen3-TTS
+      // through Settings with the clip still chosen, as a person would: the
+      // chosen clip is set aside, the page says why, and back on [model] the
+      // clip is chosen again. A model that declares references lists every
+      // saved clip (#1314), so Qwen3-TTS may offer the clips themselves, to be
+      // prepared for it if picked.
       final clipVoice = shownVoice(d);
       final qwen = models.firstWhere(
         (m) => m.id == 'hk-cantonese-0.6b',
@@ -1592,14 +1594,6 @@ void main() {
       d.record.notes.add(
         'after switching to ${qwen.id}: ${qwenVoices.join(', ')}',
       );
-      final offered = qwenVoices
-          .where((v) => v.startsWith('Flow clip'))
-          .toList();
-      if (offered.isNotEmpty) {
-        throw StateError(
-          '${qwen.id} offers clip voices it cannot use: ${offered.join(', ')}',
-        );
-      }
       if (shownVoice(d).contains(clipVoice)) {
         throw StateError('${qwen.id} kept the clip voice "$clipVoice" chosen');
       }

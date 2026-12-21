@@ -826,6 +826,30 @@
   "readerAudiobookExported": "Audiobook exported.",
   "readerExportStopped": "Export stopped. Progress is kept for resuming.",
   "readerStoppingExport": "Stopping export…",
+  "readerExportFormat": "Export as",
+  "readerExportM4b": "M4B audiobook, with chapters",
+  "readerExportFlac": "FLAC, lossless",
+  "readerExportingAndroid": "Exporting audiobook. Progress is kept for resuming.",
+  "readerExportProgress": "Exporting audiobook: {ready} of {total} chapters ready.",
+  "@readerExportProgress": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerExportSaving": "Saving the audiobook to the chosen folder…",
+  "readerAudiobookSavedAs": "Audiobook saved as {name}.",
+  "@readerAudiobookSavedAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "readerReadUnavailable": "Read unavailable.",
   "readerPreparingRender": "Preparing render…",
   "readerPreparingRead": "Preparing read…",

@@ -727,6 +727,14 @@ pub const TABLE: &[Descriptor] = &[
         ..row("pause_holds", SR, R, Kind::Bool, "null")
     },
     Descriptor {
+        flags: &["--anchor", "--no-anchor"],
+        help: "On an engine with no speaker that clones a chunk from audio given with it (VoxCPM2 with no voice), the \
+               first chunk at least 1 s long sets the voice and every later chunk is cloned from its first 10 s, so \
+               the read keeps one narrator. Chunks up to that one are drawn in order before any is drawn ahead. \
+               Unset is on; it does nothing on an engine with speakers or a voice given at load.",
+        ..row("anchor", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
         flags: &["--max-gap-s"],
         help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
                both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
@@ -1292,6 +1300,10 @@ pub struct Render {
     /// live plan ([`Options::chunk_profile_for`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pause_holds: Option<bool>,
+    /// Whether a read anchors its voice on its first chunk long enough ([`crate::pipeline::RenderOptions::anchor`]);
+    /// unset is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<bool>,
     /// The longest gap mid-read a live plan may leave (#1003); unset is the profile's
     /// [`Objectives::max_gap_s`](crate::planning::Objectives::max_gap_s).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1357,6 +1369,7 @@ impl Default for Render {
             first_chunk_ceiling: None,
             live_plan: None,
             pause_holds: None,
+            anchor: None,
             max_gap_s: None,
             max_first_audio_s: None,
             rtf_tie: None,
@@ -1979,6 +1992,7 @@ impl Options {
         o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
         o.live_plan = r.live_plan_on();
         o.pause_holds = r.live_plan_on() && r.pause_holds != Some(false);
+        o.anchor = r.anchor != Some(false);
         o.objectives = r.objectives(o.objectives);
         Ok(o)
     }

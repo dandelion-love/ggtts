@@ -1032,8 +1032,9 @@ impl Engine for VoxCpm {
                 sample_rate: Some(self.config().sample_rate as u32),
             }),
             // VoxCPM2 hears a clip as a reference, so a chunk can take one handed with its request; VoxCPM 1.5
-            // only continues a clip it has the words of.
-            chunk_reference: self.config().version == Version::Two,
+            // only continues a clip it has the words of, and a load that names a voice keeps that voice (the
+            // pipeline's `render.anchor` reads this, so it hands no reference where one would be refused).
+            chunk_reference: self.config().version == Version::Two && self.generator.voice().is_none(),
             ..Capabilities::of(FAMILY).expect("voxcpm is a registered engine")
         }
         .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)))

@@ -415,6 +415,16 @@ knowing each mark may hold, and may grow a chunk to arrive up to the hold at the
 cut differently with holds on and off (always at real clause marks). A read written whole (a file, a book) never holds, so its output is the same samples with
 the option on or off. Front ends: as `render.live_plan`.
 
+`render.anchor`: type bool; unset is on; phase render, flags `--anchor` and `--no-anchor`, document key
+`render.anchor`. On an engine that clones a chunk from audio given with its request (capability `chunk_reference`:
+VoxCPM2 loaded with no voice), the first chunk whose kept audio is at least 1 s long sets the read's voice, and every
+later chunk is cloned from that chunk's first 10 s, so a long read keeps one narrator instead of a new voice a chunk.
+A shorter first chunk (a chapter title, say) is kept as it is and the next chunk is tried. The chunks up to the one that
+sets the voice are drawn in order, so no chunk is generated before the audio it is cloned from: `overlapped` and
+`batched` start drawing ahead after it. With the option off, or on an engine without the capability (every engine with
+speakers, VoxCPM 1.5, and VoxCPM2 loaded with a voice), each chunk is drawn as before. Front ends: as
+`render.pause_holds`.
+
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's
 `Profile::objectives` (0.8 s, 10 s and 0.05 for every voice today); phase render, flags `--max-gap-s S`,

@@ -887,6 +887,15 @@
         ]
       },
       "properties": {
+        "anchor": {
+          "description": "On an engine with no speaker that clones a chunk from audio given with it (VoxCPM2 with no voice), the first chunk at least 1 s long sets the voice and every later chunk is cloned from its first 10 s, so the read keeps one narrator. Chunks up to that one are drawn in order before any is drawn ahead. Unset is on; it does nothing on an engine with speakers or a voice given at load.",
+          "type": "boolean",
+          "x-ggtts-flags": [
+            "--anchor",
+            "--no-anchor"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "batch_decode": {
           "description": "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are generated, through the decoder's carried-state signature, so the decode runs beside generation instead of after it. The codes are the same; on the default LiteRT decoder file the samples are too, since its whole decode of a long chunk is the same carried stream. auto, unset: carried where the decoder has a carried-state signature, else whole. Other schedulers decode whole.",
           "enum": [

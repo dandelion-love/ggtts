@@ -49,6 +49,8 @@ fn opts(engine: &VoxCpm, scheduler: &str, batch_decode: &str) -> RenderOptions {
     let mut opts = RenderOptions::for_profile(engine.profile());
     opts.scheduler = scheduler.into();
     opts.batch_decode = batch_decode.into();
+    // The schedulers draw the plain read here; the anchored one is `an_anchored_read_is_the_same_through_every_scheduler`.
+    opts.anchor = false;
     opts
 }
 
@@ -239,6 +241,43 @@ fn a_story_is_the_same_read_through_every_scheduler() {
             assert!(
                 worst <= 1e-4,
                 "batched, decoding {name}, is {worst} from the sequential read"
+            );
+        }
+    }
+}
+
+/// With `render.anchor` on, VoxCPM2 with no voice declares the chunk reference and every scheduler draws in order
+/// until a chunk keeps the 1 s an anchor needs. The tiny model's chunks keep 160 samples, so none does: the read is
+/// the plain read through every scheduler, and the anchored draws themselves are `tests/reference.rs` (the engine) and
+/// `ggtts-fake`'s `tests/anchor.rs` (the pipeline).
+#[test]
+fn an_anchored_read_is_the_same_through_every_scheduler() {
+    for version in VERSIONS {
+        let draw = |scheduler: &str, batch_decode: &str, anchor: bool| {
+            let mut engine = open(version, 12);
+            assert_eq!(engine.capabilities().chunk_reference, version == Version::Two);
+            let mut o = opts(&engine, scheduler, batch_decode);
+            o.anchor = anchor;
+            render(&mut engine, &o, None, None).0.unwrap()
+        };
+        let plain = draw("sequential", "auto", false);
+        for (scheduler, batch_decode) in [
+            ("sequential", "auto"),
+            ("overlapped", "auto"),
+            ("batched", "whole"),
+            ("batched", "carried"),
+        ] {
+            let other = draw(scheduler, batch_decode, true);
+            assert_eq!(other.samples.len(), plain.samples.len(), "{scheduler} {batch_decode}");
+            let worst = other
+                .samples
+                .iter()
+                .zip(&plain.samples)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                worst <= 1e-4,
+                "{version:?} {scheduler} {batch_decode} is {worst} from the plain read"
             );
         }
     }

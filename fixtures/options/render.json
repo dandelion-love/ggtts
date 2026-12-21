@@ -16,6 +16,7 @@
     "edge_s": 0.25,
     "live_plan": true,
     "pause_holds": true,
+    "anchor": false,
     "max_gap_s": 0.6,
     "max_first_audio_s": 9.0,
     "rtf_tie": 0.1,

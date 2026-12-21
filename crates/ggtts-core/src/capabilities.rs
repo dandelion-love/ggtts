@@ -119,7 +119,8 @@ pub struct Capabilities {
     pub reference: Option<Reference>,
     /// Clones a chunk's voice from audio handed with its request
     /// ([`ChunkRequest::reference`](crate::engine::ChunkRequest::reference)), not only from a voice fixed at load.
-    /// Said by the loaded engine: VoxCPM2 can and VoxCPM 1.5 cannot, so by engine name before a load it is false.
+    /// Said by the loaded engine: VoxCPM2 with no voice can, and VoxCPM 1.5 or a voiced load cannot, so by engine name
+    /// before a load it is false. `render.anchor` anchors a read only where it is true.
     pub chunk_reference: bool,
     /// The capability keys it declares beyond the fields above ([`KEYS`]): which groups of engine settings it
     /// takes. [`has`](Self::has) answers for these and for the fields.

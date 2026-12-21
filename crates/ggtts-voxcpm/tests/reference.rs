@@ -584,6 +584,10 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     assert!(!one.capabilities().chunk_reference);
     let err = one.generate(&r).unwrap_err().0;
     assert!(err.contains("VoxCPM 1.5 takes no chunk reference"), "{err}");
+    assert!(
+        !loaded.capabilities().chunk_reference,
+        "a voiced load does not declare it"
+    );
     let err = loaded.generate(&r).unwrap_err().0;
     assert!(err.contains("names a voice"), "{err}");
     let short = &me[..(rate as usize / 2)];

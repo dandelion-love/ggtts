@@ -2,6 +2,8 @@
 //! no voice) keeps the narrator its first chunk set: stored in the work directory the moment it is set, carried by
 //! every later chunk and chapter, and given back on a resume, so a killed render resumes to the same chapters, on
 //! both the per-chunk path and the kept-chunk scheduler path. A stored anchor whose chunk is not saved is dropped.
+//! #1354: a book given its narrator (`render.anchor_clip`) starts from it, and a resume under another clip, or none,
+//! draws every chapter again.
 
 mod common;
 
@@ -197,6 +199,7 @@ fn a_book_keeps_the_narrator_its_first_chunk_set_across_chapters_and_resumes() {
                 samples: vec![0.25; 24_000 * 2],
                 sample_rate: 24_000,
             },
+            given: None,
         };
         anchor::save(&out, &stale).unwrap();
         let mut resumed = Killable::new(true, None);
@@ -222,4 +225,113 @@ fn a_book_on_an_engine_that_does_not_anchor_stores_nothing_and_carries_nothing()
     assert!(anchor::load(&out).is_none());
     assert!(!out.join(anchor::ANCHOR_JSON).exists());
     std::fs::remove_dir_all(&out).ok();
+}
+
+/// A narrator clip, as a reader keeps one, written at `path` so the render identity can name it by its content.
+fn narrator(path: &Path, level: f32) -> Anchor {
+    let clip = Anchor {
+        samples: (0..24_000 * 3).map(|i| level * ((i % 97) as f32 / 97.0 - 0.5)).collect(),
+        sample_rate: 24_000,
+    };
+    let bytes: Vec<u8> = clip.samples.iter().flat_map(|x| x.to_le_bytes()).collect();
+    std::fs::write(path, bytes).unwrap();
+    clip
+}
+
+/// [`render`] with the book given `clip` (or none) as its narrator, its render identity naming it as a front end's
+/// options would ([`ggtts_book::render::render_identity`]).
+fn render_given(
+    engine: &mut Killable,
+    out: &Path,
+    scheduled: bool,
+    clip: Option<(&Path, &Anchor)>,
+) -> Result<Vec<ChapterReport>, String> {
+    let (book, mut plans) = book();
+    let mut options = ggtts_core::options::Options::default();
+    options.render.anchor_clip = clip.map(|(path, _)| path.to_path_buf());
+    let identity = ggtts_book::render::render_identity(&options, engine.info());
+    let mut settings = BookRender::for_profile(&PROFILE);
+    settings.opts.anchor_clip = clip.map(|(_, a)| std::sync::Arc::new(a.clone()));
+    if !scheduled {
+        for plan in &mut plans {
+            plan.render = identity.clone();
+        }
+        return ggtts_book::render::render_book_judged(
+            engine,
+            &book,
+            &plans,
+            out,
+            &settings,
+            &mut DurationJudge,
+            &mut NullEvents,
+        );
+    }
+    render_book_lazy_cancellable(
+        engine,
+        &book,
+        &PROFILE,
+        &serde_json::Value::Null,
+        &identity,
+        DEFAULT_SEED_ROOT,
+        out,
+        &settings,
+        &mut DurationJudge,
+        &mut NullEvents,
+        None,
+    )
+}
+
+#[test]
+fn a_book_given_a_narrator_starts_from_it_and_another_or_none_draws_it_again() {
+    for scheduled in [false, true] {
+        let clips = dir(&format!("clips-{scheduled}"));
+        std::fs::create_dir_all(&clips).unwrap();
+        let (one_path, two_path) = (clips.join("one.f32"), clips.join("two.f32"));
+        let one = narrator(&one_path, 0.5);
+        let two = narrator(&two_path, 0.25);
+        let fresh = |clip: Option<(&Path, &Anchor)>, name: &str| {
+            let out = dir(&format!("fresh-{scheduled}-{name}"));
+            let mut engine = Killable::new(true, None);
+            let reports = render_given(&mut engine, &out, scheduled, clip).unwrap();
+            let files = chapter_files(&reports);
+            std::fs::remove_dir_all(&out).ok();
+            (files, engine.calls, engine.references().to_vec())
+        };
+        let (own, own_calls, _) = fresh(None, "none");
+        let (by_one, total, refs) = fresh(Some((&one_path, &one)), "one");
+        let (by_two, _, _) = fresh(Some((&two_path, &two)), "two");
+        assert_eq!(total, own_calls, "{scheduled}: a clip changes the voice, not the chunks");
+        assert!(
+            refs.iter().all(|r| *r == as_pair(&one)),
+            "{scheduled}: every chunk from the first carries the given narrator"
+        );
+        assert_ne!(by_one, own, "{scheduled}: the given narrator is heard");
+        assert_ne!(by_one, by_two, "{scheduled}: each clip gives its own narrator");
+
+        // Stored from the start, so a killed render resumes on it to the same chapters.
+        let out = dir(&format!("given-{scheduled}"));
+        assert!(render_given(&mut Killable::new(true, Some(1)), &out, scheduled, Some((&one_path, &one))).is_err());
+        assert_eq!(anchor::load(&out), Some(Stored::given(one.clone())));
+        let mut resumed = Killable::new(true, None);
+        let reports = render_given(&mut resumed, &out, scheduled, Some((&one_path, &one))).unwrap();
+        assert_eq!(resumed.calls, total - 1, "{scheduled}: the saved chunk is kept");
+        assert_eq!(chapter_files(&reports), by_one);
+
+        // Under another clip every chapter is drawn again, on that clip; none is kept from the first.
+        let mut other = Killable::new(true, None);
+        let reports = render_given(&mut other, &out, scheduled, Some((&two_path, &two))).unwrap();
+        assert_eq!(other.calls, total, "{scheduled}: another clip draws every chunk again");
+        assert!(other.references().iter().all(|r| *r == as_pair(&two)));
+        assert_eq!(chapter_files(&reports), by_two);
+        assert_eq!(anchor::load(&out), Some(Stored::given(two.clone())));
+
+        // With none, the given anchor is dropped and the book anchors on its own chunk again, as a fresh render.
+        let mut own_again = Killable::new(true, None);
+        let reports = render_given(&mut own_again, &out, scheduled, None).unwrap();
+        assert_eq!(own_again.calls, total, "{scheduled}: no clip draws every chunk again");
+        assert_eq!(chapter_files(&reports), own);
+        assert!(anchor::load(&out).is_some_and(|s| s.given.is_none()));
+        std::fs::remove_dir_all(&out).ok();
+        std::fs::remove_dir_all(&clips).ok();
+    }
 }

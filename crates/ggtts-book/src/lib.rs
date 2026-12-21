@@ -11,6 +11,7 @@
 //! [`plan`] chunks each chapter with the engine's own chunker at its profile's ceiling and gives every chunk a
 //! seed fixed by its place and text; [`manifest`] records a chapter's progress so a killed render resumes.
 
+pub mod anchor;
 mod archive;
 mod book;
 mod chapter_join;

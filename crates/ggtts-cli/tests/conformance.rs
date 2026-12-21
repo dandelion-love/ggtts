@@ -153,7 +153,6 @@ const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text w
 const BOOK_TIMINGS: &str = "a book does not take it";
 const BOOK_CHUNK: &str =
     "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
-const BOOK_ANCHOR: &str = "a book keeps no voice anchor across a resume yet, so it draws every chunk on its own";
 const TEXT_CHUNK: &str = "--text renders its text as one chunk, unplanned";
 
 /// Every front end of the direction document (`docs/architecture-direction.md`), with `ggtts-render`'s two modes
@@ -299,7 +298,8 @@ const FRONT_ENDS: &[FrontEnd] = &[
                 ],
                 Refused(BOOK_CHUNK),
             ),
-            (&["render.anchor"], Refused(BOOK_ANCHOR)),
+            // Declared here, not probed, as edge_s: the book's own test renders two chapters and a resume with it.
+            (&["render.anchor"], Carried),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(BOOK_CODES)),

@@ -38,6 +38,7 @@ fn fixture() -> Read {
         batches: Vec::new(),
         batch_decode: None,
         planned_ready_s: None,
+        anchor: None,
     }
 }
 fn decode64(s: &str) -> Vec<u8> {

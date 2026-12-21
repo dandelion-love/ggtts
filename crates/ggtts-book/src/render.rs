@@ -21,7 +21,7 @@ use ggtts_core::engine::{Engine, EngineInfo};
 use ggtts_core::flac::encode_flac;
 use ggtts_core::hooks::Hooks;
 use ggtts_core::options::Options;
-use ggtts_core::pipeline::{level, DurationJudge, Judge, Observers, RenderOptions};
+use ggtts_core::pipeline::{level, Anchor, DurationJudge, Judge, Observers, RenderOptions};
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{emit_header, Events, Header, JsonlEvents, NullEvents};
 
@@ -71,12 +71,7 @@ impl BookRender {
     pub fn for_profile(profile: &Profile) -> Self {
         Self {
             include_skippable: false,
-            opts: RenderOptions {
-                // A resumed chapter must draw the samples the first pass drew, and the anchor is not kept across a
-                // resume yet: a book draws every chunk on its own ([`crate::options::refusal`]).
-                anchor: false,
-                ..RenderOptions::for_profile(profile)
-            },
+            opts: RenderOptions::for_profile(profile),
         }
     }
 }
@@ -108,6 +103,37 @@ pub fn render_chunk_judged(
     let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(i, draw);
     let kept = ggtts_core::pipeline::render_chunk(engine, &plan.chunks[index].text, index, &seeds, judge, opts, obs)
         .map_err(|e| e.to_string())?;
+    chunk_output(kept)
+}
+
+/// Where a chapter's anchor goes when one of its chunks sets it ([`crate::anchor`]): handed the chunk's index in the
+/// chapter's plan and the anchor.
+type SetAnchor<'a> = &'a mut dyn FnMut(usize, &Anchor) -> Result<(), String>;
+
+/// [`render_chunk_judged`] on a read that may anchor its voice: the chunk is cloned from `opts.anchor_clip` where it
+/// has one; with none yet on an anchoring read (`anchoring`), a chunk long enough sets it
+/// ([`ggtts_core::pipeline::anchor_of`]), `set` is handed it, and `opts` keeps it for the chunks after, so they are
+/// drawn as the read's scheduler would have drawn them.
+#[allow(clippy::too_many_arguments)]
+fn render_chunk_anchoring(
+    engine: &mut dyn Engine,
+    plan: &ChapterPlan,
+    index: usize,
+    opts: &mut RenderOptions,
+    anchoring: bool,
+    judge: &mut dyn Judge,
+    obs: &mut Observers<'_>,
+    set: SetAnchor<'_>,
+) -> Result<ChunkOutput, String> {
+    let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(i, draw);
+    let kept = ggtts_core::pipeline::render_chunk(engine, &plan.chunks[index].text, index, &seeds, judge, opts, obs)
+        .map_err(|e| e.to_string())?;
+    if anchoring && opts.anchor_clip.is_none() {
+        if let Some(anchor) = ggtts_core::pipeline::anchor_of(&kept) {
+            set(index, &anchor)?;
+            opts.anchor_clip = Some(std::sync::Arc::new(anchor));
+        }
+    }
     chunk_output(kept)
 }
 
@@ -156,6 +182,8 @@ fn run_chapter_scheduled(
     hooks: &mut Hooks,
     cancel: Option<&ggtts_core::cancel::CancelSignal>,
     rendered: &mut Vec<usize>,
+    anchoring: bool,
+    set: SetAnchor<'_>,
 ) -> Result<Resume, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let start = crate::manifest::resume(dir, plan);
@@ -168,6 +196,7 @@ fn run_chapter_scheduled(
     // merely their seeds. Until the scheduler accepts an index map, render
     // outstanding chunks directly and reuse the completed files.
     if start.todo.len() != plan.chunks.len() {
+        let mut opts = opts.clone();
         for &index in &start.todo {
             if cancel.is_some_and(|signal| signal.is_cancelled()) {
                 return Err("offline render cancelled; completed chunks can be resumed".into());
@@ -177,7 +206,7 @@ fn run_chapter_scheduled(
                 obs = obs.with_cancel(signal);
             }
             let started = std::time::Instant::now();
-            let output = render_chunk_judged(engine, plan, index, opts, judge, &mut obs)?;
+            let output = render_chunk_anchoring(engine, plan, index, &mut opts, anchoring, judge, &mut obs, set)?;
             crate::manifest::save_chunk(
                 dir,
                 &mut manifest,
@@ -204,7 +233,9 @@ fn run_chapter_scheduled(
         })
         .collect();
     let seeds = |i: usize, _: &str, draw: u32| plan.seed_at(start.todo[i], draw);
-    let mut obs = Observers::new(events, hooks);
+    let todo = &start.todo;
+    let mut on_anchor = |local: usize, anchor: &Anchor| set(todo[local], anchor);
+    let mut obs = Observers::new(events, hooks).with_on_anchor(&mut on_anchor);
     if let Some(signal) = cancel {
         obs = obs.with_cancel(signal);
     }
@@ -393,6 +424,12 @@ pub fn render_identity(options: &Options, info: &EngineInfo) -> serde_json::Valu
     if let Some(edge) = options.render.edge_s {
         kept.insert("edge_s".into(), edge.into());
     }
+    // The anchor changes every chunk after the one that sets it, so a resume with it turned off starts the chapter
+    // again. On, the default, it is left out, so a manifest written before it existed still matches: on an engine
+    // that does not anchor, nothing changes.
+    if options.render.anchor == Some(false) {
+        kept.insert("anchor".into(), false.into());
+    }
     // A scheduler that is not exact may draw differently (its identity class says how), so a resume under another one
     // starts the chapter again. An exact one (`auto`, the default since #800, `sequential`, `overlapped`) draws the
     // same tokens and samples, so it is left out, and a manifest written under any of them matches the others.
@@ -481,8 +518,6 @@ pub fn render_command_options(
     // A book's batched chapters decode whole (#977): its resume manifest records the scheduler, not the decode, so a
     // resumed chapter must draw the samples the first pass drew.
     opts.batch_decode = "whole".into();
-    // The anchor is not kept across a resume yet, so a book draws every chunk on its own.
-    opts.anchor = false;
     let settings = BookRender {
         include_skippable: options.book.include_skippable,
         opts,
@@ -1011,6 +1046,9 @@ fn render_book_from_planner(
     let _work_lock = crate::work_lock::acquire(out)?;
     claim_output(out, &book.book_id())?;
     write_marker(out, &book.book_id(), planned, false)?;
+    // The narrator a chunk of the book set, kept across chapters and resumes ([`crate::anchor`]).
+    let anchoring = ggtts_core::pipeline::anchors(engine, &settings.opts);
+    let mut stored = if anchoring { crate::anchor::load(out) } else { None };
     let mut reports = Vec::new();
     let mut track = 0;
     for (i, chapter) in book.chapters.iter().take(count).enumerate() {
@@ -1040,18 +1078,45 @@ fn render_book_from_planner(
         }
         let stem = chapter_stem(i, chapter);
         let dir = out.join(&stem);
+        // The chapter that set the stored anchor keeps it only while the chunk that set it is still saved under this
+        // plan; otherwise that chunk is drawn again and sets it again.
+        if stored
+            .as_ref()
+            .is_some_and(|s| s.chapter == i && crate::manifest::resume(&dir, &plan).todo.contains(&s.chunk))
+        {
+            crate::anchor::discard(out)?;
+            stored = None;
+        }
+        let mut opts = settings.opts.clone();
+        // Chapters before the one that set it were drawn unanchored, and are again.
+        opts.anchor_clip = stored
+            .as_ref()
+            .filter(|s| s.chapter <= i)
+            .map(|s| std::sync::Arc::new(s.anchor.clone()));
+        let mut set_anchor = |chunk: usize, anchor: &Anchor| {
+            let s = crate::anchor::Stored {
+                chapter: i,
+                chunk,
+                anchor: anchor.clone(),
+            };
+            crate::anchor::save(out, &s)?;
+            stored = Some(s);
+            Ok(())
+        };
         let mut rendered = Vec::new();
         let start: Resume = if scheduled {
             run_chapter_scheduled(
                 engine,
                 &dir,
                 &plan,
-                &settings.opts,
+                &opts,
                 judge,
                 events,
                 &mut hooks,
                 cancel,
                 &mut rendered,
+                anchoring,
+                &mut set_anchor,
             )
             .map_err(|e| format!("chapter {}: {e}", chapter.id))?
         } else {
@@ -1064,7 +1129,16 @@ fn render_book_from_planner(
                 if let Some(signal) = cancel {
                     obs = obs.with_cancel(signal);
                 }
-                render_chunk_judged(engine, p, index, &settings.opts, &mut *judge, &mut obs)
+                render_chunk_anchoring(
+                    engine,
+                    p,
+                    index,
+                    &mut opts,
+                    anchoring,
+                    &mut *judge,
+                    &mut obs,
+                    &mut set_anchor,
+                )
             })
             .map_err(|e| match e {
                 RunError::Render { index, reason } => format!(

@@ -381,6 +381,17 @@ class PendingRead {
   final FlacWriter _writer;
   bool _finished = false, _done = false;
 
+  /// Where this read's narrator is kept beside its FLAC (`anchor.wav`): the
+  /// engine writes the one the read sets there (`render.anchor_out`), and a
+  /// read given a narrator keeps a copy of it there ([keepGivenAnchor]). It
+  /// moves with the stage when the read is saved.
+  String get anchorPath =>
+      '${_staging.path}${Platform.pathSeparator}anchor.wav';
+
+  /// Keep a copy of the narrator this read was given, so Render again and a
+  /// pin find it beside the read's audio like one the read set itself.
+  Future<void> keepGivenAnchor(String clip) => File(clip).copy(anchorPath);
+
   /// Write synchronously from the render callback on the worker isolate.
   void append(Pcm piece) {
     if (_finished || _done) throw StateError('read is not accepting audio');

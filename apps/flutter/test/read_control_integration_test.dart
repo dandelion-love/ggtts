@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/pinned_voices.dart';
+import 'package:ggtts_app/narrators.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
@@ -156,6 +157,173 @@ void main() {
       }
     },
   );
+
+  // #1328: on a model that anchors a read with no voice, the narrator a read
+  // sets is kept beside its audio, and Render again, a pin and a book's other
+  // chapters read with it.
+  Future<String> narratorOf(WidgetTester tester, String audioPath) async =>
+      File((await tester.runAsync<String?>(() => anchorBeside(audioPath)))!)
+          .readAsStringSync();
+
+  Future<void> finishRead(Harness harness, int count, String done) async {
+    await harness.waitFor('worker', count: count);
+    harness.worker!.send(done);
+    await harness.waitSpeakReady();
+  }
+
+  testWidgets('Render again reads with the narrator its saved read set', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      replayTesting: true,
+      anchoring: true,
+      replayPlay: (_) async {},
+    );
+    try {
+      await harness.speak();
+      await finishRead(harness, 1, 'done:narrator-1');
+      final library = SavedReads(harness.root);
+      final first = (await tester.runAsync(library.completedPending))!.single;
+      final set = (await tester.runAsync<String?>(
+        () => anchorBeside(first.audioPath),
+      ))!;
+      final firstRequest = renderRequests(harness).last;
+      expect(firstRequest['anchorClip'], isNull);
+      expect(renderOf(firstRequest)['anchor_out'], set);
+      expect(await narratorOf(tester, first.audioPath), 'narrator-1');
+      // The read is keyed and kept without the narrator's paths.
+      final kept = first.options['render_document'] as Map;
+      expect(jsonEncode(kept), isNot(contains('anchor')));
+
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      await harness.tap('Stop');
+      await harness.waitText('Replay stopped.');
+      await harness.waitSpeakReady();
+      await harness.tap('Render again');
+      await finishRead(harness, 2, 'done:narrator-2');
+      final again = renderRequests(harness).last;
+      expect(again['anchorClip'], set);
+      expect(renderOf(again)['anchor_clip'], set);
+      expect(renderOf(again), isNot(contains('anchor_out')));
+      final reads = (await tester.runAsync(library.completedPending))!;
+      final second = reads.firstWhere((r) => r.token != first.token);
+      expect(await narratorOf(tester, second.audioPath), 'narrator-1');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('a pin keeps the narrator its read set and reads with it', (
+    tester,
+  ) async {
+    final store = MemoryPinnedVoiceStore();
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      anchoring: true,
+      pinnedVoices: store,
+    );
+    try {
+      await press(tester, 'roll_seed');
+      final seed = shownSeed(tester);
+      await harness.tap('Render');
+      await finishRead(harness, 1, 'done:narrator-1');
+      await press(tester, 'pin_voice');
+      await nameIt(tester, 'Narrator 1');
+      // The pin's narrator is copied with real file I/O before it is saved.
+      for (var i = 0; i < 50 && store.voices.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pumpAndSettle();
+      }
+      final pin = store.voices.single;
+      expect(pin.seed, seed);
+      expect(pin.anchorPath, isNotNull);
+      expect(File(pin.anchorPath!).readAsStringSync(), 'narrator-1');
+      expect(pin.anchorPath, startsWith(harness.root.path));
+      expect(PinnedVoice.fromJson(pin.toJson()), pin);
+
+      // Away from the pin, a read sets a narrator of its own.
+      await press(tester, 'roll_seed');
+      await harness.tap('Render');
+      await finishRead(harness, 2, 'done:narrator-2');
+      expect(renderOf(renderRequests(harness).last), contains('anchor_out'));
+
+      // Choosing the pin gives its narrator back.
+      await chooseVoice(tester, 'Pinned · Narrator 1');
+      expect(shownSeed(tester), seed);
+      await harness.tap('Render');
+      await finishRead(harness, 3, 'done');
+      final request = renderRequests(harness).last;
+      expect(request['anchorClip'], pin.anchorPath);
+      expect(renderOf(request)['anchor_clip'], pin.anchorPath);
+      expect(renderOf(request)['seed_salt'], '$seed');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('every chapter of a book reads with the first narrator set', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      anchoring: true,
+      book: true,
+    );
+    try {
+      await tester.ensureVisible(find.byTooltip('Open EPUB'));
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      // Chapter 2 first: it sets the book's narrator.
+      await tester.ensureVisible(find.byTooltip('Next chapter'));
+      await tester.tap(find.byTooltip('Next chapter'));
+      await tester.pumpAndSettle();
+      await harness.tap('Render');
+      await finishRead(harness, 1, 'done:narrator-ch2');
+      final first = renderRequests(harness).last;
+      expect(first['text'], 'Second words');
+      expect(first['anchorClip'], isNull);
+      final narrators = Directory(
+        '${harness.root.path}${Platform.pathSeparator}narrators',
+      );
+      // The book keeps it once the read is kept, with real file I/O.
+      for (var i = 0; i < 100 && !narrators.existsSync(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      final stored = narrators.listSync().whereType<File>().single;
+      expect(stored.readAsStringSync(), 'narrator-ch2');
+
+      // Then chapter 1, read after it, takes chapter 2's narrator.
+      await tester.ensureVisible(find.byTooltip('Previous chapter'));
+      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.pumpAndSettle();
+      await harness.tap('Render');
+      await finishRead(harness, 2, 'done');
+      final second = renderRequests(harness).last;
+      expect(second['text'], 'First words');
+      expect(second['anchorClip'], stored.path);
+      expect(renderOf(second)['anchor_clip'], stored.path);
+      expect(renderOf(second), isNot(contains('anchor_out')));
+      // And chapter 2 again keeps it, never a second narrator.
+      await tester.ensureVisible(find.byTooltip('Next chapter'));
+      await tester.tap(find.byTooltip('Next chapter'));
+      await tester.pumpAndSettle();
+      await harness.tap('Render');
+      await finishRead(harness, 3, 'done');
+      expect(renderRequests(harness).last['anchorClip'], stored.path);
+      expect(narrators.listSync(), hasLength(1));
+    } finally {
+      await harness.close();
+    }
+  });
 
   testWidgets('the selector lists only the loaded model\'s pinned voices', (
     tester,
@@ -2078,6 +2246,7 @@ class Harness {
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
     bool seedSalt = false,
+    bool anchoring = false,
     PinnedVoiceStore? pinnedVoices,
   }) async {
     var readDirectoryCalls = 0;
@@ -2117,10 +2286,16 @@ class Harness {
       holdStop,
     );
     final fakeRender = realPending
-        ? makePendingRender(eventPort, replayTesting: replayTesting)
+        ? makePendingRender(
+            eventPort,
+            replayTesting: replayTesting,
+            anchoring: anchoring,
+          )
         : makeFakeRender(eventPort);
     final choiceStore = MemoryReaderSettings(
-      seedSalt
+      // A pin needs a model to belong to; a replay key needs model files
+      // that exist, so a read that replays names none.
+      seedSalt || pinnedVoices != null
           ? {
               'load': {'model': '/models/fixture'},
             }
@@ -2179,7 +2354,8 @@ class Harness {
                           (frameCapable ||
                               unsupportedSavedFrame ||
                               steering ||
-                              seedSalt)
+                              seedSalt ||
+                              anchoring)
                       ? <String, Object?>{
                           'properties': {
                             if (seedSalt)
@@ -2188,7 +2364,7 @@ class Harness {
                               },
                             'render': {
                               'properties': {
-                                if (seedSalt) 'seed_salt': {},
+                                if (seedSalt || anchoring) 'seed_salt': {},
                                 if (frameCapable || unsupportedSavedFrame)
                                   'stream_unit': {},
                                 if (steering) ...{
@@ -2204,6 +2380,7 @@ class Harness {
                   'capabilities': <String, Object?>{
                     'cancellable': cancellable,
                     if (steering) 'steering': true,
+                    if (anchoring) 'chunk_reference': true,
                     if (seedSalt)
                       'speaker_names': ['hk_voice_343', 'hk_voice_777'],
                     'stream_units': frameCapable
@@ -2599,20 +2776,37 @@ void Function(Map<String, Object?>) makeFollowMonitor(
 void Function(Map<String, Object?>) makePendingRender(
   SendPort eventPort, {
   bool replayTesting = false,
+  bool anchoring = false,
 }) {
   return (request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) async {
-      if (command == 'done') {
+      if (command is String && command.startsWith('done')) {
         final pending =
             await SavedReads(Directory(request['library'] as String)).begin(
               text: request['text'] as String,
-              options: replayTesting
+              options: replayTesting || anchoring
                   ? Map<String, Object?>.from(request['options'] as Map)
                   : {},
             );
+        if (anchoring) {
+          // The worker's own step, then the engine's part: a read with no
+          // narrator given writes the one it sets (`done:<narrator>`).
+          final render = await narratedRender(request, pending);
+          final out = (render['render'] as Map)['anchor_out'];
+          if (out is String && command.length > 5) {
+            await File(out).writeAsString(command.substring(5));
+          }
+          eventPort.send({
+            'kind': 'render_request',
+            'render': render,
+            'options': request['options'],
+            'text': request['text'],
+            'anchorClip': request['anchorClip'],
+          });
+        }
         pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
         if (replayTesting) parent.send({'adaptiveSafe': true});
         parent.send({'done': true, 'token': pending.finish()});

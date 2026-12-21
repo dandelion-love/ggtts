@@ -930,8 +930,27 @@ mod tests {
             )
         };
         assert_eq!(rc, GGTTS_ERR_ARG);
-        assert!(super::super::last_error().contains("book.seed_root"), "{}", super::super::last_error());
+        assert!(
+            super::super::last_error().contains("book.seed_root"),
+            "{}",
+            super::super::last_error()
+        );
         assert_eq!(super::super::ggtts_cancel_free(salted_token), 0);
+        // The seed root is the one book option the entry takes; the rest stay ggtts-book's own.
+        let skippable = std::ffi::CString::new(r#"{"book":{"include_skippable":true}}"#).unwrap();
+        let mut skippable_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut skippable_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                skippable.as_ptr(),
+                skippable_token,
+            )
+        };
+        assert_eq!(rc, GGTTS_ERR_ARG);
+        assert_eq!(super::super::ggtts_cancel_free(skippable_token), 0);
         let target = out.with_extension("flac");
         let target_c = std::ffi::CString::new(target.to_str().unwrap()).unwrap();
         let mut export_token = 0;

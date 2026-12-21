@@ -462,7 +462,10 @@ fn another_seed_root_over_an_existing_work_directory_renders_again() {
         let again = run(&mut engine, "another root", &out).unwrap();
         // Every chunk is drawn again, at the new root's seeds, in reading order.
         assert_eq!(engine.calls, total, "first run stopped at {first_run_stops_at:?}");
-        assert_eq!(engine.requests, fresh_engine.requests, "first run stopped at {first_run_stops_at:?}");
+        assert_eq!(
+            engine.requests, fresh_engine.requests,
+            "first run stopped at {first_run_stops_at:?}"
+        );
         let resumed: usize = again
             .iter()
             .map(|r| match &r.outcome {

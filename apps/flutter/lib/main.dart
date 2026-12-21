@@ -1645,10 +1645,24 @@ String? androidInterruptionCause(Object error) =>
         .firstMatch(error.toString())
         ?.group(1);
 
-String _displayOptimizeNote(AppLocalizations text, String value) {
+/// The display language's text for an optimize note ([optimizeNote]).
+@visibleForTesting
+String displayOptimizeNote(AppLocalizations text, String value) {
   if (value == 'Could not set up for this device; the install is unchanged.') {
     return text.readerOptimizeFailed;
   }
+  if (value ==
+      'Could not set up for this device: a download failed. The install is unchanged.') {
+    return text.readerOptimizeDownloadFailed;
+  }
+  if (value ==
+      'Could not set up for this device: a downloaded file did not match the release. The install is unchanged.') {
+    return text.readerOptimizeChecksumFailed;
+  }
+  final noFile = RegExp(
+    r'^Set up for (.+); this release has no file for this device\.$',
+  ).firstMatch(value);
+  if (noFile != null) return text.readerOptimizeNoFile(noFile[1]!);
   final configured = RegExp(r'^Set up for (.+); nothing to fetch\.$')
       .firstMatch(value);
   if (configured != null) return text.readerOptimized(configured[1]!);
@@ -1990,6 +2004,10 @@ class _ReadPageState extends State<ReadPage>
 
   /// Set by "Optimize for this device": the next prepare configures again.
   bool _reconfigure = false;
+
+  /// While "Optimize for this device" runs: a failure says its reason in the
+  /// offer's note (#1301).
+  bool _optimizing = false;
 
   /// Why the last configure failed, shown beside the device profile.
   String? _configureError;
@@ -3199,7 +3217,9 @@ class _ReadPageState extends State<ReadPage>
     // profile's files into the shared folder itself.
     final reconfigure = _reconfigure;
     _reconfigure = false;
-    final profile = model.engine == 'qwen3-tts'
+    // Only a release with a device-specific file has a profile to pick
+    // (#1301): read from its catalog, not its engine.
+    final profile = model.files!.any((file) => file.optional)
         ? await _configureDevice(load, offline: true, again: reconfigure)
         : null;
     final store = await _sharedInventoryStore();
@@ -3347,7 +3367,14 @@ class _ReadPageState extends State<ReadPage>
     if (mounted) {
       setState(() {
         _decoderOffer = done.offerBytes == 0 ? null : done.offerBytes;
-        if (reconfigure) _optimizeNote = optimizeNote(profile, done.written);
+        if (reconfigure) {
+          _optimizeNote = optimizeNote(
+            profile,
+            done.written,
+            error: profile == null ? _configureError : null,
+            deviceFile: optimizeCanApply(model, load, profile),
+          );
+        }
       });
     }
     final AndroidSharedModelLease lease;
@@ -3554,15 +3581,40 @@ class _ReadPageState extends State<ReadPage>
 
   /// "Optimize for this device": pick the profile from the device again, fetch
   /// the files it renders with that the install lacks, and load with it.
-  Future<void> _optimizeForDevice() {
+  Future<void> _optimizeForDevice() async {
     setState(() {
       _reconfigure = true;
       _fetchDecoder = true;
       _decoderOffer = null;
       _optimizeNote = null;
     });
-    return _prepare(offline: false);
+    _optimizing = true;
+    try {
+      await _prepare(offline: false);
+    } finally {
+      _optimizing = false;
+    }
   }
+
+  /// An install into a user-selected shared folder (Android's published
+  /// models), where the app fetches a release's files itself.
+  bool get _sharedInstall =>
+      widget.sharedDocumentOverride != null ||
+      (Platform.isAndroid &&
+          widget.prepare == null &&
+          widget.prepareWithProgress == null);
+
+  /// Whether the reader offers "Optimize for this device" (#1301). Off a
+  /// shared install the library's configure picks the profile's settings for
+  /// any release, so it is offered; on one, only where the selected release's
+  /// catalog lists a file for this device's profile.
+  bool get _optimizeOffered =>
+      !_sharedInstall ||
+      optimizeCanApply(
+        _selectedPublishedModel,
+        (_settings['load'] as Map?) ?? const {},
+        _deviceProfile,
+      );
 
   /// The offer's button: fetch the optional files and load again with them.
   Future<void> _downloadDecoder() {
@@ -3699,6 +3751,7 @@ class _ReadPageState extends State<ReadPage>
             () => _optimizeNote = optimizeNote(
               profile,
               profile?.fetched ?? const [],
+              error: profile == null ? _configureError : null,
             ),
           );
         }
@@ -3827,6 +3880,12 @@ class _ReadPageState extends State<ReadPage>
       await _settleDecoder(DecoderPrepareEnd.failed);
       if (mounted) {
         setState(() {
+          if (_optimizing &&
+              !_prepareStopped &&
+              error is! ModelTransferCancelled &&
+              error is! _SharedFolderCancelled) {
+            _optimizeNote = optimizeNote(null, const [], error: error);
+          }
           if (error is ModelTransferCleanupFailure) {
             _error = error is ModelTemporaryFileCleanupFailure
                 ? 'The temporary model file could not be removed. Check the shared model folder before trying again.'
@@ -8008,18 +8067,21 @@ class _ReadPageState extends State<ReadPage>
                                                 ),
                                             key: const Key('configure_error'),
                                           ),
-                                        TextButton(
-                                          key: const Key('optimize_for_device'),
-                                          onPressed: _busy
-                                              ? null
-                                              : _optimizeForDevice,
-                                          child: Text(strings.readerOptimize),
-                                        ),
+                                        if (_optimizeOffered)
+                                          TextButton(
+                                            key: const Key(
+                                              'optimize_for_device',
+                                            ),
+                                            onPressed: _busy
+                                                ? null
+                                                : _optimizeForDevice,
+                                            child: Text(strings.readerOptimize),
+                                          ),
                                       ],
                                     ),
                                   if (_optimizeNote != null)
                                     Text(
-                                      _displayOptimizeNote(
+                                      displayOptimizeNote(
                                         strings,
                                         _optimizeNote!,
                                       ),

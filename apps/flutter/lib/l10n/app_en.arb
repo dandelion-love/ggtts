@@ -1233,6 +1233,16 @@
   "readerBenchmarkUnavailable": "unavailable",
   "readerReportMissing": "Report could not be saved.",
   "readerOptimizeFailed": "Could not set up for this device; the install is unchanged.",
+  "readerOptimizeDownloadFailed": "Could not set up for this device: a download failed. The install is unchanged.",
+  "readerOptimizeChecksumFailed": "Could not set up for this device: a downloaded file did not match the release. The install is unchanged.",
+  "readerOptimizeNoFile": "Set up for {profile}; this release has no file for this device.",
+  "@readerOptimizeNoFile": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
   "readerTraceNotRecorded": "not recorded",
   "readerTraceCaptured": "captured",
   "readerTraceInvalidShort": "invalid",

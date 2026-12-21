@@ -749,6 +749,14 @@ pub const TABLE: &[Descriptor] = &[
         ..row("anchor_out", SR, R, path(), "null")
     },
     Descriptor {
+        flags: &["--max-read-s"],
+        help: "The longest the read's audio may be, in seconds: the chunk that reaches it is cut there and is the \
+               read's last, and no later chunk is drawn. For a short preview of a voice through a loaded model; \
+               load.max_audio_s caps one chunk's draw instead and is fixed at load. Streams by chunk. Unset reads \
+               the whole text.",
+        ..row("max_read_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
         flags: &["--max-gap-s"],
         help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
                both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
@@ -1329,6 +1337,9 @@ pub struct Render {
     /// [`Objectives::max_gap_s`](crate::planning::Objectives::max_gap_s).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_gap_s: Option<f64>,
+    /// The longest a read's audio may be ([`crate::pipeline::RenderOptions::max_read_s`]); unset reads it all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_read_s: Option<f64>,
     /// A live plan's start ceiling (#1003); unset is the profile's
     /// [`Objectives::max_first_audio_s`](crate::planning::Objectives::max_first_audio_s).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1394,6 +1405,7 @@ impl Default for Render {
             anchor_clip: None,
             anchor_out: None,
             max_gap_s: None,
+            max_read_s: None,
             max_first_audio_s: None,
             rtf_tie: None,
             measure_timings: false,
@@ -2035,6 +2047,12 @@ impl Options {
                 ));
             }
             o.anchor_out = Some(path.clone());
+        }
+        if let Some(cap) = r.max_read_s {
+            if cap <= 0.0 {
+                return Err(Refusal::new("render.max_read_s", "must be more than 0 seconds"));
+            }
+            o.max_read_s = Some(cap);
         }
         o.objectives = r.objectives(o.objectives);
         Ok(o)

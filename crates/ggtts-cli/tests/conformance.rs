@@ -153,6 +153,7 @@ const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text w
 const BOOK_TIMINGS: &str = "a book does not take it";
 const BOOK_ANCHOR_FILES: &str =
     "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file";
+const BOOK_PREVIEW: &str = "a book renders whole chapters: cap a preview with ggtts-render or a binding";
 const BOOK_CHUNK: &str =
     "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
 const TEXT_CHUNK: &str = "--text renders its text as one chunk, unplanned";
@@ -192,6 +193,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -253,6 +255,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -307,6 +310,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             // Declared here, not probed, as edge_s: the book's own test renders two chapters and a resume with it.
             (&["render.anchor"], Carried),
             (&["render.anchor_clip", "render.anchor_out"], Refused(BOOK_ANCHOR_FILES)),
+            (&["render.max_read_s"], Refused(BOOK_PREVIEW)),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(BOOK_CODES)),
@@ -349,6 +353,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -412,6 +417,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -480,6 +486,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -548,6 +555,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -603,6 +611,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor",
                     "render.anchor_clip",
                     "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",

@@ -1612,6 +1612,8 @@
     }
   },
   "readerRollSeed": "Roll",
+  "readerPreviewSentence": "This is how the voice you rolled sounds.",
+  "readerPreviewPlayed": "Preview played.",
   "readerPinVoice": "Pin voice",
   "readerPinName": "Name",
   "readerPinSave": "Save",

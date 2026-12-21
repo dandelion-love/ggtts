@@ -444,6 +444,14 @@ chapter 3 with `--anchor-out narrator.wav`, then chapter 1 with `--anchor-clip n
 voice. Front ends: `ggtts-render` and every binding (C ABI, Kotlin, Python, and Dart through the C ABI) carry both in
 the render document. A book refuses both: it keeps its anchor in its work directory.
 
+`render.max_read_s` ([#1325](https://github.com/dandelion-love/ggtts/issues/1325)): type number, more than 0; unset
+reads the whole text; phase render, flag `--max-read-s`, document key `render.max_read_s`. The longest the read's audio
+may be, in seconds. The chunk that reaches it is cut there and is the read's last, and no later chunk is drawn, through
+every scheduler; a cap that falls in the gap after a chunk ends the read in that gap. It is for a short preview of a
+voice through a loaded model: `load.max_audio_s` caps one chunk's draw instead, and changing it reloads the model. A
+capped read streams by chunk, so an explicit `render.stream_unit` of `frame` or `frame_all` is refused with it, and
+`auto` settles on `chunk`. `ggtts-book` refuses it: a book renders whole chapters.
+
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's
 `Profile::objectives` (0.8 s, 10 s and 0.05 for every voice today); phase render, flags `--max-gap-s S`,

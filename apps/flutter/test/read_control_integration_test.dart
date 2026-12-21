@@ -103,6 +103,58 @@ void main() {
   });
 
   testWidgets(
+    'Roll plays a short preview of the new voice that is never kept',
+    (tester) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        seedSalt: true,
+        preview: true,
+      );
+      try {
+        await press(tester, 'roll_seed');
+        final rolled = shownSeed(tester);
+        await harness.waitFor('worker');
+        final request = renderRequests(harness).last;
+        expect(renderOf(request)['max_read_s'], 5.0);
+        expect(renderOf(request)['seed_salt'], '$rolled');
+        expect(request['text'], 'This is how the voice you rolled sounds.');
+        // Nothing else can start while the preview reads.
+        expect(
+          tester
+              .widget<ButtonStyleButton>(
+                find.ancestor(
+                  of: find.text('Roll'),
+                  matching: find.byWidgetPredicate(
+                    (w) => w is ButtonStyleButton,
+                  ),
+                ),
+              )
+              .onPressed,
+          isNull,
+        );
+        harness.worker!.send('done');
+        await harness.waitText('Preview played.');
+        await harness.waitSpeakReady();
+        final library = SavedReads(harness.root);
+        expect(await tester.runAsync(library.completedPending), isEmpty);
+        // A read after it reads the text with no cap.
+        await harness.speak();
+        await harness.waitFor('worker', count: 2);
+        expect(
+          renderOf(renderRequests(harness).last),
+          isNot(contains('max_read_s')),
+        );
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        expect(await tester.runAsync(library.completedPending), hasLength(1));
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets(
     'Pin keeps a voice that the selector restores, renames and deletes',
     (tester) async {
       final store = MemoryPinnedVoiceStore();
@@ -2248,6 +2300,7 @@ class Harness {
     OfflineBookExport Function()? offlineExportFactory,
     bool seedSalt = false,
     bool anchoring = false,
+    bool preview = false,
     PinnedVoiceStore? pinnedVoices,
   }) async {
     var readDirectoryCalls = 0;
@@ -2367,6 +2420,7 @@ class Harness {
                             'render': {
                               'properties': {
                                 if (seedSalt || anchoring) 'seed_salt': {},
+                                if (preview) 'max_read_s': {},
                                 if (frameCapable || unsupportedSavedFrame)
                                   'stream_unit': {},
                                 if (steering) ...{
@@ -2783,6 +2837,14 @@ void Function(Map<String, Object?>) makePendingRender(
   return (request) {
     final commands = ReceivePort();
     final parent = request['port'] as SendPort;
+    // An anchoring read sends its request once it is narrated, below.
+    if (!anchoring) {
+      eventPort.send({
+        'kind': 'render_request',
+        'render': request['render'],
+        'text': request['text'],
+      });
+    }
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) async {
       if (command is String && command.startsWith('done')) {

@@ -630,6 +630,8 @@
   "readerSeed": "種子 {seed}",
   "readerPinnedSeed": "{name}・種子 {seed}",
   "readerRollSeed": "換一個",
+  "readerPreviewSentence": "你啱啱換嘅聲，聽落就係咁。",
+  "readerPreviewPlayed": "試聽完咗。",
   "readerPinVoice": "釘選聲線",
   "readerPinName": "名稱",
   "readerPinSave": "儲存",

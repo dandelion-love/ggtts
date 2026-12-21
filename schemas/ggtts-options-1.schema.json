@@ -1009,6 +1009,15 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "max_read_s": {
+          "description": "The longest the read's audio may be, in seconds: the chunk that reaches it is cut there and is the read's last, and no later chunk is drawn. For a short preview of a voice through a loaded model; load.max_audio_s caps one chunk's draw instead and is fixed at load. Streams by chunk. Unset reads the whole text.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-read-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "measure_timings": {
           "default": false,
           "description": "Collect wall-clock stage durations; also on whenever observe.timing_report is given.",

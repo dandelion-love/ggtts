@@ -113,6 +113,32 @@ String androidInterruptionMessage(int code) {
   return 'Android audio was interrupted ($cause).';
 }
 
+/// An Android output interruption reported when the output is released
+/// (#1342). The coordinator keeps the cause until release, and its release
+/// fails for a session that was interrupted, so the release's failure is the
+/// interruption, not a failed cleanup. A Stop that already ended the read
+/// supersedes it.
+class AndroidOutputInterrupted implements Exception {
+  const AndroidOutputInterrupted(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// The interruption [audio] reports before it is released, or null.
+AndroidOutputInterrupted? pendingOutputInterruption(ReadPlayback audio) {
+  try {
+    audio.state();
+    return null;
+  } on StateError catch (error) {
+    return error.message.startsWith('Android audio was interrupted')
+        ? AndroidOutputInterrupted(error.message)
+        : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Synchronous per-read output. Other platforms use miniaudio.
 class PlaybackSession
     implements

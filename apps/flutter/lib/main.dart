@@ -1076,8 +1076,12 @@ Future<void> renderWithSession(
             port.send({'finalBufferCounters': null});
           }
         }
+        final interruption = audioAttached
+            ? pendingOutputInterruption(audio)
+            : null;
         if (audioAttached && audio.release() != 0) {
-          final failure = StateError('Audio cleanup failed.');
+          final Object failure =
+              interruption ?? StateError('Audio cleanup failed.');
           if (adaptiveClosedFailure != null)
             throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
           throw failure;
@@ -1094,6 +1098,7 @@ Future<void> renderWithSession(
       await pending?.discard();
     },
     send: port.send,
+    supersededByStop: (error) => error is AndroidOutputInterrupted,
     isStopped: (error) =>
         error is ReadStopped ||
         error is ResidentStopped ||

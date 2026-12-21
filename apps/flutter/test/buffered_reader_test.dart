@@ -10,8 +10,11 @@ import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
 class FakeEngine implements SharedModelApi {
-  FakeEngine({this.sampleCount = 3});
+  FakeEngine({this.sampleCount = 3, this.beforePiece});
   final int sampleCount;
+
+  /// When set, two pieces are rendered and this runs before each.
+  final void Function(int piece)? beforePiece;
   bool rendered = false;
   @override
   int load(
@@ -33,7 +36,10 @@ class FakeEngine implements SharedModelApi {
     int? token,
   ) {
     rendered = true;
-    onPiece(Pcm(Float32List.fromList(List.filled(sampleCount, 0.1)), 24000));
+    for (var piece = 0; piece < (beforePiece == null ? 1 : 2); piece++) {
+      beforePiece?.call(piece);
+      onPiece(Pcm(Float32List.fromList(List.filled(sampleCount, 0.1)), 24000));
+    }
   }
 
   @override
@@ -46,8 +52,12 @@ class FakeAudio implements ReadPlayback, BufferedReadPlayback {
     this.endResult = 0,
     this.stopOnEnd = false,
     this.failSnapshot = false,
+    this.interruptAtSnapshot = false,
   });
   final bool supported;
+  final bool interruptAtSnapshot;
+  bool interrupted = false;
+  bool failRelease = false;
   final int endResult;
   final bool stopOnEnd;
   final bool failSnapshot;
@@ -60,6 +70,7 @@ class FakeAudio implements ReadPlayback, BufferedReadPlayback {
   @override
   List<int>? bufferDiagnostics() {
     calls.add('snapshot');
+    if (interruptAtSnapshot) interrupted = true;
     if (failSnapshot) throw StateError('snapshot failed');
     return [1, 2, 3, 4, 0];
   }
@@ -86,11 +97,19 @@ class FakeAudio implements ReadPlayback, BufferedReadPlayback {
   }
 
   @override
-  int state() => stopOnEnd && ended ? 3 : 1;
+  int state() {
+    // As PlaybackSession reports a coordinator status of -2 (#1082).
+    if (interrupted) {
+      throw StateError('Android audio was interrupted (activity-stopped).');
+    }
+    return stopOnEnd && ended ? 3 : 1;
+  }
+
   @override
   int release() {
     calls.add('release');
-    return 0;
+    // The coordinator's release fails for a session that was interrupted.
+    return interrupted || failRelease ? -1 : 0;
   }
 
   @override
@@ -120,6 +139,8 @@ Future<(FakeAudio, List<dynamic>)> runReader({
   int? playbackPrebufferMs,
   bool expectNoRender = false,
   int sampleCount = 3,
+  bool interruptAtSnapshot = false,
+  void Function(FakeAudio audio, int piece)? beforePiece,
 }) async {
   final root = await Directory.systemTemp.createTemp('ggtts-buffer-test-');
   final port = ReceivePort();
@@ -130,8 +151,14 @@ Future<(FakeAudio, List<dynamic>)> runReader({
     endResult: endResult,
     stopOnEnd: stopOnEnd,
     failSnapshot: failSnapshot,
+    interruptAtSnapshot: interruptAtSnapshot,
   );
-  final engine = FakeEngine(sampleCount: sampleCount);
+  final engine = FakeEngine(
+    sampleCount: sampleCount,
+    beforePiece: beforePiece == null
+        ? null
+        : (piece) => beforePiece(audio, piece),
+  );
   try {
     await renderWithSession(
       {
@@ -267,5 +294,71 @@ void main() {
       'release',
     ]);
     expect(messages.any((e) => e is Map && e['stopped'] == true), isTrue);
+  });
+
+  // #1342: the output is interrupted (the app left the screen) and the user
+  // presses Stop before the read looks at the output again. Stop ends the
+  // read; the interruption the release then reports is not a cleanup failure.
+  test('stop after an output interruption reports stopped', () async {
+    final (audio, messages) = await runReader(
+      prebufferMs: 0,
+      beforePiece: (audio, piece) {
+        if (piece == 1) {
+          audio.interrupted = true;
+          throw GgttsException(-5, 'stopped');
+        }
+      },
+    );
+    expect(audio.calls.last, 'release');
+    expect(
+      messages.where((e) => e is Map && e['error'] != null),
+      isEmpty,
+      reason: '$messages',
+    );
+    expect(messages.any((e) => e is Map && e['stopped'] == true), isTrue);
+  });
+
+  // #1342 AC2: with no Stop, an interruption first seen at release names its
+  // cause, not "Audio cleanup failed", and carries no "Bad state:" prefix.
+  test('an interruption first seen at release names its cause', () async {
+    final (audio, messages) = await runReader(
+      diagnostics: true,
+      interruptAtSnapshot: true,
+    );
+    expect(audio.calls.sublist(audio.calls.length - 2), [
+      'snapshot',
+      'release',
+    ]);
+    final errors = messages
+        .where((e) => e is Map && e['error'] != null)
+        .map((e) => (e as Map)['error'].toString())
+        .toList();
+    expect(errors, hasLength(1), reason: '$messages');
+    expect(errors.single, 'Android audio was interrupted (activity-stopped).');
+  });
+
+  // A release that fails with no interruption is still a cleanup failure,
+  // Stop or not.
+  test('a release failure without an interruption still fails', () async {
+    final (audio, messages) = await runReader(
+      prebufferMs: 0,
+      beforePiece: (audio, piece) {
+        if (piece == 1) {
+          audio.failRelease = true;
+          throw GgttsException(-5, 'stopped');
+        }
+      },
+    );
+    expect(audio.calls.last, 'release');
+    expect(
+      messages.any(
+        (e) =>
+            e is Map &&
+            e['error'] != null &&
+            e['error'].toString().contains('Audio cleanup failed.'),
+      ),
+      isTrue,
+      reason: '$messages',
+    );
   });
 }

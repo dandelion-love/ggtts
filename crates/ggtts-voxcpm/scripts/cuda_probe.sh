@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # The VoxCPM engine on CUDA: the generator's parity check against the PyTorch dumps under fixtures/parity, rerun with
 # the model on CUDA and the CPU's bars; the same check with TF32 forced back on (NVIDIA_TF32_OVERRIDE=1), which must be
-# red, so a pass is not the instrument going blind; a render on CUDA; and a CUDA load with no device visible, which
-# must be refused with the engine's log line, never moved to the CPU.
+# red, so a pass is not the instrument going blind; the order engines open CUDA in, since its precision is settled
+# once per process (a TF32 engine first must get VoxCPM refused, an f32 engine first must keep parity, a TF32 engine
+# after VoxCPM must run, and an engine opening CUDA behind the shared entry must break parity, as the plant); a render
+# on CUDA; and a CUDA load with no device visible, which must be refused with the engine's log line, never moved to
+# the CPU.
 #
 #   VOXCPM_PARITY_MODEL=<a 32-bit float VoxCPM GGUF; its version picks the dumps>
 #   VOXCPM_GGUF=<a VoxCPM2 GGUF to render>   WORK=<scratch dir>   scripts/cuda_probe.sh
@@ -47,8 +50,9 @@ parity() {
 }
 
 echo "== parity on CUDA (the CPU's bars)"
-if parity parity && grep -q "parity on Cuda" "$WORK/parity.log"; then
-  pass "parity on cuda ($(grep -m1 "test result" "$WORK/parity.log"))"
+if parity parity && grep -q "parity on Cuda" "$WORK/parity.log" \
+  && grep -q "another engine ran on CUDA (fast)" "$WORK/parity.log"; then
+  pass "parity on cuda, and a TF32 engine opened after it runs ($(grep -m1 "test result" "$WORK/parity.log"))"
 else
   fail "parity on cuda: $WORK/parity.log"
 fi
@@ -60,6 +64,29 @@ elif grep -q "parity on Cuda" "$WORK/plant-tf32.log"; then
   pass "plant red: TF32 on fails parity"
 else
   fail "plant: the check did not run: $WORK/plant-tf32.log"
+fi
+
+echo "== order: a TF32 engine opened CUDA first, so VoxCPM must be refused"
+if parity order-fast GGTTS_VOXCPM_PARITY_CUDA_FIRST=fast && grep -q "refused, as it should be" "$WORK/order-fast.log"; then
+  pass "refused after a TF32 engine"
+else
+  fail "order-fast: $WORK/order-fast.log"
+fi
+
+echo "== order: an f32 engine opened CUDA first, so VoxCPM keeps parity"
+if parity order-f32 GGTTS_VOXCPM_PARITY_CUDA_FIRST=f32 && grep -q "another engine ran on CUDA (f32)" "$WORK/order-f32.log"; then
+  pass "parity after an f32 engine ($(grep -m1 "test result" "$WORK/order-f32.log"))"
+else
+  fail "order-f32: $WORK/order-f32.log"
+fi
+
+echo "== plant: an engine opening CUDA behind the shared entry must be red"
+if parity plant-raw GGTTS_VOXCPM_PARITY_CUDA_FIRST=raw; then
+  fail "plant: parity passed after a raw CUDA open, so the order checks cannot see it: $WORK/plant-raw.log"
+elif grep -q "another engine ran on CUDA (raw)" "$WORK/plant-raw.log"; then
+  pass "plant red: a raw CUDA open first fails parity"
+else
+  fail "plant: the check did not run: $WORK/plant-raw.log"
 fi
 
 echo "== render on CUDA"

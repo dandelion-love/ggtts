@@ -259,4 +259,88 @@ class SharedModelTransactionsTest {
         assertEquals(listOf(second), retired.deleted)
         assertEquals(setOf(first), folder.docs.keys)
     }
+
+    /**
+     * Android 15's external storage provider as a Galaxy Z Fold3 showed it (#1339): its listing leaves out
+     * dot-files, it refuses to delete them, and a create of a name that already exists fails ("Failed to touch").
+     */
+    private class HidingFolder : SharedModelBackend {
+        val docs = mutableMapOf<String, Document>()
+        var undeletable: (String) -> Boolean = { it.startsWith(".") }
+        override fun create(tree: String, temporaryName: String): PendingSharedModel {
+            check(temporaryName !in docs) { "Failed to touch $temporaryName" }
+            val doc = Document().also { docs[temporaryName] = it }
+            return tracked(temporaryName, doc, 0)
+        }
+        override fun resume(tree: String, temporaryName: String): PendingSharedModel? {
+            if (temporaryName.startsWith(".")) return null
+            val doc = docs[temporaryName] ?: return null
+            return tracked(temporaryName, doc, doc.bytes.size().toLong())
+        }
+        override fun keptPartials(tree: String) = docs.keys.filterNot { it.startsWith(".") }
+        override fun deletePartial(tree: String, name: String) {
+            check(!undeletable(name)) { "Failed to delete $name" }
+            docs.remove(name)
+        }
+        private fun tracked(name: String, doc: Document, from: Long) = object : PendingSharedModel by doc {
+            override val kept: Long = from
+            override fun keep() {}
+            override fun discard() {
+                check(!undeletable(name)) { "Failed to delete $name" }
+                docs.remove(name)
+            }
+        }
+    }
+
+    @Test fun stop_whose_cleanup_fails_does_not_block_every_later_download_into_the_folder() {
+        val folder = HidingFolder()
+        val tx = SharedModelTransactions(folder)
+        val bytes = "a model stopped part way through".toByteArray()
+        val pin = digest(bytes)
+        val first = tx.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        tx.write(first.token, bytes.copyOfRange(0, 6))
+        // Stop: the provider refuses to delete the partial, so the cleanup fails and the bytes stay.
+        folder.undeletable = { true }
+        expectFailure { tx.abort(first.token) }
+        tx.abort(first.token, keep = true)
+        // The next Prepare, here and after a restart, finds the partial and continues from it.
+        for (process in listOf(tx, SharedModelTransactions(folder))) {
+            val next = process.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+            assertEquals(6L, next.kept)
+            process.abort(next.token, keep = true)
+        }
+        val last = SharedModelTransactions(folder)
+        val next = last.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        last.write(next.token, bytes.copyOfRange(6, bytes.size))
+        assertTrue(last.commit(next.token).startsWith("content://test/ggtts-"))
+    }
+
+    @Test fun a_leftover_the_folder_hides_and_will_not_delete_gets_a_fresh_name_not_a_failure() {
+        val folder = HidingFolder()
+        val bytes = "a model whose usual partial name is taken".toByteArray()
+        val pin = digest(bytes)
+        // Left by a build that named partials with a leading dot, or by a provider that hides this name too.
+        folder.docs[".ggtts-${pin.take(16)}-${bytes.size}.part"] = Document()
+        folder.docs[resumableName(bytes.size.toLong(), pin)] = Document()
+        folder.undeletable = { true }
+        val tx = SharedModelTransactions(folder)
+        val begun = tx.begin("tree", "model.gguf", bytes.size.toLong(), pin, resumable = true)
+        assertEquals(0L, begun.kept)
+        tx.write(begun.token, bytes)
+        assertTrue(tx.commit(begun.token).startsWith("content://test/ggtts-"))
+    }
+
+    @Test fun retire_keeps_any_name_of_a_wanted_pin_and_deletes_the_old_dot_name_of_a_dropped_one() {
+        val folder = Folder()
+        val tx = SharedModelTransactions(folder)
+        val wanted = "a model still offered".toByteArray()
+        val dropped = "a model the catalog dropped".toByteArray()
+        val fallback = "ggtts-${digest(wanted).take(16)}-${wanted.size}-0123abcd.part"
+        val oldDot = ".ggtts-${digest(dropped).take(16)}-${dropped.size}.part"
+        folder.docs[fallback] = Document()
+        folder.docs[oldDot] = Document()
+        val retired = tx.retire("tree", listOf(wanted.size.toLong() to digest(wanted)))
+        assertEquals(listOf(oldDot), retired.deleted)
+        assertEquals(setOf(fallback), folder.docs.keys)
+    }
 }

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:developer' show Timeline;
 import 'dart:ui' as ui;
 
@@ -26,6 +27,7 @@ import 'playback_timeline.dart';
 import 'read_progress.dart';
 import 'app_strings.dart';
 import 'voice_references.dart';
+import 'pinned_voices.dart';
 import 'voice_reference_store.dart';
 import 'read_timing.dart';
 import 'read_timing_view.dart';
@@ -175,6 +177,11 @@ Future<Directory> readAppSupportDirectory() async {
   }
   return getApplicationSupportDirectory();
 }
+
+/// The voices the reader pinned (#1308), beside the saved settings.
+Future<PinnedVoiceStore> pinnedVoiceStore() async => FilePinnedVoiceStore(
+  File('${(await readAppSupportDirectory()).path}/pinned_voices.json'),
+);
 
 Future<SettingsStore> settingsStore() async => SettingsStore(
   File('${(await readAppSupportDirectory()).path}/options.json'),
@@ -1459,6 +1466,7 @@ class ReadPage extends StatefulWidget {
     this.loadSettings = loadSavedSettings,
     this.openSettingsStore = settingsStore,
     this.openVoiceStore = VoiceStore.open,
+    this.openPinnedVoices = pinnedVoiceStore,
     this.controlEntry,
     this.renderEntry = renderWorker,
     this.residentEntry,
@@ -1502,6 +1510,7 @@ class ReadPage extends StatefulWidget {
   final Future<Map<String, Object?>> Function() loadSettings;
   final Future<SettingsStore> Function() openSettingsStore;
   final Future<VoiceStore> Function() openVoiceStore;
+  final Future<PinnedVoiceStore> Function() openPinnedVoices;
   final void Function(SendPort)? controlEntry;
   final void Function(Map<String, Object?>) renderEntry;
   final void Function(SendPort)? residentEntry;
@@ -1818,6 +1827,9 @@ abstract interface class ReplayHandoffObservation {
   /// While set, Speak always renders and never replays saved audio, so a
   /// timed device-flow read reports an RTF.
   abstract bool renderEveryReadForTesting;
+
+  /// Prepares the selected model again, as a settings save does.
+  Future<void> prepareForTesting();
 }
 
 class _ReadPageState extends State<ReadPage>
@@ -1828,6 +1840,9 @@ class _ReadPageState extends State<ReadPage>
   String? get loadedFamilyForTesting => _caps?['family'] as String?;
   @override
   bool renderEveryReadForTesting = false;
+
+  @override
+  Future<void> prepareForTesting() => _prepare();
 
   /// The engine library's build, part of every replay key (null: no replay).
   late final String? _engineBuild =
@@ -2004,6 +2019,196 @@ class _ReadPageState extends State<ReadPage>
   String? _speaker;
   PreparedVoice? _clone;
 
+  /// The read's seed (#1308), sent as render.seed_salt; null reads with the
+  /// engine's default seeds.
+  int? _readSeed;
+  final _random = Random();
+  PinnedVoiceStore? _pinStore;
+  List<PinnedVoice> _pins = const [];
+
+  /// The pinned voice the reader chose, while its voice and seed are unchanged.
+  PinnedVoice? _pinned;
+
+  bool get _seedAvailable =>
+      _schema != null && hasSchemaOption(_schema!, 'render', 'seed_salt');
+
+  /// The model a pin belongs to: the catalog release, or the files' path.
+  String? get _pinModel {
+    final published = _selectedPublishedModel?.id;
+    if (published != null) return published;
+    final load = _settings['load'];
+    final model = load is Map ? load['model'] : null;
+    return model is String && model.isNotEmpty ? model : null;
+  }
+
+  Future<void> _loadPins() async {
+    try {
+      final store = _pinStore ??= await widget.openPinnedVoices();
+      final pins = await store.list();
+      if (!mounted) return;
+      setState(() {
+        _pins = pins;
+        // A re-prepare of the same model keeps the chosen pin: point it at
+        // the reloaded record, or drop it if the record is gone.
+        final chosen = _pinned;
+        if (chosen != null) {
+          final i = pins.indexOf(chosen);
+          _pinned = i < 0 ? null : pins[i];
+        }
+        _voiceMenuRevision++;
+      });
+    } catch (_) {
+      // Pins are a convenience: a store that cannot be read leaves none.
+    }
+  }
+
+  Future<void> _savePins(List<PinnedVoice> pins) async {
+    setState(() {
+      _pins = pins;
+      _voiceMenuRevision++;
+    });
+    final store = _pinStore ??= await widget.openPinnedVoices();
+    await store.save(pins);
+  }
+
+  void _rollSeed() => setState(() {
+    _readSeed = rollSeed(_random, current: _readSeed);
+    if (_pinned != null) _voiceMenuRevision++;
+    _pinned = null;
+  });
+
+  void _choosePinned(PinnedVoice pin) => setState(() {
+    final clipPath = pin.clipPath;
+    _clone = clipPath != null && pin.clipName != null
+        ? (name: pin.clipName!, path: clipPath)
+        : null;
+    _parkedClone = null;
+    _speaker = _clone == null ? pin.speaker : null;
+    _speakerPicked = true;
+    _readSeed = pin.seed;
+    _pinned = pin;
+    _voiceMenuRevision++;
+  });
+
+  Future<String?> _askPinName(String title, String initial) =>
+      showDialog<String>(
+        context: context,
+        builder: (_) => PinNameDialog(title: title, initial: initial),
+      );
+
+  Future<void> _pinVoice() async {
+    final seed = _readSeed, model = _pinModel;
+    if (seed == null || model == null) return;
+    final strings = appStrings(context);
+    final voice = _clone?.name ?? _speaker ?? strings.readerModelDefault;
+    final name = await _askPinName(
+      strings.readerPinVoice,
+      strings.readerPinDefaultName(voice, seed),
+    );
+    if (name == null || !mounted) return;
+    final pin = PinnedVoice(
+      name: name,
+      model: model,
+      seed: seed,
+      speaker: _clone == null ? _speaker : null,
+      clipName: _clone?.name,
+      clipPath: _clone?.path,
+    );
+    await _savePins([..._pins.where((p) => p != _pinned), pin]);
+    if (mounted) {
+      setState(() {
+        _voiceMenuRevision++;
+        _pinned = pin;
+      });
+    }
+  }
+
+  Future<void> _renamePin() async {
+    final pin = _pinned;
+    if (pin == null) return;
+    final strings = appStrings(context);
+    final name = await _askPinName(strings.readerRenamePin, pin.name);
+    if (name == null || !mounted) return;
+    final renamed = pin.renamed(name);
+    await _savePins([for (final p in _pins) p == pin ? renamed : p]);
+    if (mounted) {
+      setState(() {
+        _voiceMenuRevision++;
+        _pinned = renamed;
+      });
+    }
+  }
+
+  Future<void> _deletePin() async {
+    final pin = _pinned;
+    if (pin == null) return;
+    await _savePins([..._pins.where((p) => p != pin)]);
+    if (mounted) {
+      setState(() {
+        _voiceMenuRevision++;
+        _pinned = null;
+      });
+    }
+  }
+
+  Widget _seedRow(BuildContext context) {
+    final strings = appStrings(context);
+    final seed = _readSeed;
+    final pinned = _pinned;
+    return Padding(
+      key: const Key('seed_row'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            key: const Key('read_seed'),
+            pinned != null
+                ? strings.readerPinnedSeed(pinned.name, pinned.seed)
+                : seed == null
+                ? strings.readerSeedDefault
+                : strings.readerSeed(seed),
+          ),
+          OutlinedButton.icon(
+            key: const Key('roll_seed'),
+            onPressed: _busy ? null : _rollSeed,
+            icon: const Icon(Icons.casino_outlined),
+            label: Text(strings.readerRollSeed),
+          ),
+          if (pinned == null)
+            OutlinedButton.icon(
+              key: const Key('pin_voice'),
+              onPressed: _busy || seed == null || _pinModel == null
+                  ? null
+                  : () => unawaited(_pinVoice()),
+              icon: const Icon(Icons.push_pin_outlined),
+              label: Text(strings.readerPinVoice),
+            )
+          else ...[
+            TextButton(
+              key: const Key('rename_pin'),
+              onPressed: _busy ? null : () => unawaited(_renamePin()),
+              child: Text(strings.readerRenamePin),
+            ),
+            TextButton(
+              key: const Key('delete_pin'),
+              onPressed: _busy ? null : () => unawaited(_deletePin()),
+              child: Text(strings.readerDeletePin),
+            ),
+          ],
+          if (seed != null &&
+              (widget.offlineExportEnabledOverride ?? Platform.isWindows))
+            Text(
+              strings.readerSeedExportNote,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+        ],
+      ),
+    );
+  }
+
   /// The engine [_clone] was prepared for: a saved reference is prepared in
   /// the form the loaded engine reads.
   String _cloneEngine = 'qwen3-tts';
@@ -2061,6 +2266,7 @@ class _ReadPageState extends State<ReadPage>
       setState(() {
         _clone = selected;
         _parkedClone = null;
+        _pinned = null;
         if (selected != null) _cloneEngine = family;
         _speaker = null;
         _speakerPicked = true;
@@ -3282,6 +3488,7 @@ class _ReadPageState extends State<ReadPage>
         _savedSpeakerSeen = saved;
         final setAside = cloneChoice.setAside;
         final restored = cloneChoice.restored;
+        if (_pinned != null && _pinned!.model != _pinModel) _pinned = null;
         _status = setAside != null
             ? 'Model ready. ${setAside.name} is a ${engineLabel(_cloneEngine)} voice, so this model reads with its default voice.'
             : restored != null
@@ -3289,6 +3496,7 @@ class _ReadPageState extends State<ReadPage>
             : 'Model ready.';
         debugPrint('ggtts-read: model ready');
       });
+      if (_seedAvailable) unawaited(_loadPins());
       if (sharedReady && !_prepareStopped) {
         final backend = caps['backend'];
         if (backend is String &&
@@ -3546,6 +3754,9 @@ class _ReadPageState extends State<ReadPage>
       );
       render.remove('output');
       (render['render'] as Map)['first_chunk_ceiling'] = 0;
+      // A book derives its seeds from book.seed_root and refuses
+      // render.seed_salt, so an export reads with the default seeds (#1308).
+      (render['render'] as Map).remove('seed_salt');
       matchPreparedOffline(load, render, _preparedOffline);
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
@@ -4339,6 +4550,7 @@ class _ReadPageState extends State<ReadPage>
         supportsStreamUnit:
             _schema != null &&
             hasSchemaOption(_schema!, 'render', 'stream_unit'),
+        readSeed: _seedAvailable ? _readSeed : null,
       );
       matchPreparedOffline(load, render, _preparedOffline);
       final prebufferMs = silent
@@ -6600,11 +6812,15 @@ class _ReadPageState extends State<ReadPage>
       cloneName: _clone?.name,
       voiceOptions: voiceOptions,
       speakerAvailable: speakerAvailable,
+      pinned: _seedAvailable ? pinnedFor(_pins, _pinModel) : const [],
+      pinnedChoice: _pinned,
       busy: _busy,
       onManage: () => unawaited(_openVoiceReferences()),
+      onPinned: _choosePinned,
       onSpeaker: (value) => setState(() {
         _clone = null;
         _parkedClone = null;
+        _pinned = null;
         _speaker = value.isEmpty ? null : value;
         _speakerPicked = true;
       }),
@@ -7295,6 +7511,8 @@ class _ReadPageState extends State<ReadPage>
                               );
                             },
                           ),
+                          if (_caps != null && _seedAvailable)
+                            _seedRow(context),
                           if (_deviceProfile != null || _caps != null)
                             Wrap(
                               key: const Key('device_profile'),
@@ -7982,4 +8200,55 @@ String? keptSpeaker({
     return current;
   }
   return savedNow;
+}
+
+/// Names a pinned voice (#1308). It owns its text controller, which the
+/// dialog's closing animation still reads after the name is returned.
+class PinNameDialog extends StatefulWidget {
+  const PinNameDialog({super.key, required this.title, required this.initial});
+  final String title, initial;
+
+  @override
+  State<PinNameDialog> createState() => _PinNameDialogState();
+}
+
+class _PinNameDialogState extends State<PinNameDialog> {
+  late final _name = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    if (name.isNotEmpty) Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appStrings(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        key: const Key('pin_name'),
+        controller: _name,
+        autofocus: true,
+        decoration: InputDecoration(labelText: strings.readerPinName),
+        onSubmitted: (_) => _save(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+        ),
+        FilledButton(
+          key: const Key('pin_save'),
+          onPressed: _save,
+          child: Text(strings.readerPinSave),
+        ),
+      ],
+    );
+  }
 }

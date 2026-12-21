@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
+import 'package:ggtts_app/pinned_voices.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
@@ -32,6 +34,276 @@ class MemoryReaderSettings extends SettingsStore {
 }
 
 void main() {
+  // #1308: the read's seed and pinned voices, driven through the reader's own
+  // controls and read back from the document the render worker receives.
+  int shownSeed(WidgetTester tester) {
+    final text =
+        tester.widget<Text>(find.byKey(const Key('read_seed'))).data ?? '';
+    return int.parse(RegExp(r'(\d+)$').firstMatch(text)!.group(1)!);
+  }
+
+  List<Map> renderRequests(Harness harness) => harness.events
+      .whereType<Map>()
+      .where((e) => e['kind'] == 'render_request')
+      .toList();
+
+  Map renderOf(Map request) => (request['render'] as Map)['render'] as Map;
+
+  Future<void> press(WidgetTester tester, String key) async {
+    await tester.ensureVisible(find.byKey(Key(key)));
+    await tester.tap(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseVoice(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.byKey(const Key('voice')));
+    await tester.tap(find.byKey(const Key('voice')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> nameIt(WidgetTester tester, String name) async {
+    await tester.enterText(find.byKey(const Key('pin_name')), name);
+    await tester.tap(find.byKey(const Key('pin_save')));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> readAndStop(Harness harness, int count) async {
+    await harness.speak();
+    await harness.waitFor('worker', count: count);
+    harness.worker!.send('stopped');
+    await harness.waitText('Read stopped.');
+  }
+
+  testWidgets('Roll sends the read seed as render.seed_salt; none sends none', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester, seedSalt: true);
+    try {
+      expect(find.text('Seed: model default'), findsOneWidget);
+      await readAndStop(harness, 1);
+      expect(
+        renderOf(renderRequests(harness).last),
+        isNot(contains('seed_salt')),
+      );
+      await press(tester, 'roll_seed');
+      final first = shownSeed(tester);
+      await readAndStop(harness, 2);
+      expect(renderOf(renderRequests(harness).last)['seed_salt'], '$first');
+      await press(tester, 'roll_seed');
+      final second = shownSeed(tester);
+      expect(second, isNot(first));
+      await readAndStop(harness, 3);
+      expect(renderOf(renderRequests(harness).last)['seed_salt'], '$second');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets(
+    'Pin keeps a voice that the selector restores, renames and deletes',
+    (tester) async {
+      final store = MemoryPinnedVoiceStore();
+      final harness = await Harness.start(
+        tester,
+        seedSalt: true,
+        pinnedVoices: store,
+      );
+      try {
+        await chooseVoice(tester, 'hk_voice_777');
+        await press(tester, 'roll_seed');
+        final kept = shownSeed(tester);
+        await press(tester, 'pin_voice');
+        await nameIt(tester, 'Calm 777');
+        expect(store.voices.single.toJson(), {
+          'name': 'Calm 777',
+          'model': '/models/fixture',
+          'seed': kept,
+          'speaker': 'hk_voice_777',
+          'story_id': 'ggtts-binding',
+        });
+        expect(find.text('Calm 777 · seed $kept'), findsOneWidget);
+
+        // Move away: another speaker and another seed.
+        await chooseVoice(tester, 'hk_voice_343');
+        await press(tester, 'roll_seed');
+        expect(shownSeed(tester), isNot(kept));
+
+        // The selector brings the pinned voice back, speaker and seed.
+        await chooseVoice(tester, 'Pinned · Calm 777');
+        expect(find.text('Calm 777 · seed $kept'), findsOneWidget);
+        await readAndStop(harness, 1);
+        final request = renderRequests(harness).last;
+        expect((request['load'] as Map)['load']['speaker'], 'hk_voice_777');
+        expect(renderOf(request)['seed_salt'], '$kept');
+
+        await press(tester, 'rename_pin');
+        await nameIt(tester, 'Warm 777');
+        expect(store.voices.single.name, 'Warm 777');
+        expect(store.voices.single.seed, kept);
+        expect(find.text('Warm 777 · seed $kept'), findsOneWidget);
+
+        await press(tester, 'delete_pin');
+        expect(store.voices, isEmpty);
+        expect(find.byKey(const Key('pin_voice')), findsOneWidget);
+        await tester.ensureVisible(find.byKey(const Key('voice')));
+        await tester.tap(find.byKey(const Key('voice')));
+        await tester.pumpAndSettle();
+        expect(find.text('Pinned · Warm 777'), findsNothing);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets('the selector lists only the loaded model\'s pinned voices', (
+    tester,
+  ) async {
+    final store = MemoryPinnedVoiceStore(const [
+      PinnedVoice(
+        name: 'Kept',
+        model: '/models/fixture',
+        seed: 51,
+        speaker: 'hk_voice_343',
+      ),
+      PinnedVoice(name: 'Elsewhere', model: '/models/other', seed: 908),
+    ]);
+    final harness = await Harness.start(
+      tester,
+      seedSalt: true,
+      pinnedVoices: store,
+    );
+    try {
+      for (var i = 0; i < 20; i++) {
+        await harness.tick();
+      }
+      await tester.ensureVisible(find.byKey(const Key('voice')));
+      await tester.tap(find.byKey(const Key('voice')));
+      await tester.pumpAndSettle();
+      expect(find.text('Pinned · Kept'), findsWidgets);
+      expect(find.text('Pinned · Elsewhere'), findsNothing);
+      await tester.tap(find.text('Pinned · Kept').last);
+      await tester.pumpAndSettle();
+      await readAndStop(harness, 1);
+      expect(renderOf(renderRequests(harness).last)['seed_salt'], '51');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('a chosen pin survives a re-prepare: rename still finds it', (
+    tester,
+  ) async {
+    final store = CountingPinnedVoiceStore(const [
+      PinnedVoice(
+        name: 'Kept',
+        model: '/models/fixture',
+        seed: 51,
+        speaker: 'hk_voice_343',
+      ),
+    ]);
+    final harness = await Harness.start(
+      tester,
+      seedSalt: true,
+      pinnedVoices: store,
+    );
+    try {
+      for (var i = 0; i < 20 && store.lists < 1; i++) {
+        await harness.tick();
+      }
+      await chooseVoice(tester, 'Pinned · Kept');
+      expect(find.text('Kept · seed 51'), findsOneWidget);
+
+      // The same model prepared again reloads the pins as new instances.
+      final page =
+          tester.state(find.byType(ReadPage)) as ReplayHandoffObservation;
+      unawaited(page.prepareForTesting());
+      for (var i = 0; i < 100 && store.lists < 2; i++) {
+        await harness.tick();
+      }
+      expect(store.lists, 2);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.text('Kept · seed 51'), findsOneWidget);
+
+      await press(tester, 'rename_pin');
+      await nameIt(tester, 'Renamed');
+      expect(store.voices.single.name, 'Renamed');
+      expect(find.text('Renamed · seed 51'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('voice')));
+      await tester.tap(find.byKey(const Key('voice')));
+      await tester.pumpAndSettle();
+      expect(find.text('Pinned · Renamed'), findsWidgets);
+      expect(find.text('Pinned · Kept'), findsNothing);
+      await tester.tap(find.text('Pinned · Renamed').last);
+      await tester.pumpAndSettle();
+
+      await press(tester, 'delete_pin');
+      expect(store.voices, isEmpty);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('an engine without render.seed_salt shows no seed row', (
+    tester,
+  ) async {
+    final harness = await Harness.start(tester);
+    try {
+      expect(find.byKey(const Key('seed_row')), findsNothing);
+      expect(find.byKey(const Key('roll_seed')), findsNothing);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('an audiobook export carries no read seed: a book refuses it', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-seed-');
+    final finished = Completer<void>();
+    Map<String, Object?>? capturedRender;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) => finished.completeError(GgttsException(-5, 'stopped')),
+      (_) {},
+      (_, render, input, work, output, token) {
+        capturedRender = render;
+        return finished.future;
+      },
+    );
+    final harness = await Harness.start(
+      tester,
+      seedSalt: true,
+      offlineExportEnabled: true,
+      offlineBookPicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.epub',
+      offlineSavePicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.flac',
+      offlineExportFactory: () => job,
+    );
+    try {
+      await press(tester, 'roll_seed');
+      expect(
+        find.text('Audiobook export reads with the default seed.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && capturedRender == null; i++) {
+        await harness.tick();
+      }
+      expect(capturedRender, isNotNull);
+      expect(capturedRender!['render'] as Map, isNot(contains('seed_salt')));
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
   testWidgets('offline export can be stopped and keeps resumable work', (
     tester,
   ) async {
@@ -1736,6 +2008,21 @@ void main() {
   }
 }
 
+class CountingPinnedVoiceStore extends MemoryPinnedVoiceStore {
+  CountingPinnedVoiceStore(super.voices);
+  int lists = 0;
+
+  @override
+  Future<List<PinnedVoice>> list() async {
+    lists++;
+    // Each read of the store gives new instances, as the file store does.
+    return [
+      for (final voice in voices)
+        PinnedVoice.fromJson(jsonDecode(jsonEncode(voice.toJson())))!,
+    ];
+  }
+}
+
 class Harness {
   Harness(this.tester, this.root, this.inbox, this.subscription, this.events);
   final WidgetTester tester;
@@ -1790,6 +2077,8 @@ class Harness {
     Future<String?> Function()? offlineBookPicker,
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
+    bool seedSalt = false,
+    PinnedVoiceStore? pinnedVoices,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -1831,7 +2120,11 @@ class Harness {
         ? makePendingRender(eventPort, replayTesting: replayTesting)
         : makeFakeRender(eventPort);
     final choiceStore = MemoryReaderSettings(
-      playbackPrebufferMs != null
+      seedSalt
+          ? {
+              'load': {'model': '/models/fixture'},
+            }
+          : playbackPrebufferMs != null
           ? {
               'output': {'playback_prebuffer_ms': playbackPrebufferMs},
             }
@@ -1858,6 +2151,8 @@ class Harness {
         home: ReadPage(
           residentForTesting: resident,
           openVoiceStore: openVoiceStore,
+          openPinnedVoices: () async =>
+              pinnedVoices ?? MemoryPinnedVoiceStore(),
           sharedDocumentOverride: sharedDocument,
           libraryBuildOverride: () => '0.0.0-test abc1234',
           replayPlayerForTesting: replayTesting || replayPlay != null
@@ -1881,11 +2176,19 @@ class Harness {
                       follow || followGeneration || followHandoff,
                   'schema':
                       !legacySchema &&
-                          (frameCapable || unsupportedSavedFrame || steering)
+                          (frameCapable ||
+                              unsupportedSavedFrame ||
+                              steering ||
+                              seedSalt)
                       ? <String, Object?>{
                           'properties': {
+                            if (seedSalt)
+                              'load': {
+                                'properties': {'speaker': {}},
+                              },
                             'render': {
                               'properties': {
+                                if (seedSalt) 'seed_salt': {},
                                 if (frameCapable || unsupportedSavedFrame)
                                   'stream_unit': {},
                                 if (steering) ...{
@@ -1901,6 +2204,8 @@ class Harness {
                   'capabilities': <String, Object?>{
                     'cancellable': cancellable,
                     if (steering) 'steering': true,
+                    if (seedSalt)
+                      'speaker_names': ['hk_voice_343', 'hk_voice_777'],
                     'stream_units': frameCapable
                         ? ['chunk', 'frame']
                         : ['chunk'],

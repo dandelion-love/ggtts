@@ -303,14 +303,29 @@ class PickerHelper(threading.Thread):
         self.stop = threading.Event()
         self.log: list[str] = []
         self.scrolls = 0
+        self.notifications = False
 
     def note(self, msg: str) -> None:
         self.log.append(f"{dt.datetime.now().strftime('%H:%M:%S')} {msg}")
         say(f"picker: {msg}")
 
+    def grant_notifications(self) -> None:
+        """Grant the test app the notification permission as soon as flutter test has installed it. A fresh install
+        otherwise asks "Allow ggtts to send notifications?" when a background download or export first starts
+        (Android 13 and later), and no flow answers a system prompt, so the next flow waits under it until it times
+        out. The prompt itself is the platform's, not the reader's; a person answers it once."""
+        if self.notifications:
+            return
+        if PACKAGE not in self.adb.shell(f"pm list packages {PACKAGE}", check=False):
+            return
+        self.adb.shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
+        self.notifications = True
+        self.note("granted the notification permission to the test app")
+
     def run(self) -> None:
         while not self.stop.is_set():
             try:
+                self.grant_notifications()
                 if self.adb.top_package() in PICKERS:
                     self.step()
             except Exception as e:  # a failed step is retried; the flow's own timeout ends it

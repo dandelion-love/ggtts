@@ -304,7 +304,21 @@ class Driver {
     }
   }
 
+  /// Open the model card when it is one line: once a model is ready the card
+  /// collapses, and the voice and the other model controls show only inside
+  /// it. It stays open for the rest of the page's life.
+  Future<void> openModelCard() async {
+    final expand = find.byKey(const Key('model_expand'));
+    if (expand.evaluate().isEmpty) return;
+    await tester.ensureVisible(expand.first);
+    await pump(100);
+    await tester.tap(expand.first);
+    await pump(300);
+  }
+
   Future<void> tap(Finder f) async {
+    // A control inside the collapsed model card is found once it is opened.
+    if (f.evaluate().isEmpty) await openModelCard();
     await tester.ensureVisible(f.first);
     await pump(100);
     await tester.tap(f.first);
@@ -846,6 +860,7 @@ String shownVoice(Driver d) => find
 /// with no choice, as a tap outside it does: the reader sees no pick at all,
 /// so a clip voice it set aside stays set aside.
 Future<List<String>> voiceMenuUnpicked(Driver d) async {
+  await d.openModelCard();
   final before = shownVoice(d);
   await d.tap(find.byKey(const Key('voice')));
   await d.pump(500);
@@ -872,6 +887,7 @@ Future<List<String>> voiceMenuUnpicked(Driver d) async {
 /// The names the voice menu lists, read by opening it and closing it on the
 /// voice already shown, so the selection is unchanged.
 Future<List<String>> voiceMenu(Driver d) async {
+  await d.openModelCard();
   final before = shownVoice(d);
   await d.tap(find.byKey(const Key('voice')));
   await d.pump(500);

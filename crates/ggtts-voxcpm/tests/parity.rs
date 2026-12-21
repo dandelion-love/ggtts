@@ -29,7 +29,9 @@
 //! patches, which the test hands the engine as the request's prompt.
 //!
 //! Other variables: `GGTTS_VOXCPM_PARITY_DUMPS` reads dumps from another folder, `GGTTS_VOXCPM_PARITY_ONLY` runs
-//! one case, `GGTTS_VOXCPM_PARITY_TRACE` prints every patch's difference and margin.
+//! one case, `GGTTS_VOXCPM_PARITY_TRACE` prints every patch's difference and margin, and
+//! `GGTTS_VOXCPM_PARITY_DEVICE=cuda` runs the generator on CUDA (a build with the `cuda` feature) against the same
+//! CPU reference and tolerances.
 
 mod common;
 
@@ -37,7 +39,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ggtts_core::cancel::CancelSignal;
-use ggtts_voxcpm::backend::Backend;
+use ggtts_voxcpm::backend::{Backend, Device};
 use ggtts_voxcpm::generator::{Model, Output, Prompt, Request, Settings, Stop};
 use ggtts_voxcpm::noise::{Injected, Noise, Seeded};
 
@@ -188,7 +190,13 @@ fn the_generator_matches_the_reference() {
         panic!("{model}: {why}");
     }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).max(1);
-    let model = Model::load(Path::new(&model), Backend::cpu(threads).unwrap()).unwrap();
+    let device = match std::env::var("GGTTS_VOXCPM_PARITY_DEVICE").as_deref() {
+        Err(_) | Ok("cpu") => Device::Cpu,
+        Ok("cuda") => Device::Cuda,
+        Ok(other) => panic!("GGTTS_VOXCPM_PARITY_DEVICE={other}: cpu or cuda"),
+    };
+    println!("parity on {device:?}");
+    let model = Model::load(Path::new(&model), Backend::new(device, threads, None).unwrap()).unwrap();
     let dumps = std::env::var("GGTTS_VOXCPM_PARITY_DUMPS")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {

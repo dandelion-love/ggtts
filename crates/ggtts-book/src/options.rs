@@ -57,6 +57,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "render.edge_s",
     "render.judge",
     "render.scheduler",
+    "render.anchor",
     "observe.trace",
     "observe.trace_level",
     "observe.instruments",
@@ -99,7 +100,6 @@ pub fn refusal(key: &str) -> &'static str {
         "observe.layer_stats" | "observe.layer_stats_layers" => "a book writes no layer statistics artifact",
         "observe.codes" => "a book writes no codes file: render a chapter's text with ggtts-render --codes",
         "render.batch_decode" => "a book's batched chapters decode whole, so a resumed chapter draws the same samples",
-        "render.anchor" => "a book keeps no voice anchor across a resume yet, so it draws every chunk on its own",
         "render.chunk_ceiling"
         | "render.split_at_sentence_end"
         | "render.first_chunk_ceiling"

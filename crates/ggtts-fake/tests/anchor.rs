@@ -10,7 +10,7 @@
 use ggtts_core::engine::Engine;
 use ggtts_core::hooks::Hooks;
 use ggtts_core::pipeline::{
-    plan_story, render_plan, DurationJudge, Observers, Output, Read, RenderError, RenderOptions, StorySeeds,
+    plan_story, render_plan, Anchor, DurationJudge, Observers, Output, Read, RenderError, RenderOptions, StorySeeds,
     StreamMode, StreamPiece, ANCHOR_MIN_S, ANCHOR_S,
 };
 use ggtts_core::text::PlannedChunk;
@@ -231,4 +231,142 @@ fn a_frame_streamed_first_chunk_anchors_the_read_in_every_scheduler() {
         reads.iter().all(|r| *r == reads[0]),
         "every scheduler gives the same read"
     );
+}
+
+fn render_observed(engine: &mut LatentFake, opts: &RenderOptions, set: &mut Vec<(usize, Anchor)>) -> Read {
+    let chunks = plan_story(engine.profile(), &story()).unwrap();
+    let seeds = StorySeeds {
+        story_id: "anchor",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut on_anchor = |i: usize, a: &Anchor| {
+        set.push((i, a.clone()));
+        Ok(())
+    };
+    let obs = &mut Observers::new(&mut events, &mut hooks).with_on_anchor(&mut on_anchor);
+    render_plan(engine, &chunks, &seeds, &mut DurationJudge, opts, obs, Output::Whole).unwrap()
+}
+
+const SCHEDULERS: [(&str, usize); 4] = [("sequential", 1), ("overlapped", 1), ("batched", 3), ("auto", 3)];
+
+/// A read returns the anchor its first chunk set (`Read::anchor`), and hands it to `on_anchor` once, with the
+/// chunk's index, before any later chunk is drawn: what every later request carries.
+#[test]
+fn a_read_returns_the_anchor_it_set_and_hands_it_over_once() {
+    for (scheduler, rows) in SCHEDULERS {
+        let mut e = LatentFake::new(rows).anchored();
+        let o = opts(&e, scheduler);
+        let mut set = Vec::new();
+        let read = render_observed(&mut e, &o, &mut set);
+        let (samples, rate) = e.generator.references[1].clone().unwrap();
+        let carried = Anchor {
+            samples,
+            sample_rate: rate,
+        };
+        assert_eq!(read.anchor.as_ref(), Some(&carried), "{scheduler}");
+        assert_eq!(set, [(0, carried)], "{scheduler}: handed over once, for chunk 0");
+        // Off, nothing is set or returned.
+        let mut off = LatentFake::new(rows).anchored();
+        let mut o = opts(&off, scheduler);
+        o.anchor = false;
+        let mut none = Vec::new();
+        assert_eq!(render_observed(&mut off, &o, &mut none).anchor, None, "{scheduler}");
+        assert!(none.is_empty());
+    }
+}
+
+/// A voice that is not this read's own, 1.5 s of a 220 Hz tone.
+fn given() -> Anchor {
+    let n = (1.5 * f64::from(SAMPLE_RATE)) as usize;
+    Anchor {
+        samples: (0..n)
+            .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / SAMPLE_RATE as f32).sin())
+            .collect(),
+        sample_rate: SAMPLE_RATE,
+    }
+}
+
+/// Given an anchor (`RenderOptions::anchor_clip`), as a resume or a later chapter is, every chunk from the first is
+/// cloned from it and no new one is set, through every scheduler; a chunk drawn alone (`render_chunk`) carries it
+/// too, and the kept-chunk path returns it. On an engine that does not anchor, or with `render.anchor` off, it is
+/// not used.
+#[test]
+fn a_given_anchor_is_carried_by_every_chunk_and_none_is_set() {
+    let g = given();
+    let mut reads = Vec::new();
+    for (scheduler, rows) in SCHEDULERS {
+        let mut e = LatentFake::new(rows).anchored();
+        let mut o = opts(&e, scheduler);
+        o.anchor_clip = Some(std::sync::Arc::new(g.clone()));
+        let mut set = Vec::new();
+        let read = render_observed(&mut e, &o, &mut set);
+        assert!(
+            e.generator
+                .references
+                .iter()
+                .all(|r| r.as_ref() == Some(&(g.samples.clone(), g.sample_rate))),
+            "{scheduler}: every request carries the given anchor"
+        );
+        assert!(set.is_empty(), "{scheduler}: no anchor is set");
+        assert_eq!(read.anchor.as_ref(), Some(&g), "{scheduler}");
+        reads.push(read.samples);
+    }
+    assert!(
+        reads.iter().all(|r| *r == reads[0]),
+        "every scheduler gives the same read"
+    );
+
+    // A chunk drawn alone carries it.
+    let mut e = LatentFake::new(1).anchored();
+    let mut o = opts(&e, "sequential");
+    o.anchor_clip = Some(std::sync::Arc::new(g.clone()));
+    let seeds = StorySeeds {
+        story_id: "anchor",
+        salt: "",
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    ggtts_core::pipeline::render_chunk(&mut e, "公園入面有好多人。", 2, &seeds, &mut DurationJudge, &o, obs).unwrap();
+    assert_eq!(e.generator.references, [Some((g.samples.clone(), g.sample_rate))]);
+
+    // The kept-chunk path returns the anchor it used: the given one, or the one it set.
+    for given in [Some(g.clone()), None] {
+        let mut e = LatentFake::new(1).anchored();
+        let mut o = opts(&e, "sequential");
+        o.anchor_clip = given.clone().map(std::sync::Arc::new);
+        let chunks = plan_story(e.profile(), &story()).unwrap();
+        let (mut events, mut hooks) = (NullEvents, Hooks::new());
+        let obs = &mut Observers::new(&mut events, &mut hooks);
+        let returned = ggtts_core::pipeline::render_kept_plan(
+            &mut e,
+            &chunks,
+            &seeds,
+            &mut DurationJudge,
+            &o,
+            obs,
+            &mut |_, _| Ok(()),
+        )
+        .unwrap();
+        let expected = given.unwrap_or_else(|| {
+            let (samples, sample_rate) = e.generator.references[1].clone().unwrap();
+            Anchor { samples, sample_rate }
+        });
+        assert_eq!(returned, Some(expected));
+    }
+
+    // Not used where the read does not anchor.
+    for (anchored, on) in [(false, true), (true, false)] {
+        let mut e = if anchored {
+            LatentFake::new(1).anchored()
+        } else {
+            LatentFake::new(1)
+        };
+        let mut o = opts(&e, "sequential");
+        o.anchor = on;
+        o.anchor_clip = Some(std::sync::Arc::new(g.clone()));
+        let read = render(&mut e, &o);
+        assert!(e.generator.references.iter().all(Option::is_none));
+        assert_eq!(read.anchor, None);
+    }
 }

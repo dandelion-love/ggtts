@@ -5,6 +5,9 @@
          a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- An audiobook export renders on with the app in the background (AudiobookExportService): mediaProcessing on
+         Android 15 and later, dataSync before. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
@@ -54,6 +57,11 @@
             android:name="dev.ggtts.ggtts_app.ModelDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- An audiobook export in progress, kept alive while the reader is in the background. Not exported. -->
+        <service
+            android:name="dev.ggtts.ggtts_app.AudiobookExportService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
         <!-- ggtts as Android's system text-to-speech engine (AppTtsService). Only the system may bind it. -->
         <service
             android:name="dev.ggtts.ggtts_app.AppTtsService"

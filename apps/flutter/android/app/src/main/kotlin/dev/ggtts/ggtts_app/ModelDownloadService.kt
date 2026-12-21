@@ -1,12 +1,17 @@
-// A model download as user-visible background work, on the ggtts/model_download channel. Without it, the reader's
-// download runs on a connection Android is free to close once the app leaves the screen, and a 1.5 GB download
-// switched away from came back as "Connection closed while receiving data".
-// - start {title, channel}: a foreground service of type dataSync, with a notification naming the model. Both strings
-//   come from the reader, in its display language; channel names the notification category in Android's settings. On Android 13 and
-//   later the notification permission is asked for the first time; a refusal hides the notification and the
-//   download still runs.
-// - progress {received, total}: the notification's bar and figures.
-// - stop: the service ends and its notification goes, whether the download finished, was cancelled or failed.
+// Long work as user-visible background work: a foreground service with a progress notification, so Android does not
+// stop the work once the reader leaves the screen. One implementation serves two kinds of work, each on its own
+// channel and service, so their notifications and lifetimes stay apart:
+// - a model download, on ggtts/model_download (ModelDownloadService, type dataSync). Without it, a 1.5 GB download
+//   switched away from came back as "Connection closed while receiving data";
+// - an audiobook export, on ggtts/book_export (AudiobookExportService), which renders for minutes to hours: type
+//   mediaProcessing on Android 15 and later, dataSync before, where mediaProcessing does not exist.
+// Each channel takes:
+// - start {title, channel}: the service, with a notification naming the work. Both strings come from the reader, in
+//   its display language; channel names the notification category in Android's settings. On Android 13 and later
+//   the notification permission is asked for the first time; a refusal hides the notification and the work still
+//   runs.
+// - progress {received, total, text?}: the notification's bar, and its figures (text, or the kind's own).
+// - stop: the service ends and its notification goes, whether the work finished, was cancelled or failed.
 package dev.ggtts.ggtts_app
 
 import android.Manifest
@@ -24,7 +29,7 @@ import android.os.IBinder
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-/** The notification's words and bar for a download, apart from Android so they can be tested. */
+/** The notification's words and bar, apart from Android so they can be tested. */
 internal object ModelDownloadNotice {
     /** "859 / 1518 MB": megabytes rounded to the nearest whole one, as the reader's own progress line shows them. */
     fun figures(received: Long, total: Long): String =
@@ -40,8 +45,34 @@ internal object ModelDownloadNotice {
     fun asksPermission(sdk: Int, granted: Boolean): Boolean = sdk >= 33 && !granted
 }
 
-/** What the channel asks of the service, apart from Android: start once, update while running, stop once. */
-internal class ModelDownloadState {
+/** What differs between the kinds of background work; everything else is shared. */
+internal enum class BackgroundWorkKind(
+    val channel: String,
+    val channelId: String,
+    val defaultChannelName: String,
+    val defaultTitle: String,
+    val notificationId: Int,
+) {
+    DOWNLOAD("ggtts/model_download", "model_downloads", "Model downloads", "Model download", 0x6d64),
+    EXPORT("ggtts/book_export", "book_exports", "Audiobook exports", "Audiobook export", 0x6265);
+
+    /** The foreground service type for this work on Android [sdk]. */
+    fun serviceType(sdk: Int): Int = when {
+        this == EXPORT && sdk >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    }
+
+    /** The figures under the title: the reader's own words when it sent them, else the kind's. */
+    fun figures(received: Long, total: Long, text: String?): String = when {
+        !text.isNullOrBlank() -> text
+        this == DOWNLOAD -> ModelDownloadNotice.figures(received, total)
+        total > 0 -> "${received.coerceAtLeast(0)} / $total"
+        else -> ""
+    }
+}
+
+/** What a channel asks of its service, apart from Android: start once, update while running, stop once. */
+internal class BackgroundWorkState {
     var running = false
         private set
     var title = ""
@@ -66,124 +97,168 @@ internal class ModelDownloadState {
     }
 
     /**
-     * The service ended on its own (Android 15's daily dataSync limit, or the system destroying it). The next start
-     * must start it again rather than only retitle a service that is gone.
+     * The service ended on its own (Android 15's daily limit for its type, or the system destroying it). The next
+     * start must start it again rather than only retitle a service that is gone.
      */
     fun ended() {
         running = false
     }
 }
 
-class ModelDownloadService : Service() {
+/** The work's states and channel handling, one per kind, shared by every service below. */
+internal object BackgroundWork {
+    private const val EXTRA_TITLE = "title"
+    private const val EXTRA_CHANNEL = "channel"
+    private const val PERMISSION_REQUEST = 0x6d65
+
+    val states = BackgroundWorkKind.entries.associateWith { BackgroundWorkState() }
+
+    // The reader's names for the notification categories; English until the reader sends its own.
+    private val channelNames = BackgroundWorkKind.entries.associateWith { it.defaultChannelName }.toMutableMap()
+
+    private fun serviceClass(kind: BackgroundWorkKind): Class<out Service> = when (kind) {
+        BackgroundWorkKind.DOWNLOAD -> ModelDownloadService::class.java
+        BackgroundWorkKind.EXPORT -> AudiobookExportService::class.java
+    }
+
+    fun startForeground(service: Service, kind: BackgroundWorkKind, intent: Intent?) {
+        intent?.getStringExtra(EXTRA_CHANNEL)?.let { channelNames[kind] = it }
+        val notice = notification(service, kind, intent?.getStringExtra(EXTRA_TITLE) ?: "", 0, 0, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            service.startForeground(kind.notificationId, notice, kind.serviceType(Build.VERSION.SDK_INT))
+        } else {
+            service.startForeground(kind.notificationId, notice)
+        }
+    }
+
+    fun handle(activity: Activity, kind: BackgroundWorkKind, call: MethodCall, result: MethodChannel.Result) {
+        val context = activity.applicationContext
+        val state = states.getValue(kind)
+        try {
+            when (call.method) {
+                "start" -> {
+                    val title = call.argument<String>("title") ?: ""
+                    call.argument<String>("channel")?.takeIf { it.isNotBlank() }?.let { channelNames[kind] = it }
+                    askPermission(activity)
+                    if (state.start(title)) {
+                        val intent = Intent(context, serviceClass(kind))
+                            .putExtra(EXTRA_TITLE, title)
+                            .putExtra(EXTRA_CHANNEL, channelNames.getValue(kind))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            context.startForegroundService(intent)
+                        } else {
+                            context.startService(intent)
+                        }
+                    }
+                    result.success(null)
+                }
+                "progress" -> {
+                    if (state.accepts()) {
+                        val received = call.argument<Number>("received")?.toLong() ?: 0L
+                        val total = call.argument<Number>("total")?.toLong() ?: 0L
+                        val text = call.argument<String>("text")
+                        manager(context).notify(
+                            kind.notificationId,
+                            notification(context, kind, state.title, received, total, text),
+                        )
+                    }
+                    result.success(null)
+                }
+                "stop" -> {
+                    if (state.stop()) context.stopService(Intent(context, serviceClass(kind)))
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        } catch (e: RuntimeException) {
+            // The work goes on without its notification rather than failing for it.
+            result.error("unavailable", e.message, null)
+        }
+    }
+
+    private fun askPermission(activity: Activity) {
+        val sdk = Build.VERSION.SDK_INT
+        if (sdk < 33) return
+        val granted =
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (ModelDownloadNotice.asksPermission(sdk, granted)) {
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
+        }
+    }
+
+    private fun manager(context: Context): NotificationManager =
+        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun notification(
+        context: Context,
+        kind: BackgroundWorkKind,
+        title: String,
+        received: Long,
+        total: Long,
+        text: String?,
+    ): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager(context).createNotificationChannel(
+                NotificationChannel(kind.channelId, channelNames.getValue(kind), NotificationManager.IMPORTANCE_LOW)
+            )
+            Notification.Builder(context, kind.channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        val percent = ModelDownloadNotice.percent(received, total)
+        return builder
+            .setSmallIcon(
+                if (kind == BackgroundWorkKind.DOWNLOAD) android.R.drawable.stat_sys_download
+                else android.R.drawable.ic_media_play
+            )
+            .setContentTitle(title.ifEmpty { kind.defaultTitle })
+            .setContentText(kind.figures(received, total, text))
+            .setProgress(100, percent ?: 0, percent == null)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+}
+
+/** The one service implementation; each kind of work is a subclass, so each has its own manifest entry and type. */
+abstract class BackgroundWorkService internal constructor(private val kind: BackgroundWorkKind) : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        channelName = intent?.getStringExtra(EXTRA_CHANNEL) ?: channelName
-        val notice = notification(this, intent?.getStringExtra(EXTRA_TITLE) ?: "", 0, 0)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notice)
-        }
-        // A killed process takes the download with it; the reader starts a new one, so nothing restarts this.
+        BackgroundWork.startForeground(this, kind, intent)
+        // A killed process takes the work with it; the reader starts it again, so nothing restarts this.
         return START_NOT_STICKY
     }
 
-    /** Android 15 ends a dataSync service after six hours a day; the download is ended with it, not left running. */
+    /** Android 15 ends dataSync and mediaProcessing services after six hours a day; the work's notice ends with it. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        state.ended()
+        BackgroundWork.states.getValue(kind).ended()
         stopSelf()
     }
 
     override fun onDestroy() {
-        state.ended()
+        BackgroundWork.states.getValue(kind).ended()
         super.onDestroy()
     }
+}
 
+/** A model download in progress (#1283). */
+class ModelDownloadService : BackgroundWorkService(BackgroundWorkKind.DOWNLOAD) {
     companion object {
         const val NAME = "ggtts/model_download"
-        private const val CHANNEL_ID = "model_downloads"
-        private const val NOTIFICATION_ID = 0x6d64
-        private const val EXTRA_TITLE = "title"
-        private const val EXTRA_CHANNEL = "channel"
 
-        // The reader's name for the notification category; English until the reader sends its own.
-        private var channelName = "Model downloads"
-        private const val PERMISSION_REQUEST = 0x6d65
-        private val state = ModelDownloadState()
+        fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) =
+            BackgroundWork.handle(activity, BackgroundWorkKind.DOWNLOAD, call, result)
+    }
+}
 
-        fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) {
-            val context = activity.applicationContext
-            try {
-                when (call.method) {
-                    "start" -> {
-                        val title = call.argument<String>("title") ?: ""
-                        call.argument<String>("channel")?.takeIf { it.isNotBlank() }?.let { channelName = it }
-                        askPermission(activity)
-                        if (state.start(title)) {
-                            val intent = Intent(context, ModelDownloadService::class.java)
-                                .putExtra(EXTRA_TITLE, title)
-                                .putExtra(EXTRA_CHANNEL, channelName)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                context.startForegroundService(intent)
-                            } else {
-                                context.startService(intent)
-                            }
-                        }
-                        result.success(null)
-                    }
-                    "progress" -> {
-                        if (state.accepts()) {
-                            val received = call.argument<Number>("received")?.toLong() ?: 0L
-                            val total = call.argument<Number>("total")?.toLong() ?: 0L
-                            manager(context).notify(NOTIFICATION_ID, notification(context, state.title, received, total))
-                        }
-                        result.success(null)
-                    }
-                    "stop" -> {
-                        if (state.stop()) context.stopService(Intent(context, ModelDownloadService::class.java))
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
-            } catch (e: RuntimeException) {
-                // The download goes on without its notification rather than failing for it.
-                result.error("unavailable", e.message, null)
-            }
-        }
+/** An audiobook export in progress (#1351). */
+class AudiobookExportService : BackgroundWorkService(BackgroundWorkKind.EXPORT) {
+    companion object {
+        const val NAME = "ggtts/book_export"
 
-        private fun askPermission(activity: Activity) {
-            val sdk = Build.VERSION.SDK_INT
-            if (sdk < 33) return
-            val granted =
-                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            if (ModelDownloadNotice.asksPermission(sdk, granted)) {
-                activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
-            }
-        }
-
-        private fun manager(context: Context): NotificationManager =
-            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        private fun notification(context: Context, title: String, received: Long, total: Long): Notification {
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager(context).createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_LOW)
-                )
-                Notification.Builder(context, CHANNEL_ID)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(context)
-            }
-            val percent = ModelDownloadNotice.percent(received, total)
-            return builder
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(title.ifEmpty { "Model download" })
-                .setContentText(ModelDownloadNotice.figures(received, total))
-                .setProgress(100, percent ?: 0, percent == null)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .build()
-        }
+        fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) =
+            BackgroundWork.handle(activity, BackgroundWorkKind.EXPORT, call, result)
     }
 }

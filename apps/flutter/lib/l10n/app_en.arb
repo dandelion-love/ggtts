@@ -842,6 +842,7 @@
     }
   },
   "readerExportSaving": "Saving the audiobook to the chosen folder…",
+  "readerBookExportsChannel": "Audiobook exports",
   "readerAudiobookSavedAs": "Audiobook saved as {name}.",
   "@readerAudiobookSavedAs": {
     "placeholders": {

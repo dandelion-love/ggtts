@@ -423,6 +423,7 @@
   "readerExportingAndroid": "正在匯出有聲書。進度已儲存，可稍後繼續。",
   "readerExportProgress": "正在匯出有聲書：已完成 {ready} 章，共 {total} 章。",
   "readerExportSaving": "正在將有聲書儲存到所選資料夾…",
+  "readerBookExportsChannel": "匯出有聲書",
   "readerAudiobookSavedAs": "有聲書已儲存為 {name}。",
   "readerReadUnavailable": "無法朗讀。",
   "readerPreparingRender": "正在準備生成音訊…",

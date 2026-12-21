@@ -1,23 +1,32 @@
 import 'package:flutter/services.dart';
 
-/// A model download as user-visible background work, on the
-/// `ggtts/model_download` channel (Android's `ModelDownloadService`): a
-/// foreground service with a progress notification, which keeps the download's
-/// connection alive while the reader is in the background. Elsewhere, and if
-/// the platform refuses, the download runs as before, without it.
+/// Long work as user-visible background work: a foreground service with a
+/// progress notification, which keeps the work alive while the reader is in
+/// the background. One implementation for every kind of work, each on its own
+/// channel and Android service (`BackgroundWorkService`):
+/// - a model download, on `ggtts/model_download` (the default);
+/// - an audiobook export, on `ggtts/book_export` ([bookExport]).
+/// Elsewhere, and if the platform refuses, the work runs as before, without it.
 class ModelDownloadNotice {
   const ModelDownloadNotice({
     this.channel = const MethodChannel('ggtts/model_download'),
   });
   final MethodChannel channel;
 
+  /// The notice for an audiobook export (#1351).
+  static const bookExport = ModelDownloadNotice(
+    channel: MethodChannel('ggtts/book_export'),
+  );
+
   /// [title] names the model and [channel] the notification category, both
   /// in the reader's display language.
   Future<void> start(String title, {String? channel}) =>
       _say('start', {'title': title, 'channel': ?channel});
 
-  Future<void> progress(int received, int total) =>
-      _say('progress', {'received': received, 'total': total});
+  /// The bar from [received] of [total], under [text] when given (else the
+  /// platform's own figures for the kind of work).
+  Future<void> progress(int received, int total, {String? text}) =>
+      _say('progress', {'received': received, 'total': total, 'text': ?text});
 
   Future<void> stop() => _say('stop');
 

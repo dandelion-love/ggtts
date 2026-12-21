@@ -154,6 +154,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result -> DeviceRoom.handle(applicationContext, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ModelDownloadService.NAME)
             .setMethodCallHandler { call, result -> ModelDownloadService.handle(this, call, result) }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudiobookExportService.NAME)
+            .setMethodCallHandler { call, result -> AudiobookExportService.handle(this, call, result) }
         val messengerForExport = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messengerForExport, SafAudiobookFolder.NAME, io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messengerForExport.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->

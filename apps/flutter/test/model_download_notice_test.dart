@@ -98,4 +98,44 @@ void main() {
       8,
     );
   });
+
+  test('an export uses its own channel, with its words under the bar, and '
+      'stops however it ends', () async {
+    const exportChannel = MethodChannel('ggtts/book_export');
+    final calls = <MethodCall>[];
+    final downloads = record();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(exportChannel, (call) async {
+          calls.add(call);
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(exportChannel, null),
+    );
+    const notice = ModelDownloadNotice.bookExport;
+    await expectLater(
+      withModelDownloadNotice(
+        notice,
+        'The Outing',
+        channel: 'Audiobook exports',
+        (_) async {
+          await notice.progress(1, 3, text: '1 of 3 chapters ready');
+          throw StateError('stopped');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(calls.map((c) => c.method), ['start', 'progress', 'stop']);
+    expect(calls.first.arguments, {
+      'title': 'The Outing',
+      'channel': 'Audiobook exports',
+    });
+    expect(calls[1].arguments, {
+      'received': 1,
+      'total': 3,
+      'text': '1 of 3 chapters ready',
+    });
+    expect(downloads, isEmpty, reason: 'the download notice is untouched');
+  });
 }

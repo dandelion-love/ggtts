@@ -1507,6 +1507,7 @@ class ReadPage extends StatefulWidget {
     this.epubPicker,
     this.offlineSavePicker,
     this.offlineExportFactory,
+    this.bookExportNotice,
     this.systemEngine,
     this.replayPlayerForTesting,
   });
@@ -1591,6 +1592,9 @@ class ReadPage extends StatefulWidget {
   final Future<String?> Function()? offlineSavePicker;
   @visibleForTesting
   final OfflineBookExport Function()? offlineExportFactory;
+
+  /// The Android export's background notice (#1351); tests pass their own.
+  final ModelDownloadNotice? bookExportNotice;
 
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
@@ -4166,31 +4170,50 @@ class _ReadPageState extends State<ReadPage>
         _offlineExportStopRequested = false;
         _status = strings.readerExportingAndroid;
       });
-      final name =
-          await AndroidBookExportRun(
-            place: place,
-            job: job,
-            publish: publishAudiobook,
-          ).run(
-            loadDocument: load,
-            renderDocument: render,
-            tree: tree,
-            title: book.title,
-            format: format,
-            onProgress: (progress) {
-              if (mounted && !_offlineExportStopRequested) {
-                setState(
-                  () => _status = strings.readerExportProgress(
+      // A foreground service with a progress notification keeps the export
+      // rendering while the reader is in the background (#1351).
+      final notice = widget.bookExportNotice ?? ModelDownloadNotice.bookExport;
+      final name = await withModelDownloadNotice(
+        notice,
+        book.title.isEmpty ? strings.readerExportAudiobook : book.title,
+        channel: strings.readerBookExportsChannel,
+        (_) =>
+            AndroidBookExportRun(
+              place: place,
+              job: job,
+              publish: publishAudiobook,
+            ).run(
+              loadDocument: load,
+              renderDocument: render,
+              tree: tree,
+              title: book.title,
+              format: format,
+              onProgress: (progress) {
+                unawaited(
+                  notice.progress(
                     progress.ready,
                     progress.total,
+                    text: strings.readerExportProgress(
+                      progress.ready,
+                      progress.total,
+                    ),
                   ),
                 );
-              }
-            },
-            onPublishing: () {
-              if (mounted) setState(() => _status = strings.readerExportSaving);
-            },
-          );
+                if (mounted && !_offlineExportStopRequested) {
+                  setState(
+                    () => _status = strings.readerExportProgress(
+                      progress.ready,
+                      progress.total,
+                    ),
+                  );
+                }
+              },
+              onPublishing: () {
+                if (mounted)
+                  setState(() => _status = strings.readerExportSaving);
+              },
+            ),
+      );
       if (mounted) {
         setState(() => _status = strings.readerAudiobookSavedAs(name));
       }

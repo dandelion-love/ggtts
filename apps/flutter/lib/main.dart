@@ -368,10 +368,8 @@ void _controlWorker(
           }
           final stopResult = session?.stop() ?? 0;
           if (cancelError != null) throw cancelError;
-          if (stopResult != 0 && session!.state() != -1) {
-            throw StateError('Could not stop audio.');
-          }
-          stopConfirmed = stopResult == 0;
+          stopConfirmed =
+              session == null || confirmOutputStop(session, stopResult);
         case 'close':
           Object? cleanupError;
           try {
@@ -911,6 +909,9 @@ Future<void> renderWithSession(
             // Silent reads have no output session. Ask the owner of this
             // request before retaining a model after native cancellation.
             if (silent) return _silentStopRequested(port);
+            // An output Android interrupted has stopped; that is no reason
+            // to drop a model whose render stopped cleanly (#1342).
+            if (pendingOutputInterruption(audio) != null) return true;
             final state = audio.state();
             if (state < 0) throw StateError('Audio session is unavailable.');
             return state == 3;
@@ -1076,8 +1077,12 @@ Future<void> renderWithSession(
             port.send({'finalBufferCounters': null});
           }
         }
+        final interruption = audioAttached
+            ? pendingOutputInterruption(audio)
+            : null;
         if (audioAttached && audio.release() != 0) {
-          final failure = StateError('Audio cleanup failed.');
+          final Object failure =
+              interruption ?? StateError('Audio cleanup failed.');
           if (adaptiveClosedFailure != null)
             throw ReadOutcomeFailure(adaptiveClosedFailure, failure);
           throw failure;
@@ -1094,6 +1099,7 @@ Future<void> renderWithSession(
       await pending?.discard();
     },
     send: port.send,
+    supersededByStop: (error) => error is AndroidOutputInterrupted,
     isStopped: (error) =>
         error is ReadStopped ||
         error is ResidentStopped ||

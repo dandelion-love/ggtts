@@ -9,6 +9,7 @@ Future<void> runReadOutcome({
   required Future<void> Function() discard,
   required void Function(Map<String, Object?>) send,
   bool Function(Object)? isStopped,
+  bool Function(Object)? supersededByStop,
 }) async {
   Object? failure;
   var stopped = false;
@@ -24,7 +25,13 @@ Future<void> runReadOutcome({
   try {
     await cleanup();
   } catch (error) {
-    failure = failure == null ? error : ReadOutcomeFailure(failure, error);
+    // A cleanup error that only restates why the output had already ended
+    // (an interruption) is no failure once Stop ended the read (#1342).
+    if (!(stopped &&
+        failure == null &&
+        supersededByStop?.call(error) == true)) {
+      failure = failure == null ? error : ReadOutcomeFailure(failure, error);
+    }
   }
   String? token;
   if (failure == null && !stopped) {

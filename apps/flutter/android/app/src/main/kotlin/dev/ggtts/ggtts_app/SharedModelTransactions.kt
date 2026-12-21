@@ -26,20 +26,34 @@ internal fun interface SharedModelBackend {
     fun deletePartial(tree: String, name: String) {}
 }
 
-private val keptPartialName = Regex("\\.ggtts-[0-9a-f]{16}-[0-9]{1,19}\\.part")
+/**
+ * A kept partial's name: [resumableName], or that name with a suffix (a fallback when the name is taken), or the dot
+ * name used before #1339. Groups: the pin's first 16 hex digits and its size.
+ */
+private val keptPartialName = Regex("\\.?ggtts-([0-9a-f]{16})-([0-9]{1,19})(?:-[0-9a-f]{8})?\\.part")
 
 /** Whether [name] is a partial a resumable transfer kept, as opposed to a single-use temporary or a model. */
 internal fun isKeptPartial(name: String) = keptPartialName.matches(name)
+
+/** Whether the kept partial [name] holds bytes of the model pinned by [size] and [sha256]. */
+internal fun isPartialOf(name: String, size: Long, sha256: String): Boolean {
+    val match = keptPartialName.matchEntire(name) ?: return false
+    return match.groupValues[1] == sha256.take(16) && match.groupValues[2] == size.toString()
+}
 
 /** What [SharedModelTransactions.retire] did: the partials it deleted, and those it could not. */
 internal data class Retired(val deleted: List<String>, val failed: List<String>)
 
 /**
  * The temporary name a resumable transfer of one pinned file uses, the same in every process, so a retry after a
- * dropped connection or a killed app finds the bytes already kept. It starts with a dot and ends `.part`, so the
- * folder's model discovery never takes it for a model.
+ * dropped connection or a killed app finds the bytes already kept. It ends `.part`, so the folder's model discovery
+ * never takes it for a model.
+ *
+ * It does not start with a dot (#1339). Android's external storage provider leaves dot-files out of a folder's
+ * listing. So a dot-named partial whose delete failed could be neither found to resume nor deleted, and it blocked
+ * every later create of the same name. The folder could then never download that model again.
  */
-internal fun resumableName(size: Long, sha256: String) = ".ggtts-${sha256.take(16)}-$size.part"
+internal fun resumableName(size: Long, sha256: String) = "ggtts-${sha256.take(16)}-$size.part"
 
 /** What `begin` answers: the transfer's token and how many bytes it continues from. */
 internal data class Begun(val token: String, val kept: Long)
@@ -81,19 +95,39 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
             pending[token] = Pending(backend.create(tree, temporaryName), finalName, size, sha256, temporaryName)
             return Begun(token, 0)
         }
-        val temporaryName = resumableName(size, sha256)
-        check(pending.values.none { it.temporaryName == temporaryName }) {
+        val primary = resumableName(size, sha256)
+        check(pending.values.none { isPartialOf(it.temporaryName, size, sha256) }) {
             "Another transfer is already writing this model"
         }
-        val reopened = backend.resume(tree, temporaryName)
-        if (reopened != null && reopened.kept in 1 until size) {
-            pending[token] = Pending(reopened, finalName, size, sha256, temporaryName,
-                written = reopened.kept, resumed = true)
-            return Begun(token, reopened.kept)
+        // The kept partials of this pin: the usual name first, then any other the folder lists (a fallback name, or
+        // the dot name used before #1339 where the provider lists it).
+        val listed = runCatching { backend.keptPartials(tree) }.getOrDefault(emptyList())
+        val candidates = listOf(primary) + listed.filter { it != primary && isPartialOf(it, size, sha256) }
+        for (name in candidates) {
+            val reopened = runCatching { backend.resume(tree, name) }.getOrNull() ?: continue
+            if (reopened.kept in 1 until size) {
+                pending[token] = Pending(reopened, finalName, size, sha256, name,
+                    written = reopened.kept, resumed = true)
+                return Begun(token, reopened.kept)
+            }
+            // Nothing usable kept: an empty or overlong partial starts again from zero. A failed delete leaves it to
+            // retire, and the create below still goes ahead.
+            runCatching { reopened.discard() }
         }
-        // Nothing usable kept: an empty or overlong partial starts again from zero.
-        reopened?.discard()
-        pending[token] = Pending(backend.create(tree, temporaryName), finalName, size, sha256, temporaryName)
+        val created = try {
+            primary to backend.create(tree, primary)
+        } catch (error: Exception) {
+            // The name is taken by something the folder does not list or cannot delete (#1339). A fresh name keeps
+            // this folder usable; the leftover is retired once the provider lists it.
+            val fallback = "ggtts-${sha256.take(16)}-$size-${token.take(8)}.part"
+            try {
+                fallback to backend.create(tree, fallback)
+            } catch (second: Exception) {
+                error.addSuppressed(second)
+                throw error
+            }
+        }
+        pending[token] = Pending(created.second, finalName, size, sha256, created.first)
         return Begun(token, 0)
     }
 
@@ -138,12 +172,12 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
      */
     fun retire(tree: String, wanted: Collection<Pair<Long, String>>): Retired {
         check(!closed)
-        val keep = wanted.map { (size, sha256) -> resumableName(size, sha256) }.toSet() +
-            pending.values.map { it.temporaryName }
+        val writing = pending.values.map { it.temporaryName }.toSet()
         val deleted = mutableListOf<String>()
         val failed = mutableListOf<String>()
         for (name in backend.keptPartials(tree)) {
-            if (!isKeptPartial(name) || name in keep) continue
+            if (!isKeptPartial(name) || name in writing) continue
+            if (wanted.any { (size, sha256) -> isPartialOf(name, size, sha256) }) continue
             try {
                 backend.deletePartial(tree, name)
                 deleted += name
@@ -166,7 +200,7 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         closed = true
         // A resumable transfer's bytes outlive the app's storage channel, as they outlive a killed process.
         for (item in pending.values) runCatching {
-            if (item.temporaryName == resumableName(item.size, item.sha256) && !item.failed) {
+            if (isPartialOf(item.temporaryName, item.size, item.sha256) && !item.failed) {
                 item.document.keep()
             } else {
                 item.document.discard()

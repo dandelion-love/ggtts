@@ -8,6 +8,8 @@
     <!-- An audiobook export renders on with the app in the background (AudiobookExportService): mediaProcessing on
          Android 15 and later, dataSync before. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <!-- An export renders with the screen off: a partial wake lock for exactly its life (AudiobookExportService). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application

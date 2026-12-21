@@ -49,6 +49,79 @@ Future<AndroidBookExportPlace> keepEpubForExport(
   return place;
 }
 
+/// An export that has not reached the person's folder yet: stopped, failed,
+/// paused at Android's daily limit for background work, or killed with the
+/// app. Its record sits in its private folder, so the reader can offer
+/// Continue export after a restart without asking for the book again.
+class PendingBookExport {
+  const PendingBookExport({
+    required this.place,
+    required this.tree,
+    required this.title,
+    required this.format,
+  });
+
+  final AndroidBookExportPlace place;
+  final Uri tree;
+  final String title;
+  final String format;
+
+  static const file = 'pending.json';
+
+  Future<void> save() async {
+    final partial = File('${place.directory.path}/$file.part');
+    await partial.writeAsString(
+      jsonEncode({'tree': '$tree', 'title': title, 'format': format}),
+    );
+    await partial.rename('${place.directory.path}/$file');
+  }
+
+  /// The most recently started export under [root] that has not been
+  /// published, or null. A folder whose record or EPUB is missing or unreadable
+  /// is passed over, not offered.
+  static Future<PendingBookExport?> latest(Directory root) async {
+    if (!await root.exists()) return null;
+    PendingBookExport? best;
+    DateTime? bestAt;
+    await for (final entry in root.list()) {
+      if (entry is! Directory) continue;
+      final record = File('${entry.path}/$file');
+      final place = AndroidBookExportPlace(entry);
+      try {
+        if (!await record.exists() || !await File(place.epub).exists()) {
+          continue;
+        }
+        final body = jsonDecode(await record.readAsString());
+        if (body is! Map) continue;
+        final tree = Uri.tryParse('${body['tree']}');
+        final format = body['format'];
+        final title = body['title'];
+        if (tree == null ||
+            tree.scheme != 'content' ||
+            (format != 'm4b' && format != 'flac') ||
+            title is! String) {
+          continue;
+        }
+        final at = await record.lastModified();
+        if (bestAt == null || at.isAfter(bestAt)) {
+          bestAt = at;
+          best = PendingBookExport(
+            place: place,
+            tree: tree,
+            title: title,
+            format: format as String,
+          );
+        }
+      } on FileSystemException {
+        continue;
+      } on FormatException {
+        continue;
+      }
+    }
+    return best;
+  }
+}
+
 /// How far an export's render is: chapters ready of chapters planned.
 class BookExportProgress {
   const BookExportProgress(this.ready, this.total);
@@ -133,7 +206,9 @@ class AndroidBookExportRun {
 
   /// Renders what is not yet rendered, exports [format], copies the file into
   /// [tree] and removes the private folder. [onProgress] hears each change in
-  /// chapters ready. A Stop or a failure keeps the private folder.
+  /// chapters ready. A Stop, a pause at Android's daily limit or a failure
+  /// keeps the private folder and its [PendingBookExport] record, so the next
+  /// run continues from the chunks already rendered.
   Future<String> run({
     required Map<String, Object?> loadDocument,
     required Map<String, Object?> renderDocument,
@@ -146,6 +221,13 @@ class AndroidBookExportRun {
     if (format != 'm4b' && format != 'flac') {
       throw ArgumentError('An audiobook is .m4b or .flac, not .$format');
     }
+    // Until the book reaches the folder, a record says what to continue.
+    await PendingBookExport(
+      place: place,
+      tree: tree,
+      title: title,
+      format: format,
+    ).save();
     final output = File(place.output(format));
     // ggtts-book never replaces a file: an output left by an earlier run that
     // was stopped while publishing is made again from the kept chapters.

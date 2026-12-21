@@ -12,10 +12,15 @@
 //   runs.
 // - progress {received, total, text?}: the notification's bar, and its figures (text, or the kind's own).
 // - stop: the service ends and its notification goes, whether the work finished, was cancelled or failed.
+// An export also holds a partial wake lock for exactly its service's life: a foreground service keeps the process, not
+// the CPU, and an export is CPU-bound rendering that would crawl with the screen off. When Android ends an export at
+// its daily limit for the type (onTimeout, about six hours a day from Android 15), the service tells the reader on its
+// channel ("timeout"), so the render stops and keeps its chapters, and leaves a "paused, open to continue" notice.
 package dev.ggtts.ggtts_app
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,6 +31,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -56,6 +62,19 @@ internal enum class BackgroundWorkKind(
     DOWNLOAD("ggtts/model_download", "model_downloads", "Model downloads", "Model download", 0x6d64),
     EXPORT("ggtts/book_export", "book_exports", "Audiobook exports", "Audiobook export", 0x6265);
 
+    /** CPU-bound work holds a partial wake lock while it runs; a download waits on the network and does not. */
+    val keepsCpuAwake: Boolean get() = this == EXPORT
+
+    /** Work Android's daily limit ends is paused for the reader to continue, rather than ended without a word. */
+    val pausesOnTimeout: Boolean get() = this == EXPORT
+
+    /** The paused notice's id, beside the running one's so the two never replace each other. */
+    val pausedNotificationId: Int get() = notificationId + 1
+
+    /** The paused notice's words when the reader sent none. */
+    val defaultPausedText: String
+        get() = "Paused at Android's background limit. Open ggtts to continue."
+
     /** The foreground service type for this work on Android [sdk]. */
     fun serviceType(sdk: Int): Int = when {
         this == EXPORT && sdk >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
@@ -71,12 +90,56 @@ internal enum class BackgroundWorkKind(
     }
 }
 
-/** What a channel asks of its service, apart from Android: start once, update while running, stop once. */
-internal class BackgroundWorkState {
+/** A held wake lock, taken once and released once, apart from Android so every exit can be tested. */
+internal class WakeHold(private val acquire: () -> Unit, private val release: () -> Unit) {
+    var held = false
+        private set
+
+    fun take() {
+        if (!held) {
+            acquire()
+            held = true
+        }
+    }
+
+    fun drop() {
+        if (held) {
+            held = false
+            release()
+        }
+    }
+}
+
+/**
+ * What a channel asks of its service, apart from Android: start once, update while running, stop once; and, for
+ * work that keeps the CPU awake, the wake hold, taken when the service begins and dropped on every way it ends.
+ */
+internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWorkKind.DOWNLOAD) {
     var running = false
         private set
     var title = ""
         private set
+
+    /** The reader's words for the paused notice (from its progress), or null for the kind's own. */
+    var pausedText: String? = null
+
+    /** The wake hold for work that keeps the CPU awake; set by the service the first time it begins. */
+    var hold: WakeHold? = null
+
+    /** The service is in the foreground: work that keeps the CPU awake takes its hold. */
+    fun began() {
+        if (running && kind.keepsCpuAwake) hold?.take()
+    }
+
+    /**
+     * Android ended the service at its daily limit. Answers whether the reader is to be told, so the work pauses and
+     * a paused notice is left: only for work that pauses, and only while it was running.
+     */
+    fun timedOut(): Boolean {
+        val pauses = running && kind.pausesOnTimeout
+        ended()
+        return pauses
+    }
 
     /** Start the service (true), or only retitle one already running (false). */
     fun start(newTitle: String): Boolean {
@@ -93,6 +156,7 @@ internal class BackgroundWorkState {
     fun stop(): Boolean {
         val stops = running
         running = false
+        hold?.drop()
         return stops
     }
 
@@ -102,6 +166,7 @@ internal class BackgroundWorkState {
      */
     fun ended() {
         running = false
+        hold?.drop()
     }
 }
 
@@ -111,7 +176,10 @@ internal object BackgroundWork {
     private const val EXTRA_CHANNEL = "channel"
     private const val PERMISSION_REQUEST = 0x6d65
 
-    val states = BackgroundWorkKind.entries.associateWith { BackgroundWorkState() }
+    val states = BackgroundWorkKind.entries.associateWith { BackgroundWorkState(it) }
+
+    /** The channel each kind's reader listens on, for the service to say the work timed out. */
+    val channels = mutableMapOf<BackgroundWorkKind, MethodChannel>()
 
     // The reader's names for the notification categories; English until the reader sends its own.
     private val channelNames = BackgroundWorkKind.entries.associateWith { it.defaultChannelName }.toMutableMap()
@@ -129,7 +197,42 @@ internal object BackgroundWork {
         } else {
             service.startForeground(kind.notificationId, notice)
         }
+        manager(service).cancel(kind.pausedNotificationId)
+        val state = states.getValue(kind)
+        if (kind.keepsCpuAwake && state.hold == null) {
+            val lock = (service.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ggtts:${kind.channelId}")
+                .apply { setReferenceCounted(false) }
+            // The cap only guards against a lock left behind; every exit releases it first.
+            state.hold = WakeHold({ lock.acquire(WAKE_CAP_MS) }, { if (lock.isHeld) lock.release() })
+        }
+        state.began()
     }
+
+    /** Android ended the service at its daily limit: pause work that pauses, and say so where the person sees it. */
+    fun timedOut(service: Service, kind: BackgroundWorkKind) {
+        val state = states.getValue(kind)
+        if (!state.timedOut()) return
+        channels[kind]?.invokeMethod("timeout", null)
+        val open = service.packageManager.getLaunchIntentForPackage(service.packageName)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(service, kind.channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(service)
+        }
+        builder
+            .setSmallIcon(android.R.drawable.ic_media_pause)
+            .setContentTitle(state.title.ifEmpty { kind.defaultTitle })
+            .setContentText(state.pausedText?.takeIf { it.isNotBlank() } ?: kind.defaultPausedText)
+            .setAutoCancel(true)
+        if (open != null) {
+            builder.setContentIntent(PendingIntent.getActivity(service, 0, open, PendingIntent.FLAG_IMMUTABLE))
+        }
+        manager(service).notify(kind.pausedNotificationId, builder.build())
+    }
+
+    private const val WAKE_CAP_MS = 24L * 60 * 60 * 1000
 
     fun handle(activity: Activity, kind: BackgroundWorkKind, call: MethodCall, result: MethodChannel.Result) {
         val context = activity.applicationContext
@@ -157,6 +260,7 @@ internal object BackgroundWork {
                         val received = call.argument<Number>("received")?.toLong() ?: 0L
                         val total = call.argument<Number>("total")?.toLong() ?: 0L
                         val text = call.argument<String>("text")
+                        call.argument<String>("paused")?.let { state.pausedText = it }
                         manager(context).notify(
                             kind.notificationId,
                             notification(context, kind, state.title, received, total, text),
@@ -231,9 +335,9 @@ abstract class BackgroundWorkService internal constructor(private val kind: Back
         return START_NOT_STICKY
     }
 
-    /** Android 15 ends dataSync and mediaProcessing services after six hours a day; the work's notice ends with it. */
+    /** Android 15 ends dataSync and mediaProcessing services after six hours a day: an export pauses, a download ends. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        BackgroundWork.states.getValue(kind).ended()
+        BackgroundWork.timedOut(this, kind)
         stopSelf()
     }
 

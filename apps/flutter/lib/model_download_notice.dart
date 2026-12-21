@@ -24,9 +24,32 @@ class ModelDownloadNotice {
       _say('start', {'title': title, 'channel': ?channel});
 
   /// The bar from [received] of [total], under [text] when given (else the
-  /// platform's own figures for the kind of work).
-  Future<void> progress(int received, int total, {String? text}) =>
-      _say('progress', {'received': received, 'total': total, 'text': ?text});
+  /// platform's own figures for the kind of work). [paused] is what the
+  /// paused notice says if Android's daily limit ends the work now.
+  Future<void> progress(
+    int received,
+    int total, {
+    String? text,
+    String? paused,
+  }) => _say('progress', {
+    'received': received,
+    'total': total,
+    'text': ?text,
+    'paused': ?paused,
+  });
+
+  /// Hear the platform end the work at its daily limit for background work
+  /// ([onTimeout]); null stops listening.
+  void listen({void Function()? onTimeout}) {
+    channel.setMethodCallHandler(
+      onTimeout == null
+          ? null
+          : (call) async {
+              if (call.method == 'timeout') onTimeout();
+              return null;
+            },
+    );
+  }
 
   Future<void> stop() => _say('stop');
 
@@ -50,7 +73,9 @@ Future<T> withModelDownloadNotice<T>(
   Future<T> Function(void Function(int received, int total) onProgress)
   download, {
   String? channel,
+  void Function()? onTimeout,
 }) async {
+  if (onTimeout != null) notice.listen(onTimeout: onTimeout);
   await notice.start(title, channel: channel);
   try {
     return await download((received, total) {
@@ -58,5 +83,6 @@ Future<T> withModelDownloadNotice<T>(
     });
   } finally {
     await notice.stop();
+    if (onTimeout != null) notice.listen();
   }
 }

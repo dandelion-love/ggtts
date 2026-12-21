@@ -84,6 +84,10 @@ pub struct RenderOptions {
     /// [`Observers::on_anchor`]) hands it back here so a resume or a later chapter keeps the narrator. It applies only
     /// where the read anchors at all ([`anchor`](Self::anchor) on an engine with the capability).
     pub anchor_clip: Option<std::sync::Arc<Anchor>>,
+    /// A new file the anchor a chunk sets is written to ([`crate::clip::write_float_wav`], exactly), before that
+    /// chunk is handed on: a front end keeps the narrator by giving the file back as `render.anchor_clip`. Nothing is
+    /// written for a given anchor.
+    pub anchor_out: Option<std::path::PathBuf>,
     /// What a live read's opening is chosen for (#1003): the profile's [`objectives`](Profile::objectives), with
     /// `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie` over them. The planner takes the same.
     pub objectives: crate::planning::Objectives,
@@ -126,6 +130,7 @@ impl RenderOptions {
             pause_holds: false,
             anchor: true,
             anchor_clip: None,
+            anchor_out: None,
             objectives: profile.objectives,
             clock: ReadClock::default(),
         }
@@ -821,6 +826,10 @@ impl<'o> Work<'_, 'o> {
         )?;
         if self.anchoring && self.anchor.is_none() {
             self.anchor = anchor_of(&kept);
+            if let (Some(a), Some(path)) = (&self.anchor, &self.opts.anchor_out) {
+                crate::clip::write_float_wav(path, &a.samples, a.sample_rate)
+                    .map_err(|e| RenderError::Sink(format!("render.anchor_out: {e}")))?;
+            }
             if let (Some(a), Some(f)) = (&self.anchor, self.obs.on_anchor.as_mut()) {
                 f(self.index_offset + i, a).map_err(RenderError::Sink)?;
             }

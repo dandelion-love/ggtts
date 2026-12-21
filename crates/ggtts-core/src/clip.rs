@@ -93,6 +93,34 @@ pub fn read_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
     Ok((mono, rate))
 }
 
+/// Write `samples` at `rate` to `path`, a new file, as mono 32-bit float WAV: [`read_wav`] reads it back exactly.
+pub fn write_float_wav(path: &Path, samples: &[f32], rate: u32) -> Result<(), String> {
+    use std::io::Write;
+    let data = u32::try_from(samples.len() * 4).map_err(|_| format!("{}: too long for a WAV", path.display()))?;
+    let mut b = Vec::with_capacity(44 + samples.len() * 4);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 4).to_le_bytes());
+    b.extend_from_slice(&4u16.to_le_bytes());
+    b.extend_from_slice(&32u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    for x in samples {
+        b.extend_from_slice(&x.to_le_bytes());
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(&b).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 fn gcd(a: u32, b: u32) -> u32 {
     if b == 0 {
         a

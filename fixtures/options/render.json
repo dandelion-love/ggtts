@@ -17,6 +17,8 @@
     "live_plan": true,
     "pause_holds": true,
     "anchor": false,
+    "anchor_clip": "narrator.wav",
+    "anchor_out": "narrator-out.wav",
     "max_gap_s": 0.6,
     "max_first_audio_s": 9.0,
     "rtf_tie": 0.1,

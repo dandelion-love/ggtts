@@ -770,7 +770,7 @@ impl VoxCpm {
         Ok(Self {
             info: EngineInfo {
                 family: FAMILY.into(),
-                backend: backend_label(runtime_name, flow_runtime),
+                backend: backend_label(settings.device, runtime_name, flow_runtime),
                 // Held to the reference implementation patch by patch on the reference's own history; a free
                 // run parts ways with it where its quantiser rounds the other way (DESIGN.md).
                 parity: "distribution".into(),
@@ -806,10 +806,14 @@ impl VoxCpm {
 
 /// The decoder `decoder` names, by [`runtime::choose`]: ggml's `vae`, or LiteRT's from `decoder.litert`, held to
 /// `vae` on [`runtime::check_decoder`] and dropped for it when it fails and no runtime was named.
-/// The engine's `backend`: `ggml-cpu`, then the decoder's runtime when it is not ggml (`ggml-cpu+litert-gpu-fp16`, as
-/// Qwen3-TTS names its codec's), then the flow head's (`+flow-litert-gpu-fp16`).
-fn backend_label(decoder: &str, flow: &str) -> String {
-    let mut out = String::from("ggml-cpu");
+/// The engine's `backend`: the device ggml runs on (`ggml-cpu`, or `ggml-cuda`, with the CPU beside it only for ops
+/// CUDA lacks), then the decoder's runtime when it is not ggml (`ggml-cpu+litert-gpu-fp16`, as Qwen3-TTS names its
+/// codec's), then the flow head's (`+flow-litert-gpu-fp16`).
+fn backend_label(device: Device, decoder: &str, flow: &str) -> String {
+    let mut out = String::from(match device {
+        Device::Cpu => "ggml-cpu",
+        Device::Cuda => "ggml-cuda",
+    });
     if decoder != runtime::GGML {
         out += &format!("+{decoder}");
     }
@@ -1129,13 +1133,21 @@ mod backend_name {
 
     #[test]
     fn the_backend_names_each_part_that_is_not_on_ggml() {
-        assert_eq!(backend_label("ggml", "ggml"), "ggml-cpu");
-        assert_eq!(backend_label("litert-gpu-fp16", "ggml"), "ggml-cpu+litert-gpu-fp16");
-        assert_eq!(backend_label("ggml", "litert-cpu"), "ggml-cpu+flow-litert-cpu");
+        assert_eq!(backend_label(Device::Cpu, "ggml", "ggml"), "ggml-cpu");
         assert_eq!(
-            backend_label("litert-gpu", "litert-gpu"),
+            backend_label(Device::Cpu, "litert-gpu-fp16", "ggml"),
+            "ggml-cpu+litert-gpu-fp16"
+        );
+        assert_eq!(
+            backend_label(Device::Cpu, "ggml", "litert-cpu"),
+            "ggml-cpu+flow-litert-cpu"
+        );
+        assert_eq!(
+            backend_label(Device::Cpu, "litert-gpu", "litert-gpu"),
             "ggml-cpu+litert-gpu+flow-litert-gpu"
         );
+        // A load on CUDA says so: the render log and the engine's `backend` name the device the graphs ran on.
+        assert_eq!(backend_label(Device::Cuda, "ggml", "ggml"), "ggml-cuda");
     }
 
     #[test]

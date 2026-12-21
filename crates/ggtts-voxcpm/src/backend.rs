@@ -19,6 +19,77 @@ pub enum Device {
     Cuda,
 }
 
+/// The environment variable NVIDIA's libraries read to override TF32 tensor-core math; `0` disables it in cuBLAS.
+pub const TF32_OVERRIDE: &str = "NVIDIA_TF32_OVERRIDE";
+
+/// ggml's CUDA switch for its graph fusions: `1` turns them off.
+pub const DISABLE_FUSION: &str = "GGML_CUDA_DISABLE_FUSION";
+
+/// The widest product ggml's CUDA backend sends to its small-batch `mmf` kernel (`ggml-cuda/mmf.cu`,
+/// `ggml_cuda_should_use_mmf`). On Ampere and later that kernel multiplies an f32 matrix on TF32 tensor cores
+/// (`mma.cuh`, `m16n8k8 ... tf32`), rounding both operands to a 10-bit mantissa whatever precision the product
+/// asks for, and no environment variable reaches it. One column goes to the f32 mat-vec kernel and more than this
+/// many to cuBLAS, which honours [`TF32_OVERRIDE`]; so a product of 2 to 16 columns is padded to one more than this.
+/// Kitten-TTS 2 does the same (`ggtts-kitten`'s `CUDA_MMF_MAX_COLS`).
+pub const CUDA_MMF_MAX_COLS: i64 = 16;
+
+/// Ask cuBLAS for full f32 math and turn ggml's CUDA fusions off, before this process's CUDA backend exists, unless
+/// the caller set either. ggml puts every cuBLAS handle in TF32 tensor-op mode, and a fused one-column product and
+/// add reads its precision from the add, losing the product's. Both moved VoxCPM's CUDA latents past the parity
+/// tolerance of the CPU path (`tests/parity.rs` with `GGTTS_VOXCPM_PARITY_DEVICE=cuda`). A value the caller set is
+/// respected, so `NVIDIA_TF32_OVERRIDE=1` reproduces ggml's TF32 behaviour for comparison.
+fn full_f32_on_cuda() {
+    for (name, value) in [(TF32_OVERRIDE, "0"), (DISABLE_FUSION, "1")] {
+        if std::env::var_os(name).is_none() {
+            // Before any CUDA or cuBLAS state exists: ggml reads both at its first product and first graph.
+            std::env::set_var(name, value);
+        }
+    }
+}
+
+/// `a` times `b` (`ggml_mul_mat`), held to f32 on CUDA: an unquantized product asks for f32 precision, and one of 2
+/// to [`CUDA_MMF_MAX_COLS`] columns is padded with zero columns past the TF32 small-batch kernel, then cut back.
+/// On the CPU it is the plain product. A quantized matrix is left to ggml's quantized kernels either way.
+///
+/// # Safety
+/// `ctx`, `a` and `b` are live ggml handles of one graph.
+pub(crate) unsafe fn mul_mat(
+    device: Device,
+    ctx: *mut g::ggml_context,
+    a: *mut g::ggml_tensor,
+    b: *mut g::ggml_tensor,
+) -> *mut g::ggml_tensor {
+    unsafe {
+        if device != Device::Cuda || g::ggml_is_quantized((*a).type_) {
+            return g::ggml_mul_mat(ctx, a, b);
+        }
+        let n = (*b).ne[1];
+        if !(2..=CUDA_MMF_MAX_COLS).contains(&n) {
+            let y = g::ggml_mul_mat(ctx, a, b);
+            g::ggml_mul_mat_set_prec(y, g::GGML_PREC_F32);
+            return y;
+        }
+        let b = if g::ggml_is_contiguous(b) {
+            b
+        } else {
+            g::ggml_cont(ctx, b)
+        };
+        let padded = g::ggml_pad(ctx, b, 0, (CUDA_MMF_MAX_COLS + 1 - n) as i32, 0, 0);
+        let y = g::ggml_mul_mat(ctx, a, padded);
+        g::ggml_mul_mat_set_prec(y, g::GGML_PREC_F32);
+        let (ne, nb) = ((*y).ne, (*y).nb);
+        if ne[2] == 1 && ne[3] == 1 {
+            // The first n columns of a matrix are contiguous.
+            g::ggml_view_2d(ctx, y, ne[0], n, nb[1], 0)
+        } else {
+            g::ggml_cont(
+                ctx,
+                g::ggml_view_4d(ctx, y, ne[0], n, ne[2], ne[3], nb[1], nb[2], nb[3], 0),
+            )
+        }
+    }
+}
+
 pub struct Backend {
     pub device: Device,
     pub threads: usize,
@@ -54,7 +125,10 @@ impl Backend {
             let cpu = || g::cpu_backend_init(threads as i32);
             let backend = match device {
                 Device::Cpu => cpu(),
-                Device::Cuda => g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, ptr::null()),
+                Device::Cuda => {
+                    full_f32_on_cuda();
+                    g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, ptr::null())
+                }
             };
             if backend.is_null() {
                 return Err(match device {

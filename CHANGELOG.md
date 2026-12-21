@@ -31,7 +31,7 @@ VoxCPM runs on NVIDIA GPUs when ggtts is built with the `cuda` feature. On an RT
 
 ### Measured speed
 
-This release changes no phone render path, so phone speed is as v1.1.0 measured it, and no new phone figures are claimed. The desktop CUDA figures above come from one RTX 3080 Ti.
+No speed work ships in this release, and phone speed was not measured again. The v1.1.0 figures are the latest. One change can affect it: a VoxCPM2 read with no voice chosen now clones every chunk after the first from up to 10 seconds of the first chunk's audio, so each of those chunks has a reference clip to process. Its cost on a phone was not measured. The desktop CUDA figures above come from one RTX 3080 Ti.
 
 ## v1.1.0 (2026-12-20)
 

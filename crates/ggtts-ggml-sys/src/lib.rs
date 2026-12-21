@@ -178,7 +178,9 @@ pub const CUDA_F32_REFUSED: &str = "CUDA was already opened without f32 precisio
      that runs with TF32 on), and the switches are read once per process; set NVIDIA_TF32_OVERRIDE=0 and \
      GGML_CUDA_DISABLE_FUSION=1 before the process starts, or load this engine first";
 
+#[cfg(feature = "ggml")]
 static CUDA_SETTLED: std::sync::Mutex<Option<CudaPrecision>> = std::sync::Mutex::new(None);
+#[cfg(feature = "ggml")]
 static CUDA_SLOWER_NOTE: std::sync::Once = std::sync::Once::new();
 
 /// A CUDA backend at `want` precision: the one call every engine makes one with (#1332). `Ok(null)` if ggml has no
@@ -188,7 +190,7 @@ static CUDA_SLOWER_NOTE: std::sync::Once = std::sync::Once::new();
 /// the precision for every engine after it ([`cuda_precision_step`]):
 /// - `F32` first sets both (unless the caller set either; a value the caller set is kept, so
 ///   `NVIDIA_TF32_OVERRIDE=1` reproduces ggml's TF32 behaviour). A later `Fast` engine then runs at f32, slower, and
-///   says so once on stderr.
+///   says so once in the log (target `ggtts`).
 /// - `Fast` first sets nothing. A later `F32` engine is refused with [`CUDA_F32_REFUSED`], unless the process was
 ///   started with both variables asking for f32.
 ///
@@ -211,11 +213,21 @@ pub unsafe fn cuda_backend_init(want: CudaPrecision) -> Result<ggml_backend_t, S
                     }
                 }
             }
-            *settled = Some(p);
+            // Settled only once CUDA is open: an open that found no device leaves no CUDA state to settle.
+            let b = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, std::ptr::null());
+            if !b.is_null() {
+                *settled = Some(p);
+            }
+            return Ok(b);
         }
         CudaPrecisionStep::Proceed => {}
         CudaPrecisionStep::ProceedInF32 => CUDA_SLOWER_NOTE.call_once(|| {
-            eprintln!("ggtts: CUDA runs at f32 in this process (an engine that needs it opened CUDA first), so a TF32 engine runs slower");
+            tracing::info!(
+                target: "ggtts",
+                component = "ggml",
+                event = "cuda_precision",
+                "CUDA runs at f32 in this process (an engine that needs it opened CUDA first), so a TF32 engine runs slower"
+            );
         }),
         CudaPrecisionStep::Refuse => return Err(CUDA_F32_REFUSED.into()),
     }

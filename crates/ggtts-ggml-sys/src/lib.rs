@@ -128,34 +128,134 @@ pub const TF32_OVERRIDE: &str = "NVIDIA_TF32_OVERRIDE";
 /// the first graph a process computes).
 pub const DISABLE_FUSION: &str = "GGML_CUDA_DISABLE_FUSION";
 
-static CUDA_PRECISION: std::sync::Once = std::sync::Once::new();
+/// What an engine needs of CUDA's f32 math (#1332).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CudaPrecision {
+    /// Full f32 products: cuBLAS without TF32 ([`TF32_OVERRIDE`] `0`) and ggml's fusions off ([`DISABLE_FUSION`]
+    /// `1`). VoxCPM and Kitten-TTS 2 need it to match their CPU path.
+    F32,
+    /// ggml's defaults, TF32 and fusions on: faster, and enough for an engine whose checks pass with them
+    /// (Qwen3-TTS).
+    Fast,
+}
 
-/// A CUDA backend: the one call every engine makes one with (#1332). Null if ggml has no CUDA device or no CUDA
-/// backend.
+/// What [`cuda_backend_init`] does with a request, given what the process settled on. Kept apart from the backend so
+/// both orders can be tested without a GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CudaPrecisionStep {
+    /// The first CUDA request in the process: settle on it, setting the two variables first if it is `F32`.
+    Settle(CudaPrecision),
+    /// The process already runs at this precision, or at a higher one this request accepts.
+    Proceed,
+    /// A `Fast` request in a process settled on `F32`: it runs, at f32 and so slower.
+    ProceedInF32,
+    /// An `F32` request in a process that opened CUDA without it: the variables are read once, so it cannot get it.
+    Refuse,
+}
+
+/// The step for `want`, where `settled` is the precision the process's first CUDA request settled on and `env_f32`
+/// whether the environment already asks for f32 ([`env_asks_f32`]; a process started with both variables set gets
+/// f32 whatever its first engine asked for).
+pub fn cuda_precision_step(settled: Option<CudaPrecision>, want: CudaPrecision, env_f32: bool) -> CudaPrecisionStep {
+    use CudaPrecision::*;
+    match (settled, want) {
+        (None, w) => CudaPrecisionStep::Settle(w),
+        (Some(F32), F32) | (Some(Fast), Fast) => CudaPrecisionStep::Proceed,
+        (Some(F32), Fast) => CudaPrecisionStep::ProceedInF32,
+        (Some(Fast), F32) if env_f32 => CudaPrecisionStep::Proceed,
+        (Some(Fast), F32) => CudaPrecisionStep::Refuse,
+    }
+}
+
+/// Whether the environment asks cuBLAS for full f32 and ggml for no fusions.
+pub fn env_asks_f32() -> bool {
+    std::env::var(TF32_OVERRIDE).as_deref() == Ok("0")
+        && std::env::var(DISABLE_FUSION).is_ok_and(|v| v.trim().parse::<i32>().unwrap_or(0) != 0)
+}
+
+/// The refusal [`cuda_backend_init`] returns for an `F32` request in a process that opened CUDA without it.
+pub const CUDA_F32_REFUSED: &str = "CUDA was already opened without f32 precision in this process (by an engine \
+     that runs with TF32 on), and the switches are read once per process; set NVIDIA_TF32_OVERRIDE=0 and \
+     GGML_CUDA_DISABLE_FUSION=1 before the process starts, or load this engine first";
+
+static CUDA_SETTLED: std::sync::Mutex<Option<CudaPrecision>> = std::sync::Mutex::new(None);
+static CUDA_SLOWER_NOTE: std::sync::Once = std::sync::Once::new();
+
+/// A CUDA backend at `want` precision: the one call every engine makes one with (#1332). `Ok(null)` if ggml has no
+/// CUDA device or no CUDA backend; `Err` if `want` cannot be had in this process.
 ///
-/// The first call in the process asks for full f32 math before any CUDA state exists: [`TF32_OVERRIDE`] `0`
-/// (ggml puts every cuBLAS handle in TF32 tensor-op mode, rounding f32 products of more than 16 columns to a 10-bit
-/// mantissa) and [`DISABLE_FUSION`] `1` (a fused one-column product and add reads its precision from the add, losing
-/// the product's). Both are read once per process, by cuBLAS and by ggml, so setting them when one engine opens
-/// CUDA after another has run there does nothing: setting them here, at the first CUDA backend of any engine, makes
-/// the order engines open in irrelevant. A value the caller set is kept, so `NVIDIA_TF32_OVERRIDE=1` reproduces
-/// ggml's TF32 behaviour. Every engine on CUDA then runs with both, Qwen3-TTS included. A host that opened CUDA
-/// itself before any ggtts engine is outside this: the variables are then the host's to set at its start.
+/// cuBLAS and ggml read [`TF32_OVERRIDE`] and [`DISABLE_FUSION`] once per process, so the first CUDA request settles
+/// the precision for every engine after it ([`cuda_precision_step`]):
+/// - `F32` first sets both (unless the caller set either; a value the caller set is kept, so
+///   `NVIDIA_TF32_OVERRIDE=1` reproduces ggml's TF32 behaviour). A later `Fast` engine then runs at f32, slower, and
+///   says so once on stderr.
+/// - `Fast` first sets nothing. A later `F32` engine is refused with [`CUDA_F32_REFUSED`], unless the process was
+///   started with both variables asking for f32.
+///
+/// A host that opened CUDA itself before any ggtts engine is outside this: the variables are then the host's to set
+/// at its start.
 ///
 /// # Safety
-/// The caller owns the returned handle and frees it with `ggml_backend_free`. The first call sets two environment
-/// variables; it must not race another thread reading or writing the environment, which holds where the engines
-/// call it, on the thread that loads the engine and before that engine starts any.
+/// The caller owns the returned handle and frees it with `ggml_backend_free`. A first `F32` call sets two
+/// environment variables; it must not race another thread reading or writing the environment, which holds where the
+/// engines call it, on the thread that loads the engine and before that engine starts any.
 #[cfg(feature = "ggml")]
-pub unsafe fn cuda_backend_init() -> ggml_backend_t {
-    CUDA_PRECISION.call_once(|| {
-        for (name, value) in [(TF32_OVERRIDE, "0"), (DISABLE_FUSION, "1")] {
-            if std::env::var_os(name).is_none() {
-                std::env::set_var(name, value);
+pub unsafe fn cuda_backend_init(want: CudaPrecision) -> Result<ggml_backend_t, String> {
+    let mut settled = CUDA_SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    match cuda_precision_step(*settled, want, env_asks_f32()) {
+        CudaPrecisionStep::Settle(p) => {
+            if p == CudaPrecision::F32 {
+                for (name, value) in [(TF32_OVERRIDE, "0"), (DISABLE_FUSION, "1")] {
+                    if std::env::var_os(name).is_none() {
+                        std::env::set_var(name, value);
+                    }
+                }
             }
+            *settled = Some(p);
         }
-    });
-    ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, std::ptr::null())
+        CudaPrecisionStep::Proceed => {}
+        CudaPrecisionStep::ProceedInF32 => CUDA_SLOWER_NOTE.call_once(|| {
+            eprintln!("ggtts: CUDA runs at f32 in this process (an engine that needs it opened CUDA first), so a TF32 engine runs slower");
+        }),
+        CudaPrecisionStep::Refuse => return Err(CUDA_F32_REFUSED.into()),
+    }
+    Ok(ggml_backend_init_by_type(
+        GGML_BACKEND_DEVICE_TYPE_GPU,
+        std::ptr::null(),
+    ))
+}
+
+#[cfg(test)]
+mod cuda_precision_tests {
+    use super::CudaPrecision::{Fast, F32};
+    use super::CudaPrecisionStep::*;
+    use super::*;
+
+    #[test]
+    fn the_first_request_settles_and_fast_sets_nothing() {
+        assert_eq!(cuda_precision_step(None, Fast, false), Settle(Fast));
+        assert_eq!(cuda_precision_step(None, F32, false), Settle(F32));
+        // Qwen3-TTS alone: every later request is Fast too, and nothing ever asks for the variables.
+        assert_eq!(cuda_precision_step(Some(Fast), Fast, false), Proceed);
+    }
+
+    #[test]
+    fn f32_after_fast_is_refused_unless_the_process_started_with_f32() {
+        assert_eq!(cuda_precision_step(Some(Fast), F32, false), Refuse);
+        assert_eq!(cuda_precision_step(Some(Fast), F32, true), Proceed);
+    }
+
+    #[test]
+    fn fast_after_f32_runs_at_f32() {
+        assert_eq!(cuda_precision_step(Some(F32), Fast, false), ProceedInF32);
+        assert_eq!(cuda_precision_step(Some(F32), F32, true), Proceed);
+    }
+
+    #[test]
+    fn the_refusal_names_the_fix() {
+        assert!(CUDA_F32_REFUSED.contains("NVIDIA_TF32_OVERRIDE=0"));
+        assert!(CUDA_F32_REFUSED.contains("GGML_CUDA_DISABLE_FUSION=1"));
+    }
 }
 
 /// Whether `b` runs on the CPU. Asked of the backend's device, so it holds whether the CPU code is linked in or

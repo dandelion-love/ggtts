@@ -26,8 +26,8 @@ impl Device {
     }
 }
 
-/// The process-wide precision switches, set by [`g::cuda_backend_init`] at the first CUDA backend of any engine
-/// (#1332). Why each matters for Kitten: ggml puts every cuBLAS handle in TF32 tensor-op mode
+/// The process-wide precision switches, set by [`g::cuda_backend_init`] when the first CUDA request in the process asks
+/// for `F32` (#1332). Why each matters for Kitten: ggml puts every cuBLAS handle in TF32 tensor-op mode
 /// (`ggml/src/ggml-cuda/common.cuh`), so an f32 product of more than 16 columns (every convolution here is an f32
 /// `im2col` and such a product, and so is attention over a prompt) rounds both operands to a 10-bit mantissa; and a
 /// fused one-column product and add reads its precision from the add (`ggml-cuda/mmvf.cu:650`), so the
@@ -69,7 +69,7 @@ impl Backend {
             let cpu = || g::cpu_backend_init(threads as i32);
             let backend = match device {
                 Device::Cpu => cpu(),
-                Device::Cuda => g::cuda_backend_init(),
+                Device::Cuda => g::cuda_backend_init(g::CudaPrecision::F32)?,
             };
             if backend.is_null() {
                 return Err(format!(

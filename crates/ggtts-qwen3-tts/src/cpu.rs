@@ -184,7 +184,8 @@ impl Device {
         unsafe {
             match self {
                 Device::Cpu => g::cpu_backend_init(threads),
-                Device::Cuda => g::cuda_backend_init(),
+                // Fast never fails: TF32 is enough for Qwen3-TTS, so it runs at whatever the process settled on.
+                Device::Cuda => g::cuda_backend_init(g::CudaPrecision::Fast).unwrap_or(ptr::null_mut()),
             }
         }
     }

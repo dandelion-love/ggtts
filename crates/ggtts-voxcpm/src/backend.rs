@@ -19,7 +19,7 @@ pub enum Device {
     Cuda,
 }
 
-/// The process-wide precision switches, set by [`g::cuda_backend_init`] (#1332).
+/// The process-wide precision switches, set by [`g::cuda_backend_init`] for an `F32` request (#1332).
 pub use g::{DISABLE_FUSION, TF32_OVERRIDE};
 
 /// The widest product ggml's CUDA backend sends to its small-batch `mmf` kernel (`ggml-cuda/mmf.cu`,
@@ -108,7 +108,7 @@ impl Backend {
             let cpu = || g::cpu_backend_init(threads as i32);
             let backend = match device {
                 Device::Cpu => cpu(),
-                Device::Cuda => g::cuda_backend_init(),
+                Device::Cuda => g::cuda_backend_init(g::CudaPrecision::F32)?,
             };
             if backend.is_null() {
                 return Err(match device {

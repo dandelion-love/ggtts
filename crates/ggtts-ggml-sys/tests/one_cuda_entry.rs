@@ -26,12 +26,21 @@ fn engines_open_cuda_only_through_cuda_backend_init() {
             sources(&src, &mut files);
         }
     }
-    assert!(files.len() > 50, "found only {} source files under {}", files.len(), crates.display());
+    assert!(
+        files.len() > 50,
+        "found only {} source files under {}",
+        files.len(),
+        crates.display()
+    );
     let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let offenders: Vec<_> = files
         .iter()
         .filter(|f| !f.starts_with(&own))
-        .filter(|f| std::fs::read_to_string(f).unwrap().contains("GGML_BACKEND_DEVICE_TYPE_GPU"))
+        .filter(|f| {
+            std::fs::read_to_string(f)
+                .unwrap()
+                .contains("GGML_BACKEND_DEVICE_TYPE_GPU")
+        })
         .collect();
     assert!(
         offenders.is_empty(),

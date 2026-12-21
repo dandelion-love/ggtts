@@ -140,7 +140,9 @@ A **load** option is fixed when the engine is opened; a **render** option is cho
 (`Options::from_render_json`: the options of one render on an engine already loaded) refuses a load option, for
 example `load.device`, by name.
 
-The style instruction is a render option. The bindings take it at load today, as the default for every render, and
+The style instruction is a render option. On VoxCPM2 it is a voice description: the engine puts it in front of each
+chunk's text in brackets, as upstream VoxCPM2's `(control)text`, with no voice or a reference voice (including a read's
+`render.anchor`). A load that continues a clip with its transcript, and VoxCPM 1.5, refuse one and say why. The bindings take it at load today, as the default for every render, and
 the engine checks it there; moving it is a later step, and this table only records its phase.
 
 ## Sampler settings, frame cap and language
@@ -192,7 +194,7 @@ from the engine registry:
 | `decoder_threads` | `load.decoder_threads` | yes | no | yes | no | no |
 | `threadpool` | `load.cpu_threadpool` | yes | no | no | no | no |
 | `flow` | `load.flow_steps`, `load.flow_guidance` | no | no | yes | no | yes |
-| `instruction` | `render.instruction` | some checkpoints | no | no | no | no |
+| `instruction` | `render.instruction` | some checkpoints | no | VoxCPM2 | no | no |
 | `steering` | `render.steer` | yes | no | no | no | no |
 | `speakers` | `load.speaker` | yes | no | no | no | no |
 | `full_head` | `load.kitten_full_head` | no | yes | no | no | no |

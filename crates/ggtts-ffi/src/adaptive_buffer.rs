@@ -938,10 +938,9 @@ mod tests {
             wav.extend_from_slice(&data);
             std::fs::write(&clip, wav).unwrap();
         }
-        let narrated = std::ffi::CString::new(
-            serde_json::json!({"render": {"anchor_clip": clip.to_string_lossy()}}).to_string(),
-        )
-        .unwrap();
+        let narrated =
+            std::ffi::CString::new(serde_json::json!({"render": {"anchor_clip": clip.to_string_lossy()}}).to_string())
+                .unwrap();
         let mut narrated_token = 0;
         assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut narrated_token) }, 0);
         let rc = unsafe {
@@ -984,7 +983,11 @@ mod tests {
             )
         };
         assert_eq!(rc, GGTTS_ERR_ARG);
-        assert!(super::super::last_error().contains("render.anchor_out"), "{}", super::super::last_error());
+        assert!(
+            super::super::last_error().contains("render.anchor_out"),
+            "{}",
+            super::super::last_error()
+        );
         assert_eq!(super::super::ggtts_cancel_free(out_token), 0);
         std::fs::remove_file(&clip).ok();
         // A salt would be silently unused by a book, so it is refused with where the seed goes instead.

@@ -230,7 +230,9 @@ fn a_book_on_an_engine_that_does_not_anchor_stores_nothing_and_carries_nothing()
 /// A narrator clip, as a reader keeps one, written at `path` so the render identity can name it by its content.
 fn narrator(path: &Path, level: f32) -> Anchor {
     let clip = Anchor {
-        samples: (0..24_000 * 3).map(|i| level * ((i % 97) as f32 / 97.0 - 0.5)).collect(),
+        samples: (0..24_000 * 3)
+            .map(|i| level * ((i % 97) as f32 / 97.0 - 0.5))
+            .collect(),
         sample_rate: 24_000,
     };
     let bytes: Vec<u8> = clip.samples.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -300,7 +302,10 @@ fn a_book_given_a_narrator_starts_from_it_and_another_or_none_draws_it_again() {
         let (own, own_calls, _) = fresh(None, "none");
         let (by_one, total, refs) = fresh(Some((&one_path, &one)), "one");
         let (by_two, _, _) = fresh(Some((&two_path, &two)), "two");
-        assert_eq!(total, own_calls, "{scheduled}: a clip changes the voice, not the chunks");
+        assert_eq!(
+            total, own_calls,
+            "{scheduled}: a clip changes the voice, not the chunks"
+        );
         assert!(
             refs.iter().all(|r| *r == as_pair(&one)),
             "{scheduled}: every chunk from the first carries the given narrator"
@@ -310,7 +315,13 @@ fn a_book_given_a_narrator_starts_from_it_and_another_or_none_draws_it_again() {
 
         // Stored from the start, so a killed render resumes on it to the same chapters.
         let out = dir(&format!("given-{scheduled}"));
-        assert!(render_given(&mut Killable::new(true, Some(1)), &out, scheduled, Some((&one_path, &one))).is_err());
+        assert!(render_given(
+            &mut Killable::new(true, Some(1)),
+            &out,
+            scheduled,
+            Some((&one_path, &one))
+        )
+        .is_err());
         assert_eq!(anchor::load(&out), Some(Stored::given(one.clone())));
         let mut resumed = Killable::new(true, None);
         let reports = render_given(&mut resumed, &out, scheduled, Some((&one_path, &one))).unwrap();

@@ -436,7 +436,12 @@ pub fn render_identity(options: &Options, info: &EngineInfo) -> serde_json::Valu
     if options.render.anchor != Some(false) {
         if let Some(path) = &options.render.anchor_clip {
             let named = std::fs::read(path)
-                .map(|bytes| sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>())
+                .map(|bytes| {
+                    sha2::Sha256::digest(&bytes)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                })
                 .unwrap_or_else(|e| format!("unreadable: {e}"));
             kept.insert("anchor_clip".into(), named.into());
         }
@@ -1115,8 +1120,7 @@ fn render_book_from_planner(
         // plan; otherwise that chunk is drawn again and sets it again.
         if stored.as_ref().is_some_and(|s| {
             s.given.is_none() && s.chapter == i && crate::manifest::resume(&dir, &plan).todo.contains(&s.chunk)
-        })
-        {
+        }) {
             crate::anchor::discard(out)?;
             stored = None;
         }

@@ -21,11 +21,17 @@ Once a model is ready, the reader's model card shrinks to one line, so the book'
 
 When another app takes the audio, the reader says why the read stopped and offers Continue reading.
 
+Pressing Stop after Android has interrupted the audio now ends the read as stopped. Before, it reported "Read failed" with "Audio cleanup failed".
+
 After an update, a saved read renders again instead of replaying audio made by the earlier engine build. Reads saved before the FLAC fix in v1.0.3 are rewritten on first play, so they play on Android.
 
 After a refused decoder runtime, the recovery button reads "Use the default decoder", which is what it does. For a catalog model with no LiteRT file for the CPU, Settings shows `litert-cpu` as unavailable.
 
-VoxCPM runs on NVIDIA GPUs when ggtts is built with the `cuda` feature. On an RTX 3080 Ti a VoxCPM2 4-bit render ran at 0.48 times real time, against 2.23 on the CPU for the same sentence. It holds to its CPU output within the parity test's 1e-4. A load that asks for `cuda` where none runs is refused, with a log line, instead of running on the CPU. Every engine now opens CUDA through one entry, and the first engine to open it settles the precision for the process. VoxCPM and Kitten-TTS 2 need full f32. If Qwen3-TTS has opened CUDA first, at its faster default, a later VoxCPM or Kitten-TTS 2 load on CUDA is refused rather than run at a precision it was not checked at. Setting `NVIDIA_TF32_OVERRIDE=0` and `GGML_CUDA_DISABLE_FUSION=1` before the process starts lets all three run together at f32.
+VoxCPM runs on NVIDIA GPUs when ggtts is built with the `cuda` feature. On an RTX 3080 Ti, VoxCPM2's 4-bit model rendered a sentence in 0.62 to 0.66 times real time, against 2.15 to 2.21 on the CPU. The CUDA path was checked against the CPU path on VoxCPM 1.5 at f32, within the parity test's 1e-4. VoxCPM2's quantised files were not compared. A load that asks for `cuda` where none runs is refused, with a log line, instead of running on the CPU. Every engine now opens CUDA through one entry, and the first engine to open it settles the precision for the process. VoxCPM and Kitten-TTS 2 need full f32. If Qwen3-TTS has opened CUDA first, at its faster default, a later VoxCPM or Kitten-TTS 2 load on CUDA is refused rather than run at a precision it was not checked at. Setting `NVIDIA_TF32_OVERRIDE=0` and `GGML_CUDA_DISABLE_FUSION=1` before the process starts lets all three run together at f32.
+
+### Measured speed
+
+This release changes no phone render path, so phone speed is as v1.1.0 measured it, and no new phone figures are claimed. The desktop CUDA figures above come from one RTX 3080 Ti.
 
 ## v1.1.0 (2026-12-20)
 

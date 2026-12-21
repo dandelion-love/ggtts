@@ -27,6 +27,7 @@ import 'playback_timeline.dart';
 import 'read_progress.dart';
 import 'app_strings.dart';
 import 'voice_references.dart';
+import 'narrators.dart';
 import 'pinned_voices.dart';
 import 'voice_reference_store.dart';
 import 'read_timing.dart';
@@ -601,10 +602,11 @@ Future<void> renderWithSession(
       try {
         final pieceTiming = Stopwatch()..start();
         var pieceIndex = 0;
+        final renderDocument = await narratedRender(request, pending!);
         await session.render(
           Map<String, Object?>.from(request['load'] as Map),
           request['text'] as String,
-          Map<String, Object?>.from(request['render'] as Map),
+          renderDocument,
           (piece) {
             if (const bool.fromEnvironment('GGTTS_TRACE_PIECE_TIMING')) {
               port.send({
@@ -2156,6 +2158,16 @@ class _ReadPageState extends State<ReadPage>
       strings.readerPinDefaultName(voice, seed),
     );
     if (name == null || !mounted) return;
+    // On a model that anchors a read with no voice, the pin keeps the
+    // narrator the last read set, so choosing it reads with that voice
+    // (#1328).
+    String? anchorPath;
+    final last = _completedRead?.path;
+    final set = last == null ? null : await anchorBeside(last);
+    if (set != null && _clone == null && _speaker == null) {
+      anchorPath = await keepPinAnchor(set, await _readRoot());
+    }
+    if (!mounted) return;
     final pin = PinnedVoice(
       name: name,
       model: model,
@@ -2163,6 +2175,7 @@ class _ReadPageState extends State<ReadPage>
       speaker: _clone == null ? _speaker : null,
       clipName: _clone?.name,
       clipPath: _clone?.path,
+      anchorPath: anchorPath,
     );
     await _savePins([..._pins.where((p) => p != _pinned), pin]);
     if (mounted) {
@@ -4743,6 +4756,35 @@ class _ReadPageState extends State<ReadPage>
           if (!mounted) return;
         }
       }
+      // The narrator (#1328), on an engine that anchors a read with no voice:
+      // Render again's own, else the book's, else the chosen pin's. A read
+      // given none sets one and keeps it beside its audio.
+      final anchors = benchmarkText == null && readAnchors(_caps, render);
+      String? anchorClip, bookAnchor;
+      if (anchors) {
+        final again = renderAgain && key != null
+            ? await findReplay(library, key)
+            : null;
+        if (book != null) {
+          bookAnchor = await bookAnchorPath(
+            library: library,
+            bookText: book.text,
+            options: options,
+            engineBuild: _engineBuild,
+            pins: _sharedModelLoad == null
+                ? const {}
+                : (_sharedModelPins ?? {}),
+          );
+        }
+        anchorClip = await chooseAnchor(
+          renderAgain: again == null
+              ? null
+              : await anchorBeside(again.audioPath),
+          book: bookAnchor,
+          pin: _pinned?.anchorPath,
+        );
+        if (!mounted) return;
+      }
       _gate = ReadControlGate();
       _cancellable = _caps?['cancellable'] == true;
       _audioReady = false;
@@ -4846,6 +4888,8 @@ class _ReadPageState extends State<ReadPage>
           'render': render,
           'options': options,
           'library': library.root.path,
+          'anchors': anchors,
+          'anchorClip': ?anchorClip,
           'text': text,
           if (silent) 'silent': true else 'audio': initial['audio'],
           'token': initial['token'],
@@ -5566,6 +5610,12 @@ class _ReadPageState extends State<ReadPage>
                 isCurrent: isCurrent,
               );
               if (path != null && isCurrent()) _selectCompletedRead(kept, path);
+              // A book keeps the first narrator one of its chapters set, for
+              // every other chapter (#1328).
+              final set = path == null ? null : await anchorBeside(path);
+              if (bookAnchor != null && set != null) {
+                await keepAnchor(set, bookAnchor);
+              }
             } catch (_) {
               // An unreadable stage cannot replace the previous player source.
             }

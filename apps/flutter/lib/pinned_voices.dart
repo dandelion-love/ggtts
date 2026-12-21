@@ -18,6 +18,7 @@ class PinnedVoice {
     this.speaker,
     this.clipName,
     this.clipPath,
+    this.anchorPath,
     this.storyId = bindingStoryId,
   });
 
@@ -29,6 +30,10 @@ class PinnedVoice {
 
   /// The clip voice, when the voice was cloned from a saved clip.
   final String? clipName, clipPath;
+
+  /// The narrator the read set, on a model that anchors a read with no voice
+  /// (#1328): given to the read when this pin is chosen.
+  final String? anchorPath;
   final String storyId;
 
   /// Pins are values: a reload of the store gives new instances of the same
@@ -42,11 +47,20 @@ class PinnedVoice {
       other.speaker == speaker &&
       other.clipName == clipName &&
       other.clipPath == clipPath &&
+      other.anchorPath == anchorPath &&
       other.storyId == storyId;
 
   @override
-  int get hashCode =>
-      Object.hash(name, model, seed, speaker, clipName, clipPath, storyId);
+  int get hashCode => Object.hash(
+    name,
+    model,
+    seed,
+    speaker,
+    clipName,
+    clipPath,
+    anchorPath,
+    storyId,
+  );
 
   PinnedVoice renamed(String to) => PinnedVoice(
     name: to,
@@ -55,6 +69,7 @@ class PinnedVoice {
     speaker: speaker,
     clipName: clipName,
     clipPath: clipPath,
+    anchorPath: anchorPath,
     storyId: storyId,
   );
 
@@ -65,6 +80,7 @@ class PinnedVoice {
     if (speaker != null) 'speaker': speaker,
     if (clipName != null) 'clip_name': clipName,
     if (clipPath != null) 'clip_path': clipPath,
+    if (anchorPath != null) 'anchor_path': anchorPath,
     'story_id': storyId,
   };
 
@@ -87,6 +103,7 @@ class PinnedVoice {
       speaker: text('speaker'),
       clipName: text('clip_name'),
       clipPath: text('clip_path'),
+      anchorPath: text('anchor_path'),
       storyId: story,
     );
   }

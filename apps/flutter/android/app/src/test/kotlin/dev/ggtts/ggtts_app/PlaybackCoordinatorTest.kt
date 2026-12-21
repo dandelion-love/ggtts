@@ -5,9 +5,9 @@ import org.junit.Test
 
 class PlaybackCoordinatorTest {
     private class Focus : PlaybackFocus {
-        var callback: (() -> Unit)? = null
+        var callback: ((Boolean) -> Unit)? = null
         var releases = 0
-        override fun acquire(onLoss: () -> Unit): Boolean { callback = onLoss; return true }
+        override fun acquire(onLoss: (Boolean) -> Unit): Boolean { callback = onLoss; return true }
         override fun release() { releases++ }
     }
     private class Sink : ControlledPcmSink {
@@ -55,7 +55,7 @@ class PlaybackCoordinatorTest {
 
         val other = c.reserve()
         assertEquals(0, c.init(other, 24000))
-        focus.callback!!()
+        focus.callback!!(false)
         assertEquals(-3, c.push(other, FloatArray(1)))
         assertEquals(-1, c.stop(other))
         assertEquals(-3, c.push(other, FloatArray(1)))
@@ -248,7 +248,7 @@ class PlaybackCoordinatorTest {
         assertEquals(2, c.push(id, FloatArray(2)))
         sink.position = 2
         assertEquals(2L, c.head(id))
-        focus.callback!!()
+        focus.callback!!(false)
         assertEquals(-1, c.release(id))
         assertEquals(1, sink.released)
     }
@@ -324,4 +324,46 @@ class PlaybackCoordinatorTest {
         assertEquals(0, c.release(id))
     }
 
+    /** Each cause stays readable through teardown until release, and is
+     *  distinct from Stop and from a generic output failure (#1082). */
+    @Test fun interruptionReasonSurvivesTeardownAndSeparatesCauses() {
+        fun session(cause: (PlaybackCoordinator, Focus, Sink, Long) -> Unit): Pair<Int, Int> {
+            val focus = Focus()
+            val sink = Sink()
+            val c = PlaybackCoordinator(focus) { _, _ -> sink }
+            val id = c.reserve()
+            assertEquals(0, c.init(id, 24000))
+            assertEquals(InterruptionReason.NONE, c.reason(id))
+            cause(c, focus, sink, id)
+            val observed = c.status(id) to c.reason(id)
+            // A late focus callback after teardown does not rewrite the cause.
+            focus.callback?.invoke(false)
+            assertEquals(observed.second, c.reason(id))
+            c.release(id)
+            assertEquals(-1, c.reason(id))
+            return observed
+        }
+        assertEquals(-2 to InterruptionReason.FOCUS_TRANSIENT,
+            session { _, focus, _, _ -> focus.callback!!(true) })
+        assertEquals(-2 to InterruptionReason.FOCUS_PERMANENT,
+            session { _, focus, _, _ -> focus.callback!!(false) })
+        assertEquals(-2 to InterruptionReason.ACTIVITY_STOPPED,
+            session { c, _, _, _ -> c.interruptActive() })
+        assertEquals(-2 to InterruptionReason.OUTPUT_FAILED,
+            session { c, _, sink, id -> sink.failWrite = true; assertEquals(-3, c.push(id, FloatArray(4))) })
+        // Stop is not an interruption.
+        assertEquals(3 to InterruptionReason.NONE,
+            session { c, _, _, id -> assertEquals(0, c.stop(id)) })
+        // A new session starts with no cause.
+        val focus = Focus()
+        val c = PlaybackCoordinator(focus) { _, _ -> Sink() }
+        val first = c.reserve()
+        assertEquals(0, c.init(first, 24000))
+        focus.callback!!(true)
+        c.release(first)
+        val second = c.reserve()
+        assertEquals(0, c.init(second, 24000))
+        assertEquals(InterruptionReason.NONE, c.reason(second))
+        c.release(second)
+    }
 }

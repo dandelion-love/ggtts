@@ -217,6 +217,7 @@ pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::Flo
 /// LiteRT, on LiteRT from the decoder's export (`load.codec_litert`).
 fn voxcpm() -> Capabilities {
     Capabilities {
+        devices: vec!["cpu", "cuda"],
         keys: vec!["sampler.temperature", "length_cap", "codec_runtime", "decoder_threads"],
         codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         flow: Some(VOXCPM_FLOW),

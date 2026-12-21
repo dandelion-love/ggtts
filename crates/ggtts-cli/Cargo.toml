@@ -59,7 +59,7 @@ default = []
 # only reports its version.
 ggml = ["ggtts-qwen3-tts/ggml", "ggtts-kitten/ggml", "ggtts-voxcpm/ggml", "ggtts-load/ggml"]
 # The CUDA backend as well, for --device cuda.
-cuda = ["ggml", "ggtts-qwen3-tts/cuda", "ggtts-kitten/cuda", "ggtts-load/cuda"]
+cuda = ["ggml", "ggtts-qwen3-tts/cuda", "ggtts-kitten/cuda", "ggtts-voxcpm/cuda", "ggtts-load/cuda"]
 # The Qwen3-TTS codec decoder and VoxCPM2's audio decoder on LiteRT as well (load.codec_runtime litert-cpu, #583).
 litert = ["ggml", "ggtts-qwen3-tts/litert", "ggtts-voxcpm/litert", "ggtts-load/litert"]
 # The engines over ggml with bindings generated at build time, for targets with no committed bindings (everything but

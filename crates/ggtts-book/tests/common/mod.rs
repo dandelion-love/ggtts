@@ -107,6 +107,25 @@ fn xhtml(body: &str) -> String {
     )
 }
 
+/// [`nested`] with chapters 1 and 2 read in Cantonese, so that on the fakes, which give 0.25 s a CJK character, a
+/// paragraph is long enough to take a voice from and a chapter title is not.
+pub fn spoken() -> Epub {
+    nested()
+        .with(
+            "OEBPS/Text/ch1.xhtml",
+            &xhtml(
+                r#"<body><section><h2>1. Low Tide</h2>
+<p>守燈塔嘅人食早餐之前數咗一次海鷗。</p>
+<p>今日有七隻，比尋日多一隻，比前日少一隻。</p>
+</section></body>"#,
+            ),
+        )
+        .with(
+            "OEBPS/Text/ch2a.xhtml",
+            &xhtml(r#"<body><h2>2. The Second Lamp</h2><p>第二盞燈已經好多年冇人點過。</p></body>"#),
+        )
+}
+
 /// An EPUB 3 book with a nested table of contents, a chapter split across two files, two chapters that start at
 /// fragments inside one file, and front and back matter.
 ///

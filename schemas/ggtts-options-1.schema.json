@@ -887,6 +887,33 @@
         ]
       },
       "properties": {
+        "anchor": {
+          "description": "On an engine with no speaker that clones a chunk from audio given with it (VoxCPM2 with no voice), the first chunk at least 1 s long sets the voice and every later chunk is cloned from its first 10 s, so the read keeps one narrator. Chunks up to that one are drawn in order before any is drawn ahead. Unset is on; it does nothing on an engine with speakers or a voice given at load.",
+          "type": "boolean",
+          "x-ggtts-flags": [
+            "--anchor",
+            "--no-anchor"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "anchor_clip": {
+          "description": "A clip (WAV or FLAC) every chunk is cloned from as the read's voice anchor, so the read keeps a narrator an earlier read chose (one written with --anchor-out); no new anchor is set. It does nothing where the read does not anchor (see --anchor).",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--anchor-clip"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "anchor_out": {
+          "description": "A new file the read's voice anchor is written to, as 32-bit float WAV holding its samples exactly, the moment a chunk sets it and before that chunk is handed on. Nothing is written when the anchor was given (--anchor-clip) or none was set.",
+          "minLength": 1,
+          "type": "string",
+          "x-ggtts-flags": [
+            "--anchor-out"
+          ],
+          "x-ggtts-phase": "render"
+        },
         "batch_decode": {
           "description": "How the batched scheduler decodes a batch's chunks (#977). whole: each chunk at once when it stops, as every render did before. carried (qwen3-tts on LiteRT): each chunk block by block as its frames are generated, through the decoder's carried-state signature, so the decode runs beside generation instead of after it. The codes are the same; on the default LiteRT decoder file the samples are too, since its whole decode of a long chunk is the same carried stream. auto, unset: carried where the decoder has a carried-state signature, else whole. Other schedulers decode whole.",
           "enum": [
@@ -979,6 +1006,15 @@
           "type": "number",
           "x-ggtts-flags": [
             "--max-gap-s"
+          ],
+          "x-ggtts-phase": "render"
+        },
+        "max_read_s": {
+          "description": "The longest the read's audio may be, in seconds: the chunk that reaches it is cut there and is the read's last, and no later chunk is drawn. For a short preview of a voice through a loaded model; load.max_audio_s caps one chunk's draw instead and is fixed at load. Streams by chunk. Unset reads the whole text.",
+          "minimum": 0.0,
+          "type": "number",
+          "x-ggtts-flags": [
+            "--max-read-s"
           ],
           "x-ggtts-phase": "render"
         },

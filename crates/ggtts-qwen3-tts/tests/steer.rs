@@ -125,6 +125,7 @@ fn request<'a>(text: &'a str, steer: Option<&'a Steering>) -> ChunkRequest<'a> {
         draw: 0,
         instruction: None,
         steer,
+        reference: None,
     }
 }
 

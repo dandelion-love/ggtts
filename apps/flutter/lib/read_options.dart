@@ -147,6 +147,9 @@ Map<String, Object?> loadOptions(
 }) => composeLoadDocument({}, cacheDir, offline: offline, speaker: speaker);
 
 /// Carry the caller's shared render and output options without mutating settings.
+/// How long Roll's preview of a voice is, in seconds (`render.max_read_s`).
+const previewSeconds = 5.0;
+
 Map<String, Object?> renderOptions({
   Map<String, Object?> saved = const {},
   String? steering,
@@ -154,6 +157,7 @@ Map<String, Object?> renderOptions({
   bool? frameStreaming,
   String? streamUnit,
   bool supportsStreamUnit = true,
+  int? readSeed,
 }) {
   playbackPrebufferMs(saved);
   final snapshot = Map<String, Object?>.from(
@@ -165,6 +169,12 @@ Map<String, Object?> renderOptions({
   output.remove('adaptive_buffer_ms');
   if (steering != null && steering.trim().isNotEmpty) {
     render['steer'] = steering.trim();
+  }
+  // The read's seed (#1307): render.seed_salt, from which every chunk's seed
+  // is derived. A seed N is the salt "N"; none keeps the saved salt, if any.
+  if (readSeed != null) {
+    if (readSeed < 0) throw ArgumentError.value(readSeed, 'readSeed');
+    render['seed_salt'] = readSeedSalt(readSeed);
   }
   if (steeringPreset != null) {
     const hashes = {
@@ -205,6 +215,9 @@ Map<String, Object?> renderOptions({
   snapshot['output'] = output;
   return snapshot;
 }
+
+/// The `render.seed_salt` value of read seed [seed]: its decimal digits.
+String readSeedSalt(int seed) => '$seed';
 
 bool supportsFrameStreaming(
   Map<String, Object?>? schema,

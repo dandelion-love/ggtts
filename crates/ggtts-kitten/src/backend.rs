@@ -26,46 +26,15 @@ impl Device {
     }
 }
 
-/// The environment variable NVIDIA's libraries read to override TF32 tensor-core math; `0` disables it in cuBLAS.
-pub const TF32_OVERRIDE: &str = "NVIDIA_TF32_OVERRIDE";
-
-/// Ask cuBLAS for full f32 math, before this process's CUDA backend exists, unless the caller set the override.
-///
-/// ggml's CUDA backend puts every cuBLAS handle in TF32 tensor-op mode (`ggml/src/ggml-cuda/common.cuh:1478`,
-/// `cublasSetMathMode(..., CUBLAS_TF32_TENSOR_OP_MATH)`), so an f32 matrix product of more than 16 columns, which
-/// ggml hands to cuBLAS, rounds both operands to a 10-bit mantissa. Every convolution here is an f32 `im2col` and
-/// such a product, and so is attention over a prompt. ggml has no option for it at the pin; NVIDIA's override does.
-/// It is set before the backend is created, and ggml creates its cuBLAS handles lazily, at the first product.
-/// Whether cuBLAS honours a value set inside the process is measured, not assumed: `scripts/cuda_probe.sh` runs the
-/// decoder check once more with the override exported from the shell. A value the caller set is respected, so
-/// `NVIDIA_TF32_OVERRIDE=1` reproduces ggml's TF32 behaviour for comparison.
-fn disable_tf32() {
-    if std::env::var_os(TF32_OVERRIDE).is_none() {
-        // Before any CUDA or cuBLAS state exists, and before this crate starts a thread.
-        std::env::set_var(TF32_OVERRIDE, "0");
-    }
-}
-
-/// ggml's CUDA switch for its graph fusions: `1` turns them off (`ggml/src/ggml-cuda/ggml-cuda.cu:3041`).
-pub const DISABLE_FUSION: &str = "GGML_CUDA_DISABLE_FUSION";
-
-/// Turn off ggml's CUDA fusions, unless the caller set the switch.
-///
-/// The one that matters: a one-column matrix product followed by an add is fused into one mat-vec call whose
-/// destination is the add node (`ggml-cuda.cu:3657-3703`), and the mat-vec kernel reads its precision from that
-/// destination's `op_params[0]` (`ggml-cuda/mmvf.cu:650`). An add's parameters are zero, which is
-/// `GGML_PREC_DEFAULT`, so the `GGML_PREC_F32` set on the product is lost and an f16 matrix is multiplied in half
-/// precision, the activations rounded to f16 and the sum accumulated in `half2` (`ggml-cuda/mmvf.cu:193-219`, chosen
-/// at `:615`). Every generated token's output and down projections feed a residual add, and an f16 accumulation of
-/// 6144 products can overflow. That is the likely cause, read from the code and not yet measured, of the first
-/// CUDA render's failure, where no logit was finite. The batched forward is never fused this way (the fusion needs
-/// one column), which fits the 328-position parity check passing. ggml reads the switch once, at the first graph it
-/// computes. `GGML_CUDA_DISABLE_FUSION=0` keeps the fusions, to reproduce the failure.
-fn disable_fusion() {
-    if std::env::var_os(DISABLE_FUSION).is_none() {
-        std::env::set_var(DISABLE_FUSION, "1");
-    }
-}
+/// The process-wide precision switches, set by [`g::cuda_backend_init`] when the first CUDA request in the process asks
+/// for `F32` (#1332). Why each matters for Kitten: ggml puts every cuBLAS handle in TF32 tensor-op mode
+/// (`ggml/src/ggml-cuda/common.cuh`), so an f32 product of more than 16 columns (every convolution here is an f32
+/// `im2col` and such a product, and so is attention over a prompt) rounds both operands to a 10-bit mantissa; and a
+/// fused one-column product and add reads its precision from the add (`ggml-cuda/mmvf.cu:650`), so the
+/// `GGML_PREC_F32` set on each generated token's output and down projections is lost and an f16 matrix is
+/// accumulated in `half2`. Whether cuBLAS honours a value set inside the process is measured, not assumed:
+/// `scripts/cuda_probe.sh` runs the decoder check once more with the override exported from the shell.
+pub use g::{DISABLE_FUSION, TF32_OVERRIDE};
 
 /// One line for a log: what this process asks of cuBLAS's TF32 math and of ggml's CUDA fusions.
 pub fn cuda_note() -> String {
@@ -100,11 +69,7 @@ impl Backend {
             let cpu = || g::cpu_backend_init(threads as i32);
             let backend = match device {
                 Device::Cpu => cpu(),
-                Device::Cuda => {
-                    disable_tf32();
-                    disable_fusion();
-                    g::ggml_backend_init_by_type(g::GGML_BACKEND_DEVICE_TYPE_GPU, ptr::null())
-                }
+                Device::Cuda => g::cuda_backend_init(g::CudaPrecision::F32)?,
             };
             if backend.is_null() {
                 return Err(format!(

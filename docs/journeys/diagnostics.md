@@ -41,8 +41,8 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Optimize for the device | — | [Optimize for the device](diagnostics.feature#L4) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L89) | — |
-| Handle configuration errors | — | [Handle configuration errors](diagnostics.feature#L10) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L113) | — |
+| Optimize for the device | — | [Optimize for the device](diagnostics.feature#L4) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L90) | — |
+| Handle configuration errors | — | [Handle configuration errors](diagnostics.feature#L10) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L114) | — |
 | Open Benchmark current model | — | [Open Benchmark current model](diagnostics.feature#L16) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L95) | — |
 | Compare fixed runs | — | [Compare fixed runs](diagnostics.feature#L22) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L52) | — |
 | Run the live profile | — | [Run the live profile](diagnostics.feature#L28) | [Flutter](../../apps/flutter/test/live_benchmark_test.dart#L44) — Fixture order only. See the linked device reports for measurements. | — |

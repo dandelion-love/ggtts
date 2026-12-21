@@ -359,10 +359,11 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
             })
         }
         "voxcpm" => {
-            match req.device.as_deref().unwrap_or("cpu") {
-                "cpu" => {}
-                other => return Err(format!("the voxcpm engine runs on cpu, not {other}")),
-            }
+            let device = match req.device.as_deref().unwrap_or("cpu") {
+                "cpu" => ggtts_voxcpm::backend::Device::Cpu,
+                "cuda" => ggtts_voxcpm::backend::Device::Cuda,
+                other => return Err(format!("--device must be cpu or cuda, not {other}")),
+            };
             let settings = ggtts_voxcpm::engine::Settings {
                 flow_steps: req.flow_steps.and_then(|n| u32::try_from(n).ok()),
                 flow_guidance: req.flow_guidance,
@@ -370,6 +371,7 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 max_frames: req.max_frames,
                 max_audio_s: req.max_audio_s,
                 decoder_threads: req.decoder_threads,
+                device,
             };
             let runtime = ggtts_voxcpm::engine::DecoderChoice {
                 runtime: req.codec_runtime.clone(),

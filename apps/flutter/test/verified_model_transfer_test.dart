@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -171,5 +172,128 @@ void main() {
       throwsA(isA<ModelTransferCleanupFailure>()),
     );
     expect(tx.committed, isFalse);
+  });
+
+  group('an interrupted download', () {
+    Stream<List<int>> dropsAfter(List<int> head, Object error) async* {
+      yield head;
+      throw error;
+    }
+
+    test('a connection closed partway reads as interrupted at the bytes '
+        'received, and the partial file is removed', () async {
+      for (final error in <Object>[
+        const HttpException('Connection closed while receiving data'),
+        const SocketException('Connection reset by peer'),
+      ]) {
+        final tx = _Transaction();
+        final got = transferVerifiedModel(
+          file: pin(),
+          source: dropsAfter(payload.sublist(0, 5), error),
+          transaction: tx,
+          cancellation: ModelTransferCancellation(),
+        );
+        await expectLater(
+          got,
+          throwsA(
+            isA<ModelDownloadInterrupted>()
+                .having((e) => e.received, 'received', 5)
+                .having((e) => e.total, 'total', payload.length)
+                .having((e) => e.cause, 'cause', error),
+          ),
+        );
+        expect(tx.aborted, isTrue);
+        expect(tx.committed, isFalse);
+        expect(tx.published, [9]);
+      }
+    });
+
+    test(
+      'a body that ends short of the pinned size reads as interrupted',
+      () async {
+        final tx = _Transaction();
+        await expectLater(
+          transferVerifiedModel(
+            file: pin(),
+            source: Stream.value(payload.sublist(0, 4)),
+            transaction: tx,
+            cancellation: ModelTransferCancellation(),
+          ),
+          throwsA(
+            isA<ModelDownloadInterrupted>().having(
+              (e) => e.received,
+              'received',
+              4,
+            ),
+          ),
+        );
+        expect(tx.aborted, isTrue);
+      },
+    );
+
+    test('a refusal, a wrong checksum, an oversized body and a bad pin '
+        'still read as failures', () async {
+      final cases = <String, (PublishedModelFile, Stream<List<int>>)>{
+        'refused': (
+          pin(),
+          Stream.error(
+            const ModelDownloadRefused('Model download failed (404).'),
+          ),
+        ),
+        'checksum': (pin(), Stream.value(List<int>.filled(payload.length, 0))),
+        'oversized': (pin(), Stream.value([...payload, 1])),
+        'pin': (pin(digest: 'not-a-digest'), Stream.value(payload)),
+      };
+      for (final MapEntry(key: name, value: (file, source)) in cases.entries) {
+        final tx = _Transaction();
+        Object? thrown;
+        try {
+          await transferVerifiedModel(
+            file: file,
+            source: source,
+            transaction: tx,
+            cancellation: ModelTransferCancellation(),
+          );
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown, isNotNull, reason: name);
+        expect(thrown, isNot(isA<ModelDownloadInterrupted>()), reason: name);
+        expect(tx.aborted, isTrue, reason: name);
+        expect(tx.published, [9], reason: name);
+      }
+    });
+
+    test(
+      'a stop during a dropping read is a stop, not an interruption',
+      () async {
+        final tx = _Transaction();
+        final cancellation = ModelTransferCancellation();
+        final source = StreamController<List<int>>();
+        final got = transferVerifiedModel(
+          file: pin(),
+          source: source.stream,
+          transaction: tx,
+          cancellation: cancellation,
+        );
+        source.add(payload.sublist(0, 3));
+        await pumpEventQueue();
+        cancellation.cancel();
+        source.addError(const HttpException('Connection closed'));
+        await expectLater(got, throwsA(isA<ModelTransferCancelled>()));
+        expect(tx.aborted, isTrue);
+      },
+    );
+
+    test('its message rounds as the screen does and parses back', () {
+      const e = ModelDownloadInterrupted(859400000, 1517531200);
+      expect(
+        e.message,
+        'Download interrupted at 859 / 1518 MB. '
+        'Resume to continue from there.',
+      );
+      expect(interruptedParts(e.message), ('859', '1518'));
+      expect(interruptedParts('Model download interrupted.'), isNull);
+    });
   });
 }

@@ -15,6 +15,28 @@ VoxCPM now requires at least two flow solver steps. A one-step setting returned 
 because the first step is idle. In timing reports, `flow_solve.calls` now counts evaluated estimator rows
 across live draws. At the default ten steps and guidance 2, each patch counts 18 rows. Guidance 1 counts nine.
 
+In the Android reader, a VoxCPM2 read with no voice chosen keeps one narrator. The first chunk of at least a second sets the voice, and every later chunk clones it. A book keeps that narrator across chapters and resumes. Saved reads and pinned voices keep it too, and deleting a pinned voice deletes the narrator it kept. In the CLI and every binding, `render.anchor` (`--anchor`) turns this on or off, and `render.anchor_out` (`--anchor-out`) writes a read's narrator to a file and `render.anchor_clip` (`--anchor-clip`) starts a read from one. An engine that cannot clone from a chunk, which is every engine but VoxCPM2, refuses a chunk reference rather than ignoring it.
+
+The reader's voice selector lists every voice the loaded model can use: its speakers, the saved clip voices, and the generated voice where the model has no speakers. A seed row beside it shows the read's seed. Roll draws a new seed and plays a short preview in the new voice, and Pin keeps it. The seed is `render.seed_salt`, which the CLI and bindings already carried. A new option, `render.max_read_s` (`--max-read-s`), ends a read at that many seconds of audio. Roll's preview uses it.
+
+Model downloads in the reader keep running while the app is in the background, with a progress notification. A download that a dropped connection interrupts shows as interrupted, not failed, and Resume continues from the bytes already kept, where the server allows it. Partial files for a model the catalog no longer offers are deleted. On Android 15 a stopped download no longer blocks every later download into the same folder. The provider there hides files whose names start with a dot and refuses to delete them, so download temporaries no longer start with a dot, and leftovers under the old names are cleaned up.
+
+Once a model is ready, the reader's model card shrinks to one line, so the book's text has the screen, and a focus mode leaves only the text and a compact play bar. "Optimize for this device" is offered only where the release has a file for the device, and says why it failed when it does. Before, it failed on every engine but Qwen3-TTS.
+
+When another app takes the audio, the reader says why the read stopped and offers Continue reading.
+
+Pressing Stop after Android has interrupted the audio now ends the read as stopped. Before, it reported "Read failed" with "Audio cleanup failed".
+
+After an update, a saved read renders again instead of replaying audio made by the earlier engine build. Reads saved before the FLAC fix in v1.0.3 are rewritten on first play, so they play on Android.
+
+After a refused decoder runtime, the recovery button reads "Use the default decoder", which is what it does. For a catalog model with no LiteRT file for the CPU, Settings shows `litert-cpu` as unavailable.
+
+VoxCPM runs on NVIDIA GPUs when ggtts is built with the `cuda` feature. On an RTX 3080 Ti, VoxCPM2's 4-bit model rendered a sentence in 0.62 to 0.66 times real time, against 2.15 to 2.21 on the CPU. The CUDA path was checked against the CPU path on VoxCPM 1.5 at f32, within the parity test's 1e-4. VoxCPM2's quantised files were not compared. A load that asks for `cuda` where none runs is refused, with a log line, instead of running on the CPU. Every engine now opens CUDA through one entry, and the first engine to open it settles the precision for the process. VoxCPM and Kitten-TTS 2 need full f32. If Qwen3-TTS has opened CUDA first, at its faster default, a later VoxCPM or Kitten-TTS 2 load on CUDA is refused rather than run at a precision it was not checked at. Setting `NVIDIA_TF32_OVERRIDE=0` and `GGML_CUDA_DISABLE_FUSION=1` before the process starts lets all three run together at f32.
+
+### Measured speed
+
+No speed work ships in this release, and phone speed was not measured again. The v1.1.0 figures are the latest. One change can affect it: a VoxCPM2 read with no voice chosen now clones every chunk after the first from up to 10 seconds of the first chunk's audio, so each of those chunks has a reference clip to process. Its cost on a phone was not measured. The desktop CUDA figures above come from one RTX 3080 Ti.
+
 ## v1.1.0 (2026-12-20)
 
 VoxCPM joins Qwen3-TTS and Kitten-TTS 2 as a third engine. The reader can install VoxCPM2 (multilingual, 48 kHz, 1.52 GB) or VoxCPM 1.5 (Chinese and English, 0.61 GB) and read with a voice cloned from a saved clip. The reader now refuses a download that does not fit the chosen folder, naming what is needed and what is free.

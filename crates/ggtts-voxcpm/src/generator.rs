@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use ggtts_core::cancel::CancelSignal;
 use ggtts_ggml_sys as g;
 
-use crate::backend::{Backend, GRAPH_SIZE};
+use crate::backend::{Backend, Device, GRAPH_SIZE};
 use crate::layout::{self, Config, Stack, Version};
 use crate::noise::Noise;
 use crate::solver;
@@ -139,6 +139,13 @@ fn read_by_mul_mat_only(name: &str, has: impl Fn(&str) -> bool) -> bool {
         return rest.split_once('.').is_some_and(|(_, n)| LAYER.contains(&n));
     }
     has(&format!("{stem}.bias"))
+}
+
+/// Whether the weights for a backend on `device` go to ggml's CPU repack buffer: on the CPU only. A CUDA backend
+/// keeps every weight in its own buffer, since a weight left in the CPU's repack buffer would run its `mul_mat` on
+/// the CPU fallback (Qwen3-TTS's loader keeps the same rule).
+pub(crate) fn repacks_on(device: Device) -> bool {
+    device == Device::Cpu
 }
 
 /// Place the weights ggml can repack on this CPU in one CPU_REPACK buffer, before the rest are allocated, so ggml's
@@ -376,7 +383,13 @@ impl<'m> Graph<'m> {
     }
 
     fn linear(&self, l: Linear, x: T) -> T {
-        unsafe { g::ggml_add(self.ctx, g::ggml_mul_mat(self.ctx, l.w, x), l.b) }
+        unsafe { g::ggml_add(self.ctx, self.mm(l.w, x), l.b) }
+    }
+
+    /// `a` times `b`, held to f32 on CUDA ([`crate::backend::mul_mat`]).
+    fn mm(&self, a: T, b: T) -> T {
+        // SAFETY: both are tensors of this graph's context.
+        unsafe { crate::backend::mul_mat(self.model.be.device, self.ctx, a, b) }
     }
 
     fn norm(&self, x: T, weight: T) -> T {
@@ -497,9 +510,9 @@ impl<'m> Graph<'m> {
             };
             for (l, ly) in w.layers.iter().enumerate() {
                 let h = self.norm(x, ly.attn_norm);
-                let q_all = g::ggml_mul_mat(c, ly.q, h);
-                let k_all = g::ggml_mul_mat(c, ly.k, h);
-                let v_all = g::ggml_mul_mat(c, ly.v, h);
+                let q_all = self.mm(ly.q, h);
+                let k_all = self.mm(ly.k, h);
+                let v_all = self.mm(ly.v, h);
                 let mut att_all: T = ptr::null_mut();
                 for (ri, (cache, (from, seen, rot, mask))) in rows.iter().zip(&places).enumerate() {
                     let mut q = part(q_all, nh, ri);
@@ -527,10 +540,10 @@ impl<'m> Graph<'m> {
                     // A query head reads the key-value head it shares: head h reads h / (heads / kv_heads).
                     let qp = g::ggml_permute(c, q, 0, 2, 1, 3); // [hd, n, heads]
                     let kp = g::ggml_permute(c, keys, 0, 2, 1, 3); // [hd, seen, kv]
-                    let kq = g::ggml_mul_mat(c, kp, qp); // [seen, n, heads]
+                    let kq = self.mm(kp, qp); // [seen, n, heads]
                     let kq = g::ggml_soft_max_ext(c, kq, *mask, scale, 0.0);
                     let vt = g::ggml_cont(c, g::ggml_permute(c, values, 1, 2, 0, 3)); // [seen, hd, kv]
-                    let kqv = g::ggml_mul_mat(c, vt, kq); // [hd, n, heads]
+                    let kqv = self.mm(vt, kq); // [hd, n, heads]
                     let att = g::ggml_cont(c, g::ggml_permute(c, kqv, 0, 2, 1, 3)); // [hd, heads, n]
                     let att = g::ggml_reshape_2d(c, att, hd * nh, ni);
                     att_all = match att_all.is_null() {
@@ -538,11 +551,11 @@ impl<'m> Graph<'m> {
                         false => g::ggml_concat(c, att_all, att, 1),
                     };
                 }
-                x = g::ggml_add(c, x, g::ggml_mul_mat(c, ly.o, att_all));
+                x = g::ggml_add(c, x, self.mm(ly.o, att_all));
                 let h = self.norm(x, ly.ffn_norm);
-                let gate = g::ggml_silu(c, g::ggml_mul_mat(c, ly.gate, h));
-                let a = g::ggml_mul(c, gate, g::ggml_mul_mat(c, ly.up, h));
-                x = g::ggml_add(c, x, g::ggml_mul_mat(c, ly.down, a));
+                let gate = g::ggml_silu(c, self.mm(ly.gate, h));
+                let a = g::ggml_mul(c, gate, self.mm(ly.up, h));
+                x = g::ggml_add(c, x, self.mm(ly.down, a));
             }
         }
         self.norm(x, w.norm)
@@ -575,7 +588,7 @@ impl<'m> Graph<'m> {
                 Version::One => g::ggml_add(c, a, b),
                 Version::Two => self.beside(self.as_column(a), self.as_column(b)),
             };
-            let stop = g::ggml_mul_mat(c, m.stop_head, g::ggml_silu(c, self.linear(m.stop_proj, lm)));
+            let stop = self.mm(m.stop_head, g::ggml_silu(c, self.linear(m.stop_proj, lm)));
             (self.output(steer), self.output(stop))
         }
     }
@@ -806,8 +819,12 @@ impl Model {
             unsafe { g::ggml_set_name(t, cname.as_ptr()) };
             made.insert(name.clone(), t);
         }
-        // SAFETY: every tensor in `made` belongs to `ctx`, a live no-alloc context, and none is allocated yet.
-        let repacked = match unsafe { alloc_repacked(&made) } {
+        let repacked = match repacks_on(be.device) {
+            // SAFETY: every tensor in `made` belongs to `ctx`, a live no-alloc context, and none is allocated yet.
+            true => unsafe { alloc_repacked(&made) },
+            false => Ok(ptr::null_mut()),
+        };
+        let repacked = match repacked {
             Ok(r) => r,
             Err(e) => {
                 unsafe { g::ggml_free(ctx) };
@@ -1668,6 +1685,14 @@ impl crate::runtime::FlowHead for Model {
 #[cfg(test)]
 mod repack_tests {
     use super::*;
+
+    /// On CUDA nothing goes to the CPU repack buffer, or those weights' products would run on the CPU fallback.
+    #[test]
+    fn weights_are_repacked_on_the_cpu_and_never_on_cuda() {
+        assert!(repacks_on(Device::Cpu));
+        assert!(!repacks_on(Device::Cuda));
+        assert!(repacks_on(Device::default()));
+    }
 
     #[test]
     fn only_weights_mul_mat_alone_reads_are_repacked() {

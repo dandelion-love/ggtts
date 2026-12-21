@@ -51,6 +51,31 @@ pub struct ChunkRequest<'a> {
     /// render exactly as without the field. An engine that cannot apply steering refuses a request that carries it
     /// ([`refuse_steer`](crate::steer::refuse_steer)) rather than ignoring it.
     pub steer: Option<&'a Steering>,
+    /// Audio to clone this chunk's voice from, handed with the request rather than fixed at load. `None` is the
+    /// render exactly as without the field. An engine that cannot clone from it ([`Capabilities::chunk_reference`]
+    /// false) refuses a request that carries one ([`refuse_reference`]) rather than ignoring it.
+    ///
+    /// [`Capabilities::chunk_reference`]: crate::capabilities::Capabilities::chunk_reference
+    pub reference: Option<ChunkReference<'a>>,
+}
+
+/// Audio a chunk's voice is cloned from ([`ChunkRequest::reference`]): mono samples and their rate. The engine
+/// brings it to the rate it reads and trims it to the length it takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChunkReference<'a> {
+    pub samples: &'a [f32],
+    pub sample_rate: u32,
+}
+
+impl ChunkReference<'_> {
+    /// How long the audio is, in seconds.
+    pub fn seconds(&self) -> f64 {
+        if self.sample_rate == 0 {
+            0.0
+        } else {
+            self.samples.len() as f64 / f64::from(self.sample_rate)
+        }
+    }
 }
 
 impl<'a> ChunkRequest<'a> {
@@ -68,6 +93,18 @@ pub fn refuse_instruction(req: &ChunkRequest<'_>, family: &str) -> Result<(), En
         Some(_) => Err(EngineError(format!(
             "the {family} engine takes no style instruction, which is only supported by {}",
             crate::engines::declaring("instruction")
+        ))),
+    }
+}
+
+/// The error an engine that cannot clone a chunk from audio handed with its request returns for a request that
+/// carries some.
+pub fn refuse_reference(req: &ChunkRequest<'_>, family: &str) -> Result<(), EngineError> {
+    match req.reference {
+        None => Ok(()),
+        Some(_) => Err(EngineError(format!(
+            "the {family} engine takes no chunk reference: it cannot clone a chunk's voice from audio handed with \
+             the request"
         ))),
     }
 }
@@ -975,6 +1012,7 @@ mod tests {
             draw: 0,
             instruction,
             steer: None,
+            reference: None,
         }
     }
 
@@ -1031,6 +1069,20 @@ mod tests {
         assert!(codes.as_ref().codes_for("x").is_ok());
         assert!(latents.as_ref().codes_for("x").is_err());
         assert!(latents.as_ref().latents_for("x", 4).is_ok() && latents.as_ref().latents_for("x", 2).is_err());
+    }
+
+    #[test]
+    fn an_engine_without_chunk_references_refuses_one_and_names_itself() {
+        assert!(refuse_reference(&req(None), "fake").is_ok());
+        let samples = [0.0f32; 8];
+        let mut r = req(None);
+        r.reference = Some(ChunkReference {
+            samples: &samples,
+            sample_rate: 4,
+        });
+        assert_eq!(r.reference.unwrap().seconds(), 2.0);
+        let e = refuse_reference(&r, "qwen3-tts").unwrap_err();
+        assert!(e.0.contains("qwen3-tts") && e.0.contains("no chunk reference"), "{e}");
     }
 
     #[test]

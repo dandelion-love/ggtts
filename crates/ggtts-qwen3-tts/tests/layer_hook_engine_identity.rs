@@ -74,6 +74,7 @@ fn layer_capture_preserves_codes_and_decoded_samples() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let a = plain.generate(&request).unwrap();
     let audio_a = plain

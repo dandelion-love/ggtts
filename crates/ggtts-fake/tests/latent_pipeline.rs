@@ -265,6 +265,7 @@ fn a_decoder_handed_the_wrong_units_names_what_it_takes() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     fake.generate(&req).unwrap();
     let e = fake

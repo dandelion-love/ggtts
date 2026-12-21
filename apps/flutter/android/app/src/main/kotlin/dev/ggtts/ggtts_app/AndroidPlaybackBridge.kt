@@ -16,8 +16,15 @@ internal object AndroidPlaybackBridge {
         val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val focus = object : PlaybackFocus {
             private var listener: AudioManager.OnAudioFocusChangeListener? = null
-            override fun acquire(onLoss: () -> Unit): Boolean {
-                val l = AudioManager.OnAudioFocusChangeListener { if (it != AudioManager.AUDIOFOCUS_GAIN) onLoss() }
+            override fun acquire(onLoss: (Boolean) -> Unit): Boolean {
+                val l = AudioManager.OnAudioFocusChangeListener {
+                    if (it != AudioManager.AUDIOFOCUS_GAIN) {
+                        onLoss(
+                            it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                                it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
+                        )
+                    }
+                }
                 @Suppress("DEPRECATION")
                 val result = audio.requestAudioFocus(l, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
                 if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) listener = l
@@ -53,6 +60,7 @@ internal object AndroidPlaybackBridge {
     @JvmStatic fun submitted(id: Long): Long = coordinator?.submitted(id) ?: -1
     @JvmStatic fun head(id: Long): Long = coordinator?.head(id) ?: -1
     @JvmStatic fun status(id: Long): Int = coordinator?.status(id) ?: -1
+    @JvmStatic fun reason(id: Long): Int = coordinator?.reason(id) ?: -1
     @JvmStatic fun trackingValid(id: Long): Int = coordinator?.trackingValid(id) ?: -1
     @JvmStatic fun recoveryGeneration(id: Long): Long = coordinator?.recoveryGeneration(id) ?: -1
     @JvmStatic fun recoveryFence(id: Long): Long = coordinator?.recoveryFence(id) ?: -1

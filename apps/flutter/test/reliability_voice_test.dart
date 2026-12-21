@@ -38,6 +38,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             openVoiceStore: () async => _VoiceLibrary(root),
             readDirectory: () async => root,

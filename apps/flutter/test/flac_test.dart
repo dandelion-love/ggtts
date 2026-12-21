@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ggtts_app/flac.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/saved_reads.dart';
 
 class _Decoded {
   const _Decoded(this.sampleStart, this.samples);
@@ -105,6 +106,76 @@ List<_Decoded> _decodeVerbatimFrames(Uint8List bytes) {
   return frames;
 }
 
+/// The layouts earlier FlacWriter versions wrote, before the fix for
+/// Android's MediaPlayer:
+/// * `fixedNoSizes`: fixed blocks numbered by index, block bounds 4096/4096,
+///   frame-size bounds 0 (the first writer);
+/// * `variableLast`: variable blocks numbered by sample, block bounds
+///   last-block/4096, frame-size bounds 0;
+/// * `variable16`: variable blocks numbered by sample, block bounds 16/4096,
+///   frame-size bounds 0 (the layout just before the fix).
+enum _Old { fixedNoSizes, variableLast, variable16 }
+
+List<int> _utf8Encode(int number) {
+  if (number < 0x80) return [number];
+  var n = 2;
+  while (n < 7 && number >= (1 << (5 * n + 1))) {
+    n++;
+  }
+  final out = List<int>.filled(n, 0);
+  var rest = number;
+  for (var i = n - 1; i > 0; i--) {
+    out[i] = 0x80 | (rest & 0x3f);
+    rest >>= 6;
+  }
+  out[0] = ((0xff00 >> n) | rest) & 255;
+  return out;
+}
+
+Uint8List _oldStream(List<int> samples, int rate, _Old layout) {
+  final variable = layout != _Old.fixedNoSizes;
+  final total = samples.length;
+  final minBlock = switch (layout) {
+    _Old.fixedNoSizes => 4096,
+    _Old.variableLast => total % 4096 == 0 ? 4096 : total % 4096,
+    _Old.variable16 => 16,
+  };
+  final out = BytesBuilder()..add([0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 0x22]);
+  final info = ByteData(34)
+    ..setUint16(0, minBlock)
+    ..setUint16(2, 4096);
+  // Frame sizes (bytes 4..9) stay 0. Rate, mono, 16-bit, sample count.
+  info.setUint32(10, (rate << 12) | (0 << 9) | (15 << 4) | (total >> 32));
+  info.setUint32(14, total & 0xffffffff);
+  out.add(info.buffer.asUint8List());
+  for (var start = 0, index = 0; start < total; start += 4096, index++) {
+    final count = total - start < 4096 ? total - start : 4096;
+    final frame = BytesBuilder()
+      ..add([
+        0xff,
+        variable ? 0xf9 : 0xf8,
+        ((count == 4096 ? 12 : 7) << 4),
+        0x08,
+      ])
+      ..add(_utf8Encode(variable ? start : index));
+    if (count != 4096) frame.add([(count - 1) >> 8, (count - 1) & 255]);
+    frame.add([_crc(frame.toBytes(), 8, 0x07), 2]);
+    for (var i = 0; i < count; i++) {
+      final v = samples[start + i];
+      frame.add([(v >> 8) & 255, v & 255]);
+    }
+    final sum = _crc(frame.toBytes(), 16, 0x8005);
+    frame.add([sum >> 8, sum & 255]);
+    out.add(frame.toBytes());
+  }
+  return out.toBytes();
+}
+
+List<int> _pcm(int count) => List<int>.generate(
+  count,
+  (i) => i == 3 ? -32768 : ((i * 7919) % 65535) - 32767,
+);
+
 void main() {
   test(
     'reads finalized STREAMINFO duration and rejects unknown lengths',
@@ -183,4 +254,114 @@ void main() {
       }
     },
   );
+
+  group('upgradeFlacLayout', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('ggtts-flac-up-'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('rewrites every pre-fix layout with identical samples', () async {
+      for (final layout in _Old.values) {
+        for (final count in [1, 15, 16, 4096, 4097, 23760]) {
+          final pcm = _pcm(count);
+          final file = File('${dir.path}/${layout.name}-$count.flac')
+            ..writeAsBytesSync(_oldStream(pcm, 24000, layout));
+          expect(await flacLayoutMayNeedUpgrade(file), isTrue);
+          expect(
+            await upgradeFlacLayout(file),
+            FlacUpgrade.upgraded,
+            reason: '${layout.name} $count',
+          );
+          expect(await flacLayoutMayNeedUpgrade(file), isFalse);
+          // The decoder asserts the new layout: fixed blocks, frame sizes.
+          final frames = _decodeVerbatimFrames(file.readAsBytesSync());
+          expect(
+            frames.expand((f) => f.samples).toList(),
+            pcm,
+            reason: '${layout.name} $count samples',
+          );
+          expect(await readFlacDuration(file), isNotNull);
+          expect(File('${file.path}.upgrade').existsSync(), isFalse);
+          // A second pass finds it current and leaves the bytes alone.
+          final after = file.readAsBytesSync();
+          expect(await upgradeFlacLayout(file), FlacUpgrade.current);
+          expect(file.readAsBytesSync(), after);
+        }
+      }
+    });
+
+    test('a file the current writer made is left alone', () async {
+      final file = File('${dir.path}/new.flac');
+      final writer = FlacWriter(file)
+        ..append(Pcm(Float32List.fromList([0.1, -0.2, 0.3]), 24000))
+        ..finish();
+      expect(writer, isNotNull);
+      final before = file.readAsBytesSync();
+      expect(await upgradeFlacLayout(file), FlacUpgrade.current);
+      expect(file.readAsBytesSync(), before);
+    });
+
+    test('a stream that is not this writer\'s is left alone', () async {
+      final old = _oldStream(_pcm(5000), 24000, _Old.variable16);
+      final cases = <String, Uint8List>{
+        'not flac': Uint8List.fromList(List.filled(100, 7)),
+        'bad crc': Uint8List.fromList(old)..[old.length - 1] ^= 1,
+        'truncated': old.sublist(0, old.length - 10),
+        'trailing bytes': Uint8List.fromList([...old, 0]),
+        'stereo': Uint8List.fromList(old)..[20] |= 0x02,
+      };
+      for (final entry in cases.entries) {
+        final file = File('${dir.path}/${entry.key}.flac')
+          ..writeAsBytesSync(entry.value);
+        expect(
+          await upgradeFlacLayout(file),
+          FlacUpgrade.foreign,
+          reason: entry.key,
+        );
+        expect(file.readAsBytesSync(), entry.value, reason: entry.key);
+      }
+      expect(
+        await upgradeFlacLayout(File('${dir.path}/absent.flac')),
+        FlacUpgrade.foreign,
+      );
+    });
+
+    test('an interrupted rewrite keeps the original and retries', () async {
+      final pcm = _pcm(9000);
+      final old = _oldStream(pcm, 24000, _Old.variableLast);
+      final file = File('${dir.path}/audio.flac')..writeAsBytesSync(old);
+      // The temporary path cannot be written: the rewrite fails part way.
+      final blocker = Directory('${file.path}.upgrade')..createSync();
+      expect(await upgradeFlacLayout(file), isNot(FlacUpgrade.upgraded));
+      expect(file.readAsBytesSync(), old);
+      blocker.deleteSync();
+      // A stale temporary from an earlier attempt is simply overwritten.
+      File('${file.path}.upgrade').writeAsBytesSync([1, 2, 3]);
+      expect(await upgradeFlacLayout(file), FlacUpgrade.upgraded);
+      expect(
+        _decodeVerbatimFrames(file.readAsBytesSync())
+            .expand((f) => f.samples)
+            .toList(),
+        pcm,
+      );
+    });
+
+    test('the saved-reads store upgrades old reads once', () async {
+      final library = SavedReads(dir);
+      final pending = await library.begin(text: 'old', options: {});
+      pending.append(Pcm(Float32List.fromList([0.25, -0.5]), 24000));
+      final saved = await library.publish(pending.finish());
+      final pcm = _pcm(5000);
+      File(saved.audioPath)
+          .writeAsBytesSync(_oldStream(pcm, 24000, _Old.variable16));
+      expect(await library.upgradeAudioLayout(), 1);
+      expect(
+        _decodeVerbatimFrames(File(saved.audioPath).readAsBytesSync())
+            .expand((f) => f.samples)
+            .toList(),
+        pcm,
+      );
+      expect(await library.upgradeAudioLayout(), 0);
+    });
+  });
 }

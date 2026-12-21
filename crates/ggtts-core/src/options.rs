@@ -727,6 +727,36 @@ pub const TABLE: &[Descriptor] = &[
         ..row("pause_holds", SR, R, Kind::Bool, "null")
     },
     Descriptor {
+        flags: &["--anchor", "--no-anchor"],
+        help: "On an engine with no speaker that clones a chunk from audio given with it (VoxCPM2 with no voice), the \
+               first chunk at least 1 s long sets the voice and every later chunk is cloned from its first 10 s, so \
+               the read keeps one narrator. Chunks up to that one are drawn in order before any is drawn ahead. \
+               Unset is on; it does nothing on an engine with speakers or a voice given at load.",
+        ..row("anchor", SR, R, Kind::Bool, "null")
+    },
+    Descriptor {
+        flags: &["--anchor-clip"],
+        help: "A clip (WAV or FLAC) every chunk is cloned from as the read's voice anchor, so the read keeps a narrator \
+               an earlier read chose (one written with --anchor-out); no new anchor is set. It does nothing where the \
+               read does not anchor (see --anchor).",
+        ..row("anchor_clip", SR, R, path(), "null")
+    },
+    Descriptor {
+        flags: &["--anchor-out"],
+        help: "A new file the read's voice anchor is written to, as 32-bit float WAV holding its samples exactly, the \
+               moment a chunk sets it and before that chunk is handed on. Nothing is written when the anchor was \
+               given (--anchor-clip) or none was set.",
+        ..row("anchor_out", SR, R, path(), "null")
+    },
+    Descriptor {
+        flags: &["--max-read-s"],
+        help: "The longest the read's audio may be, in seconds: the chunk that reaches it is cut there and is the \
+               read's last, and no later chunk is drawn. For a short preview of a voice through a loaded model; \
+               load.max_audio_s caps one chunk's draw instead and is fixed at load. Streams by chunk. Unset reads \
+               the whole text.",
+        ..row("max_read_s", SR, R, seconds(), "null")
+    },
+    Descriptor {
         flags: &["--max-gap-s"],
         help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
                both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
@@ -1292,10 +1322,24 @@ pub struct Render {
     /// live plan ([`Options::chunk_profile_for`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pause_holds: Option<bool>,
+    /// Whether a read anchors its voice on its first chunk long enough ([`crate::pipeline::RenderOptions::anchor`]);
+    /// unset is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<bool>,
+    /// A clip given as the read's voice anchor ([`crate::pipeline::RenderOptions::anchor_clip`]), read by
+    /// [`Options::render_options`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_clip: Option<PathBuf>,
+    /// A new file for the anchor the read sets ([`crate::pipeline::RenderOptions::anchor_out`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_out: Option<PathBuf>,
     /// The longest gap mid-read a live plan may leave (#1003); unset is the profile's
     /// [`Objectives::max_gap_s`](crate::planning::Objectives::max_gap_s).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_gap_s: Option<f64>,
+    /// The longest a read's audio may be ([`crate::pipeline::RenderOptions::max_read_s`]); unset reads it all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_read_s: Option<f64>,
     /// A live plan's start ceiling (#1003); unset is the profile's
     /// [`Objectives::max_first_audio_s`](crate::planning::Objectives::max_first_audio_s).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1357,7 +1401,11 @@ impl Default for Render {
             first_chunk_ceiling: None,
             live_plan: None,
             pause_holds: None,
+            anchor: None,
+            anchor_clip: None,
+            anchor_out: None,
             max_gap_s: None,
+            max_read_s: None,
             max_first_audio_s: None,
             rtf_tie: None,
             measure_timings: false,
@@ -1979,6 +2027,33 @@ impl Options {
         o.batch_decode = r.batch_decode.clone().unwrap_or_else(|| "auto".into());
         o.live_plan = r.live_plan_on();
         o.pause_holds = r.live_plan_on() && r.pause_holds != Some(false);
+        o.anchor = r.anchor != Some(false);
+        if let Some(path) = &r.anchor_clip {
+            let (samples, sample_rate) =
+                crate::clip::read_wav(path).map_err(|e| Refusal::new("render.anchor_clip", e))?;
+            if samples.is_empty() || sample_rate == 0 {
+                return Err(Refusal::new(
+                    "render.anchor_clip",
+                    format!("{}: an empty clip", path.display()),
+                ));
+            }
+            o.anchor_clip = Some(std::sync::Arc::new(crate::pipeline::Anchor { samples, sample_rate }));
+        }
+        if let Some(path) = &r.anchor_out {
+            if path.exists() {
+                return Err(Refusal::new(
+                    "render.anchor_out",
+                    format!("{} exists: give a new file", path.display()),
+                ));
+            }
+            o.anchor_out = Some(path.clone());
+        }
+        if let Some(cap) = r.max_read_s {
+            if cap <= 0.0 {
+                return Err(Refusal::new("render.max_read_s", "must be more than 0 seconds"));
+            }
+            o.max_read_s = Some(cap);
+        }
         o.objectives = r.objectives(o.objectives);
         Ok(o)
     }

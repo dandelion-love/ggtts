@@ -1597,6 +1597,7 @@ void main() {
       // Read the list without choosing: a choice here, even of the voice
       // already shown, would drop the clip voice for good.
       final disabled = <String>[];
+      var clipItems = 0;
       final qwenVoices = await voiceMenuUnpicked(
         d,
         whileOpen: () {
@@ -1608,6 +1609,7 @@ void main() {
                   (w.key! as ValueKey<String>).value.startsWith('clip_voice_'),
             ),
           )) {
+            clipItems++;
             if (!item.enabled) disabled.add('${item.key}');
           }
         },
@@ -1619,6 +1621,13 @@ void main() {
       if (missing.isNotEmpty) {
         throw StateError(
           '${qwen.id} does not list the saved clip voices ${missing.join(', ')}',
+        );
+      }
+      // The check below must have seen the clip items, or it proves nothing.
+      if (clipItems < imported.length) {
+        throw StateError(
+          '${qwen.id}\'s voice menu showed $clipItems clip voice items, '
+          'fewer than the ${imported.length} imported',
         );
       }
       if (disabled.isNotEmpty) {

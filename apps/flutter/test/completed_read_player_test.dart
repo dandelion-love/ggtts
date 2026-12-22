@@ -16,6 +16,7 @@ class TestAudio implements CompletedReadAudio {
   final calls = <Object>[];
   Completer<void>? resumeGate;
   bool refuseDispose = false;
+  Duration length = const Duration(seconds: 10);
 
   @override
   Stream<Duration> get positions => positionEvents.stream;
@@ -25,7 +26,7 @@ class TestAudio implements CompletedReadAudio {
   @override
   Future<Duration?> open(String path) async {
     calls.add(path);
-    return const Duration(seconds: 10);
+    return length;
   }
 
   @override
@@ -172,7 +173,8 @@ void main() {
         tester,
         () => audio.calls.where((entry) => entry == 'resume').length == 2,
       );
-      await tester.tap(find.byTooltip('Restart completed read'));
+      // Back 10 s from 0:05.5 stops at the start: the old Restart.
+      await tester.tap(find.byTooltip('Back 10 seconds'));
       await pumpUntil(tester, () => audio.calls.last == Duration.zero);
       audio.completionEvents.add(null);
       await tester.pump();
@@ -185,6 +187,104 @@ void main() {
       expect(audio.calls.where((entry) => entry == file.path), hasLength(1));
       expect(audio.calls.where((entry) => entry == 'resume'), hasLength(3));
       expect(audio.calls[audio.calls.length - 2], Duration.zero);
+      await tester.pumpWidget(const SizedBox());
+      await pumpUntil(tester, () => audio.calls.last == 'dispose');
+    });
+  });
+
+  testWidgets(
+    'back and forward 10 s move within the read and stop at its ends',
+    (tester) async {
+      final audio = TestAudio()..length = const Duration(seconds: 4);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CompletedReadPlayer(
+                path: file.path,
+                enabled: true,
+                createAudio: () => audio,
+              ),
+            ),
+          ),
+        );
+        // Playing at 0:02, forward 10 s goes to the end of a 4 s read and pauses.
+        await tester.tap(find.byTooltip('Play completed read'));
+        await pumpUntil(tester, () => audio.calls.contains('resume'));
+        audio.positionEvents.add(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Forward 10 seconds'));
+        await pumpUntil(
+          tester,
+          () => find.text('0:04 / 0:04').evaluate().isNotEmpty,
+        );
+        expect(audio.calls.last, 'pause');
+        expect(find.byTooltip('Play completed read'), findsOneWidget);
+        // Forward again at the end does nothing and raises no error.
+        final before = List.of(audio.calls);
+        await tester.tap(find.byTooltip('Forward 10 seconds'));
+        await tester.pump();
+        // Wait for the skip to finish: the controls are disabled while it runs.
+        await pumpUntil(
+          tester,
+          () =>
+              tester
+                  .widget<IconButton>(find.byKey(const Key('player_back')))
+                  .onPressed !=
+              null,
+        );
+        expect(audio.calls, before);
+        expect(find.text('0:04 / 0:04'), findsOneWidget);
+        // Back 10 s from the end goes to 0:00.
+        await tester.tap(find.byTooltip('Back 10 seconds'));
+        await pumpUntil(tester, () => audio.calls.last == Duration.zero);
+        expect(find.text('0:00 / 0:04'), findsOneWidget);
+        // Back again at 0:00 stays there.
+        await tester.tap(find.byTooltip('Back 10 seconds'));
+        await pumpUntil(
+          tester,
+          () => audio.calls.where((c) => c == Duration.zero).length == 2,
+        );
+        expect(find.text('0:00 / 0:04'), findsOneWidget);
+        expect(find.text('Completed audio could not play.'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await pumpUntil(tester, () => audio.calls.last == 'dispose');
+      });
+    },
+  );
+
+  testWidgets('a skip inside a longer read moves by 10 s each way', (
+    tester,
+  ) async {
+    final audio = TestAudio()..length = const Duration(seconds: 30);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () => audio,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('resume'));
+      audio.positionEvents.add(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Forward 10 seconds'));
+      await pumpUntil(
+        tester,
+        () => audio.calls.contains(const Duration(seconds: 13)),
+      );
+      expect(find.byTooltip('Pause completed read'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back 10 seconds'));
+      await pumpUntil(
+        tester,
+        () => audio.calls.last == const Duration(seconds: 3),
+      );
+      expect(find.byTooltip('Pause completed read'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await pumpUntil(tester, () => audio.calls.last == 'dispose');
     });
@@ -253,7 +353,7 @@ void main() {
           tester,
           () => audio.calls.last == const Duration(seconds: 5),
         );
-        await tester.tap(find.byTooltip('由開頭播放已完成的朗讀'));
+        await tester.tap(find.byTooltip('倒後 10 秒'));
         await pumpUntil(tester, () => audio.calls.last == Duration.zero);
         await tester.tap(find.byTooltip('播放已完成的朗讀'));
         await pumpUntil(

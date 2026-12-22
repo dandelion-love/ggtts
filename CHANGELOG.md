@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+The reader's play area can shrink to one row, and it stays that way until you expand it, across reads and restarts. That row and focus mode share one compact player: play and pause, back 10 s, forward 10 s, a position you can drag, and the time. Skips stop at the start and the end. Moving between the row, the full play area and focus mode does not interrupt playback. While a read is being made, the row shows pause, stop and progress, with the skips greyed out. An unsaved read and an error stay visible under the row. The player's Restart button is gone: back 10 s, or dragging to the start, does the same.
+
 ## v1.1.2 (2026-12-22)
 
 The Android reader can export a chaptered audiobook in the background. A notification shows progress. The export keeps the book’s narrator and seed. If Android’s daily background limit interrupts the export, restarting with the same settings reuses completed chapters.

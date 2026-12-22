@@ -66,6 +66,136 @@ class _FileAudio implements CompletedReadAudio {
   Future<void> dispose() => _player.dispose();
 }
 
+/// How far one skip moves.
+const playerSkip = Duration(seconds: 10);
+
+/// The one compact player row (#1388): back 10 s, play or pause, forward 10 s,
+/// a position slider and the time, then [trailing]. The completed-read player
+/// draws it, in the reader's play area and in focus mode, and the reader draws
+/// it for a read that is still being made. A control that cannot work is
+/// disabled rather than left out, so the row keeps its shape.
+class CompactPlayerRow extends StatelessWidget {
+  const CompactPlayerRow({
+    super.key,
+    required this.playing,
+    required this.playTooltip,
+    required this.onPlay,
+    required this.onBack,
+    required this.onForward,
+    required this.position,
+    required this.max,
+    required this.positionLabel,
+    required this.time,
+    this.timeSemantics,
+    this.positionText,
+    this.onSeeking,
+    this.onSeek,
+    this.trailing = const [],
+  });
+
+  final bool playing;
+  final String playTooltip;
+  final VoidCallback? onPlay;
+  final VoidCallback? onBack;
+  final VoidCallback? onForward;
+
+  /// Slider value and maximum, in milliseconds or any other unit.
+  final double position;
+  final double max;
+  final String positionLabel;
+  final String Function(double value)? positionText;
+  final ValueChanged<double>? onSeeking;
+  final ValueChanged<double>? onSeek;
+  final String time;
+  final String? timeSemantics;
+  final List<Widget> trailing;
+
+  /// The slider's least useful width before the row takes a second line.
+  static const minSlider = 64.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appStrings(context);
+    final top = max > 0 ? max : 1.0;
+    final buttons = [
+      IconButton(
+        key: const Key('player_back'),
+        tooltip: strings.playerBack,
+        onPressed: onBack,
+        icon: const Icon(Icons.replay_10),
+      ),
+      IconButton(
+        key: const Key('player_play'),
+        tooltip: playTooltip,
+        onPressed: onPlay,
+        icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+      ),
+      IconButton(
+        key: const Key('player_forward'),
+        tooltip: strings.playerForward,
+        onPressed: onForward,
+        icon: const Icon(Icons.forward_10),
+      ),
+    ];
+    final slider = Expanded(
+      child: Semantics(
+        label: positionLabel,
+        child: Slider(
+          key: const Key('player_position'),
+          value: position.clamp(0.0, top),
+          max: top,
+          semanticFormatterCallback: positionText,
+          onChanged: onSeeking,
+          onChangeEnd: onSeek,
+        ),
+      ),
+    );
+    final style = Theme.of(context).textTheme.bodySmall;
+    final timeText = Flexible(
+      child: Text(
+        time,
+        key: const Key('player_time'),
+        semanticsLabel: timeSemantics,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: time, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final needed =
+            48.0 * (buttons.length + trailing.length) +
+            minSlider +
+            painter.width +
+            4;
+        painter.dispose();
+        if (constraints.maxWidth >= needed) {
+          return Row(
+            key: const Key('compact_player'),
+            children: [...buttons, slider, timeText.child, ...trailing],
+          );
+        }
+        // Too narrow for one row at this text size: the position takes a
+        // second line, and every control keeps its place and its 48 dp.
+        return Column(
+          key: const Key('compact_player'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [...buttons, const Spacer(), ...trailing]),
+            Row(children: [slider, timeText]),
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// Transport for a completed file, independent of the synthesis session.
 /// Give a new key when the path changes.
 class CompletedReadPlayer extends StatefulWidget {
@@ -73,12 +203,16 @@ class CompletedReadPlayer extends StatefulWidget {
     super.key,
     required this.path,
     required this.enabled,
-    this.createAudio = _FileAudio.new,
-  });
+    CompletedReadAudio Function()? createAudio,
+    this.trailing = const [],
+  }) : createAudio = createAudio ?? _FileAudio.new;
 
   final String path;
   final bool enabled;
   final CompletedReadAudio Function() createAudio;
+
+  /// Controls after the time, such as the play area's expand button.
+  final List<Widget> trailing;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -241,6 +375,29 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     _ended = false;
   }
 
+  /// Back or forward by [delta], held to the read: past the end goes to the end
+  /// and pauses there, before the start goes to 0:00.
+  Future<void> _skip(Duration delta) async {
+    final total = _totalDuration;
+    if (total <= Duration.zero) return;
+    final from = _ended ? total : _position;
+    var target = from + delta;
+    if (target < Duration.zero) target = Duration.zero;
+    if (target >= total) {
+      await _open();
+      final audio = _audio;
+      if (audio == null || _closing || identical(_failedAudio, audio)) return;
+      if (_playing) {
+        _playing = false;
+        await audio.pause();
+      }
+      _position = total;
+      _ended = true;
+      return;
+    }
+    await _seek(target);
+  }
+
   Future<void> _releaseAudio() async {
     final audio = _audio;
     _audio = null;
@@ -330,66 +487,46 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         ? strings.playerResume
         : strings.playerPlay;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  tooltip: playLabel,
-                  onPressed: enabled ? () => _run(_togglePlay) : null,
-                  icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-                ),
-                IconButton(
-                  tooltip: strings.playerRestart,
-                  onPressed: enabled && maxMs > 0
-                      ? () => _run(() => _seek(Duration.zero))
-                      : null,
-                  icon: const Icon(Icons.replay),
-                ),
-                Expanded(
-                  child: Text(
-                    strings.playerTimeDisplay(elapsed, total),
-                    semanticsLabel: strings.playerTimeSemantics(elapsed, total),
-                  ),
-                ),
-              ],
-            ),
-            Semantics(
-              label: strings.playerSeek,
-              child: Slider(
-                value: shownMs,
-                max: maxMs > 0 ? maxMs : 1,
-                semanticFormatterCallback: (value) =>
-                    _time(strings, Duration(milliseconds: value.round())),
-                onChanged: enabled && maxMs > 0
-                    ? (value) => setState(() => _dragMs = value)
-                    : null,
-                onChangeEnd: enabled && maxMs > 0
-                    ? (value) {
-                        _dragMs = null;
-                        _run(
-                          () => _seek(Duration(milliseconds: value.round())),
-                        );
-                      }
-                    : null,
-              ),
-            ),
-            if (_error != null)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _error == _PlayerFailure.cleanup
-                      ? strings.playerCleanupError
-                      : strings.playerError,
-                ),
-              ),
-          ],
+    final canMove = enabled && maxMs > 0;
+    return Column(
+      key: const Key('completed_player'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CompactPlayerRow(
+          playing: _playing,
+          playTooltip: playLabel,
+          onPlay: enabled ? () => _run(_togglePlay) : null,
+          onBack: canMove ? () => _run(() => _skip(-playerSkip)) : null,
+          onForward: canMove ? () => _run(() => _skip(playerSkip)) : null,
+          position: shownMs,
+          max: maxMs,
+          positionLabel: strings.playerSeek,
+          positionText: (value) =>
+              _time(strings, Duration(milliseconds: value.round())),
+          onSeeking: canMove
+              ? (value) => setState(() => _dragMs = value)
+              : null,
+          onSeek: canMove
+              ? (value) {
+                  _dragMs = null;
+                  _run(() => _seek(Duration(milliseconds: value.round())));
+                }
+              : null,
+          time: strings.playerTimeDisplay(elapsed, total),
+          timeSemantics: strings.playerTimeSemantics(elapsed, total),
+          trailing: widget.trailing,
         ),
-      ),
+        if (_error != null)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _error == _PlayerFailure.cleanup
+                  ? strings.playerCleanupError
+                  : strings.playerError,
+            ),
+          ),
+      ],
     );
   }
 }

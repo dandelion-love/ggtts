@@ -240,7 +240,9 @@ impl Encoder {
         x = window(&mut gr, x, self.first, self.first_bias, TAPS, 1, TAPS - 1);
         for b in &self.blocks {
             for u in &b.units {
-                x = gr.residual(x, u);
+                // The encoder has many time columns to divide among workers. The decoder
+                // often has only a few and keeps the original graph (#1379).
+                x = gr.residual(x, u, cfg!(all(target_os = "android", target_arch = "aarch64")));
             }
             x = gr.snake(x, b.act);
             x = window(&mut gr, x, b.down, b.bias, 2 * b.stride, b.stride, b.reach);

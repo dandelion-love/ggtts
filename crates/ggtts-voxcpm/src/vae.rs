@@ -450,7 +450,7 @@ impl Vae {
         let frames = latents.len() / channels;
         let mut gr = Graph::new(&self.be, state)?;
         let mut x = gr.input(channels, frames, latents);
-        x = gr.depthwise(x, &self.first_taps, self.first_bias, 1);
+        x = gr.depthwise(x, &self.first_taps, self.first_bias, 1, false);
         x = gr.linear(self.widen, self.widen_bias, x);
         for b in &self.blocks {
             if let Some((scale, offset)) = b.rate_condition {
@@ -459,7 +459,7 @@ impl Vae {
             x = gr.snake(x, b.act);
             x = gr.upsample(x, b);
             for u in &b.units {
-                x = gr.residual(x, u);
+                x = gr.residual(x, u, false);
             }
         }
         x = gr.snake(x, self.last_act);
@@ -578,26 +578,16 @@ impl<'a> Graph<'a> {
     }
 
     /// A residual unit: `x` plus what the unit makes of it.
-    pub(crate) fn residual(&mut self, x: T, u: &Unit) -> T {
+    pub(crate) fn residual(&mut self, x: T, u: &Unit, fuse_taps: bool) -> T {
         let mut y = self.snake(x, u.first);
-        y = self.depthwise(y, &u.taps, u.taps_bias, u.dilation);
+        y = self.depthwise(y, &u.taps, u.taps_bias, u.dilation, fuse_taps);
         y = self.snake(y, u.second);
         y = self.linear(u.mix, u.mix_bias, y);
         self.add(x, y)
     }
 
     /// A causal depthwise convolution of seven taps, `dilation` columns apart.
-    pub(crate) fn depthwise(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize) -> T {
-        self.depthwise_impl(
-            x,
-            taps,
-            bias,
-            dilation,
-            cfg!(all(target_os = "android", target_arch = "aarch64")),
-        )
-    }
-
-    fn depthwise_impl(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize, fused: bool) -> T {
+    fn depthwise(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize, fused: bool) -> T {
         // SAFETY: with_past builds contiguous f32 columns. Loader::taps and the bias are
         // channel vectors. ggml copies the input pointers into the node and owns the output.
         unsafe {
@@ -770,7 +760,7 @@ mod tests {
                     let x = gr.input(width, columns, &values(width * columns, 3));
                     let taps = std::array::from_fn(|k| gr.input(width, 1, &values(width, k + 5)));
                     let bias = gr.input(width, 1, &values(width, 12));
-                    let y = gr.depthwise_impl(x, &taps, bias, dilation, fused);
+                    let y = gr.depthwise(x, &taps, bias, dilation, fused);
                     let (out, next) = gr.run(y).unwrap();
                     out.into_iter()
                         .chain(next.into_iter().flatten())

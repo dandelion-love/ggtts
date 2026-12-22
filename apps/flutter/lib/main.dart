@@ -1508,6 +1508,7 @@ class ReadPage extends StatefulWidget {
     this.offlineSavePicker,
     this.offlineExportFactory,
     this.offlineBookInspector,
+    this.bookExportNotice,
     this.systemEngine,
     this.replayPlayerForTesting,
   });
@@ -1595,6 +1596,9 @@ class ReadPage extends StatefulWidget {
   /// for it (#1354); the platform's own inspector when null.
   final Future<ImportedBook> Function(String path)? offlineBookInspector;
   final OfflineBookExport Function()? offlineExportFactory;
+
+  /// The Android export's background notice (#1351); tests pass their own.
+  final ModelDownloadNotice? bookExportNotice;
 
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
@@ -1975,6 +1979,9 @@ class _ReadPageState extends State<ReadPage>
   // the load succeeds (#940): a failed or stopped load hands over nothing.
   final _systemVoice = SystemVoiceHandoff();
   OfflineBookExport? _offlineExport;
+
+  /// An Android export not yet published, offered as Continue export.
+  PendingBookExport? _pendingExport;
   bool _offlineExportStopRequested = false;
   bool _epubImporting = false;
   int _epubGeneration = 0;
@@ -2762,6 +2769,7 @@ class _ReadPageState extends State<ReadPage>
     _pollSharedText();
     _refreshPending();
     unawaited(_readKeptProfile());
+    if (Platform.isAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
       unawaited(
@@ -4217,25 +4225,40 @@ class _ReadPageState extends State<ReadPage>
     );
   }
 
+  Directory _androidExportRoot(Directory support) =>
+      Directory('${support.path}/audiobook_exports');
+
+  /// An Android export not yet in the person's folder (#1351): offered as
+  /// Continue export, after a Stop, a pause at Android's daily limit, or a
+  /// restart.
+  Future<void> _loadPendingExport() async {
+    try {
+      final pending = await PendingBookExport.latest(
+        _androidExportRoot(await readAppSupportDirectory()),
+      );
+      if (mounted) setState(() => _pendingExport = pending);
+    } on FileSystemException {
+      // Nothing to continue.
+    }
+  }
+
   /// Android (#1350): the same ggtts-book export as Windows, worked in private
   /// storage keyed by the book so Stop or a killed app resumes, and published
   /// into a folder picked with the system picker.
   Future<void> _exportAndroidBook() async {
     const picker = MethodChannel('ggtts/epub_picker');
-    final strings = appStrings(context);
     setState(() {
       _busy = true;
       _error = null;
       _status = 'Choose an EPUB to export.';
     });
     String? handle;
+    PendingBookExport? chosen;
     try {
       final picked = await picker.invokeMapMethod<String, Object?>('pick');
       if (picked == null || !mounted) return;
       handle = picked['handle'] as String;
-      final root = Directory(
-        '${(await readAppSupportDirectory()).path}/audiobook_exports',
-      );
+      final root = _androidExportRoot(await readAppSupportDirectory());
       final place = await keepEpubForExport(picked['path'] as String, root);
       await picker.invokeMethod<bool>('release', {'handle': handle});
       handle = null;
@@ -4245,60 +4268,14 @@ class _ReadPageState extends State<ReadPage>
       final tree = await _pickSharedFolder();
       if (tree == null || !mounted) return;
       final book = await AndroidEpubInspection().inspect(place.epub);
-      final cache = await _cacheDir();
-      if (!mounted) return;
-      final (load, plain) = _offlineExportDocuments(cache);
-      final render = await _narratedExport(place.epub, cache, plain);
-      if (!mounted) return;
-      // Release the resident reader before loading a second model for export.
-      await _resident.invalidate();
-      if (!mounted) return;
-      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
-      setState(() {
-        _offlineExport = job;
-        _offlineExportStopRequested = false;
-        _status = strings.readerExportingAndroid;
-      });
-      final name =
-          await AndroidBookExportRun(
-            place: place,
-            job: job,
-            publish: publishAudiobook,
-          ).run(
-            loadDocument: load,
-            renderDocument: render,
-            tree: tree,
-            title: book.title,
-            format: format,
-            onProgress: (progress) {
-              if (mounted && !_offlineExportStopRequested) {
-                setState(
-                  () => _status = strings.readerExportProgress(
-                    progress.ready,
-                    progress.total,
-                  ),
-                );
-              }
-            },
-            onPublishing: () {
-              if (mounted) setState(() => _status = strings.readerExportSaving);
-            },
-          );
-      if (mounted) {
-        setState(() => _status = strings.readerAudiobookSavedAs(name));
-      }
+      chosen = PendingBookExport(
+        place: place,
+        tree: tree,
+        title: book.title,
+        format: format,
+      );
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          if (_offlineExportStopRequested &&
-              error is GgttsException &&
-              error.code == -5) {
-            _status = 'Export stopped. Progress is kept for resuming.';
-          } else {
-            _error = error.toString();
-          }
-        });
-      }
+      if (mounted) setState(() => _error = error.toString());
     } finally {
       if (handle != null) {
         try {
@@ -4307,6 +4284,117 @@ class _ReadPageState extends State<ReadPage>
           // The snapshot is in the app's cache; it goes with it.
         }
       }
+      if (mounted && chosen == null) setState(() => _busy = false);
+    }
+    if (chosen != null && mounted) await _runAndroidExport(chosen);
+  }
+
+  /// Continue export (#1351): the export not yet published, with the book,
+  /// folder and format it was started with, from the chunks already rendered.
+  Future<void> _continueAndroidExport() async {
+    final pending = _pendingExport;
+    if (_busy || pending == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    await _runAndroidExport(pending);
+  }
+
+  Future<void> _runAndroidExport(PendingBookExport export) async {
+    final strings = appStrings(context);
+    var pausedByLimit = false;
+    try {
+      final cache = await _cacheDir();
+      if (!mounted) return;
+      final (load, plain) = _offlineExportDocuments(cache);
+      final render = await _narratedExport(export.place.epub, cache, plain);
+      if (!mounted) return;
+      // Release the resident reader before loading a second model for export.
+      await _resident.invalidate();
+      if (!mounted) return;
+      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+      setState(() {
+        _offlineExport = job;
+        _offlineExportStopRequested = false;
+        _pendingExport = export;
+        _status = strings.readerExportingAndroid;
+      });
+      // A foreground service with a progress notification keeps the export
+      // rendering while the reader is in the background (#1351). Android ends
+      // it at its daily limit for background work: the render then stops, its
+      // rendered chunks kept, and the reader offers Continue export.
+      final notice = widget.bookExportNotice ?? ModelDownloadNotice.bookExport;
+      final name = await withModelDownloadNotice(
+        notice,
+        export.title.isEmpty ? strings.readerExportAudiobook : export.title,
+        channel: strings.readerBookExportsChannel,
+        onTimeout: () {
+          pausedByLimit = true;
+          job.cancel();
+        },
+        (_) =>
+            AndroidBookExportRun(
+              place: export.place,
+              job: job,
+              publish: publishAudiobook,
+            ).run(
+              loadDocument: load,
+              renderDocument: render,
+              tree: export.tree,
+              title: export.title,
+              format: export.format,
+              onProgress: (progress) {
+                unawaited(
+                  notice.progress(
+                    progress.ready,
+                    progress.total,
+                    text: strings.readerExportProgress(
+                      progress.ready,
+                      progress.total,
+                    ),
+                    paused: strings.readerExportPausedNotice(
+                      progress.ready,
+                      progress.total,
+                    ),
+                  ),
+                );
+                if (mounted && !_offlineExportStopRequested) {
+                  setState(
+                    () => _status = strings.readerExportProgress(
+                      progress.ready,
+                      progress.total,
+                    ),
+                  );
+                }
+              },
+              onPublishing: () {
+                if (mounted) {
+                  setState(() => _status = strings.readerExportSaving);
+                }
+              },
+            ),
+      );
+      if (mounted) {
+        setState(() {
+          _pendingExport = null;
+          _status = strings.readerAudiobookSavedAs(name);
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          final stopped = error is GgttsException && error.code == -5;
+          if (stopped && pausedByLimit) {
+            _status = strings.readerExportPaused;
+          } else if (stopped && _offlineExportStopRequested) {
+            _status = 'Export stopped. Progress is kept for resuming.';
+          } else {
+            _error = error.toString();
+          }
+        });
+      }
+    } finally {
       if (mounted) {
         setState(() {
           _offlineExport = null;
@@ -8546,6 +8634,26 @@ class _ReadPageState extends State<ReadPage>
                                         : null,
                                     icon: const Icon(Icons.download_outlined),
                                     label: Text(strings.readerExportAudiobook),
+                                  ),
+                                if (_pendingExport != null &&
+                                    _offlineExport == null &&
+                                    Platform.isAndroid)
+                                  OutlinedButton.icon(
+                                    key: const Key('continue_export'),
+                                    onPressed:
+                                        !_busy && _caps?['cancellable'] == true
+                                        ? () => unawaited(
+                                            _continueAndroidExport(),
+                                          )
+                                        : null,
+                                    icon: const Icon(Icons.play_arrow_outlined),
+                                    label: Text(
+                                      strings.readerContinueExport(
+                                        _pendingExport!.title.isEmpty
+                                            ? strings.readerExportAudiobook
+                                            : _pendingExport!.title,
+                                      ),
+                                    ),
                                   ),
                                 const SizedBox(height: 12),
                                 if (_importedBook != null &&

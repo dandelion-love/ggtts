@@ -252,4 +252,68 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test('an export not yet published is offered to continue, with its book, '
+      'folder and format, until it is published', () async {
+    final root = Directory('${temp.path}/exports');
+    expect(await PendingBookExport.latest(root), isNull);
+    final tree = Uri.parse('content://provider/tree/books');
+    final place = await keepEpubForExport(epub.path, root);
+    final book = FakeBook(['001_one', '002_two'])..stopAfter = 1;
+    Future<String> publish({
+      required Uri tree,
+      required String source,
+      required String title,
+      required String format,
+    }) async => '$title.$format';
+    Future<String> run(AndroidBookExportPlace at) =>
+        AndroidBookExportRun(place: at, job: job(book), publish: publish).run(
+          loadDocument: const {},
+          renderDocument: const {},
+          tree: tree,
+          title: 'Outing',
+          format: 'flac',
+        );
+    // Stopped, or paused at Android's limit (both are the native stop): kept.
+    await expectLater(run(place), throwsA(isA<GgttsException>()));
+    final pending = await PendingBookExport.latest(root);
+    expect(pending, isNotNull);
+    expect(
+      pending!.place.directory.uri.pathSegments.where((p) => p.isNotEmpty).last,
+      place.directory.uri.pathSegments.where((p) => p.isNotEmpty).last,
+    );
+    expect(pending.tree, tree);
+    expect(pending.title, 'Outing');
+    expect(pending.format, 'flac');
+    // Continue export runs from the record alone, as after a restart.
+    book.stopAfter = null;
+    expect(await run(pending.place), 'Outing.flac');
+    expect(book.rendered, ['001_one', '002_two']);
+    expect(await PendingBookExport.latest(root), isNull);
+  });
+
+  test('a damaged or incomplete record is not offered', () async {
+    final root = Directory('${temp.path}/exports');
+    final place = await keepEpubForExport(epub.path, root);
+    final record = File('${place.directory.path}/${PendingBookExport.file}');
+    for (final body in [
+      '{"tree": "content://p/tree/t", "title": "t", "format": "wav"}',
+      '{"tree": "file:///sdcard", "title": "t", "format": "m4b"}',
+      '{"tree": "content://p/tree/t", "format": "m4b"}',
+      '{"tree": "content://p/tree/t", "ti',
+    ]) {
+      record.writeAsStringSync(body);
+      expect(await PendingBookExport.latest(root), isNull, reason: body);
+    }
+    record.writeAsStringSync(
+      '{"tree": "content://p/tree/t", "title": "t", "format": "m4b"}',
+    );
+    expect(await PendingBookExport.latest(root), isNotNull);
+    File(place.epub).deleteSync();
+    expect(
+      await PendingBookExport.latest(root),
+      isNull,
+      reason: 'no book left to continue',
+    );
+  });
 }

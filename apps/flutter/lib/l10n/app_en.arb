@@ -842,6 +842,27 @@
     }
   },
   "readerExportSaving": "Saving the audiobook to the chosen folder…",
+  "readerBookExportsChannel": "Audiobook exports",
+  "readerExportPaused": "Export paused at Android's background limit. Rendered chapters are kept: Continue export to finish.",
+  "readerExportPausedNotice": "Paused at Android's background limit ({ready} of {total} chapters ready). Open ggtts to continue.",
+  "@readerExportPausedNotice": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerContinueExport": "Continue export: {title}",
+  "@readerContinueExport": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "readerAudiobookSavedAs": "Audiobook saved as {name}.",
   "@readerAudiobookSavedAs": {
     "placeholders": {

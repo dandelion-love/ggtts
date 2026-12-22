@@ -29,6 +29,7 @@ fn book_chunk_samples(engine: &mut dyn Engine, plan: &ChapterPlan, index: usize)
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let generated = engine.generate(&req).unwrap();
     let pcm = engine

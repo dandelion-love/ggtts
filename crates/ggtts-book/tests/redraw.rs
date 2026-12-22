@@ -170,6 +170,7 @@ fn the_planted_draw_is_one_the_judge_rejects() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let g = e.generate(&req).unwrap();
     let pcm = e.decode(&ggtts_core::engine::DecodeRequest::new(&g.units, 0)).unwrap();

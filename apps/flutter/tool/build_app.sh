@@ -3,8 +3,8 @@
 #
 #   apps/flutter/tool/build_app.sh linux|android|android-icl [--no-tests]
 #
-# --no-tests skips the app's own test suites (the audio control and null-backend tests, and through them the read
-# fixture tests) and says so loudly. The Android release and flutter-packaging run them by default.
+# --no-tests skips the app's own test suites (the audio control and null-backend tests, through them the read
+# fixture tests, and on Android the app's Kotlin unit tests) and says so loudly. The Android release and flutter-packaging run them by default.
 set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 platform=${1:-}
@@ -48,6 +48,15 @@ case "$platform" in
     llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
     python3 "$app/tool/check_android_apk.py" "$app/build/app/outputs/flutter-apk/app-release.apk" \
       "$app/android/app/src/main/jniLibs" "$llvm/llvm-nm" "$llvm/llvm-strip" "${checks[@]}"
+    # The app's own Kotlin unit tests (src/test/kotlin: the shared model folder's publish-on-match transactions, its
+    # leases and discovery, the PCM queue, playback). Flutter's build has just written the Gradle wrapper, and Gradle
+    # runs on the JDK Flutter used.
+    if [ "$tests" = 1 ]; then
+      (cd "$app/android" && JAVA_HOME="${FLUTTER_JAVA_HOME:-${JAVA_HOME:-}}" ./gradlew --no-daemon --console=plain \
+        :app:testDebugUnitTest)
+    else
+      echo "build_app: SKIPPED the app's Kotlin unit tests (:app:testDebugUnitTest)" >&2
+    fi
     ;;
   *) echo "usage: $0 linux | android | android-icl [--no-tests]" >&2; exit 2 ;;
 esac

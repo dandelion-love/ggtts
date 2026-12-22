@@ -59,6 +59,7 @@ fn tiny_codes(engine: &mut Qwen3Tts, text: &str) -> Vec<i32> {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     engine
         .generate(&req)
@@ -429,6 +430,7 @@ fn the_trace_changes_no_token_and_no_sample_on_the_tiny_model() {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         };
         let a = plain.generate(&req).unwrap();
         let pa = plain
@@ -746,6 +748,7 @@ fn default_speaker_check(
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let a = unnamed.generate(&req).map_err(|e| e.0)?;
     drop(unnamed);

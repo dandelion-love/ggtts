@@ -449,6 +449,7 @@ fn the_engine_batches_four_chunks_and_refuses_a_steered_one() {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         })
         .collect();
     let split = e.split().unwrap();
@@ -526,6 +527,7 @@ fn a_speculative_voice_is_not_batched() {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         })
         .collect();
     let split = e.split().unwrap();

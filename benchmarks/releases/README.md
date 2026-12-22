@@ -21,6 +21,26 @@ tagging. The tag workflow verifies each file against that inventory, copies the 
 attests them with the release archives, and passes their recorded sums to `verify-published`. The release notes'
 "Measured speed" section links the published assets. Do not attach them manually after publication.
 
+## Device waivers
+
+A release promoted with `scripts/rc_gate.py --device-waiver` records the waiver in its `rc-gate.json`, under
+`device`: the reason (`waiver`), what it covered (`scope`), who gave it and when, and the device run it waived
+(`without_waiver`). There are two scopes:
+
+* `speed`, the default, waives only the speed bars and baseline comparisons. Every functional flow must still have
+  passed on the gated commit.
+* `stage` waives the whole device stage, so the release may have had no passing device run at all.
+
+Each release's own notes say which it used. Releases before the scope was recorded:
+
+| Release | Waiver | Functional flows | Record |
+|---|---|---|---|
+| v1.0.10 | speed only | 11 of 11 passed on the Fold5 | [README](v1.0.10/README.md) |
+| v1.0.11 | speed only (two Fold5 comparisons) | 12 of 12 passed | [README](v1.0.11/README.md) |
+| v1.0.13 | whole stage: device checks and speed | waived, none recorded | [benchmark-waiver.md](v1.0.13/benchmark-waiver.md) |
+| v1.0.14 | speed only | 12 of 12 passed on the Fold3 | [benchmark-waiver.md](v1.0.14/benchmark-waiver.md) |
+| v1.1.0 | speed only | 14 of 14 passed on the Fold3 | [benchmark-waiver.md](v1.1.0/benchmark-waiver.md) |
+
 ## Release timings
 
 Every release also records how long each of its stages took, as start and end times in UTC

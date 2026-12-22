@@ -164,6 +164,7 @@ void main() {
         await t.pumpWidget(
           MaterialApp(
             home: ReadPage(
+              collapseModelWhenReady: false,
               openVoiceStore: () async => library,
               loadSettings: () async => {},
               prepare: (_) async => {

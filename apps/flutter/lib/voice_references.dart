@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_strings.dart';
+import 'pinned_voices.dart';
 import 'voice_reference_store.dart';
 
 const _gap = SizedBox(height: 16);
@@ -17,6 +18,44 @@ const referencePrompts = [
 String _seconds(Duration d) =>
     '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
+/// What the voice selector offers for a loaded model, from its capabilities
+/// and options schema alone, never its engine name (#1314): its built-in
+/// speakers (`capabilities.speaker_names`), the saved clip voices when it
+/// declares references (`capabilities.reference`), and, for a model with no
+/// speakers that takes a read seed, its generated voice.
+({List<String> speakers, bool clips, bool generated}) voiceChoicesOf(
+  Map<String, Object?>? caps, {
+  required bool seedAvailable,
+}) {
+  final speakers =
+      (caps?['speaker_names'] as List?)?.whereType<String>().toList() ??
+      <String>[];
+  return (
+    speakers: speakers,
+    clips: caps?['reference'] is Map,
+    generated: caps != null && speakers.isEmpty && seedAvailable,
+  );
+}
+
+/// Prepare a saved reference for the loaded engine, as Manage voices does:
+/// [prepare] for an engine that clones from the clip itself, else the
+/// platform's Qwen3-TTS encoder. Returns the prepared voice's path.
+Future<String> prepareVoiceReference(
+  VoiceReference item,
+  Future<String?> Function(VoiceReference)? prepare,
+) async {
+  final path = prepare != null
+      ? await prepare(item)
+      : await const MethodChannel('ggtts/voice').invokeMethod<String>(
+          'prepare',
+          {'path': item.sample.path, 'transcript': item.transcript},
+        );
+  if (path == null || path.isEmpty) {
+    throw StateError('Missing prepared voice');
+  }
+  return path;
+}
+
 /// The reader and its interactive catalog share the same menu and selection rules.
 class ReaderVoicePicker extends StatelessWidget {
   const ReaderVoicePicker({
@@ -28,23 +67,60 @@ class ReaderVoicePicker extends StatelessWidget {
     required this.busy,
     required this.onManage,
     required this.onSpeaker,
+    this.pinned = const [],
+    this.pinnedChoice,
+    this.onPinned,
+    this.clips = const [],
+    this.onClip,
+    this.generated = false,
+    this.generatedSeed,
   });
 
   static const _cloneChoice = '\u0000icl';
+  static const _pinPrefix = '\u0000pin:';
+  static const _clipPrefix = '\u0000clip:';
   final String? speaker, cloneName;
   final List<String> voiceOptions;
   final bool speakerAvailable, busy;
   final VoidCallback onManage;
   final ValueChanged<String> onSpeaker;
 
+  /// The loaded model's pinned voices (#1308), listed after its speakers.
+  final List<PinnedVoice> pinned;
+  final PinnedVoice? pinnedChoice;
+  final ValueChanged<PinnedVoice>? onPinned;
+
+  /// The saved clip voices the loaded model can clone from (#1314), listed
+  /// after its speakers; the one in use is the clone choice instead.
+  final List<VoiceReference> clips;
+  final ValueChanged<VoiceReference>? onClip;
+
+  /// Whether the model reads with a voice its seed makes, and no speaker:
+  /// the empty choice is then "Generated · seed N", with [generatedSeed].
+  final bool generated;
+  final int? generatedSeed;
+
   @override
   Widget build(BuildContext context) {
     final strings = appStrings(context);
+    final defaultLabel = !generated
+        ? strings.readerModelDefault
+        : generatedSeed == null
+        ? strings.readerGeneratedDefault
+        : strings.readerGeneratedSeed(generatedSeed!);
+    final listed = [
+      for (final (i, clip) in clips.indexed)
+        if (clip.name != cloneName) (i, clip),
+    ];
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
     return DropdownButtonFormField<String>(
       key: const Key('voice'),
-      initialValue: cloneName != null ? _cloneChoice : speaker ?? '',
+      initialValue: pinned.contains(pinnedChoice)
+          ? '$_pinPrefix${pinned.indexOf(pinnedChoice!)}'
+          : cloneName != null
+          ? _cloneChoice
+          : speaker ?? '',
       isExpanded: true,
       itemHeight: null,
       decoration: InputDecoration(
@@ -65,8 +141,26 @@ class ReaderVoicePicker extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              name.isEmpty ? strings.readerModelDefault : name,
+              name.isEmpty ? defaultLabel : name,
               style: TextStyle(color: colors.onSurface),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        for (final (_, clip) in listed)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              clip.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        for (final pin in pinned)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              strings.readerPinnedVoice(pin.name),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -81,9 +175,36 @@ class ReaderVoicePicker extends StatelessWidget {
           ),
         for (final name in voiceOptions)
           DropdownMenuItem<String>(
+            key: name.isEmpty ? const Key('default_voice') : null,
             value: name,
-            enabled: speakerAvailable || (name.isEmpty && cloneName != null),
-            child: Text(name.isEmpty ? strings.readerModelDefault : name),
+            enabled:
+                speakerAvailable ||
+                (name.isEmpty && (cloneName != null || generated)),
+            child: Text(name.isEmpty ? defaultLabel : name),
+          ),
+        for (final (i, clip) in listed)
+          DropdownMenuItem<String>(
+            key: Key('clip_voice_$i'),
+            value: '$_clipPrefix$i',
+            enabled: onClip != null,
+            child: Row(
+              children: [
+                Icon(Icons.mic_none, size: 18, color: colors.onSurfaceVariant),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(clip.name, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
+          ),
+        for (final (i, pin) in pinned.indexed)
+          DropdownMenuItem<String>(
+            key: Key('pinned_voice_$i'),
+            value: '$_pinPrefix$i',
+            child: Text(
+              strings.readerPinnedVoice(pin.name),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         // null is an action, distinct from the empty model-default speaker.
         DropdownMenuItem<String>(
@@ -116,6 +237,12 @@ class ReaderVoicePicker extends StatelessWidget {
           : (value) {
               if (value == null) {
                 onManage();
+              } else if (value.startsWith(_clipPrefix)) {
+                final i = int.parse(value.substring(_clipPrefix.length));
+                onClip?.call(clips[i]);
+              } else if (value.startsWith(_pinPrefix)) {
+                final i = int.parse(value.substring(_pinPrefix.length));
+                onPinned?.call(pinned[i]);
               } else if (value != _cloneChoice) {
                 onSpeaker(value);
               }
@@ -157,16 +284,7 @@ class _LibraryState extends State<VoiceReferencesPage> {
     if (preparing != null) return;
     setState(() => preparing = item);
     try {
-      final prepare = widget.prepareVoice;
-      final path = prepare != null
-          ? await prepare(item)
-          : await const MethodChannel('ggtts/voice').invokeMethod<String>(
-              'prepare',
-              {'path': item.sample.path, 'transcript': item.transcript},
-            );
-      if (path == null || path.isEmpty) {
-        throw StateError('Missing prepared voice');
-      }
+      final path = await prepareVoiceReference(item, widget.prepareVoice);
       if (mounted) Navigator.of(context).pop((name: item.name, path: path));
     } catch (_) {
       if (!mounted) return;

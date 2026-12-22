@@ -574,7 +574,7 @@ impl<'a> Graph<'a> {
     }
 
     pub(crate) fn linear(&self, w: T, bias: T, x: T) -> T {
-        unsafe { g::ggml_add(self.ctx, g::ggml_mul_mat(self.ctx, w, x), bias) }
+        unsafe { g::ggml_add(self.ctx, crate::backend::mul_mat(self.be.device, self.ctx, w, x), bias) }
     }
 
     /// A residual unit: `x` plus what the unit makes of it.
@@ -606,8 +606,8 @@ impl<'a> Graph<'a> {
         unsafe {
             let frames = (*x).ne[1] as usize;
             let rows = b.out * b.rate;
-            let now = g::ggml_mul_mat(self.ctx, b.now, x);
-            let next = g::ggml_mul_mat(self.ctx, b.next, x);
+            let now = crate::backend::mul_mat(self.be.device, self.ctx, b.now, x);
+            let next = crate::backend::mul_mat(self.be.device, self.ctx, b.next, x);
             let from_before = self.carried_in(rows, 1);
             let landed = match frames {
                 1 => from_before,
@@ -632,7 +632,7 @@ impl<'a> Graph<'a> {
             let all = self.with_past(x, TAPS - 1);
             let mut y = ptr::null_mut();
             for (k, tap) in taps.iter().enumerate() {
-                let term = g::ggml_mul_mat(self.ctx, *tap, self.columns(all, k, columns));
+                let term = crate::backend::mul_mat(self.be.device, self.ctx, *tap, self.columns(all, k, columns));
                 y = if k == 0 { term } else { g::ggml_add(self.ctx, y, term) };
             }
             g::ggml_tanh(self.ctx, g::ggml_add(self.ctx, y, bias))

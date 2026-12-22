@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run CPU checks and both real-engine CUDA probes for promotion.
+"""Run CPU checks and every real-engine CUDA probe (Qwen3-TTS, Kitten-TTS 2, VoxCPM) for promotion.
 
 Two stages may be taken from earlier evidence instead of rerun (CONTRIBUTING.md, "Promotion"):
 
@@ -54,6 +54,9 @@ PROBES = {
     "kitten": {"script": "crates/ggtts-kitten/scripts/cuda_probe.sh", "packages": ("ggtts-kitten", "ggtts-cli"),
                "extra": ("instruments", "docs/instruments"),
                "env": ["GGML_LIB_DIR", "KITTEN_REPO", "S3_GGUF", "REF_LM", "REF_S3", "REF_COND", "VOICE"]},
+    # The parity dumps it reads are the crate's own fixtures; ggtts-cli renders and is refused a device.
+    "voxcpm": {"script": "crates/ggtts-voxcpm/scripts/cuda_probe.sh", "packages": ("ggtts-voxcpm", "ggtts-cli"),
+               "extra": ("instruments", "docs/instruments"), "env": ["VOXCPM_PARITY_MODEL", "VOXCPM_GGUF"]},
 }
 # The machine fields every probe's inputs carry. A difference in any of them refuses reuse, naming it.
 MACHINE_KEYS = ("gpu", "driver", "cuda_home", "cuda_toolkit", "rustflags", "cargo_encoded_rustflags")
@@ -202,11 +205,12 @@ def check_device_report(path, commit, flows, check_speed=None):
     """The device entry for a device_flows.py report: pass only for a passing run of every flow on `commit` that
     meets `check_speed` (device_flows.check_speed at the gated commit), recomputed here from the reads rather than
     taken from the report's own speed_check."""
-    entry = {"status": "fail", "report": str(path)}
+    entry = {"status": "fail", "report": str(path), "functional": "incomplete"}
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return dict(entry, status="incomplete", reason=f"unreadable device report: {exc}")
+        return dict(entry, status="incomplete", reason=f"unreadable device report: {exc}",
+                    functional_reason=f"unreadable device report: {exc}")
     entry.update(phone=data.get("phone"), run_id=data.get("run_id"), commit=data.get("commit"),
                  build=data.get("build"))
     if data.get("started") or data.get("finished"):  # device_flows.py records when its run started and finished
@@ -228,6 +232,12 @@ def check_device_report(path, commit, flows, check_speed=None):
     if failed:
         problems.append("flows failed: " + ", ".join(failed))
     entry["flows"] = {n: ("pass" if seen[n].get("passed") is True else "fail") for n in flows if n in seen}
+    # Everything but speed: what a speed-only waiver still requires (device_stage).
+    if problems:
+        entry["functional"] = "fail" if failed else "incomplete"
+        entry["functional_reason"] = "; ".join(problems)
+    else:
+        entry["functional"] = "pass"
     slow = False
     if check_speed is not None:
         speed = check_speed(data, sizes="size-ladder" in seen)
@@ -275,9 +285,28 @@ def device_stage(args, work, scratch, commit):
     elif args.device_report:
         entry = check_device_report(Path(args.device_report).resolve(), commit, flows, speed)
     if args.device_waiver:
-        entry = {"status": "waived", "waiver": args.device_waiver, "by": os.environ.get("USER")
-                 or os.environ.get("USERNAME"), "at": now(), "without_waiver": entry}
+        return waive_device(entry, args.device_waiver, args.device_waiver_scope)
     return entry
+
+
+# What a --device-waiver covers. "speed": the speed bars and baseline comparisons only, so the run must still have
+# passed every flow on the gated commit from a clean tree. "stage": the whole device stage, with or without a run.
+WAIVER_SCOPES = ("speed", "stage")
+
+
+def waive_device(entry, reason, scope="speed"):
+    """The device entry under a waiver of `scope`. A speed-only waiver passes the stage only when the report was read
+    and every functional check passed; otherwise the run's own fail or incomplete stands, with why the waiver did not
+    cover it. The run is kept under `without_waiver` either way."""
+    if scope not in WAIVER_SCOPES:
+        raise ValueError(f"waiver scope {scope!r}, not one of {', '.join(WAIVER_SCOPES)}")
+    record = {"waiver": reason, "scope": scope, "by": os.environ.get("USER") or os.environ.get("USERNAME"),
+              "at": now(), "without_waiver": entry}
+    if scope == "speed" and entry.get("functional") != "pass":
+        status = entry.get("functional") if entry.get("functional") in ("fail", "incomplete") else "incomplete"
+        why = entry.get("functional_reason") or entry.get("reason") or "no device report"
+        return dict(record, status=status, reason="a speed-only waiver does not cover: " + why)
+    return dict(record, status="waived")
 
 
 def device_gate_times(entry, started, finished):
@@ -287,7 +316,7 @@ def device_gate_times(entry, started, finished):
     with --device-report carries its own run's times (device_flows.py's `started` and `finished`). Anything else,
     such as a waiver with no run behind it, or a report written before device_flows.py recorded its times, has no
     times, and says why."""
-    ran = entry.get("without_waiver", entry) if entry.get("status") == "waived" else entry
+    ran = entry.get("without_waiver", entry)
     if ran.get("command"):
         return timings.stage(started, finished, "rc_gate (device flows run here)")
     run = ran.get("run") or {}
@@ -652,8 +681,12 @@ def main():
                              "every-engine flow; default $GGTTS_FLOW_KITTEN_VOICE, which device_flows.py reads")
     device.add_argument("--device-report", help="a report from apps/flutter/tool/device_flows.py --fresh, run on "
                                                 "the gated commit on a phone host")
-    parser.add_argument("--device-waiver", help="promote without a passing device report; the reason is recorded "
-                                                "in the report, beside whatever the device stage found")
+    parser.add_argument("--device-waiver", help="promote despite the device stage; the reason is recorded in the "
+                                                "report, beside whatever the device stage found")
+    parser.add_argument("--device-waiver-scope", choices=WAIVER_SCOPES, default="speed",
+                        help="what --device-waiver covers: 'speed' (default) waives only the speed bars and baseline "
+                             "comparisons, so every flow must still pass on the gated commit from a clean tree; "
+                             "'stage' waives the whole device stage, including a missing or failed run")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")

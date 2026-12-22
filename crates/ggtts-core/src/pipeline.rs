@@ -73,6 +73,26 @@ pub struct RenderOptions {
     /// Whether a live plan's streamed read holds unavoidable silence at the marks between its chunks
     /// (`render.pause_holds`, #1003, [`crate::planning::LiveHolds`]). A read returned whole never holds.
     pub pause_holds: bool,
+    /// Whether a read anchors its voice on its first chunk (`render.anchor`): on an engine that clones a chunk from
+    /// audio handed with its request ([`Capabilities::chunk_reference`](crate::capabilities::Capabilities::chunk_reference),
+    /// so a model with no speaker and no voice at load), the first chunk long enough sets the voice and every later
+    /// chunk is cloned from its first [`ANCHOR_S`] seconds ([`Work::open_anchor`]). Off, or on any other engine, each
+    /// chunk is drawn as before.
+    pub anchor: bool,
+    /// A voice the read is anchored on from its first chunk, instead of one its first chunk sets: every chunk is
+    /// cloned from it and no new anchor is set. A front end that kept a read's anchor ([`Read::anchor`],
+    /// [`Observers::on_anchor`]) hands it back here so a resume or a later chapter keeps the narrator. It applies only
+    /// where the read anchors at all ([`anchor`](Self::anchor) on an engine with the capability).
+    pub anchor_clip: Option<std::sync::Arc<Anchor>>,
+    /// A new file the anchor a chunk sets is written to ([`crate::clip::write_float_wav`], exactly), before that
+    /// chunk is handed on: a front end keeps the narrator by giving the file back as `render.anchor_clip`. Nothing is
+    /// written for a given anchor.
+    pub anchor_out: Option<std::path::PathBuf>,
+    /// The longest a read's audio may be, in seconds (`render.max_read_s`): the chunk that reaches it is cut there
+    /// and is the read's last, and no later chunk is drawn. `None` reads the whole plan. A preview of a voice reads
+    /// with one ([#1325](https://github.com/dandelion-love/ggtts/issues/1325)); unlike `load.max_audio_s`, which caps
+    /// one chunk's draw and is fixed when the engine loads, it is per read.
+    pub max_read_s: Option<f64>,
     /// What a live read's opening is chosen for (#1003): the profile's [`objectives`](Profile::objectives), with
     /// `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie` over them. The planner takes the same.
     pub objectives: crate::planning::Objectives,
@@ -113,6 +133,10 @@ impl RenderOptions {
             batch_decode: "auto".into(),
             live_plan: false,
             pause_holds: false,
+            anchor: true,
+            anchor_clip: None,
+            anchor_out: None,
+            max_read_s: None,
             objectives: profile.objectives,
             clock: ReadClock::default(),
         }
@@ -222,6 +246,17 @@ pub struct Read {
     /// Predicted output-ready time per piece, from the same live-plan inputs used by hold planning.
     /// `None` when this render had no live playback prediction.
     pub planned_ready_s: Option<Vec<f64>>,
+    /// The voice the read was anchored on ([`RenderOptions::anchor`]): the one it was given, or the one its first
+    /// chunk long enough set; `None` where the read did not anchor.
+    pub anchor: Option<Anchor>,
+}
+
+/// A read's voice anchor: the first [`ANCHOR_S`] seconds of the kept chunk that set it, which every later chunk is
+/// cloned from ([`RenderOptions::anchor`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Anchor {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -449,7 +484,14 @@ pub struct Observers<'a> {
     pub on_start: Option<&'a mut dyn FnMut(&'static str)>,
     /// Plan before generation and hold metadata before each raw chunk callback.
     pub on_progress: Option<ProgressObserver<'a>>,
+    /// Handed the read's anchor the moment a chunk sets it ([`RenderOptions::anchor`]), with that chunk's index, before
+    /// the chunk is kept: a front end that must keep the narrator across a kill stores it here. An error stops the
+    /// read. A given anchor ([`RenderOptions::anchor_clip`]) is not handed back.
+    pub on_anchor: Option<AnchorObserver<'a>>,
 }
+
+/// [`Observers::on_anchor`].
+pub type AnchorObserver<'a> = &'a mut dyn FnMut(usize, &Anchor) -> Result<(), String>;
 
 impl<'a> Observers<'a> {
     pub fn new(events: &'a mut dyn Events, hooks: &'a mut Hooks) -> Self {
@@ -462,7 +504,14 @@ impl<'a> Observers<'a> {
             cancel: None,
             on_start: None,
             on_progress: None,
+            on_anchor: None,
         }
+    }
+
+    /// Hand the read's anchor to `f` when a chunk sets it ([`Observers::on_anchor`]).
+    pub fn with_on_anchor(mut self, f: AnchorObserver<'a>) -> Self {
+        self.on_anchor = Some(f);
+        self
     }
 
     /// Hand the scheduler that will run the read to `f` before any chunk is drawn ([`Observers::on_start`]).
@@ -686,6 +735,52 @@ pub struct Work<'w, 'o> {
     /// of its first chunks are drawn alone. The `auto` scheduler draws by it and the read's holds
     /// ([`crate::planning::LiveHolds`]) are planned on it, so the two cannot disagree (#1003). `None` off a live plan.
     opening: Option<(usize, usize)>,
+    /// Whether this read anchors its voice ([`RenderOptions::anchor`] on an engine that takes a chunk reference).
+    anchoring: bool,
+    /// The voice every later chunk is cloned from, once a chunk has set it: its first [`ANCHOR_S`] seconds of kept
+    /// samples, and their rate.
+    anchor: Option<Anchor>,
+}
+
+/// How much of the anchoring chunk's kept audio later chunks are cloned from, in seconds: enough voice to take, and
+/// few positions of the model's context.
+pub const ANCHOR_S: f64 = 10.0;
+/// The shortest kept chunk a read anchors on, in seconds: a shorter one (a chapter's title, say) is kept as it is and
+/// the next chunk is tried.
+pub const ANCHOR_MIN_S: f64 = 1.0;
+
+/// The first [`ANCHOR_S`] seconds of a kept chunk, when it is at least [`ANCHOR_MIN_S`] long.
+/// The anchor `kept` sets: its first [`ANCHOR_S`] seconds, when it is at least [`ANCHOR_MIN_S`] long. A front end
+/// that draws chunks one at a time ([`render_chunk`]) asks this, so the rule stays here.
+pub fn anchor_of(kept: &KeptChunk) -> Option<Anchor> {
+    let rate = kept.sample_rate;
+    if rate == 0 || (kept.samples.len() as f64) < ANCHOR_MIN_S * f64::from(rate) {
+        return None;
+    }
+    let n = ((ANCHOR_S * f64::from(rate)) as usize).min(kept.samples.len());
+    Some(Anchor {
+        samples: kept.samples[..n].to_vec(),
+        sample_rate: rate,
+    })
+}
+
+/// Whether a read with `opts` on `engine` anchors its voice: `render.anchor` on, on an engine that takes a chunk
+/// reference.
+pub fn anchors(engine: &dyn Engine, opts: &RenderOptions) -> bool {
+    opts.anchor && engine.capabilities().chunk_reference
+}
+
+/// The anchor a read starts with: the one it was given, where it anchors at all.
+fn given_anchor(anchoring: bool, opts: &RenderOptions) -> Option<Anchor> {
+    anchoring.then(|| opts.anchor_clip.as_deref().cloned()).flatten()
+}
+
+/// The chunk reference a request carries for `anchor`.
+fn reference_of(anchor: &Option<Anchor>) -> Option<crate::engine::ChunkReference<'_>> {
+    anchor.as_ref().map(|a| crate::engine::ChunkReference {
+        samples: &a.samples,
+        sample_rate: a.sample_rate,
+    })
 }
 
 /// Where a frame-streamed draw's samples go as they are decoded, with their rate ([`RenderOptions::frame_streams`]).
@@ -722,7 +817,7 @@ impl<'o> Work<'_, 'o> {
         } else {
             None
         };
-        draw_chunk(
+        let kept = draw_chunk(
             &mut self.halves,
             &self.profile,
             &self.chunks[i].text,
@@ -733,7 +828,37 @@ impl<'o> Work<'_, 'o> {
             &mut *self.obs,
             self.stop_on_abort,
             frame_out,
-        )
+            reference_of(&self.anchor),
+        )?;
+        if self.anchoring && self.anchor.is_none() {
+            self.anchor = anchor_of(&kept);
+            if let (Some(a), Some(path)) = (&self.anchor, &self.opts.anchor_out) {
+                crate::clip::write_float_wav(path, &a.samples, a.sample_rate)
+                    .map_err(|e| RenderError::Sink(format!("render.anchor_out: {e}")))?;
+            }
+            if let (Some(a), Some(f)) = (&self.anchor, self.obs.on_anchor.as_mut()) {
+                f(self.index_offset + i, a).map_err(RenderError::Sink)?;
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Whether this read anchors its voice and has not yet: a scheduler must not draw ahead of the chunk that sets it.
+    pub fn awaits_anchor(&self) -> bool {
+        self.anchoring && self.anchor.is_none()
+    }
+
+    /// Render and keep chunks from `first`, in order, until one sets the read's anchor (or the plan ends), and return
+    /// the next chunk to draw. A scheduler calls it before drawing ahead, so no chunk is requested before the voice
+    /// it is cloned from is kept. A read that does not anchor returns `first` at once.
+    pub fn open_anchor(&mut self, first: usize, keep: &mut Keep<'_, 'o>) -> Result<usize, RenderError> {
+        let mut i = first;
+        while self.awaits_anchor() && i < self.len() {
+            let kept = self.render_chunk(i)?;
+            keep(self.observers(), i, kept)?;
+            i += 1;
+        }
+        Ok(i)
     }
 
     /// The render's observers, for `keep`.
@@ -932,6 +1057,9 @@ pub fn render_chunk(
     let mut nowhere = |_: &[f32], _: u32| Ok(());
     let frame_out: Option<&mut FrameOut<'_>> =
         (opts.frame_streams() && (index == 0 || opts.all_frame_streams())).then_some(&mut nowhere);
+    // A chunk drawn alone is cloned from the read's given anchor, as in the read; it never sets one (the caller asks
+    // [`anchor_of`] of what it keeps).
+    let anchor = given_anchor(opts.anchor && caps.chunk_reference, opts);
     draw_chunk(
         &mut halves,
         &profile,
@@ -943,6 +1071,7 @@ pub fn render_chunk(
         obs,
         false,
         frame_out,
+        reference_of(&anchor),
     )
 }
 
@@ -972,6 +1101,7 @@ fn draw_chunk(
     obs: &mut Observers<'_>,
     stop_on_abort: bool,
     mut frame_out: Option<&mut FrameOut<'_>>,
+    reference: Option<crate::engine::ChunkReference<'_>>,
 ) -> Result<KeptChunk, RenderError> {
     // A chunk streamed by frame is heard as it is generated, before the judge sees it: it is drawn once, kept
     // whatever the verdict, and not trimmed, since the trim reads the whole draw's loudest window (contract C6).
@@ -996,6 +1126,7 @@ fn draw_chunk(
                     stop_on_abort,
                     &mut acc,
                     None,
+                    reference,
                 )?;
                 (draw, pcm)
             }
@@ -1011,6 +1142,7 @@ fn draw_chunk(
                 stop_on_abort,
                 &mut acc,
                 None,
+                reference,
             )?,
         };
         // Streamed by frame, the decode ran inside the generation: its time is in the generate stage, and is
@@ -1123,6 +1255,7 @@ fn generate_draw(
     stop_on_abort: bool,
     acc: &mut ChunkDraws,
     request_index: Option<usize>,
+    reference: Option<crate::engine::ChunkReference<'_>>,
 ) -> Result<(GeneratedDraw, Option<(Pcm, Duration)>), RenderError> {
     let cancel = obs.cancel;
     let events = &mut *obs.events;
@@ -1136,6 +1269,7 @@ fn generate_draw(
         draw: k,
         instruction: opts.instruction.as_deref(),
         steer: opts.steer.as_ref(),
+        reference,
     };
     let t0 = tracing.then(std::time::Instant::now);
     if tracing {
@@ -1503,6 +1637,7 @@ pub fn render_plan(
 
 /// Render ordered kept chunks without joining or playback pacing. This is for
 /// resumable sinks that must persist each kept draw before accepting the next.
+/// It returns the read's anchor ([`Read::anchor`]).
 /// `auto` selects an exact scheduler; batched output has a different identity
 /// and is refused until its resume contract can preserve batch composition.
 #[allow(clippy::too_many_arguments)]
@@ -1514,7 +1649,7 @@ pub fn render_kept_plan(
     opts: &RenderOptions,
     obs: &mut Observers<'_>,
     sink: &mut dyn FnMut(usize, KeptChunk) -> Result<(), String>,
-) -> Result<(), RenderError> {
+) -> Result<Option<Anchor>, RenderError> {
     if chunks.is_empty() {
         return Err(RenderError::Empty);
     }
@@ -1550,6 +1685,7 @@ pub fn render_kept_plan(
     let profile = *engine.profile();
     let frame_next = std::cell::Cell::new(0usize);
     let frame_active = std::cell::Cell::new(false);
+    let anchoring = opts.anchor && engine.capabilities().chunk_reference;
     let mut work = Work {
         halves: Halves::of(engine),
         profile,
@@ -1567,6 +1703,8 @@ pub fn render_kept_plan(
         batch_decode: None,
         live: false,
         opening: None,
+        anchoring,
+        anchor: given_anchor(anchoring, opts),
     };
     let mut scheduler: Box<dyn Scheduler> = if opts.scheduler == "auto" {
         if Auto::overlaps(&mut work) {
@@ -1583,7 +1721,9 @@ pub fn render_kept_plan(
     }
     scheduler.run(&mut work, &mut |_, index, kept| {
         sink(index, kept).map_err(RenderError::Sink)
-    })
+    })?;
+    // The anchor the read was given, or the one a chunk set ([`Read::anchor`]).
+    Ok(work.anchor.take())
 }
 
 /// [`render_plan`] with the chunks run through `scheduler`. The join, the output and the level are the same for every
@@ -1638,7 +1778,9 @@ pub(crate) fn render_plan_with_offset(
     // into a raw stream with no read progress, and only where the engine's rate predicts no silence.
     let settled;
     let opts = if opts.stream_unit == crate::variants::AUTO_STREAM_UNIT {
+        // A capped read is cut where a kept chunk reaches the cap, so it streams by chunk.
         let frames_ok = obs.on_progress.is_none()
+            && opts.max_read_s.is_none()
             && matches!(
                 output,
                 Output::Stream {
@@ -1655,6 +1797,13 @@ pub(crate) fn render_plan_with_offset(
         opts
     };
     check_contract(engine, opts)?;
+    if opts.max_read_s.is_some() && opts.frame_streams() {
+        return Err(RenderError::Refused(crate::options::Refusal::new(
+            "render.max_read_s",
+            "a capped read is cut where a kept chunk reaches the cap, and a chunk streamed by frame is heard before \
+             it is kept: stream by chunk",
+        )));
+    }
     // `auto` runs every-chunk frame streaming in order, as sequential does (#800).
     if opts.all_frame_streams() && !matches!(scheduler.name(), "sequential" | "auto") {
         return Err(RenderError::Refused(crate::options::Refusal::new(
@@ -1708,6 +1857,7 @@ pub(crate) fn render_plan_with_offset(
             Some(Streamer::new(StreamSink::Boundaries(sink), StreamMode::Raw, &profile))
         }
     });
+    let engine_anchors = engine.capabilities().chunk_reference;
     check_layer_hooks(engine, obs)?;
     let n = chunks.len();
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
@@ -1778,6 +1928,8 @@ pub(crate) fn render_plan_with_offset(
         batch_decode: None,
         live: stream.borrow().is_some(),
         opening: None,
+        anchoring: opts.anchor && engine_anchors,
+        anchor: given_anchor(opts.anchor && engine_anchors, opts),
     };
     work.opening = Auto::live_opening(&work);
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
@@ -1791,7 +1943,9 @@ pub(crate) fn render_plan_with_offset(
         _ => None,
     };
     // Join as each chunk is kept, in plan order, whatever order the scheduler draws in.
-    let mut keep = |obs: &mut Observers<'_>, i: usize, kept: KeptChunk| -> Result<(), RenderError> {
+    // Where a capped read ends (`max_read_s`): set by the chunk that reaches the cap, which then stops the scheduler.
+    let capped = std::cell::Cell::new(false);
+    let mut keep = |obs: &mut Observers<'_>, i: usize, mut kept: KeptChunk| -> Result<(), RenderError> {
         if opts.all_frame_streams() && (i != frame_next.get() || !frame_active.get()) {
             return Err(RenderError::Engine(EngineError(
                 "frame_all requires ordered sequential chunks".into(),
@@ -1844,6 +1998,18 @@ pub(crate) fn render_plan_with_offset(
         if i == 0 && lead_s > 0.0 {
             samples.resize(samples.len() + held(lead_s), 0.0);
         }
+        // A capped read keeps what fits: the chunk that reaches the cap is cut there and is the last.
+        let cap = opts
+            .max_read_s
+            .map(|s| (s * f64::from(kept.sample_rate)).round() as usize);
+        let mut capped_here = false;
+        if let Some(cap) = cap {
+            let room = cap.saturating_sub(samples.len());
+            if kept.samples.len() >= room {
+                kept.samples.truncate(room);
+                capped_here = true;
+            }
+        }
         // Join as each chunk is kept: the chunk, then its gap unless it is the last.
         let start = samples.len();
         samples.extend_from_slice(&kept.samples);
@@ -1861,11 +2027,20 @@ pub(crate) fn render_plan_with_offset(
                 "frame and kept sample counts differ".into(),
             )));
         }
-        let trailing_hold_samples = if i + 1 < n { held(hold_s) } else { 0 };
-        if i + 1 < n {
-            let gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + trailing_hold_samples;
+        let trailing_hold_samples = if i + 1 < n && !capped_here { held(hold_s) } else { 0 };
+        if i + 1 < n && !capped_here {
+            let mut gap = gap_samples(&profile, &c.punct, c.last_in_para, sample_rate) + trailing_hold_samples;
+            // A gap that reaches the cap ends the read there too.
+            if let Some(cap) = cap {
+                let room = cap.saturating_sub(samples.len());
+                if gap >= room {
+                    gap = room;
+                    capped_here = true;
+                }
+            }
             samples.resize(samples.len() + gap, 0.0);
         }
+        let is_last = i + 1 == n || capped_here;
         if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
             return Err(RenderError::Stopped);
         }
@@ -1912,7 +2087,7 @@ pub(crate) fn render_plan_with_offset(
                 (span.1, samples.len()),
                 boundary.sentence_end,
                 boundary.paragraph_end,
-                i + 1 == n,
+                is_last,
             )?;
         }
         if opts.all_frame_streams() {
@@ -1947,6 +2122,11 @@ pub(crate) fn render_plan_with_offset(
             span,
             stop: last.stop,
         });
+        if capped_here {
+            // Ends the scheduler: no later chunk is drawn, and the read is returned as it stands.
+            capped.set(true);
+            return Err(RenderError::Stopped);
+        }
         Ok(())
     };
     let ran = scheduler.resolve(&mut work);
@@ -1974,9 +2154,13 @@ pub(crate) fn render_plan_with_offset(
             return Err(RenderError::Stopped);
         }
     }
-    scheduler.run(&mut work, &mut keep)?;
+    match scheduler.run(&mut work, &mut keep) {
+        Err(RenderError::Stopped) if capped.get() => {}
+        r => r?,
+    }
     let batches = std::mem::take(&mut work.batches);
     let batch_decode = work.batch_decode;
+    let anchor = work.anchor.take();
     let planned_ready_s = if opts.measure_timings {
         prediction.or_else(predict).map(|p| p.ready_s)
     } else {
@@ -2023,6 +2207,7 @@ pub(crate) fn render_plan_with_offset(
         batches,
         batch_decode,
         planned_ready_s,
+        anchor,
     })
 }
 

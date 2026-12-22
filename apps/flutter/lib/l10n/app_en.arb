@@ -16,6 +16,14 @@
   "settingsDecoderRuntimeHelp": "Prepare the model to list the runtimes it supports.",
   "settingsFastestDefault": "Fastest available (default)",
   "settingsSavedChoice": "{choice} (saved)",
+  "settingsNeedsLiteRtCpuFile": "{choice} (unavailable: needs a LiteRT file for the CPU, which this model does not ship)",
+  "@settingsNeedsLiteRtCpuFile": {
+    "placeholders": {
+      "choice": {
+        "type": "String"
+      }
+    }
+  },
   "@settingsSavedChoice": {
     "placeholders": {
       "choice": {
@@ -686,8 +694,19 @@
   "readerDownloadModel": "Download model",
   "readerDownloadMissing": "Download missing model files",
   "readerRetryPreparation": "Retry preparation",
+  "readerResumeDownload": "Resume download",
+  "readerModelDownloadsChannel": "Model downloads",
+  "readerModelDownloadTitle": "Model download",
+  "readerDownloadInterruptedStatus": "Model download interrupted.",
+  "readerDownloadInterrupted": "Download interrupted at {received} / {total} MB. Resume to continue from there.",
+  "@readerDownloadInterrupted": {
+    "placeholders": {
+      "received": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
   "readerUseFastestScheduler": "Use the fastest available scheduler",
-  "readerUseGgml": "Use the ggml decoder",
+  "readerUseDefaultDecoder": "Use the default decoder",
   "readerChooseModel": "Choose model or files",
   "readerUseSharedText": "Use shared text",
   "readerDiscardSharedText": "Discard shared text",
@@ -696,6 +715,10 @@
   "readerOpenEpub": "Open EPUB",
   "readerOpenBook": "Open book",
   "readerChangeBook": "Change book",
+  "readerShowModel": "Show model and voice settings",
+  "readerHideModel": "Hide model and voice settings",
+  "readerFocus": "Focus on the text",
+  "readerLeaveFocus": "Leave focus mode",
   "readerExportAudiobook": "Export audiobook",
   "readerPreviousChapter": "Previous chapter",
   "readerNextChapter": "Next chapter",
@@ -829,6 +852,10 @@
   "readerAudioSessionFailure": "The audio session could not be closed safely. Restart the app before another read.",
   "readerInterruptedChapter": "Playback was interrupted. Start again from the selected chapter.",
   "readerInterrupted": "Playback was interrupted. Start the read again.",
+  "readerInterruptedFocusTransient": "Another app took the audio for a moment, such as a call or a notification, so the read stopped. Continue reading starts it again.",
+  "readerInterruptedFocus": "Another app started playing audio, so the read stopped. Continue reading starts it again.",
+  "readerInterruptedAppLeft": "The read stopped when the app left the screen. Continue reading starts it again.",
+  "readerContinueReading": "Continue reading",
   "readerReadCouldNotComplete": "The read could not be completed. Check your settings and try again.",
   "readerPresetNeedsModel": "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.",
   "readerStreamingUnavailable": "Selected streaming mode is unavailable for this model. Choose another mode to continue.",
@@ -1206,6 +1233,16 @@
   "readerBenchmarkUnavailable": "unavailable",
   "readerReportMissing": "Report could not be saved.",
   "readerOptimizeFailed": "Could not set up for this device; the install is unchanged.",
+  "readerOptimizeDownloadFailed": "Could not set up for this device: a download failed. The install is unchanged.",
+  "readerOptimizeChecksumFailed": "Could not set up for this device: a downloaded file did not match the release. The install is unchanged.",
+  "readerOptimizeNoFile": "Set up for {profile}; this release has no file for this device.",
+  "@readerOptimizeNoFile": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
   "readerTraceNotRecorded": "not recorded",
   "readerTraceCaptured": "captured",
   "readerTraceInvalidShort": "invalid",
@@ -1563,5 +1600,62 @@
       }
     }
   },
-  "readerLowMemoryContinue": "Load anyway"
+  "readerLowMemoryContinue": "Load anyway",
+  "readerSeedDefault": "Seed: model default",
+  "readerSeed": "Seed {seed}",
+  "@readerSeed": {
+    "placeholders": {
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerPinnedSeed": "{name} · seed {seed}",
+  "@readerPinnedSeed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerRollSeed": "Roll",
+  "readerPreviewSentence": "This is how the voice you rolled sounds.",
+  "readerPreviewPlayed": "Preview played.",
+  "readerPinVoice": "Pin voice",
+  "readerPinName": "Name",
+  "readerPinSave": "Save",
+  "readerPinDefaultName": "{voice} · seed {seed}",
+  "@readerPinDefaultName": {
+    "placeholders": {
+      "voice": {
+        "type": "String"
+      },
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerPinnedVoice": "Pinned · {name}",
+  "@readerPinnedVoice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerRenamePin": "Rename",
+  "readerDeletePin": "Delete pin",
+  "readerSeedExportNote": "Audiobook export reads with the default seed.",
+  "readerGeneratedSeed": "Generated · seed {seed}",
+  "@readerGeneratedSeed": {
+    "placeholders": {
+      "seed": {
+        "type": "int"
+      }
+    }
+  },
+  "readerGeneratedDefault": "Generated · default seed"
 }

@@ -76,6 +76,9 @@ pub(super) fn overlapped<'o>(
         keep(work.observers(), 0, kept)?;
         first = 1;
     }
+    // A read that anchors its voice draws the chunks up to the one that sets it as sequential does, so no chunk is
+    // generated ahead of the voice it is cloned from; the overlap starts after it.
+    let first = work.open_anchor(first, keep)?;
     if first >= n {
         return Ok(());
     }
@@ -88,9 +91,11 @@ pub(super) fn overlapped<'o>(
         opts,
         obs,
         stop_on_abort,
+        anchor,
         ..
     } = work;
     let (profile, seeds, opts, stop_on_abort) = (&*profile, *seeds, *opts, *stop_on_abort);
+    let reference = super::super::reference_of(anchor);
     let Halves::Split(split) = halves else {
         unreachable!("checked above")
     };
@@ -139,6 +144,7 @@ pub(super) fn overlapped<'o>(
                 stop_on_abort,
                 acc,
                 None,
+                reference,
             )
             .map(|(draw, _)| draw)
         };

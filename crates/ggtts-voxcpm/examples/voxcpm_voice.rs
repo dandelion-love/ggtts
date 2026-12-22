@@ -65,6 +65,7 @@ fn run() -> Result<(), String> {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         })
         .map_err(|e| e.0)?;
     let drew = started.elapsed().as_secs_f64();

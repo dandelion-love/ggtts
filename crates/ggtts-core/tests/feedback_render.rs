@@ -100,6 +100,7 @@ fn rejected_draw_flac(opts: &RenderOptions) -> Vec<u8> {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let generated = engine.generate(&req).unwrap();
     let decoded = engine
@@ -190,6 +191,7 @@ fn redrawn_chunks_are_kept_and_match_final_levelled_output_spans() {
         draw: 0,
         instruction: None,
         steer: None,
+        reference: None,
     };
     let generated = rejected_engine.generate(&req).unwrap();
     let decoded = rejected_engine

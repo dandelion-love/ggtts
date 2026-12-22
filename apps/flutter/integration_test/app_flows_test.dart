@@ -304,7 +304,21 @@ class Driver {
     }
   }
 
+  /// Open the model card when it is one line: once a model is ready the card
+  /// collapses, and the voice and the other model controls show only inside
+  /// it. It stays open for the rest of the page's life.
+  Future<void> openModelCard() async {
+    final expand = find.byKey(const Key('model_expand'));
+    if (expand.evaluate().isEmpty) return;
+    await tester.ensureVisible(expand.first);
+    await pump(100);
+    await tester.tap(expand.first);
+    await pump(300);
+  }
+
   Future<void> tap(Finder f) async {
+    // A control inside the collapsed model card is found once it is opened.
+    if (f.evaluate().isEmpty) await openModelCard();
     await tester.ensureVisible(f.first);
     await pump(100);
     await tester.tap(f.first);
@@ -423,6 +437,12 @@ class Driver {
     final observation = observeReplayHandoff
         ? tester.state(find.byType(ReadPage)) as ReplayHandoffObservation
         : null;
+    // A timed read must render so it reports an RTF; only a flow that checks
+    // replay itself lets Speak replay saved audio.
+    (tester.state(
+          find.byType(ReadPage),
+        ) as ReplayHandoffObservation).renderEveryReadForTesting =
+        !observeReplayHandoff;
     final previousReadId = observation?.readIdForTesting;
     final clock = Stopwatch()..start();
     // On the phone's clock, so tool/device_flows.py can match the engine's own
@@ -840,6 +860,7 @@ String shownVoice(Driver d) => find
 /// with no choice, as a tap outside it does: the reader sees no pick at all,
 /// so a clip voice it set aside stays set aside.
 Future<List<String>> voiceMenuUnpicked(Driver d) async {
+  await d.openModelCard();
   final before = shownVoice(d);
   await d.tap(find.byKey(const Key('voice')));
   await d.pump(500);
@@ -866,6 +887,7 @@ Future<List<String>> voiceMenuUnpicked(Driver d) async {
 /// The names the voice menu lists, read by opening it and closing it on the
 /// voice already shown, so the selection is unchanged.
 Future<List<String>> voiceMenu(Driver d) async {
+  await d.openModelCard();
   final before = shownVoice(d);
   await d.tap(find.byKey(const Key('voice')));
   await d.pump(500);
@@ -1551,10 +1573,12 @@ void main() {
         d.mustComplete(await d.speak('$ext clip short line'));
         d.record.notes.add('$ext clip: imported as "$name" and read');
       }
-      // A clip voice belongs to its own engine. Switch to Qwen3-TTS through
-      // Settings with the clip still chosen, as a person would: its list must
-      // not offer the clip, the page says why, and back on [model] the clip
-      // is chosen again.
+      // A prepared clip voice belongs to its own engine. Switch to Qwen3-TTS
+      // through Settings with the clip still chosen, as a person would: the
+      // chosen clip is set aside, the page says why, and back on [model] the
+      // clip is chosen again. A model that declares references lists every
+      // saved clip (#1314), so Qwen3-TTS may offer the clips themselves, to be
+      // prepared for it if picked.
       final clipVoice = shownVoice(d);
       final qwen = models.firstWhere(
         (m) => m.id == 'hk-cantonese-0.6b',
@@ -1567,13 +1591,9 @@ void main() {
       // Read the list without choosing: a choice here, even of the voice
       // already shown, would drop the clip voice for good.
       final qwenVoices = await voiceMenuUnpicked(d);
-      d.record.notes.add('after switching to ${qwen.id}: ${qwenVoices.join(', ')}');
-      final offered = qwenVoices.where((v) => v.startsWith('Flow clip')).toList();
-      if (offered.isNotEmpty) {
-        throw StateError(
-          '${qwen.id} offers clip voices it cannot use: ${offered.join(', ')}',
-        );
-      }
+      d.record.notes.add(
+        'after switching to ${qwen.id}: ${qwenVoices.join(', ')}',
+      );
       if (shownVoice(d).contains(clipVoice)) {
         throw StateError('${qwen.id} kept the clip voice "$clipVoice" chosen');
       }

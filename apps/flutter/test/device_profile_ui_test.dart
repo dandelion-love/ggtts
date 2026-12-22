@@ -54,6 +54,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'device': 'cpu'},
           },

@@ -101,6 +101,55 @@ abstract interface class PlaybackRecoverySource {
   PlaybackRecoveryCandidate? recoveryCandidate();
 }
 
+/// The error text for an Android interruption with coordinator reason [code]
+/// (`InterruptionReason` in PlaybackCoordinator.kt).
+String androidInterruptionMessage(int code) {
+  final cause = switch (code) {
+    1 => 'focus-transient',
+    2 => 'focus',
+    3 => 'activity-stopped',
+    _ => 'output',
+  };
+  return 'Android audio was interrupted ($cause).';
+}
+
+/// An Android output interruption reported when the output is released
+/// (#1342). The coordinator keeps the cause until release, and its release
+/// fails for a session that was interrupted, so the release's failure is the
+/// interruption, not a failed cleanup. A Stop that already ended the read
+/// supersedes it.
+class AndroidOutputInterrupted implements Exception {
+  const AndroidOutputInterrupted(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// The interruption [audio] reports before it is released, or null.
+AndroidOutputInterrupted? pendingOutputInterruption(ReadPlayback audio) {
+  try {
+    audio.state();
+    return null;
+  } on StateError catch (error) {
+    return error.message.startsWith('Android audio was interrupted')
+        ? AndroidOutputInterrupted(error.message)
+        : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Whether Stop left [session]'s output stopped, given the result of its
+/// stop. Throws when the output is live and would not stop. An output
+/// Android already interrupted has nothing left to stop, so Stop is
+/// confirmed: the coordinator refuses to stop a failed session (#1342).
+bool confirmOutputStop(ReadPlayback session, int stopResult) {
+  if (stopResult == 0) return true;
+  if (pendingOutputInterruption(session) != null) return true;
+  if (session.state() != -1) throw StateError('Could not stop audio.');
+  return false;
+}
+
 /// Synchronous per-read output. Other platforms use miniaudio.
 class PlaybackSession
     implements
@@ -244,8 +293,23 @@ class PlaybackSession
   @override
   int state() {
     final value = _native?.state() ?? _callInt('status', '(J)I', [id]);
-    if (value == -2) throw StateError('Android audio was interrupted.');
+    if (value == -2) throw StateError(_interruption());
     return value;
+  }
+
+  /// The interruption with its cause, as the coordinator kept it through
+  /// teardown (#1082): `focus-transient` (a call, a notification), `focus`
+  /// (another app's playback), `activity-stopped` (the app left the screen)
+  /// or `output`. No other app is named; Android does not say which.
+  String _interruption() {
+    if (_native != null) return 'Android audio was interrupted.';
+    int code;
+    try {
+      code = _callInt('reason', '(J)I', [id]);
+    } catch (_) {
+      code = -1;
+    }
+    return androidInterruptionMessage(code);
   }
 
   /// Coherent AudioTrack head snapshot at a validated route revision.
@@ -342,7 +406,7 @@ class PlaybackSession
         buffer.release();
       }
       if (written == -5) return -5;
-      if (written == -3) throw StateError('Android audio was interrupted.');
+      if (written == -3) throw StateError(_interruption());
       if (written < 0) throw StateError('Android audio write failed.');
       if (written == 0) {
         sleep(const Duration(milliseconds: 10));

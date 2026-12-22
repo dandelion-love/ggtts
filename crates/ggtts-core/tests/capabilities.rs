@@ -364,7 +364,7 @@ fn a_kitten_render_with_the_whole_head_records_it() {
 
 #[test]
 fn compiled_devices_restricts_loaded_engine_without_changing_family_contract() {
-    for family in ["qwen3-tts", "kitten-tts-2"] {
+    for family in ["qwen3-tts", "kitten-tts-2", "voxcpm"] {
         let family_caps = Capabilities::of(family).unwrap();
         assert_eq!(family_caps.devices, ["cpu", "cuda"]);
         let cpu = family_caps.clone().compiled_devices(false);

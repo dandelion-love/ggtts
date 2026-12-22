@@ -151,6 +151,9 @@ const BOOK_REPORTS: &str = "a book writes no timing or duration report";
 const BOOK_LOG: &str = "a book writes no log";
 const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text with ggtts-render --codes";
 const BOOK_TIMINGS: &str = "a book does not take it";
+const BOOK_ANCHOR_FILES: &str =
+    "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file";
+const BOOK_PREVIEW: &str = "a book renders whole chapters: cap a preview with ggtts-render or a binding";
 const BOOK_CHUNK: &str =
     "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
 const TEXT_CHUNK: &str = "--text renders its text as one chunk, unplanned";
@@ -187,6 +190,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.first_chunk_ceiling",
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -245,6 +252,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                 &[
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -296,6 +307,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                 ],
                 Refused(BOOK_CHUNK),
             ),
+            // Declared here, not probed, as edge_s: the book's own test renders two chapters and a resume with it.
+            (&["render.anchor"], Carried),
+            (&["render.anchor_clip", "render.anchor_out"], Refused(BOOK_ANCHOR_FILES)),
+            (&["render.max_read_s"], Refused(BOOK_PREVIEW)),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(BOOK_CODES)),
@@ -335,6 +350,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.first_chunk_ceiling",
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -395,6 +414,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.first_chunk_ceiling",
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -460,6 +483,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.first_chunk_ceiling",
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -525,6 +552,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.first_chunk_ceiling",
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -577,6 +608,10 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.first_chunk_ceiling",
                     "render.live_plan",
                     "render.pause_holds",
+                    "render.anchor",
+                    "render.anchor_clip",
+                    "render.anchor_out",
+                    "render.max_read_s",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -2117,6 +2152,28 @@ fn c_abi_probes() -> Vec<Probe> {
 
 /// The C ABI's options documents (`ggtts_load_opts`, `ggtts_render_opts`) on the fake engine: each option where it
 /// is read, or its refusal by name. `plain` is the sample count of the same text rendered with no document.
+/// Render documents naming a missing anchor clip and an existing anchor file under `dir`, each with the refusal the
+/// core gives when it reads the document ([`ggtts_core::options::Options::render_options`]): a front end carries the
+/// option when its render is refused with exactly that, not with a refusal of its own.
+fn anchor_file_documents(dir: &Path) -> Vec<(&'static str, String, String)> {
+    let missing = dir.join("no-narrator.wav");
+    let taken = dir.join("narrator-taken.wav");
+    std::fs::write(&taken, b"x").unwrap();
+    let json = |p: &Path| serde_json::to_string(&p.to_string_lossy()).unwrap();
+    vec![
+        (
+            "render.anchor_clip",
+            format!(r#"{{"render": {{"anchor_clip": {}}}}}"#, json(&missing)),
+            format!("render.anchor_clip: {}: ", missing.display()),
+        ),
+        (
+            "render.anchor_out",
+            format!(r#"{{"render": {{"anchor_out": {}}}}}"#, json(&taken)),
+            format!("render.anchor_out: {} exists: give a new file", taken.display()),
+        ),
+    ]
+}
+
 fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
     use ggtts_ffi::{ggtts_load_opts, ggtts_pcm_free, ggtts_render_opts, GGTTS_ERR_ARG, GGTTS_OK};
     let dir = unique_dir("c-abi");
@@ -2190,6 +2247,17 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
                 GGTTS_ERR_ARG if last_error() == want => Seen::Carried,
                 GGTTS_ERR_ARG if last_error().starts_with(&format!("{key}: ")) => Seen::Refused,
                 code => panic!("c-abi: a load document with {key} gave {code}: {}", last_error()),
+            },
+        );
+    }
+    // The anchor files reach the core, which reads the document and refuses a missing clip or a taken file.
+    for (key, doc, core) in anchor_file_documents(&dir) {
+        push(
+            key,
+            match render(&doc) {
+                (GGTTS_ERR_ARG, _) if last_error().starts_with(&core) => Seen::Carried,
+                (GGTTS_ERR_ARG, _) if last_error().starts_with(&format!("{key}: ")) => Seen::Refused,
+                (code, _) => panic!("c-abi: {key} gave {code}: {}", last_error()),
             },
         );
     }
@@ -2380,6 +2448,17 @@ fn python_probes() -> Vec<Probe> {
                 Err(((ERR_ARG, _), Some(k))) if k == key => Seen::Refused,
                 Err(e) => panic!("python: {key} gave {e:?}"),
                 Ok(_) => Seen::Dropped,
+            },
+        );
+    }
+    // The anchor files reach the core, which reads the document and refuses a missing clip or a taken file.
+    for (key, doc, core) in anchor_file_documents(&dir) {
+        push(
+            key,
+            match render(&doc) {
+                Err(((ERR_ARG, msg), Some(k))) if k == key && msg.starts_with(&core) => Seen::Carried,
+                Err(((ERR_ARG, _), Some(k))) if k == key => Seen::Refused,
+                other => panic!("python: {key} gave {:?}", other.map(|(s, _)| s.len())),
             },
         );
     }
@@ -2723,6 +2802,19 @@ fn kotlin_probes() -> Vec<Probe> {
     let mut push = |key: &str, seen| out.push(("kotlin", key.to_string(), seen));
     let plain = render("{}").unwrap().0;
     let caps = ggtts_core::capabilities::Capabilities::of("fake").unwrap();
+    // The anchor files reach the core, which reads the document and refuses a missing clip or a taken file.
+    let dir = unique_dir("kotlin");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (key, doc, core) in anchor_file_documents(&dir) {
+        push(
+            key,
+            match render(&doc) {
+                Err(((ERR_ARG, msg), Some(k))) if k == key && msg.starts_with(&core) => Seen::Carried,
+                Err(((ERR_ARG, _), Some(k))) if k == key => Seen::Refused,
+                other => panic!("kotlin: {key} gave {:?}", other.map(|(s, _)| s.len())),
+            },
+        );
+    }
     // The sampler settings, frame cap and language in a load document reach the fake engine's capabilities.
     for (key, doc) in sampler_documents() {
         let capability = caps.refusal(&key, None).to_string();
@@ -3319,6 +3411,13 @@ const FLUTTER_CELLS: &[(&str, Cell, &str, &str)] = &[
         Carried,
         "apps/flutter/lib/settings_page.dart",
         "load['codec_litert'] = _codecLitert.text.trim();",
+    ),
+    // #1307: the read's seed, from which every chunk's seed is derived.
+    (
+        "render.seed_salt",
+        Carried,
+        "apps/flutter/lib/read_options.dart",
+        "render['seed_salt'] = readSeedSalt(readSeed);",
     ),
     // #828: the scheduler, offered from the loaded engine's options schema; unset is the engine's auto.
     (

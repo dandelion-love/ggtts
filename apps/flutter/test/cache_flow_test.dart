@@ -31,6 +31,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {
               'load': {
                 'cache_dir': '/chosen/cache',
@@ -71,6 +72,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (doc) async {
             final isOffline = (doc['load'] as Map)['offline'] as bool;
@@ -99,6 +101,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: store.load,
           openSettingsStore: () async => store,
           prepare: (_) async {
@@ -141,6 +144,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: store.load,
           openSettingsStore: () async => store,
           prepare: (doc) async {
@@ -202,6 +206,7 @@ void main() {
         MaterialApp(
           key: ValueKey(message),
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (_) async {
               calls++;

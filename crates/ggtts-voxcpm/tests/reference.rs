@@ -495,6 +495,28 @@ fn same_bits(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
+fn assert_reference_timing(e: &mut VoxCpm, expected: [u64; 4]) {
+    let times = e.split().unwrap().generator.take_component_times().unwrap();
+    let stages = times.trace_stages();
+    for (name, calls) in [
+        "reference_encode",
+        "reference_prime",
+        "reference_cache_hit",
+        "reference_cache_miss",
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        let timing = times.named.iter().flatten().find(|t| t.name == name).unwrap();
+        assert_eq!(timing.calls, calls, "{name}");
+        // A short lookup may finish within the clock resolution.
+        if calls == 0 {
+            assert_eq!(timing.ns, 0, "{name}");
+        }
+        assert!(stages.contains(&(name, (timing.ns / 1_000_000) as u64, calls)));
+    }
+}
+
 /// Audio handed with a chunk request is the chunk's voice, heard as a reference exactly as a load naming the same clip
 /// hears it; the same audio again is not encoded again; and what cannot be served is refused, saying why.
 #[test]
@@ -513,6 +535,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     let mut e = VoxCpm::open(&model, 2, quick()).unwrap();
     assert!(e.capabilities().chunk_reference, "VoxCPM2 declares it");
     let plain = frames(&mut e, 7);
+    assert_reference_timing(&mut e, [0, 0, 0, 0]);
     let mut r = req(TEXT, 7);
     r.reference = Some(ChunkReference {
         samples: &me,
@@ -520,6 +543,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     });
     let draw = |e: &mut VoxCpm, r: &ChunkRequest<'_>| e.generate(r).unwrap().units.as_latents().unwrap().frames.clone();
     let got = draw(&mut e, &r);
+    assert_reference_timing(&mut e, [1, 1, 0, 1]);
     assert!(
         same_bits(&got, &want),
         "a chunk reference is heard as a loaded reference clip is"
@@ -529,6 +553,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     // The next chunk with the same audio encodes nothing; another audio is encoded once, and the first is still kept.
     r.seed = 8;
     let at8 = draw(&mut e, &r);
+    assert_reference_timing(&mut e, [0, 0, 1, 0]);
     assert_eq!(e.generator().reference_encodes(), 1);
     let mut other = r;
     other.reference = Some(ChunkReference {
@@ -537,6 +562,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     });
     assert_ne!(draw(&mut e, &other), draw(&mut e, &r));
     assert_eq!(e.generator().reference_encodes(), 2);
+    assert_reference_timing(&mut e, [1, 1, 1, 1]);
     // A batch of chunks carrying it encodes nothing more.
     let reqs = [r, other];
     {
@@ -550,6 +576,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
         };
         assert_eq!(batch.len(), 2);
     }
+    assert_reference_timing(&mut e, [0, 0, 2, 0]);
     assert_eq!(e.generator().reference_encodes(), 2);
     // A batch of three different references is refused, never drawn with one of them pushed out into no voice.
     clip(&d.join("them.wav"), 16_000, 1.2, 151.0);
@@ -612,4 +639,101 @@ fn a_long_chunk_reference_is_trimmed_to_the_longest_clip() {
     assert_eq!((p.uses, p.clip_s), (Use::Reference, MAX_CLIP_S));
     let trimmed = prepare_samples(&long[..rate as usize * 30], rate, &model, &config(&model), 2).unwrap();
     assert_eq!(p.reference, trimmed.reference);
+}
+
+/// A voice description is taken as upstream VoxCPM2 takes its control instruction: `(description)` in front of the
+/// text, alone, with a reference voice and with a chunk reference, single and batched; the cap follows the text; and a
+/// continued clip and VoxCPM 1.5 refuse one, saying why, before anything is drawn.
+#[test]
+fn a_description_goes_in_front_of_the_text_where_upstream_takes_one() {
+    const CALM: &str = "一位語速較慢、聲音溫和嘅中年男人";
+    let model = roomy(Version::Two);
+    let d = dir("described");
+    clip(&d.join("me.wav"), 16_000, 1.2, 180.0);
+    let said = record(&d, "me.wav", Some(SAID));
+    let described = |seed| ChunkRequest {
+        instruction: Some(CALM),
+        ..req(TEXT, seed)
+    };
+    let draw = |e: &mut VoxCpm, r: &ChunkRequest<'_>| e.generate(r).unwrap().units.as_latents().unwrap().frames.clone();
+
+    // No voice: the description is in front of the text, the cap still the text's, and the draw changes.
+    let mut e = VoxCpm::open(&model, 2, quick()).unwrap();
+    let caps = e.capabilities();
+    assert!(caps.instruction && caps.no_instruction_why.is_none());
+    caps.check_instruction(Some(CALM)).unwrap();
+    let g = e.generator();
+    let (tokens, own) = g.tokens_for(TEXT, Some(CALM));
+    assert_eq!(tokens, g.tokens_for(&format!("({CALM}){TEXT}"), None).0);
+    assert_eq!(
+        own,
+        g.tokens_for(TEXT, None).1,
+        "the cap follows the text, not the description"
+    );
+    assert!(tokens.len() > own);
+    let plain = frames(&mut e, 7);
+    let calm = draw(&mut e, &described(7));
+    assert_ne!(calm, plain, "the description changes the draw");
+    assert!(
+        same_bits(&draw(&mut e, &described(7)), &calm),
+        "and the same request draws the same"
+    );
+    let other = ChunkRequest {
+        instruction: Some("a bright young woman"),
+        ..req(TEXT, 7)
+    };
+    assert_ne!(draw(&mut e, &other), calm, "another description, another draw");
+    let empty = ChunkRequest {
+        instruction: Some(""),
+        ..req(TEXT, 7)
+    };
+    assert!(same_bits(&draw(&mut e, &empty), &plain), "an empty description is none");
+
+    // A chunk reference (a read's anchor) with a description: upstream's controllable cloning. Batched rows draw as
+    // they would alone.
+    let (me, rate) = ggtts_core::clip::read_wav(&d.join("me.wav")).unwrap();
+    let mut anchored = described(7);
+    anchored.reference = Some(ChunkReference {
+        samples: &me,
+        sample_rate: rate,
+    });
+    let mut bare = anchored;
+    bare.instruction = None;
+    let alone = (draw(&mut e, &anchored), draw(&mut e, &bare));
+    assert_ne!(alone.0, alone.1, "the description changes an anchored draw");
+    {
+        let split = e.split().unwrap();
+        let out = split
+            .generator
+            .generate_batch(&[anchored, bare], None, &mut |_, _| {}, &mut |_, _| {})
+            .unwrap();
+        let ggtts_core::cancel::CancelOutcome::Completed(batch) = out else {
+            panic!("a batch nobody cancelled stopped");
+        };
+        let rows: Vec<&Vec<f32>> = batch.iter().map(|g| &g.units.as_latents().unwrap().frames).collect();
+        assert_ne!(rows[0], rows[1], "a batched row carries its own description");
+    }
+
+    // A loaded reference clip takes one too.
+    let mut reference = VoxCpm::open_in_voice(&model, Some(&d.join("me.wav")), 2, quick()).unwrap();
+    assert!(reference.capabilities().instruction);
+    assert_ne!(draw(&mut reference, &described(7)), frames(&mut reference, 7));
+
+    // A continued clip refuses one, as upstream refuses a control instruction beside a prompt's transcript.
+    let mut continued = VoxCpm::open_in_voice(&model, Some(&said), 2, quick()).unwrap();
+    let caps = continued.capabilities();
+    let why = caps.no_instruction_why.clone().expect("a continued clip says why");
+    assert!(
+        !caps.instruction && why.contains("continues a clip with its transcript"),
+        "{why}"
+    );
+    assert_eq!(caps.check_instruction(Some(CALM)).unwrap_err().message, why);
+    assert_eq!(continued.generate(&described(7)).unwrap_err().0, why);
+    assert!(continued.generate(&empty).is_ok(), "an empty description is none");
+
+    // VoxCPM 1.5 takes none.
+    let mut one = VoxCpm::open(&roomy(Version::One), 2, quick()).unwrap();
+    let why = one.capabilities().no_instruction_why.expect("VoxCPM 1.5 says why");
+    assert!(!one.capabilities().instruction && why.contains("VoxCPM2 only"), "{why}");
+    assert_eq!(one.generate(&described(7)).unwrap_err().0, why);
 }

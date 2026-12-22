@@ -140,7 +140,9 @@ A **load** option is fixed when the engine is opened; a **render** option is cho
 (`Options::from_render_json`: the options of one render on an engine already loaded) refuses a load option, for
 example `load.device`, by name.
 
-The style instruction is a render option. The bindings take it at load today, as the default for every render, and
+The style instruction is a render option. On VoxCPM2 it is a voice description: the engine puts it in front of each
+chunk's text in brackets, as upstream VoxCPM2's `(control)text`, with no voice or a reference voice (including a read's
+`render.anchor`). A load that continues a clip with its transcript, and VoxCPM 1.5, refuse one and say why. The bindings take it at load today, as the default for every render, and
 the engine checks it there; moving it is a later step, and this table only records its phase.
 
 ## Sampler settings, frame cap and language
@@ -162,7 +164,7 @@ unset is the value every render had before these options existed, so a render th
 | `load.subtalker_draft_tree` | `--subtalker-draft-tree` | none | a tree of drafted codebooks to verify per code-predictor pass, a JSON file (`draft_tree measure` writes one per node budget), checked in one pass whose mask lets a node see only its ancestors. `{"nodes": [[0], [1], [0, 0], ...]}` ([#724](https://github.com/dandelion-love/ggtts/issues/724)) lists candidate-rank paths and draws every code with the default predictor's own uniform, so the codes are the default's (identity class exact). `{"branching": [4, 1, 1]}` ([#728](https://github.com/dandelion-love/ggtts/issues/728)) samples that many drafts per node at each depth and accepts by multi-round speculative sampling against the residual (identity class distribution, as the chain). Needs `load.subtalker_speculate` above 1, and replaces its chain. |
 | `load.subtalker_threads` | `--subtalker-threads` | 2 on Android, `load.threads` elsewhere | CPU threads for the default code predictor, at most `load.threads`. Its step is about 190 small nodes, so on a phone a few threads beat four ([#585](https://github.com/dandelion-love/ggtts/issues/585)); on Android's persistent pool two beat one ([#984](https://github.com/dandelion-love/ggtts/issues/984)). The talker step and the decoder keep `load.threads`. |
 | `load.decoder_threads` | `--decoder-threads` | `load.threads` | CPU threads for the decoder: Qwen3-TTS's codec decoder ([#595](https://github.com/dandelion-love/ggtts/issues/595)) or VoxCPM's audio decoder. Given or not, the decoder's threads are capped so that they and generation's (on Qwen3-TTS the larger of `load.threads` and `load.subtalker_threads`; on VoxCPM `load.threads`) fit the CPUs the process may use, since under `render.scheduler` `overlapped` they run at once; at the defaults (4 and 4) the cap bites only below 8 CPUs. The decoded samples do not depend on the count. Zero or a negative count is refused. |
-| `load.cpu_threadpool` | `--cpu-threadpool` | `persistent` on Android ([#984](https://github.com/dandelion-love/ggtts/issues/984)), `per_compute` elsewhere | the CPU threads a graph runs on ([#593](https://github.com/dandelion-love/ggtts/issues/593)). `per_compute` is ggml's default: a disposable pool started and joined for every compute, sixteen a frame. `persistent` keeps one pool per CPU backend (the talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads; a compute asking for fewer runs on that many, and the pool never grows. A variant option, identity class `exact`: the codes and samples do not depend on it. Qwen3-TTS only. |
+| `load.cpu_threadpool` | `--cpu-threadpool` | `persistent` for Qwen3-TTS on Android, `per_compute` elsewhere | Qwen3-TTS and VoxCPM. `per_compute` creates a pool per graph. `persistent` keeps one pool per CPU backend for the engine lifetime. VoxCPM requires CPU for this option. Its native ggml workers sleep between graphs on Android. OpenMP builds manage their own workers. Both have identity class `exact`. |
 | `load.max_frames` | `--max-frames` | the engine's own cap | the frame cap of one chunk, in the engine's own frames. Qwen3-TTS: 12.5 frames a second, unset 1200. VoxCPM: 25 latent frames a second, capped at the last whole patch of four; unset is six patches for each text token and ten more |
 | `load.max_audio_s` | `--max-audio-s` | the engine's own cap | the cap of one chunk's draw in seconds of audio, above 0: the draw stops at the last whole frame within it. Works on every engine that caps a draw's length. Refused with `load.max_frames`, which caps the same draw in frames |
 | `load.flow_steps` | `--flow-steps` | the model's own | on an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within the range the engine declares. Fewer steps are faster and coarser |
@@ -190,9 +192,9 @@ from the engine registry:
 | `length_cap` | `load.max_frames`, `load.max_audio_s` | yes | no | yes | no | yes |
 | `codec_runtime` | `load.codec_runtime`, `load.codec_litert` | yes | no | yes | no | no |
 | `decoder_threads` | `load.decoder_threads` | yes | no | yes | no | no |
-| `threadpool` | `load.cpu_threadpool` | yes | no | no | no | no |
+| `threadpool` | `load.cpu_threadpool` | yes | no | yes | no | no |
 | `flow` | `load.flow_steps`, `load.flow_guidance` | no | no | yes | no | yes |
-| `instruction` | `render.instruction` | some checkpoints | no | no | no | no |
+| `instruction` | `render.instruction` | some checkpoints | no | VoxCPM2 | no | no |
 | `steering` | `render.steer` | yes | no | no | no | no |
 | `speakers` | `load.speaker` | yes | no | no | no | no |
 | `full_head` | `load.kitten_full_head` | no | yes | no | no | no |

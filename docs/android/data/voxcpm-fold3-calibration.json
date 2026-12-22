@@ -1,0 +1,1288 @@
+{
+  "format": "ggtts-voxcpm-cost/1",
+  "missing_labels": [
+    "hk-020-a",
+    "hk-020-b",
+    "hk-020-c",
+    "hk-025-a",
+    "hk-025-b",
+    "hk-025-c",
+    "hk-150-a",
+    "hk-150-b",
+    "hk-150-c",
+    "hk-240-a",
+    "hk-240-b",
+    "hk-240-c"
+  ],
+  "fit": {
+    "step_audio_s": 0.16,
+    "flow_evals_per_patch": 20.0,
+    "flow_ms_per_eval": 31.251790493027638,
+    "prefill_ms_per_chunk": 630.0471203333333,
+    "decode_ms_per_patch": 87.70477386934674,
+    "patches_per_spoken_char": 1.4420289855072463,
+    "recurring_ms_per_patch": 711.1836949811557,
+    "component_ms_per_patch": {
+      "flow_solve": 625.0358098605528,
+      "local_encoder": 28.158682425879398,
+      "lm_step": 57.989202694723616
+    },
+    "cold_reads": 6,
+    "hits": 3,
+    "encode_ms_per_opener_s": 494.6431004414125,
+    "prime_ms_per_opener_s": 207.50277339486357,
+    "lookup_ms_per_hit": 1.9599303333333333
+  },
+  "held_out": {
+    "a": {
+      "samples": 4,
+      "median_absolute_relative_error": 0.05458576125826098,
+      "cold_reads": 2,
+      "median_cold_error_ms": 281.57913261751617
+    },
+    "b": {
+      "samples": 4,
+      "median_absolute_relative_error": 0.07184883217502058,
+      "cold_reads": 2,
+      "median_cold_error_ms": 581.6784358144971
+    },
+    "c": {
+      "samples": 4,
+      "median_absolute_relative_error": 0.13588802508626324,
+      "cold_reads": 2,
+      "median_cold_error_ms": 389.3855886855673
+    }
+  },
+  "runs": [
+    {
+      "label": "hk-015-a",
+      "target": 15,
+      "spoken_chars": 13,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 22,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        15
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 88
+        }
+      ],
+      "chunk_count": 1,
+      "first_frames": 88,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2002,
+      "render_ms": 14898,
+      "first_pcm_ms": 886,
+      "audio_s": 3.52,
+      "rtf": 4.232386363636364,
+      "engine_piece_gaps": {
+        "pieces": 22,
+        "count": 21,
+        "count_over_0_8s": 0,
+        "total_s": 10.67,
+        "worst_s": 0.53
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 11434.967497,
+          "calls": 440,
+          "ms_per_call": 25.988562493181817
+        },
+        "local_encoder": {
+          "ms": 528.081354,
+          "calls": 21,
+          "ms_per_call": 25.146731142857146
+        },
+        "lm_step": {
+          "ms": 1013.328334,
+          "calls": 21,
+          "ms_per_call": 48.25373019047619
+        }
+      },
+      "recurring_ms": 12976.377185,
+      "text_prefill": {
+        "ms": 303.12625,
+        "calls": 1,
+        "ms_per_call": 303.12625
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_prime": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        }
+      },
+      "decode_in_generate_ms": 1609
+    },
+    {
+      "label": "hk-015-b",
+      "target": 15,
+      "spoken_chars": 12,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 21,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        14
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 84
+        }
+      ],
+      "chunk_count": 1,
+      "first_frames": 84,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2456,
+      "render_ms": 15303,
+      "first_pcm_ms": 912,
+      "audio_s": 3.36,
+      "rtf": 4.554464285714286,
+      "engine_piece_gaps": {
+        "pieces": 21,
+        "count": 20,
+        "count_over_0_8s": 0,
+        "total_s": 11.17,
+        "worst_s": 0.57
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 11797.579787,
+          "calls": 420,
+          "ms_per_call": 28.089475683333333
+        },
+        "local_encoder": {
+          "ms": 527.261305,
+          "calls": 20,
+          "ms_per_call": 26.36306525
+        },
+        "lm_step": {
+          "ms": 1068.747082,
+          "calls": 20,
+          "ms_per_call": 53.43735410000001
+        }
+      },
+      "recurring_ms": 13393.588174,
+      "text_prefill": {
+        "ms": 254.49599,
+        "calls": 1,
+        "ms_per_call": 254.49599
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_prime": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        }
+      },
+      "decode_in_generate_ms": 1644
+    },
+    {
+      "label": "hk-015-c",
+      "target": 15,
+      "spoken_chars": 13,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 18,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        15
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 72
+        }
+      ],
+      "chunk_count": 1,
+      "first_frames": 72,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2952,
+      "render_ms": 15573,
+      "first_pcm_ms": 1102,
+      "audio_s": 2.88,
+      "rtf": 5.407291666666667,
+      "engine_piece_gaps": {
+        "pieces": 18,
+        "count": 17,
+        "count_over_0_8s": 0,
+        "total_s": 11.75,
+        "worst_s": 0.74
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 11871.781195,
+          "calls": 360,
+          "ms_per_call": 32.97716998611111
+        },
+        "local_encoder": {
+          "ms": 551.940366,
+          "calls": 17,
+          "ms_per_call": 32.46708035294118
+        },
+        "lm_step": {
+          "ms": 1070.815103,
+          "calls": 17,
+          "ms_per_call": 62.98912370588235
+        }
+      },
+      "recurring_ms": 13494.536664,
+      "text_prefill": {
+        "ms": 351.060157,
+        "calls": 1,
+        "ms_per_call": 351.060157
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_prime": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        }
+      },
+      "decode_in_generate_ms": 1715
+    },
+    {
+      "label": "hk-030-a",
+      "target": 30,
+      "spoken_chars": 27,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 44,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        29
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 176
+        }
+      ],
+      "chunk_count": 1,
+      "first_frames": 176,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2404,
+      "render_ms": 33932,
+      "first_pcm_ms": 1235,
+      "audio_s": 7.04,
+      "rtf": 4.819886363636364,
+      "engine_piece_gaps": {
+        "pieces": 44,
+        "count": 43,
+        "count_over_0_8s": 0,
+        "total_s": 25.84,
+        "worst_s": 0.67
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 25986.506345,
+          "calls": 880,
+          "ms_per_call": 29.53012084659091
+        },
+        "local_encoder": {
+          "ms": 1207.966346,
+          "calls": 43,
+          "ms_per_call": 28.09224060465116
+        },
+        "lm_step": {
+          "ms": 2518.73219,
+          "calls": 43,
+          "ms_per_call": 58.57516720930233
+        }
+      },
+      "recurring_ms": 29713.204881,
+      "text_prefill": {
+        "ms": 585.177031,
+        "calls": 1,
+        "ms_per_call": 585.177031
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_prime": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        }
+      },
+      "decode_in_generate_ms": 3612
+    },
+    {
+      "label": "hk-030-b",
+      "target": 30,
+      "spoken_chars": 28,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 37,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        30
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 148
+        }
+      ],
+      "chunk_count": 1,
+      "first_frames": 148,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2749,
+      "render_ms": 31923,
+      "first_pcm_ms": 1327,
+      "audio_s": 5.92,
+      "rtf": 5.392398648648649,
+      "engine_piece_gaps": {
+        "pieces": 37,
+        "count": 36,
+        "count_over_0_8s": 0,
+        "total_s": 24.85,
+        "worst_s": 0.75
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 24336.640198,
+          "calls": 740,
+          "ms_per_call": 32.88735161891892
+        },
+        "local_encoder": {
+          "ms": 1153.129531,
+          "calls": 36,
+          "ms_per_call": 32.031375861111115
+        },
+        "lm_step": {
+          "ms": 2334.609115,
+          "calls": 36,
+          "ms_per_call": 64.85025319444445
+        }
+      },
+      "recurring_ms": 27824.378844000003,
+      "text_prefill": {
+        "ms": 613.152031,
+        "calls": 1,
+        "ms_per_call": 613.152031
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_prime": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        }
+      },
+      "decode_in_generate_ms": 3465
+    },
+    {
+      "label": "hk-030-c",
+      "target": 30,
+      "spoken_chars": 26,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 36,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        29
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 144
+        }
+      ],
+      "chunk_count": 1,
+      "first_frames": 144,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2497,
+      "render_ms": 26592,
+      "first_pcm_ms": 1273,
+      "audio_s": 5.76,
+      "rtf": 4.616666666666666,
+      "engine_piece_gaps": {
+        "pieces": 36,
+        "count": 35,
+        "count_over_0_8s": 0,
+        "total_s": 19.73,
+        "worst_s": 0.58
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 20349.129522,
+          "calls": 720,
+          "ms_per_call": 28.262679891666664
+        },
+        "local_encoder": {
+          "ms": 923.782712,
+          "calls": 35,
+          "ms_per_call": 26.39379177142857
+        },
+        "lm_step": {
+          "ms": 1888.403645,
+          "calls": 35,
+          "ms_per_call": 53.95438985714286
+        }
+      },
+      "recurring_ms": 23161.315878999998,
+      "text_prefill": {
+        "ms": 618.876406,
+        "calls": 1,
+        "ms_per_call": 618.876406
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_prime": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        }
+      },
+      "decode_in_generate_ms": 2795
+    },
+    {
+      "label": "hk-060-a",
+      "target": 60,
+      "spoken_chars": 54,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 64,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        38,
+        22
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 168
+        },
+        {
+          "chunk": 1,
+          "draw": 0,
+          "frames": 88
+        }
+      ],
+      "chunk_count": 2,
+      "first_frames": 168,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 3175,
+      "render_ms": 53364,
+      "first_pcm_ms": 1665,
+      "audio_s": 10.72,
+      "rtf": 4.977985074626865,
+      "engine_piece_gaps": {
+        "pieces": 65,
+        "count": 63,
+        "count_over_0_8s": 1,
+        "total_s": 41.22,
+        "worst_s": 5.17
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 37300.3503,
+          "calls": 1280,
+          "ms_per_call": 29.140898671875
+        },
+        "local_encoder": {
+          "ms": 1667.058857,
+          "calls": 62,
+          "ms_per_call": 26.88804608064516
+        },
+        "lm_step": {
+          "ms": 3293.931195,
+          "calls": 62,
+          "ms_per_call": 53.127922500000004
+        }
+      },
+      "recurring_ms": 42261.340352,
+      "text_prefill": {
+        "ms": 1349.359374,
+        "calls": 2,
+        "ms_per_call": 674.679687
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 3276.343645,
+          "calls": 1,
+          "ms_per_call": 3276.343645
+        },
+        "reference_prime": {
+          "ms": 1361.544583,
+          "calls": 1,
+          "ms_per_call": 1361.544583
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 0.972604,
+          "calls": 1,
+          "ms_per_call": 0.972604
+        }
+      },
+      "decode_in_generate_ms": 5083
+    },
+    {
+      "label": "hk-060-b",
+      "target": 60,
+      "spoken_chars": 54,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 82,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        42,
+        17
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 228
+        },
+        {
+          "chunk": 1,
+          "draw": 0,
+          "frames": 100
+        }
+      ],
+      "chunk_count": 2,
+      "first_frames": 228,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 1980,
+      "render_ms": 65630,
+      "first_pcm_ms": 1301,
+      "audio_s": 13.32,
+      "rtf": 4.927177177177176,
+      "engine_piece_gaps": {
+        "pieces": 83,
+        "count": 81,
+        "count_over_0_8s": 1,
+        "total_s": 51.21,
+        "worst_s": 6.51
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 46159.978055,
+          "calls": 1640,
+          "ms_per_call": 28.146328082317073
+        },
+        "local_encoder": {
+          "ms": 2058.295476,
+          "calls": 80,
+          "ms_per_call": 25.728693449999998
+        },
+        "lm_step": {
+          "ms": 4094.128171,
+          "calls": 80,
+          "ms_per_call": 51.1766021375
+        }
+      },
+      "recurring_ms": 52312.401702,
+      "text_prefill": {
+        "ms": 1050.07948,
+        "calls": 2,
+        "ms_per_call": 525.03974
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 4105.002551,
+          "calls": 1,
+          "ms_per_call": 4105.002551
+        },
+        "reference_prime": {
+          "ms": 1768.020989,
+          "calls": 1,
+          "ms_per_call": 1768.020989
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 1.235729,
+          "calls": 1,
+          "ms_per_call": 1.235729
+        }
+      },
+      "decode_in_generate_ms": 6359
+    },
+    {
+      "label": "hk-060-c",
+      "target": 60,
+      "spoken_chars": 55,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 100,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        46,
+        14
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 308
+        },
+        {
+          "chunk": 1,
+          "draw": 0,
+          "frames": 92
+        }
+      ],
+      "chunk_count": 2,
+      "first_frames": 308,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 2427,
+      "render_ms": 81277,
+      "first_pcm_ms": 1464,
+      "audio_s": 16.2,
+      "rtf": 5.017098765432099,
+      "engine_piece_gaps": {
+        "pieces": 101,
+        "count": 99,
+        "count_over_0_8s": 1,
+        "total_s": 63.87,
+        "worst_s": 7.46
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 57590.54341,
+          "calls": 2000,
+          "ms_per_call": 28.795271704999998
+        },
+        "local_encoder": {
+          "ms": 2606.381616,
+          "calls": 98,
+          "ms_per_call": 26.595730775510205
+        },
+        "lm_step": {
+          "ms": 5205.737499,
+          "calls": 98,
+          "ms_per_call": 53.11977039795918
+        }
+      },
+      "recurring_ms": 65402.662525,
+      "text_prefill": {
+        "ms": 1170.623385,
+        "calls": 2,
+        "ms_per_call": 585.3116925
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 4839.448071,
+          "calls": 1,
+          "ms_per_call": 4839.448071
+        },
+        "reference_prime": {
+          "ms": 1966.363645,
+          "calls": 1,
+          "ms_per_call": 1966.363645
+        },
+        "reference_cache_hit": {
+          "ms": 0.0,
+          "calls": 0,
+          "ms_per_call": null
+        },
+        "reference_cache_miss": {
+          "ms": 1.507395,
+          "calls": 1,
+          "ms_per_call": 1.507395
+        }
+      },
+      "decode_in_generate_ms": 7852
+    },
+    {
+      "label": "hk-100-a",
+      "target": 100,
+      "spoken_chars": 91,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 116,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        38,
+        37,
+        25
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 176
+        },
+        {
+          "chunk": 1,
+          "draw": 0,
+          "frames": 188
+        },
+        {
+          "chunk": 2,
+          "draw": 0,
+          "frames": 100
+        }
+      ],
+      "chunk_count": 3,
+      "first_frames": 176,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 3151,
+      "render_ms": 111647,
+      "first_pcm_ms": 1685,
+      "audio_s": 18.96,
+      "rtf": 5.888554852320675,
+      "engine_piece_gaps": {
+        "pieces": 118,
+        "count": 115,
+        "count_over_0_8s": 2,
+        "total_s": 91.14,
+        "worst_s": 6.79
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 80865.313719,
+          "calls": 2320,
+          "ms_per_call": 34.855738671982756
+        },
+        "local_encoder": {
+          "ms": 3598.918597,
+          "calls": 113,
+          "ms_per_call": 31.84883714159292
+        },
+        "lm_step": {
+          "ms": 7651.709688,
+          "calls": 113,
+          "ms_per_call": 67.71424502654867
+        }
+      },
+      "recurring_ms": 92115.942004,
+      "text_prefill": {
+        "ms": 2387.116561,
+        "calls": 3,
+        "ms_per_call": 795.7055203333333
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 3805.695936,
+          "calls": 1,
+          "ms_per_call": 3805.695936
+        },
+        "reference_prime": {
+          "ms": 1616.502343,
+          "calls": 1,
+          "ms_per_call": 1616.502343
+        },
+        "reference_cache_hit": {
+          "ms": 1.707291,
+          "calls": 1,
+          "ms_per_call": 1.707291
+        },
+        "reference_cache_miss": {
+          "ms": 1.743125,
+          "calls": 1,
+          "ms_per_call": 1.743125
+        }
+      },
+      "decode_in_generate_ms": 11647
+    },
+    {
+      "label": "hk-100-b",
+      "target": 100,
+      "spoken_chars": 89,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 119,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        42,
+        38,
+        18
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 204
+        },
+        {
+          "chunk": 1,
+          "draw": 0,
+          "frames": 196
+        },
+        {
+          "chunk": 2,
+          "draw": 0,
+          "frames": 76
+        }
+      ],
+      "chunk_count": 3,
+      "first_frames": 204,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 3205,
+      "render_ms": 102515,
+      "first_pcm_ms": 1364,
+      "audio_s": 19.44,
+      "rtf": 5.273405349794238,
+      "engine_piece_gaps": {
+        "pieces": 121,
+        "count": 118,
+        "count_over_0_8s": 2,
+        "total_s": 81.91,
+        "worst_s": 6.61
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 74256.13831,
+          "calls": 2380,
+          "ms_per_call": 31.200058113445376
+        },
+        "local_encoder": {
+          "ms": 3353.024164,
+          "calls": 116,
+          "ms_per_call": 28.90538072413793
+        },
+        "lm_step": {
+          "ms": 6933.949941,
+          "calls": 116,
+          "ms_per_call": 59.77543052586207
+        }
+      },
+      "recurring_ms": 84543.112415,
+      "text_prefill": {
+        "ms": 2060.684582,
+        "calls": 3,
+        "ms_per_call": 686.8948606666667
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 3842.371873,
+          "calls": 1,
+          "ms_per_call": 3842.371873
+        },
+        "reference_prime": {
+          "ms": 1657.67526,
+          "calls": 1,
+          "ms_per_call": 1657.67526
+        },
+        "reference_cache_hit": {
+          "ms": 1.97052,
+          "calls": 1,
+          "ms_per_call": 1.97052
+        },
+        "reference_cache_miss": {
+          "ms": 1.286771,
+          "calls": 1,
+          "ms_per_call": 1.286771
+        }
+      },
+      "decode_in_generate_ms": 10346
+    },
+    {
+      "label": "hk-100-c",
+      "target": 100,
+      "spoken_chars": 90,
+      "backend": "ggml-cpu",
+      "scheduler": {
+        "identity": "exact",
+        "name": "sequential"
+      },
+      "patches": 137,
+      "models": [
+        [
+          "model",
+          "2cadf3a26b32085366407c1bf8434268d33e78af094dc1fd0b1c25576eb4f15b"
+        ]
+      ],
+      "sampling": {
+        "flow_guidance": 2.0,
+        "flow_steps": 10
+      },
+      "stream_unit": {
+        "identity": "unmeasured",
+        "name": "frame_all"
+      },
+      "chunk_chars": [
+        37,
+        41,
+        20
+      ],
+      "chunk_frames": [
+        {
+          "chunk": 0,
+          "draw": 0,
+          "frames": 220
+        },
+        {
+          "chunk": 1,
+          "draw": 0,
+          "frames": 212
+        },
+        {
+          "chunk": 2,
+          "draw": 0,
+          "frames": 116
+        }
+      ],
+      "chunk_count": 3,
+      "first_frames": 220,
+      "frame_s": 0.04,
+      "step_audio_s": 0.16,
+      "load_ms": 3181,
+      "render_ms": 131917,
+      "first_pcm_ms": 1738,
+      "audio_s": 22.6,
+      "rtf": 5.837035398230088,
+      "engine_piece_gaps": {
+        "pieces": 139,
+        "count": 136,
+        "count_over_0_8s": 2,
+        "total_s": 107.8,
+        "worst_s": 7.88
+      },
+      "recurring": {
+        "flow_solve": {
+          "ms": 95579.576311,
+          "calls": 2740,
+          "ms_per_call": 34.88305704781022
+        },
+        "local_encoder": {
+          "ms": 4238.470887,
+          "calls": 134,
+          "ms_per_call": 31.630379753731347
+        },
+        "lm_step": {
+          "ms": 9085.313382,
+          "calls": 134,
+          "ms_per_call": 67.80084613432837
+        }
+      },
+      "recurring_ms": 108903.36058,
+      "text_prefill": {
+        "ms": 2487.23828,
+        "calls": 3,
+        "ms_per_call": 829.0794266666667
+      },
+      "decode_ms": 0.0,
+      "narrator": {
+        "reference_encode": {
+          "ms": 4784.15005,
+          "calls": 1,
+          "ms_per_call": 4784.15005
+        },
+        "reference_prime": {
+          "ms": 1971.831406,
+          "calls": 1,
+          "ms_per_call": 1971.831406
+        },
+        "reference_cache_hit": {
+          "ms": 2.20198,
+          "calls": 1,
+          "ms_per_call": 2.20198
+        },
+        "reference_cache_miss": {
+          "ms": 2.178073,
+          "calls": 1,
+          "ms_per_call": 2.178073
+        }
+      },
+      "decode_in_generate_ms": 13686
+    }
+  ]
+}

@@ -86,6 +86,7 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'offline_book_export.dart';
+import 'android_book_export.dart';
 import 'output_timing.dart';
 import 'android_epub_import.dart';
 import 'system_engine.dart';
@@ -1506,6 +1507,8 @@ class ReadPage extends StatefulWidget {
     this.epubPicker,
     this.offlineSavePicker,
     this.offlineExportFactory,
+    this.offlineBookInspector,
+    this.bookExportNotice,
     this.systemEngine,
     this.replayPlayerForTesting,
   });
@@ -1589,7 +1592,13 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final Future<String?> Function()? offlineSavePicker;
   @visibleForTesting
+  /// Reads an EPUB picked for export, to find the reader's kept narrator
+  /// for it (#1354); the platform's own inspector when null.
+  final Future<ImportedBook> Function(String path)? offlineBookInspector;
   final OfflineBookExport Function()? offlineExportFactory;
+
+  /// The Android export's background notice (#1351); tests pass their own.
+  final ModelDownloadNotice? bookExportNotice;
 
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
@@ -1957,6 +1966,10 @@ class _ReadPageState extends State<ReadPage>
   bool _adaptiveMonitorClosing = false;
   final _text = TextEditingController(text: '今日天氣幾好，我哋出去行下啦。');
   final _steering = TextEditingController();
+
+  /// The voice description (#1372), sent as render.instruction when the
+  /// loaded model takes one ([takesDescription]).
+  final _description = TextEditingController();
   String? _steeringPreset;
   SendPort? _control;
   ReadControlGate _gate = ReadControlGate();
@@ -1970,6 +1983,9 @@ class _ReadPageState extends State<ReadPage>
   // the load succeeds (#940): a failed or stopped load hands over nothing.
   final _systemVoice = SystemVoiceHandoff();
   OfflineBookExport? _offlineExport;
+
+  /// An Android export not yet published, offered as Continue export.
+  PendingBookExport? _pendingExport;
   bool _offlineExportStopRequested = false;
   bool _epubImporting = false;
   int _epubGeneration = 0;
@@ -2134,6 +2150,15 @@ class _ReadPageState extends State<ReadPage>
   bool get _seedAvailable =>
       _schema != null && hasSchemaOption(_schema!, 'render', 'seed_salt');
 
+  bool get _descriptionAvailable => takesDescription(_schema, _caps);
+
+  /// The description a read sends: the field's, on a model that takes one.
+  String? get _readDescription {
+    if (!_descriptionAvailable) return null;
+    final text = _description.text.trim();
+    return text.isEmpty ? null : text;
+  }
+
   /// The model a pin belongs to: the catalog release, or the files' path.
   String? get _pinModel {
     final published = _selectedPublishedModel?.id;
@@ -2204,6 +2229,7 @@ class _ReadPageState extends State<ReadPage>
     _speaker = _clone == null ? pin.speaker : null;
     _speakerPicked = true;
     _readSeed = pin.seed;
+    _description.text = pin.description ?? '';
     _pinned = pin;
     _voiceMenuRevision++;
   });
@@ -2242,6 +2268,7 @@ class _ReadPageState extends State<ReadPage>
       clipName: _clone?.name,
       clipPath: _clone?.path,
       anchorPath: anchorPath,
+      description: _readDescription,
     );
     await _savePins([..._pins.where((p) => p != _pinned), pin]);
     if (mounted) {
@@ -2279,6 +2306,49 @@ class _ReadPageState extends State<ReadPage>
         _pinned = null;
       });
     }
+  }
+
+  /// The voice description field (#1372) on a model that takes one. On one
+  /// that does not, nothing, unless a description is set (a pinned voice's, or
+  /// one typed for another model): then a line says it is not used.
+  Widget _descriptionRow(BuildContext context) {
+    final strings = appStrings(context);
+    if (!_descriptionAvailable) {
+      if (_description.text.trim().isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(
+          key: const Key('voice_description_none'),
+          strings.readerNoVoiceDescription,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextField(
+        key: const Key('voice_description'),
+        controller: _description,
+        enabled: !_busy,
+        maxLines: 2,
+        minLines: 1,
+        decoration: InputDecoration(
+          labelText: strings.readerVoiceDescription,
+          hintText: strings.readerVoiceDescriptionHint,
+          border: const OutlineInputBorder(),
+        ),
+        // A pinned voice is its description too: editing it is a new voice.
+        onChanged: (text) {
+          final pinned = _pinned;
+          if (pinned != null && (pinned.description ?? '') != text.trim()) {
+            setState(() {
+              _pinned = null;
+              _voiceMenuRevision++;
+            });
+          }
+        },
+      ),
+    );
   }
 
   Widget _seedRow(BuildContext context) {
@@ -2329,7 +2399,8 @@ class _ReadPageState extends State<ReadPage>
             ),
           ],
           if (seed != null &&
-              (widget.offlineExportEnabledOverride ?? Platform.isWindows))
+              (widget.offlineExportEnabledOverride ??
+                  (Platform.isWindows || Platform.isAndroid)))
             Text(
               strings.readerSeedExportNote,
               style: Theme.of(context).textTheme.bodySmall,
@@ -2756,6 +2827,7 @@ class _ReadPageState extends State<ReadPage>
     _pollSharedText();
     _refreshPending();
     unawaited(_readKeptProfile());
+    if (Platform.isAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
       unawaited(
@@ -4065,8 +4137,338 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  /// The load and render documents a read is drawn with, from the reader's
+  /// settings, model, voice and seed. A book's narrator is kept under them
+  /// ([bookAnchorPath]), so an export finds the narrator through the same
+  /// documents (#1354).
+  (Map<String, Object?>, Map<String, Object?>) _readDocuments(
+    String? cache, {
+    required String steering,
+    required String? speaker,
+  }) {
+    final load = composeLoadDocument(
+      _settings,
+      cache,
+      speaker: speaker,
+      offline: _steeringPreset == null,
+    );
+    final shared = _sharedModelLoad;
+    if (shared != null) {
+      applySharedModelForRead(load, shared, speaker: speaker);
+    } else if (speaker == null) {
+      (load['load'] as Map).remove('speaker');
+    }
+    _applyClone(load);
+    final render = renderOptions(
+      saved: _settings,
+      steering: steering,
+      steeringPreset: _steeringPreset,
+      streamUnit: _streamChoice,
+      supportsStreamUnit:
+          _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      readSeed: _seedAvailable ? _readSeed : null,
+      instruction: _readDescription,
+    );
+    matchPreparedOffline(load, render, _preparedOffline);
+    return (load, render);
+  }
+
+  /// The library a read is saved in.
+  Future<SavedReads> _readLibrary() async => SavedReads(
+    widget.readDirectory == null
+        ? Directory('${(await readAppSupportDirectory()).path}/reads')
+        : await widget.readDirectory!(),
+  );
+
+  /// The narrator the reader kept for [book] under its current settings
+  /// (#1328), or null: on an engine that anchors a read with no voice, an
+  /// export of the book starts from it (#1354).
+  Future<String?> _keptBookNarrator(
+    String epubPath,
+    String? cache,
+    Map<String, Object?> exportRender,
+  ) async {
+    if (!readAnchors(_caps, exportRender)) return null;
+    final inspect =
+        widget.offlineBookInspector ??
+        (Platform.isAndroid
+            ? AndroidEpubInspection().inspect
+            : (String path) => inspectEpub(path));
+    final book = await inspect(epubPath);
+    final (load, render) = _readDocuments(
+      cache,
+      steering: _steering.text,
+      speaker: _speaker,
+    );
+    final path = await bookAnchorPath(
+      library: await _readLibrary(),
+      bookText: book.text,
+      options: {'load_document': load, 'render_document': render},
+      engineBuild: _engineBuild,
+      pins: _sharedModelLoad == null ? const {} : (_sharedModelPins ?? {}),
+    );
+    return chooseAnchor(book: path);
+  }
+
+  /// [render] given the reader's kept narrator for the book at [epubPath]
+  /// as `render.anchor_clip`, when it has one (#1354).
+  Future<Map<String, Object?>> _narratedExport(
+    String epubPath,
+    String? cache,
+    Map<String, Object?> render,
+  ) async {
+    final narrator = await _keptBookNarrator(epubPath, cache, render);
+    if (narrator == null) return render;
+    return {
+      ...render,
+      'render': {...(render['render'] as Map), 'anchor_clip': narrator},
+    };
+  }
+
+  /// The load and render documents an offline book export uses, on every
+  /// platform: the reader's settings, its model and voice, chunk streaming, no
+  /// short opening chunk and the book's own seeds.
+  (Map<String, Object?>, Map<String, Object?>) _offlineExportDocuments(
+    String? cache,
+  ) {
+    final load = composeLoadDocument(
+      _settings,
+      cache,
+      speaker: _speaker,
+      offline: true,
+    );
+    final shared = _sharedModelLoad;
+    if (shared != null) {
+      applySharedModelForRead(load, shared, speaker: _speaker);
+    } else if (_speaker == null) {
+      (load['load'] as Map).remove('speaker');
+    }
+    _applyClone(load);
+    final render = renderOptions(
+      saved: _settings,
+      steering: _steering.text,
+      steeringPreset: _steeringPreset,
+      streamUnit: 'chunk',
+      supportsStreamUnit:
+          _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      readSeed: _seedAvailable ? _readSeed : null,
+      instruction: _readDescription,
+    );
+    render.remove('output');
+    (render['render'] as Map)['first_chunk_ceiling'] = 0;
+    // The read's seed becomes the book's seed root (#1350), so a rolled or
+    // pinned seed reaches the audiobook.
+    final book = bookRenderDocument(render);
+    matchPreparedOffline(load, book, _preparedOffline);
+    return (load, book);
+  }
+
+  Future<String?> _chooseExportFormat() {
+    final strings = appStrings(context);
+    return showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(strings.readerExportFormat),
+        children: [
+          SimpleDialogOption(
+            key: const Key('export_format_m4b'),
+            onPressed: () => Navigator.pop(context, 'm4b'),
+            child: Text(strings.readerExportM4b),
+          ),
+          SimpleDialogOption(
+            key: const Key('export_format_flac'),
+            onPressed: () => Navigator.pop(context, 'flac'),
+            child: Text(strings.readerExportFlac),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Directory _androidExportRoot(Directory support) =>
+      Directory('${support.path}/audiobook_exports');
+
+  /// An Android export not yet in the person's folder (#1351): offered as
+  /// Continue export, after a Stop, a pause at Android's daily limit, or a
+  /// restart.
+  Future<void> _loadPendingExport() async {
+    try {
+      final pending = await PendingBookExport.latest(
+        _androidExportRoot(await readAppSupportDirectory()),
+      );
+      if (mounted) setState(() => _pendingExport = pending);
+    } on FileSystemException {
+      // Nothing to continue.
+    }
+  }
+
+  /// Android (#1350): the same ggtts-book export as Windows, worked in private
+  /// storage keyed by the book so Stop or a killed app resumes, and published
+  /// into a folder picked with the system picker.
+  Future<void> _exportAndroidBook() async {
+    const picker = MethodChannel('ggtts/epub_picker');
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = 'Choose an EPUB to export.';
+    });
+    String? handle;
+    PendingBookExport? chosen;
+    try {
+      final picked = await picker.invokeMapMethod<String, Object?>('pick');
+      if (picked == null || !mounted) return;
+      handle = picked['handle'] as String;
+      final root = _androidExportRoot(await readAppSupportDirectory());
+      final place = await keepEpubForExport(picked['path'] as String, root);
+      await picker.invokeMethod<bool>('release', {'handle': handle});
+      handle = null;
+      if (!mounted) return;
+      final format = await _chooseExportFormat();
+      if (format == null || !mounted) return;
+      final tree = await _pickSharedFolder();
+      if (tree == null || !mounted) return;
+      final book = await AndroidEpubInspection().inspect(place.epub);
+      chosen = PendingBookExport(
+        place: place,
+        tree: tree,
+        title: book.title,
+        format: format,
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (handle != null) {
+        try {
+          await picker.invokeMethod<bool>('release', {'handle': handle});
+        } catch (_) {
+          // The snapshot is in the app's cache; it goes with it.
+        }
+      }
+      if (mounted && chosen == null) setState(() => _busy = false);
+    }
+    if (chosen != null && mounted) await _runAndroidExport(chosen);
+  }
+
+  /// Continue export (#1351): the export not yet published, with the book,
+  /// folder and format it was started with, from the chunks already rendered.
+  Future<void> _continueAndroidExport() async {
+    final pending = _pendingExport;
+    if (_busy || pending == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    await _runAndroidExport(pending);
+  }
+
+  Future<void> _runAndroidExport(PendingBookExport export) async {
+    final strings = appStrings(context);
+    var pausedByLimit = false;
+    try {
+      final cache = await _cacheDir();
+      if (!mounted) return;
+      final (load, plain) = _offlineExportDocuments(cache);
+      final render = await _narratedExport(export.place.epub, cache, plain);
+      if (!mounted) return;
+      // Release the resident reader before loading a second model for export.
+      await _resident.invalidate();
+      if (!mounted) return;
+      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+      setState(() {
+        _offlineExport = job;
+        _offlineExportStopRequested = false;
+        _pendingExport = export;
+        _status = strings.readerExportingAndroid;
+      });
+      // A foreground service with a progress notification keeps the export
+      // rendering while the reader is in the background (#1351). Android ends
+      // it at its daily limit for background work: the render then stops, its
+      // rendered chunks kept, and the reader offers Continue export.
+      final notice = widget.bookExportNotice ?? ModelDownloadNotice.bookExport;
+      final name = await withModelDownloadNotice(
+        notice,
+        export.title.isEmpty ? strings.readerExportAudiobook : export.title,
+        channel: strings.readerBookExportsChannel,
+        onTimeout: () {
+          pausedByLimit = true;
+          job.cancel();
+        },
+        (_) =>
+            AndroidBookExportRun(
+              place: export.place,
+              job: job,
+              publish: publishAudiobook,
+            ).run(
+              loadDocument: load,
+              renderDocument: render,
+              tree: export.tree,
+              title: export.title,
+              format: export.format,
+              onProgress: (progress) {
+                unawaited(
+                  notice.progress(
+                    progress.ready,
+                    progress.total,
+                    text: strings.readerExportProgress(
+                      progress.ready,
+                      progress.total,
+                    ),
+                    paused: strings.readerExportPausedNotice(
+                      progress.ready,
+                      progress.total,
+                    ),
+                  ),
+                );
+                if (mounted && !_offlineExportStopRequested) {
+                  setState(
+                    () => _status = strings.readerExportProgress(
+                      progress.ready,
+                      progress.total,
+                    ),
+                  );
+                }
+              },
+              onPublishing: () {
+                if (mounted) {
+                  setState(() => _status = strings.readerExportSaving);
+                }
+              },
+            ),
+      );
+      if (mounted) {
+        setState(() {
+          _pendingExport = null;
+          _status = strings.readerAudiobookSavedAs(name);
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          final stopped = error is GgttsException && error.code == -5;
+          if (stopped && pausedByLimit) {
+            _status = strings.readerExportPaused;
+          } else if (stopped && _offlineExportStopRequested) {
+            _status = 'Export stopped. Progress is kept for resuming.';
+          } else {
+            _error = error.toString();
+          }
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _offlineExport = null;
+          _busy = false;
+        });
+      }
+    }
+  }
+
   Future<void> _exportOfflineBook() async {
     if (_busy) return;
+    if (Platform.isAndroid && widget.offlineBookPicker == null) {
+      return _exportAndroidBook();
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -4108,34 +4510,9 @@ class _ReadPageState extends State<ReadPage>
       }
       final cache = await _cacheDir();
       if (!mounted) return;
-      final load = composeLoadDocument(
-        _settings,
-        cache,
-        speaker: _speaker,
-        offline: true,
-      );
-      final shared = _sharedModelLoad;
-      if (shared != null) {
-        applySharedModelForRead(load, shared, speaker: _speaker);
-      } else if (_speaker == null) {
-        (load['load'] as Map).remove('speaker');
-      }
-      _applyClone(load);
-      final render = renderOptions(
-        saved: _settings,
-        steering: _steering.text,
-        steeringPreset: _steeringPreset,
-        streamUnit: 'chunk',
-        supportsStreamUnit:
-            _schema != null &&
-            hasSchemaOption(_schema!, 'render', 'stream_unit'),
-      );
-      render.remove('output');
-      (render['render'] as Map)['first_chunk_ceiling'] = 0;
-      // A book derives its seeds from book.seed_root and refuses
-      // render.seed_salt, so an export reads with the default seeds (#1308).
-      (render['render'] as Map).remove('seed_salt');
-      matchPreparedOffline(load, render, _preparedOffline);
+      final (load, plain) = _offlineExportDocuments(cache);
+      final render = await _narratedExport(bookPath, cache, plain);
+      if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
       if (!mounted) return;
@@ -4913,30 +5290,11 @@ class _ReadPageState extends State<ReadPage>
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
         );
       }
-      final load = composeLoadDocument(
-        _settings,
+      final (load, render) = _readDocuments(
         cache,
-        speaker: speaker,
-        offline: _steeringPreset == null,
-      );
-      final shared = _sharedModelLoad;
-      if (shared != null) {
-        applySharedModelForRead(load, shared, speaker: speaker);
-      } else if (speaker == null) {
-        (load['load'] as Map).remove('speaker');
-      }
-      _applyClone(load);
-      final render = renderOptions(
-        saved: _settings,
         steering: steering,
-        steeringPreset: _steeringPreset,
-        streamUnit: _streamChoice,
-        supportsStreamUnit:
-            _schema != null &&
-            hasSchemaOption(_schema!, 'render', 'stream_unit'),
-        readSeed: _seedAvailable ? _readSeed : null,
+        speaker: speaker,
       );
-      matchPreparedOffline(load, render, _preparedOffline);
       // A preview of a rolled voice (#1325) reads at most a few seconds.
       if (previewText != null) {
         (render['render'] as Map)['max_read_s'] = previewSeconds;
@@ -7218,6 +7576,7 @@ class _ReadPageState extends State<ReadPage>
     _readTick.dispose();
     _text.dispose();
     _steering.dispose();
+    _description.dispose();
     super.dispose();
   }
 
@@ -8049,6 +8408,7 @@ class _ReadPageState extends State<ReadPage>
                                   ),
                                   if (_caps != null && _seedAvailable)
                                     _seedRow(context),
+                                  if (_caps != null) _descriptionRow(context),
                                   if (_deviceProfile != null || _caps != null)
                                     Wrap(
                                       key: const Key('device_profile'),
@@ -8327,7 +8687,7 @@ class _ReadPageState extends State<ReadPage>
                                   },
                                 ),
                                 if (widget.offlineExportEnabledOverride ??
-                                    Platform.isWindows)
+                                    (Platform.isWindows || Platform.isAndroid))
                                   OutlinedButton.icon(
                                     key: const Key('export_book'),
                                     onPressed:
@@ -8336,6 +8696,26 @@ class _ReadPageState extends State<ReadPage>
                                         : null,
                                     icon: const Icon(Icons.download_outlined),
                                     label: Text(strings.readerExportAudiobook),
+                                  ),
+                                if (_pendingExport != null &&
+                                    _offlineExport == null &&
+                                    Platform.isAndroid)
+                                  OutlinedButton.icon(
+                                    key: const Key('continue_export'),
+                                    onPressed:
+                                        !_busy && _caps?['cancellable'] == true
+                                        ? () => unawaited(
+                                            _continueAndroidExport(),
+                                          )
+                                        : null,
+                                    icon: const Icon(Icons.play_arrow_outlined),
+                                    label: Text(
+                                      strings.readerContinueExport(
+                                        _pendingExport!.title.isEmpty
+                                            ? strings.readerExportAudiobook
+                                            : _pendingExport!.title,
+                                      ),
+                                    ),
                                   ),
                                 const SizedBox(height: 12),
                                 if (_importedBook != null &&

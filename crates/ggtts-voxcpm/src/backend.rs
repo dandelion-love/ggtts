@@ -85,6 +85,8 @@ pub struct Backend {
     /// The CPU backend under a CUDA one, for the ops CUDA lacks; null on the CPU.
     fallback: g::ggml_backend_t,
     pub(crate) sched: g::ggml_backend_sched_t,
+    // Dropped after Backend::drop frees the scheduler and the backend that uses it.
+    _pool: Option<g::ThreadPool>,
 }
 
 impl Backend {
@@ -102,7 +104,26 @@ impl Backend {
     /// A backend on `device`. On CUDA, the CPU backend (with `threads` threads) runs whatever the CUDA backend
     /// cannot, and `beside` caps only those CPU threads.
     pub fn new(device: Device, threads: usize, beside: Option<i32>) -> Result<Rc<Self>, String> {
+        Self::new_with_pool(device, threads, beside, false)
+    }
+
+    /// A backend with an optional persistent CPU threadpool. Each compute still applies its usual thread cap.
+    pub fn new_with_pool(
+        device: Device,
+        threads: usize,
+        beside: Option<i32>,
+        persistent_pool: bool,
+    ) -> Result<Rc<Self>, String> {
+        if persistent_pool && device != Device::Cpu {
+            return Err("VoxCPM persistent threadpool requires the CPU device".into());
+        }
+
         let threads = threads.max(1);
+        if persistent_pool && threads > 512 {
+            return Err(format!(
+                "VoxCPM persistent pool supports up to 512 threads, got {threads}"
+            ));
+        }
         // SAFETY: constructors; Self owns every handle and frees them in Drop.
         unsafe {
             let cpu = || g::cpu_backend_init(threads as i32);
@@ -159,14 +180,23 @@ impl Backend {
                 }
                 return Err("failed to create the backend scheduler".into());
             }
-            Ok(Rc::new(Backend {
+            let mut owned = Self {
                 device,
                 threads,
                 beside,
                 backend,
                 fallback,
                 sched,
-            }))
+                _pool: None,
+            };
+            if persistent_pool {
+                let pool = g::ThreadPool::new_sleeping(threads as i32)?;
+                if !pool.attach(backend) {
+                    return Err("failed to attach the VoxCPM persistent CPU threadpool".into());
+                }
+                owned._pool = Some(pool);
+            }
+            Ok(Rc::new(owned))
         }
     }
 
@@ -209,7 +239,15 @@ pub fn compute_threads(threads: i32, beside: Option<i32>, allowed: usize) -> i32
 
 #[cfg(test)]
 mod tests {
-    use super::compute_threads;
+    use super::{compute_threads, Backend, Device};
+
+    #[test]
+    fn invalid_persistent_pool_requests_fail_before_native_setup() {
+        for (device, threads, message) in [(Device::Cuda, 4, "CPU device"), (Device::Cpu, 513, "512 threads")] {
+            let err = Backend::new_with_pool(device, threads, None, true).err().unwrap();
+            assert!(err.contains(message), "{err}");
+        }
+    }
 
     /// The decoder beside the generator, at 1, 2 and 4 CPUs and every decoder count up to them: the two ask for no
     /// more CPUs than there are, except that each always keeps one; alone, the decoder keeps its count.

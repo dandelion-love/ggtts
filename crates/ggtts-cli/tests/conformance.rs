@@ -151,8 +151,8 @@ const BOOK_REPORTS: &str = "a book writes no timing or duration report";
 const BOOK_LOG: &str = "a book writes no log";
 const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text with ggtts-render --codes";
 const BOOK_TIMINGS: &str = "a book does not take it";
-const BOOK_ANCHOR_FILES: &str =
-    "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file";
+const BOOK_ANCHOR_OUT: &str =
+    "a book keeps its narrator in its work directory (anchor.f32), so it writes no anchor file";
 const BOOK_PREVIEW: &str = "a book renders whole chapters: cap a preview with ggtts-render or a binding";
 const BOOK_CHUNK: &str =
     "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
@@ -309,7 +309,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             // Declared here, not probed, as edge_s: the book's own test renders two chapters and a resume with it.
             (&["render.anchor"], Carried),
-            (&["render.anchor_clip", "render.anchor_out"], Refused(BOOK_ANCHOR_FILES)),
+            // Declared here, not probed, as edge_s: the book's own test gives a clip, resumes under another and none.
+            (&["render.anchor_clip"], Carried),
+            (&["render.anchor_out"], Refused(BOOK_ANCHOR_OUT)),
             (&["render.max_read_s"], Refused(BOOK_PREVIEW)),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),

@@ -9,6 +9,12 @@
 //! A stored anchor is used only while the chunk that set it is still saved under its chapter's plan: when that chunk
 //! is to be rendered again (a new plan, a refused manifest, a kill before it was saved), the anchor is dropped and the
 //! chunk sets a new one. Chapters before the one that set it are drawn as they were, unanchored.
+//!
+//! A book can instead be given its narrator (`render.anchor_clip`, such as the one a reader kept for the book). The
+//! clip is then stored as the anchor from the first chapter on, `anchor.json` names its hash as `given`, and no chunk
+//! sets one. A render with no clip drops an anchor that was given, so the book anchors on its own chunk again; the clip's
+//! hash is in every chapter's render identity ([`crate::render::render_identity`]), so each chapter drawn under another
+//! clip, or none, is drawn again.
 
 use std::path::{Path, PathBuf};
 
@@ -28,6 +34,21 @@ pub struct Stored {
     /// The chunk's index in that chapter's plan.
     pub chunk: usize,
     pub anchor: Anchor,
+    /// The SHA-256 of the given clip's samples when the book was given its narrator, rather than a chunk setting it.
+    pub given: Option<String>,
+}
+
+impl Stored {
+    /// The anchor for a book given `anchor` as its narrator: every chapter from the first takes it.
+    pub fn given(anchor: Anchor) -> Self {
+        let given = Some(sha256(&bytes_of(&anchor.samples)));
+        Self {
+            chapter: 0,
+            chunk: 0,
+            anchor,
+            given,
+        }
+    }
 }
 
 fn bytes_of(samples: &[f32]) -> Vec<u8> {
@@ -55,6 +76,7 @@ pub fn save(out: &Path, stored: &Stored) -> Result<(), String> {
         "sample_rate": stored.anchor.sample_rate,
         "samples": stored.anchor.samples.len(),
         "sha256": sha256(&bytes),
+        "given": stored.given,
     });
     write_atomic(&out.join(ANCHOR_SAMPLES), &bytes).map_err(|e| format!("{ANCHOR_SAMPLES}: {e}"))?;
     write_atomic(&out.join(ANCHOR_JSON), meta.to_string().as_bytes()).map_err(|e| format!("{ANCHOR_JSON}: {e}"))
@@ -82,6 +104,7 @@ pub fn load(out: &Path) -> Option<Stored> {
             samples,
             sample_rate: u32::try_from(meta["sample_rate"].as_u64()?).ok()?,
         },
+        given: meta["given"].as_str().map(str::to_string),
     })
 }
 

@@ -87,6 +87,11 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
         val resumed: Boolean = false,
     )
     private val pending = mutableMapOf<String, Pending>()
+    /**
+     * Ended transfers whose cleanup failed, kept apart from [pending] so a retried abort or [close] can still clean
+     * up. They never count as running: a failed Stop must not refuse every later begin of the same model (#1339).
+     */
+    private val stuck = mutableMapOf<String, Pending>()
     private var closed = false
 
     fun begin(tree: String, filename: String, size: Long, sha256: String): String =
@@ -204,16 +209,22 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
 
     /** End a transfer: delete its document, or with [keep] leave the bytes for a later transfer to continue. */
     fun abort(token: String, keep: Boolean = false) {
-        val item = checkNotNull(pending[token])
-        // Forgotten only once its document is closed or deleted, so a failed cleanup can be retried.
-        if (keep && !item.failed) item.document.keep() else item.document.discard()
-        pending.remove(token)
+        val item = checkNotNull(pending.remove(token) ?: stuck.remove(token))
+        try {
+            if (keep && !item.failed) item.document.keep() else item.document.discard()
+        } catch (error: Exception) {
+            // The transfer has ended either way. Left in [pending], it refused every later begin of this model in
+            // this process (#1339), and nothing retries a failed Stop. It waits in [stuck] for a retried abort or
+            // close; its leftover document is resumed, named around or retired like any other.
+            stuck[token] = item
+            throw error
+        }
     }
 
     fun close() {
         closed = true
         // A resumable transfer's bytes outlive the app's storage channel, as they outlive a killed process.
-        for (item in pending.values) runCatching {
+        for (item in pending.values + stuck.values) runCatching {
             if (isPartialOf(item.temporaryName, item.size, item.sha256) && !item.failed) {
                 item.document.keep()
             } else {
@@ -221,5 +232,6 @@ internal class SharedModelTransactions(private val backend: SharedModelBackend) 
             }
         }
         pending.clear()
+        stuck.clear()
     }
 }

@@ -31,7 +31,7 @@ class ModelDownloadServiceTest {
 
     @Test
     fun the_service_starts_once_updates_while_running_and_stops_once() {
-        val state = ModelDownloadState()
+        val state = BackgroundWorkState()
         assertFalse("no progress before a start", state.accepts())
         assertFalse("a stop with nothing running does nothing", state.stop())
         assertTrue("the first start starts the service", state.start("VoxCPM2 2B"))
@@ -48,11 +48,133 @@ class ModelDownloadServiceTest {
     fun a_service_that_ended_on_its_own_is_started_again_by_the_next_download() {
         // Android 15 ends a dataSync service at its daily limit (onTimeout), or the system destroys it (onDestroy):
         // the next download must start the service, not only retitle one that is gone.
-        val state = ModelDownloadState()
+        val state = BackgroundWorkState()
         assertTrue(state.start("VoxCPM2 2B"))
         state.ended()
         assertFalse(state.accepts())
         assertTrue("the next start starts the service", state.start("VoxCPM2 2B"))
         assertTrue(state.stop())
+    }
+
+    @Test
+    fun the_export_starts_once_updates_while_running_and_stops_once_apart_from_a_download() {
+        val download = BackgroundWork.states.getValue(BackgroundWorkKind.DOWNLOAD)
+        val export = BackgroundWork.states.getValue(BackgroundWorkKind.EXPORT)
+        assertTrue("the export starts its own service", export.start("The Outing"))
+        assertFalse("a download is not started by an export", download.accepts())
+        assertTrue("a download beside it starts its own", download.start("VoxCPM2 2B"))
+        assertFalse("a second export start only retitles", export.start("The Outing, again"))
+        assertTrue(export.accepts())
+        assertTrue("the download's stop ends only the download", download.stop())
+        assertTrue("the export still takes progress", export.accepts())
+        export.ended()
+        assertFalse("an export ended by Android takes no progress", export.accepts())
+        assertTrue("the next export starts it again", export.start("The Outing"))
+        assertTrue(export.stop())
+        assertFalse(export.stop())
+    }
+
+    @Test
+    fun an_export_is_media_processing_on_android_15_and_data_sync_before() {
+        val mediaProcessing = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        val dataSync = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        assertEquals(mediaProcessing, BackgroundWorkKind.EXPORT.serviceType(35))
+        assertEquals(mediaProcessing, BackgroundWorkKind.EXPORT.serviceType(36))
+        assertEquals(dataSync, BackgroundWorkKind.EXPORT.serviceType(34))
+        assertEquals(dataSync, BackgroundWorkKind.DOWNLOAD.serviceType(35))
+        assertEquals(dataSync, BackgroundWorkKind.DOWNLOAD.serviceType(29))
+    }
+
+    @Test
+    fun each_kind_writes_its_own_figures_unless_the_reader_sent_words() {
+        assertEquals("859 / 1518 MB", BackgroundWorkKind.DOWNLOAD.figures(859_400_000, 1_517_531_200, null))
+        assertEquals("2 / 5", BackgroundWorkKind.EXPORT.figures(2, 5, null))
+        assertEquals("", BackgroundWorkKind.EXPORT.figures(0, 0, null))
+        assertEquals("2 of 5 chapters ready", BackgroundWorkKind.EXPORT.figures(2, 5, "2 of 5 chapters ready"))
+        assertEquals("2 / 5", BackgroundWorkKind.EXPORT.figures(2, 5, " "))
+        assertEquals("the two notices never replace each other",
+            2, BackgroundWorkKind.entries.map { it.notificationId }.toSet().size)
+        assertEquals(2, BackgroundWorkKind.entries.map { it.channelId }.toSet().size)
+        assertEquals(ModelDownloadService.NAME, BackgroundWorkKind.DOWNLOAD.channel)
+        assertEquals(AudiobookExportService.NAME, BackgroundWorkKind.EXPORT.channel)
+    }
+
+    /** An export's state with a counting hold, as the service gives it on Android. */
+    private fun exportWithHold(): Triple<BackgroundWorkState, IntArray, IntArray> {
+        val taken = intArrayOf(0)
+        val released = intArrayOf(0)
+        val state = BackgroundWorkState(BackgroundWorkKind.EXPORT)
+        state.hold = WakeHold({ taken[0]++ }, { released[0]++ })
+        return Triple(state, taken, released)
+    }
+
+    @Test
+    fun an_export_holds_the_cpu_for_exactly_its_life_and_releases_it_on_every_exit() {
+        // Each way an export ends: finished or Stop or a failure (all a stop from the reader), Android's daily limit,
+        // and the system destroying the service.
+        val exits = mapOf<String, (BackgroundWorkState) -> Unit>(
+            "stop" to { it.stop() },
+            "timeout" to { it.timedOut() },
+            "destroyed" to { it.ended() },
+        )
+        for ((exit, end) in exits) {
+            val (state, taken, released) = exportWithHold()
+            assertTrue(state.start("The Outing"))
+            state.began()
+            state.began() // a second start command takes nothing more
+            assertEquals(exit, 1, taken[0])
+            assertTrue(exit, state.hold!!.held)
+            end(state)
+            assertEquals(exit, 1, released[0])
+            assertFalse(exit, state.hold!!.held)
+            // A later exit, or a stop after the timeout, releases nothing twice.
+            state.stop()
+            state.ended()
+            assertEquals(exit, 1, released[0])
+            // The next export takes it again.
+            assertTrue(state.start("The Outing"))
+            state.began()
+            assertEquals(exit, 2, taken[0])
+            state.stop()
+            assertEquals(exit, 2, released[0])
+        }
+    }
+
+    @Test
+    fun no_hold_is_taken_before_a_start_or_by_a_download() {
+        val (state, taken, _) = exportWithHold()
+        state.began()
+        assertEquals("a service beginning with no export running holds nothing", 0, taken[0])
+        val download = BackgroundWorkState(BackgroundWorkKind.DOWNLOAD)
+        var downloadTaken = 0
+        download.hold = WakeHold({ downloadTaken++ }, {})
+        download.start("VoxCPM2 2B")
+        download.began()
+        assertEquals("a download waits on the network and keeps no CPU awake", 0, downloadTaken)
+        assertTrue(BackgroundWorkKind.EXPORT.keepsCpuAwake)
+        assertFalse(BackgroundWorkKind.DOWNLOAD.keepsCpuAwake)
+    }
+
+    @Test
+    fun the_daily_limit_pauses_a_running_export_and_ends_a_download() {
+        val (export, _, released) = exportWithHold()
+        assertFalse("nothing running, nothing to pause", export.timedOut())
+        export.start("The Outing")
+        export.began()
+        assertTrue("a running export is paused and the reader told", export.timedOut())
+        assertFalse(export.accepts())
+        assertEquals(1, released[0])
+        assertTrue("the reader's Continue starts it again", export.start("The Outing"))
+        val download = BackgroundWorkState(BackgroundWorkKind.DOWNLOAD)
+        download.start("VoxCPM2 2B")
+        assertFalse("a download ends at the limit as before", download.timedOut())
+        assertFalse(download.accepts())
+        assertEquals(
+            "the paused notice never replaces the running one",
+            BackgroundWorkKind.EXPORT.notificationId + 1,
+            BackgroundWorkKind.EXPORT.pausedNotificationId,
+        )
+        assertTrue(BackgroundWorkKind.entries.map { it.pausedNotificationId }
+            .none { id -> BackgroundWorkKind.entries.any { it.notificationId == id } })
     }
 }

@@ -588,9 +588,42 @@ impl<'a> Graph<'a> {
 
     /// A causal depthwise convolution of seven taps, `dilation` columns apart.
     pub(crate) fn depthwise(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize) -> T {
+        self.depthwise_impl(
+            x,
+            taps,
+            bias,
+            dilation,
+            cfg!(all(target_os = "android", target_arch = "aarch64")),
+        )
+    }
+
+    fn depthwise_impl(&mut self, x: T, taps: &[T; TAPS], bias: T, dilation: usize, fused: bool) -> T {
+        // SAFETY: with_past builds contiguous f32 columns. Loader::taps and the bias are
+        // channel vectors. ggml copies the input pointers into the node and owns the output.
         unsafe {
             let columns = (*x).ne[1] as usize;
             let all = self.with_past(x, (TAPS - 1) * dilation);
+            if fused && self.be.device == crate::backend::Device::Cpu {
+                let [a, b, c, d, e, f, last] = *taps;
+                let mut args = [all, a, b, c, d, e, f, last, bias];
+                let width = (*x).ne[0];
+                assert!(args
+                    .iter()
+                    .all(|&t| (*t).type_ == g::GGML_TYPE_F32 && g::ggml_is_contiguous(t) && (*t).ne[0] == width));
+                return g::ggml_custom_4d(
+                    self.ctx,
+                    g::GGML_TYPE_F32,
+                    width,
+                    (*x).ne[1],
+                    1,
+                    1,
+                    args.as_mut_ptr(),
+                    args.len() as i32,
+                    Some(depthwise_cpu),
+                    g::GGML_N_TASKS_MAX,
+                    ptr::null_mut(),
+                );
+            }
             let mut y = ptr::null_mut();
             for (k, tap) in taps.iter().enumerate() {
                 let term = g::ggml_mul(self.ctx, self.columns(all, k * dilation, columns), *tap);
@@ -675,9 +708,83 @@ impl crate::runtime::BlockDecoder for Vae {
     }
 }
 
+/// Apply the seven taps in order, then the bias. ggml assigns one disjoint time range to each worker.
+/// The source is the contiguous input including the carried prefix, followed by seven channel vectors and bias.
+///
+/// # Safety
+/// Only for the f32 tensors constructed by Graph::depthwise. All inputs are read-only and live for the call.
+/// The destination is a separate contiguous ggml allocation and ith is in 0..nth.
+unsafe extern "C" fn depthwise_cpu(dst: T, ith: i32, nth: i32, _: *mut std::ffi::c_void) {
+    unsafe {
+        let cols = (*dst).ne[1] as usize;
+        let width = (*dst).ne[0] as usize;
+        let start = cols * ith as usize / nth as usize;
+        let end = cols * (ith as usize + 1) / nth as usize;
+        if start == end {
+            return;
+        }
+        let src = (*dst).src;
+        let all = src[0];
+        let reach = (*all).ne[1] as usize - cols;
+        let stride = reach / (TAPS - 1) * width;
+        let count = (end - start) * width;
+        let input = std::slice::from_raw_parts((*all).data.cast::<f32>().add(start * width), count + reach * width);
+        let out = std::slice::from_raw_parts_mut((*dst).data.cast::<f32>().add(start * width), count);
+        let weight = |i: usize| std::slice::from_raw_parts((*src[i + 1]).data.cast::<f32>(), width);
+        let [a, b, c, d, e, f, g, bias] = std::array::from_fn(weight);
+        for (t, row) in out.chunks_exact_mut(width).enumerate() {
+            let at = |k: usize| &input[t * width + k * stride..][..width];
+            let [x0, x1, x2, x3, x4, x5, x6] = std::array::from_fn(at);
+            for j in 0..width {
+                row[j] = x0[j] * a[j]
+                    + x1[j] * b[j]
+                    + x2[j] * c[j]
+                    + x3[j] * d[j]
+                    + x4[j] * e[j]
+                    + x5[j] * f[j]
+                    + x6[j] * g[j]
+                    + bias[j];
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::half;
+
+    #[test]
+    fn fused_depthwise_preserves_bits_and_carried_prefix() {
+        use super::{Backend, Graph, TAPS};
+        let values = |n: usize, seed: usize| {
+            (0..n)
+                .map(|i| ((i * 71 + seed * 17) % 113) as f32 / 37.0 - 1.5)
+                .collect::<Vec<_>>()
+        };
+        for threads in [1, 4] {
+            let be = Backend::cpu(threads).unwrap();
+            for (width, columns, dilation) in [(3, 1, 9), (16, 5, 3), (65, 127, 1), (128, 77, 9)] {
+                let state = [values(width * (TAPS - 1) * dilation, 2)];
+                let run = |fused| {
+                    let mut gr = Graph::new(&be, &state).unwrap();
+                    let x = gr.input(width, columns, &values(width * columns, 3));
+                    let taps = std::array::from_fn(|k| gr.input(width, 1, &values(width, k + 5)));
+                    let bias = gr.input(width, 1, &values(width, 12));
+                    let y = gr.depthwise_impl(x, &taps, bias, dilation, fused);
+                    let (out, next) = gr.run(y).unwrap();
+                    out.into_iter()
+                        .chain(next.into_iter().flatten())
+                        .map(f32::to_bits)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    run(true),
+                    run(false),
+                    "{width}x{columns} dilation {dilation} threads {threads}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn sixteen_bit_floats_read_as_their_values() {

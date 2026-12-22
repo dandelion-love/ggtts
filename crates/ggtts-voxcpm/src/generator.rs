@@ -1274,6 +1274,18 @@ impl Model {
         t: f32,
         both: bool,
     ) -> Result<Vec<Vec<f32>>, String> {
+        self.velocity_at(x, previous, steers, t, both, None)
+    }
+
+    fn velocity_at(
+        &self,
+        x: &[f32],
+        previous: &[f32],
+        steers: &[&[f32]],
+        t: f32,
+        both: bool,
+        slot: Option<&mut Vec<f32>>,
+    ) -> Result<Vec<Vec<f32>>, String> {
         let c = &self.config;
         let (feat, frames, width) = (c.feat_dim as usize, c.patch_size as usize, c.flow.hidden as usize);
         let r = steers.len();
@@ -1287,9 +1299,17 @@ impl Model {
             gr.linear(mlp[1], h)
         };
         // The second embedding is of a time difference the released models always leave at zero.
-        let time = embed(&mut gr, t, &self.time);
-        let delta = embed(&mut gr, 0.0, &self.delta_time);
-        let time = unsafe { g::ggml_add(ctx, time, delta) };
+        // Time is a function of the schedule and weights alone. Retain the first patch's
+        // projected vector, never a graph pointer or a voice-dependent activation.
+        let save = slot.as_ref().is_some_and(|v| v.is_empty());
+        let time = match slot.as_deref() {
+            Some(v) if !v.is_empty() => gr.input(&[width], v),
+            _ => {
+                let time = embed(&mut gr, t, &self.time);
+                let delta = embed(&mut gr, 0.0, &self.delta_time);
+                unsafe { g::ggml_add(ctx, time, delta) }
+            }
+        };
         let cond = gr.linear(self.flow_cond, previous);
         let noisy = gr.linear(self.flow_in, x);
         let mut seq: T = ptr::null_mut();
@@ -1336,10 +1356,17 @@ impl Model {
         let sequences = r * if both { 2 } else { 1 };
         let read = gr.stack(&self.flow, seq, &vec![None; sequences]);
         let n = lead + frames;
-        let outs: Vec<T> = (0..sequences)
+        let mut outs: Vec<T> = (0..sequences)
             .map(|si| gr.output(gr.linear(self.flow_out, gr.columns(read, si * n + lead, frames))))
             .collect();
-        gr.run(&outs)
+        if save {
+            outs.push(gr.output(time));
+        }
+        let mut values = gr.run(&outs)?;
+        if let Some(slot) = slot.filter(|_| save) {
+            *slot = values.pop().expect("time output");
+        }
+        Ok(values)
     }
 
     /// Generate latent patches for `tokens` (a request: the text's tokens, then the audio-start token).
@@ -1460,6 +1487,14 @@ impl Model {
             }
         }
         let schedule = solver::steps(first.steps);
+        // Local to this draw and shared across all active rows, including replacements.
+        // Bound scratch for custom long schedules. Leave accelerators on their native path.
+        let reuse = self.be.device == Device::Cpu && self.flow_head_is_ggml() && schedule.len() <= 32;
+        let mut times = if reuse {
+            vec![Vec::new(); schedule.len()]
+        } else {
+            Vec::new()
+        };
         let both = first.guidance != 1.0;
         let size = feat * frames;
 
@@ -1549,13 +1584,16 @@ impl Model {
                 lane.x = by_frame(&drawn, feat, frames);
                 lane.x.iter_mut().for_each(|v| *v *= first.temperature);
             }
-            for step in &schedule {
+            for (i, step) in schedule.iter().enumerate() {
                 let Some(t) = step.ask else { continue };
                 let xs: Vec<f32> = lanes.iter().flat_map(|l| l.x.iter().copied()).collect();
                 let previous: Vec<f32> = lanes.iter().flat_map(|l| l.previous.iter().copied()).collect();
                 let steers: Vec<&[f32]> = lanes.iter().map(|l| l.steer.as_slice()).collect();
                 // At guidance 1 the guided velocity is the steered one, so the unsteered half is not asked for.
-                let asked = self.velocity(&xs, &previous, &steers, t, both)?;
+                let asked = match times.get_mut(i) {
+                    Some(slot) => self.velocity_at(&xs, &previous, &steers, t, both, Some(slot))?,
+                    None => self.velocity(&xs, &previous, &steers, t, both)?,
+                };
                 if asked.len() != live * if both { 2 } else { 1 } {
                     return Err("the flow graph gave the wrong outputs".into());
                 }

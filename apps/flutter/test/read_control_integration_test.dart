@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/pinned_voices.dart';
+import 'package:ggtts_app/epub_import.dart';
 import 'package:ggtts_app/narrators.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
@@ -545,6 +546,122 @@ void main() {
       temp.deleteSync(recursive: true);
     }
   });
+  testWidgets('an audiobook export starts from the narrator the reader kept '
+      'for the book', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-narrator-');
+    final finished = Completer<void>();
+    Map<String, Object?>? capturedRender;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) => finished.completeError(GgttsException(-5, 'stopped')),
+      (_) {},
+      (_, render, input, work, output, token) {
+        capturedRender = render;
+        return finished.future;
+      },
+    );
+    final epub = '${temp.path}${Platform.pathSeparator}book.epub';
+    String? inspected;
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      anchoring: true,
+      book: true,
+      offlineExportEnabled: true,
+      offlineBookPicker: () async => epub,
+      offlineSavePicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.flac',
+      offlineExportFactory: () => job,
+      offlineBookInspector: (path) async {
+        inspected = path;
+        return ImportedBook.fromJson(
+          '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"Second words"}],"chunks":[{"paragraph":0}]}]}',
+        );
+      },
+    );
+    try {
+      await tester.ensureVisible(find.byTooltip('Open EPUB'));
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.tap('Render');
+      await finishRead(harness, 1, 'done:narrator-ch1');
+      final narrators = Directory(
+        '${harness.root.path}${Platform.pathSeparator}narrators',
+      );
+      for (var i = 0; i < 100 && !narrators.existsSync(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      final stored = narrators.listSync().whereType<File>().single;
+
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && capturedRender == null; i++) {
+        await harness.tick();
+      }
+      expect(inspected, epub);
+      expect(capturedRender, isNotNull);
+      // The book is drawn from the reader's narrator for it (#1354).
+      expect((capturedRender!['render'] as Map)['anchor_clip'], stored.path);
+      expect(capturedRender!['render'] as Map, isNot(contains('anchor_out')));
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
+
+  testWidgets(
+    'an audiobook export of a book with no kept narrator names none',
+    (tester) async {
+      final temp = Directory.systemTemp.createTempSync('ggtts-export-none-');
+      final finished = Completer<void>();
+      Map<String, Object?>? capturedRender;
+      final job = OfflineBookExport.forTesting(
+        () => 7,
+        (token) => finished.completeError(GgttsException(-5, 'stopped')),
+        (_) {},
+        (_, render, input, work, output, token) {
+          capturedRender = render;
+          return finished.future;
+        },
+      );
+      final harness = await Harness.start(
+        tester,
+        anchoring: true,
+        offlineExportEnabled: true,
+        offlineBookPicker: () async =>
+            '${temp.path}${Platform.pathSeparator}book.epub',
+        offlineSavePicker: () async =>
+            '${temp.path}${Platform.pathSeparator}book.flac',
+        offlineExportFactory: () => job,
+        offlineBookInspector: (_) async => ImportedBook.fromJson(
+          '{"format":"ggtts-book-chapters/1","title":"Other","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"Never read"}],"chunks":[{"paragraph":0}]}]}',
+        ),
+      );
+      try {
+        await tester.ensureVisible(find.byKey(const Key('export_book')));
+        await tester.tap(find.byKey(const Key('export_book')));
+        for (var i = 0; i < 100 && capturedRender == null; i++) {
+          await harness.tick();
+        }
+        expect(capturedRender, isNotNull);
+        expect(
+          capturedRender!['render'] as Map,
+          isNot(contains('anchor_clip')),
+        );
+        await harness.tap('Stop export');
+        await harness.waitText(
+          'Export stopped. Progress is kept for resuming.',
+        );
+      } finally {
+        await harness.close();
+        temp.deleteSync(recursive: true);
+      }
+    },
+  );
   testWidgets('offline export can be stopped and keeps resumable work', (
     tester,
   ) async {
@@ -2319,6 +2436,7 @@ class Harness {
     Future<String?> Function()? offlineBookPicker,
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
+    Future<ImportedBook> Function(String path)? offlineBookInspector,
     bool seedSalt = false,
     bool anchoring = false,
     bool preview = false,
@@ -2417,6 +2535,7 @@ class Harness {
           offlineBookPicker: offlineBookPicker,
           offlineSavePicker: offlineSavePicker,
           offlineExportFactory: offlineExportFactory,
+          offlineBookInspector: offlineBookInspector,
           prepare: (doc) async =>
               downloadFirst && (doc['load'] as Map)['offline'] == true
               ? throw StateError(

@@ -58,6 +58,7 @@ pub const RENDER_TAKES: &[&str] = &[
     "render.judge",
     "render.scheduler",
     "render.anchor",
+    "render.anchor_clip",
     "observe.trace",
     "observe.trace_level",
     "observe.instruments",
@@ -110,8 +111,8 @@ pub fn refusal(key: &str) -> &'static str {
         | "render.rtf_tie" => {
             "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks"
         }
-        "render.anchor_clip" | "render.anchor_out" => {
-            "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file"
+        "render.anchor_out" => {
+            "a book keeps its narrator in its work directory (anchor.f32), so it writes no anchor file"
         }
         "render.max_read_s" => "a book renders whole chapters: cap a preview with ggtts-render or a binding",
         _ => "a book does not take it",

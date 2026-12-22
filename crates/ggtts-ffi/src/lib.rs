@@ -1623,6 +1623,14 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
                 "render.seed_salt: a book's seeds come from book.seed_root and each chunk's place in the book".into(),
             ));
         }
+        if doc.render.anchor_out.is_some() {
+            // A book keeps its narrator in its work directory (anchor.f32); it is given one as render.anchor_clip.
+            return Err((
+                GGTTS_ERR_ARG,
+                "render.anchor_out: a book keeps its narrator in its work directory (anchor.f32), so it writes no anchor file"
+                    .into(),
+            ));
+        }
         let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
         let mut options = match base {
             Some(base) => binding::layer_render(&base, doc)?,

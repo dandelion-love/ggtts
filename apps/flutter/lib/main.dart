@@ -1507,6 +1507,7 @@ class ReadPage extends StatefulWidget {
     this.epubPicker,
     this.offlineSavePicker,
     this.offlineExportFactory,
+    this.offlineBookInspector,
     this.bookExportNotice,
     this.systemEngine,
     this.replayPlayerForTesting,
@@ -1591,6 +1592,9 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final Future<String?> Function()? offlineSavePicker;
   @visibleForTesting
+  /// Reads an EPUB picked for export, to find the reader's kept narrator
+  /// for it (#1354); the platform's own inspector when null.
+  final Future<ImportedBook> Function(String path)? offlineBookInspector;
   final OfflineBookExport Function()? offlineExportFactory;
 
   /// The Android export's background notice (#1351); tests pass their own.
@@ -4075,6 +4079,93 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  /// The load and render documents a read is drawn with, from the reader's
+  /// settings, model, voice and seed. A book's narrator is kept under them
+  /// ([bookAnchorPath]), so an export finds the narrator through the same
+  /// documents (#1354).
+  (Map<String, Object?>, Map<String, Object?>) _readDocuments(
+    String? cache, {
+    required String steering,
+    required String? speaker,
+  }) {
+    final load = composeLoadDocument(
+      _settings,
+      cache,
+      speaker: speaker,
+      offline: _steeringPreset == null,
+    );
+    final shared = _sharedModelLoad;
+    if (shared != null) {
+      applySharedModelForRead(load, shared, speaker: speaker);
+    } else if (speaker == null) {
+      (load['load'] as Map).remove('speaker');
+    }
+    _applyClone(load);
+    final render = renderOptions(
+      saved: _settings,
+      steering: steering,
+      steeringPreset: _steeringPreset,
+      streamUnit: _streamChoice,
+      supportsStreamUnit:
+          _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      readSeed: _seedAvailable ? _readSeed : null,
+    );
+    matchPreparedOffline(load, render, _preparedOffline);
+    return (load, render);
+  }
+
+  /// The library a read is saved in.
+  Future<SavedReads> _readLibrary() async => SavedReads(
+    widget.readDirectory == null
+        ? Directory('${(await readAppSupportDirectory()).path}/reads')
+        : await widget.readDirectory!(),
+  );
+
+  /// The narrator the reader kept for [book] under its current settings
+  /// (#1328), or null: on an engine that anchors a read with no voice, an
+  /// export of the book starts from it (#1354).
+  Future<String?> _keptBookNarrator(
+    String epubPath,
+    String? cache,
+    Map<String, Object?> exportRender,
+  ) async {
+    if (!readAnchors(_caps, exportRender)) return null;
+    final inspect =
+        widget.offlineBookInspector ??
+        (Platform.isAndroid
+            ? AndroidEpubInspection().inspect
+            : (String path) => inspectEpub(path));
+    final book = await inspect(epubPath);
+    final (load, render) = _readDocuments(
+      cache,
+      steering: _steering.text,
+      speaker: _speaker,
+    );
+    final path = await bookAnchorPath(
+      library: await _readLibrary(),
+      bookText: book.text,
+      options: {'load_document': load, 'render_document': render},
+      engineBuild: _engineBuild,
+      pins: _sharedModelLoad == null ? const {} : (_sharedModelPins ?? {}),
+    );
+    return chooseAnchor(book: path);
+  }
+
+  /// [render] given the reader's kept narrator for the book at [epubPath]
+  /// as `render.anchor_clip`, when it has one (#1354).
+  Future<Map<String, Object?>> _narratedExport(
+    String epubPath,
+    String? cache,
+    Map<String, Object?> render,
+  ) async {
+    final narrator = await _keptBookNarrator(epubPath, cache, render);
+    if (narrator == null) return render;
+    return {
+      ...render,
+      'render': {...(render['render'] as Map), 'anchor_clip': narrator},
+    };
+  }
+
   /// The load and render documents an offline book export uses, on every
   /// platform: the reader's settings, its model and voice, chunk streaming, no
   /// short opening chunk and the book's own seeds.
@@ -4216,7 +4307,9 @@ class _ReadPageState extends State<ReadPage>
     try {
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, render) = _offlineExportDocuments(cache);
+      final (load, plain) = _offlineExportDocuments(cache);
+      final render = await _narratedExport(export.place.epub, cache, plain);
+      if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
       if (!mounted) return;
@@ -4357,7 +4450,9 @@ class _ReadPageState extends State<ReadPage>
       }
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, render) = _offlineExportDocuments(cache);
+      final (load, plain) = _offlineExportDocuments(cache);
+      final render = await _narratedExport(bookPath, cache, plain);
+      if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
       if (!mounted) return;
@@ -5135,30 +5230,11 @@ class _ReadPageState extends State<ReadPage>
           'Adaptive software buffering is unavailable in this reader. Turn it off to continue.',
         );
       }
-      final load = composeLoadDocument(
-        _settings,
+      final (load, render) = _readDocuments(
         cache,
-        speaker: speaker,
-        offline: _steeringPreset == null,
-      );
-      final shared = _sharedModelLoad;
-      if (shared != null) {
-        applySharedModelForRead(load, shared, speaker: speaker);
-      } else if (speaker == null) {
-        (load['load'] as Map).remove('speaker');
-      }
-      _applyClone(load);
-      final render = renderOptions(
-        saved: _settings,
         steering: steering,
-        steeringPreset: _steeringPreset,
-        streamUnit: _streamChoice,
-        supportsStreamUnit:
-            _schema != null &&
-            hasSchemaOption(_schema!, 'render', 'stream_unit'),
-        readSeed: _seedAvailable ? _readSeed : null,
+        speaker: speaker,
       );
-      matchPreparedOffline(load, render, _preparedOffline);
       // A preview of a rolled voice (#1325) reads at most a few seconds.
       if (previewText != null) {
         (render['render'] as Map)['max_read_s'] = previewSeconds;

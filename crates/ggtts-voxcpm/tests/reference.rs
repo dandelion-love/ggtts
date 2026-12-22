@@ -495,6 +495,28 @@ fn same_bits(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
+fn assert_reference_timing(e: &mut VoxCpm, expected: [u64; 4]) {
+    let times = e.split().unwrap().generator.take_component_times().unwrap();
+    let stages = times.trace_stages();
+    for (name, calls) in [
+        "reference_encode",
+        "reference_prime",
+        "reference_cache_hit",
+        "reference_cache_miss",
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        let timing = times.named.iter().flatten().find(|t| t.name == name).unwrap();
+        assert_eq!(timing.calls, calls, "{name}");
+        // A short lookup may finish within the clock resolution.
+        if calls == 0 {
+            assert_eq!(timing.ns, 0, "{name}");
+        }
+        assert!(stages.contains(&(name, (timing.ns / 1_000_000) as u64, calls)));
+    }
+}
+
 /// Audio handed with a chunk request is the chunk's voice, heard as a reference exactly as a load naming the same clip
 /// hears it; the same audio again is not encoded again; and what cannot be served is refused, saying why.
 #[test]
@@ -513,6 +535,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     let mut e = VoxCpm::open(&model, 2, quick()).unwrap();
     assert!(e.capabilities().chunk_reference, "VoxCPM2 declares it");
     let plain = frames(&mut e, 7);
+    assert_reference_timing(&mut e, [0, 0, 0, 0]);
     let mut r = req(TEXT, 7);
     r.reference = Some(ChunkReference {
         samples: &me,
@@ -520,6 +543,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     });
     let draw = |e: &mut VoxCpm, r: &ChunkRequest<'_>| e.generate(r).unwrap().units.as_latents().unwrap().frames.clone();
     let got = draw(&mut e, &r);
+    assert_reference_timing(&mut e, [1, 1, 0, 1]);
     assert!(
         same_bits(&got, &want),
         "a chunk reference is heard as a loaded reference clip is"
@@ -529,6 +553,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     // The next chunk with the same audio encodes nothing; another audio is encoded once, and the first is still kept.
     r.seed = 8;
     let at8 = draw(&mut e, &r);
+    assert_reference_timing(&mut e, [0, 0, 1, 0]);
     assert_eq!(e.generator().reference_encodes(), 1);
     let mut other = r;
     other.reference = Some(ChunkReference {
@@ -537,6 +562,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
     });
     assert_ne!(draw(&mut e, &other), draw(&mut e, &r));
     assert_eq!(e.generator().reference_encodes(), 2);
+    assert_reference_timing(&mut e, [1, 1, 1, 1]);
     // A batch of chunks carrying it encodes nothing more.
     let reqs = [r, other];
     {
@@ -550,6 +576,7 @@ fn a_chunk_reference_clones_the_chunk_and_is_encoded_once() {
         };
         assert_eq!(batch.len(), 2);
     }
+    assert_reference_timing(&mut e, [0, 0, 2, 0]);
     assert_eq!(e.generator().reference_encodes(), 2);
     // A batch of three different references is refused, never drawn with one of them pushed out into no voice.
     clip(&d.join("them.wav"), 16_000, 1.2, 151.0);

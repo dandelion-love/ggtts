@@ -43,9 +43,36 @@ pub const FAMILY: &str = "voxcpm";
 /// one (`DESIGN.md`), so batching is offered and is not what `render.scheduler` `auto` picks.
 pub const BATCH_ROWS: usize = 4;
 
-/// The parts of a draw the engine times: reading the text, the flow head's solves, the local encoder, and the
-/// language models' steps.
-pub const COMPONENTS: &[&str] = &["text_read", "flow_solve", "local_encoder", "lm_step"];
+/// The parts of a draw the engine times, including preparation of a per-chunk reference.
+pub const COMPONENTS: &[&str] = &[
+    "text_read",
+    "flow_solve",
+    "local_encoder",
+    "lm_step",
+    "reference_encode",
+    "reference_prime",
+    "reference_cache_hit",
+    "reference_cache_miss",
+];
+
+#[derive(Default)]
+struct ReferenceTimings {
+    encode: Option<std::time::Duration>,
+    prime: Option<std::time::Duration>,
+    cache_hit: Option<std::time::Duration>,
+    cache_miss: Option<std::time::Duration>,
+}
+
+impl ReferenceTimings {
+    fn named(self) -> [NamedTiming; 4] {
+        let durations = [self.encode, self.prime, self.cache_hit, self.cache_miss];
+        std::array::from_fn(|i| NamedTiming {
+            name: COMPONENTS[i + 4],
+            ns: durations[i].unwrap_or_default().as_nanos(),
+            calls: u64::from(durations[i].is_some()),
+        })
+    }
+}
 
 const DECODER: &str = "the voxcpm decoder";
 const FLOW_HEAD: &str = "the voxcpm flow head";
@@ -129,9 +156,9 @@ impl VoxGenerator {
 
     /// Make sure a request's chunk reference is prepared and primed, refusing one the generator cannot take: on
     /// VoxCPM 1.5, and on a load that already names a voice.
-    fn prepare_reference(&mut self, req: &ChunkRequest<'_>) -> Result<(), EngineError> {
+    fn prepare_reference(&mut self, req: &ChunkRequest<'_>) -> Result<ReferenceTimings, EngineError> {
         let Some(r) = req.reference else {
-            return Ok(());
+            return Ok(ReferenceTimings::default());
         };
         if self.voice.is_some() {
             return Err(EngineError(format!(
@@ -139,22 +166,36 @@ impl VoxGenerator {
                  voice"
             )));
         }
+        let started = std::time::Instant::now();
         let key = reference_key(&r);
         if let Some(at) = self.references.iter().position(|(k, _)| *k == key) {
             let kept = self.references.remove(at);
             self.references.push(kept);
-            return Ok(());
+            return Ok(ReferenceTimings {
+                cache_hit: Some(started.elapsed()),
+                ..ReferenceTimings::default()
+            });
         }
+        let cache_miss = started.elapsed();
         let (path, threads) = &self.source;
+        let started = std::time::Instant::now();
         let prepared = reference::prepare_samples(r.samples, r.sample_rate, path, &self.model.config, *threads)
             .map_err(EngineError)?;
+        let encode = started.elapsed();
+        let started = std::time::Instant::now();
         let primed = self.model.prime(&prepared.prompt()).map_err(EngineError)?;
+        let prime = started.elapsed();
         self.reference_encodes += 1;
         if self.references.len() == KEPT_REFERENCES {
             self.references.remove(0);
         }
         self.references.push((key, primed));
-        Ok(())
+        Ok(ReferenceTimings {
+            encode: Some(encode),
+            prime: Some(prime),
+            cache_hit: None,
+            cache_miss: Some(cache_miss),
+        })
     }
 
     /// The primed voice a request's draw takes: its chunk reference's, else the load's. A chunk reference that is
@@ -291,7 +332,7 @@ impl VoxGenerator {
     ) -> Result<CancelOutcome<Generated>, EngineError> {
         self.check_instruction(req)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
-        self.prepare_reference(req)?;
+        let reference_times = self.prepare_reference(req)?;
         let primed = self.primed_for(req)?;
         let c = &self.model.config;
         let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
@@ -319,7 +360,7 @@ impl VoxGenerator {
                 },
             )
             .map_err(EngineError)?;
-        self.record(&out, &settings);
+        self.record(&out, &settings, reference_times);
         if out.stop == generator::Stop::Cancelled {
             return Ok(CancelOutcome::Stopped);
         }
@@ -397,9 +438,10 @@ impl VoxGenerator {
                 keys.len()
             )));
         }
-        for req in reqs {
-            self.prepare_reference(req)?;
-        }
+        let mut reference_times = reqs
+            .iter()
+            .map(|req| self.prepare_reference(req).map(Some))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut primed = Vec::with_capacity(reqs.len());
         for req in reqs {
             primed.push(self.primed_for(req)?);
@@ -453,7 +495,7 @@ impl VoxGenerator {
             )
             .map_err(EngineError)?;
         for (out, i) in &ended {
-            self.record(out, &settings[*i]);
+            self.record(out, &settings[*i], reference_times[*i].take().unwrap_or_default());
         }
         Ok(match outs {
             Some(outs) => CancelOutcome::Completed(outs.iter().map(|o| self.generated(o)).collect()),
@@ -462,7 +504,7 @@ impl VoxGenerator {
     }
 
     /// Add a draw's times to the ones not yet taken.
-    fn record(&mut self, out: &Output, settings: &generator::Settings) {
+    fn record(&mut self, out: &Output, settings: &generator::Settings, reference_times: ReferenceTimings) {
         let patches = out.patches as u64;
         let evals = settings.steps as u64 * if settings.guidance == 1.0 { 1 } else { 2 };
         let t = &out.timings;
@@ -471,6 +513,7 @@ impl VoxGenerator {
             ns: d.as_nanos(),
             calls,
         };
+        let [encode, prime, hit, miss] = reference_times.named();
         ComponentTimings::accumulate(
             &mut self.times,
             Some(ComponentTimings::of_named(&[
@@ -478,6 +521,10 @@ impl VoxGenerator {
                 named(1, t.flow, patches * evals),
                 named(2, t.encoder, patches.saturating_sub(1)),
                 named(3, t.lm_step, patches.saturating_sub(1)),
+                encode,
+                prime,
+                hit,
+                miss,
             ])),
         );
     }

@@ -493,35 +493,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
         // VoxCPM 1.5 and VoxCPM2: --model is the one GGUF, which holds the language models, the flow head and the VAE.
         // --codec, when given, is a second VoxCPM GGUF whose audio decoder is used in place of that file's.
         #[cfg(feature = "ggml")]
-        "voxcpm" => {
-            let settings = ggtts_voxcpm::engine::Settings {
-                flow_steps: a.load.flow_steps.and_then(|n| u32::try_from(n).ok()),
-                flow_guidance: a.load.flow_guidance,
-                temperature: a.load.temperature,
-                max_frames: a.load.max_frames,
-                max_audio_s: a.load.max_audio_s,
-                decoder_threads: a.load.decoder_threads,
-                device: match a.load.device.as_deref().unwrap_or("cpu") {
-                    "cuda" => ggtts_voxcpm::backend::Device::Cuda,
-                    _ => ggtts_voxcpm::backend::Device::Cpu,
-                },
-            };
-            let runtime = ggtts_voxcpm::engine::DecoderChoice {
-                runtime: a.load.codec_runtime.clone(),
-                litert: a.load.codec_litert.clone(),
-                flow_litert: ggtts_voxcpm::engine::role_file(&a.load.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
-                litert_cache: ggtts_load::litert_cache(a.load.cache_dir.as_deref()),
-            };
-            ggtts_voxcpm::engine::VoxCpm::open_decoding(
-                model,
-                a.load.codec.as_deref(),
-                a.load.voice.as_deref(),
-                threads as usize,
-                settings,
-                &runtime,
-            )
-            .map(|e| Box::new(e) as Box<dyn Engine>)
-        }
+        "voxcpm" => ggtts_load::load_voxcpm(&a.load, model),
         #[cfg(not(feature = "ggml"))]
         name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {
             let _ = (threads, model, &a.load.voice);

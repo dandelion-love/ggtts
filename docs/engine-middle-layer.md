@@ -1,8 +1,67 @@
 # The engine middle layer: carrying more than discrete tokens
 
-Status: proposed on 2026-12-17, with the epic [#1149](https://github.com/dandelion-love/ggtts/issues/1149). Nothing here is implemented. It extends
-[architecture-direction.md](architecture-direction.md) and [rendering-architecture.md](rendering-architecture.md); where
-this page and the code disagree, the code is the present and this page is the plan.
+## Current implementation
+
+The [registry](../crates/ggtts-core/src/engines.rs) describes families. A loaded [engine](../crates/ggtts-core/src/engine.rs)
+reports what that checkpoint and build can do. The scheduler passes typed units between generation and decoding.
+
+```mermaid
+flowchart LR
+    CLI[CLI and library] --> Load[load_voxcpm]
+    Load --> Tune[Tuning.open_voxcpm]
+    App[Flutter via FFI] --> Binding[Binding]
+    Binding --> Tune
+    Tune --> Vox[VoxCPM]
+    Vox --> Engine[Engine contract]
+    Other[Qwen and Kitten] --> Engine
+    Engine --> Gen[Generate]
+    Gen --> Codes[Codes]
+    Gen --> Latents[Latents]
+    Codes --> Decode[Engine decoder]
+    Latents --> Decode
+    Decode --> PCM[PCM delivery]
+```
+
+The two loading paths shown are specific to VoxCPM. Callers resolve paths and validate input.
+Bindings also own handle lifetime and translate the bundled decoder sentinel. The
+[loader](../crates/ggtts-load/src/lib.rs) translates solver, device and decoder settings once.
+
+## Where live planning applies
+
+```mermaid
+flowchart TD
+    Request[Read] --> Mode{Playback sink or stream?}
+    Mode -->|No| File[Offline throughput]
+    Mode -->|Yes| Eligible{Live plan enabled and batching eligible?}
+    Eligible -->|No including frame_all| Plain[No live holds]
+    Eligible -->|Yes| Rate{Known stream rate?}
+    Rate -->|No| Plain
+    Rate -->|Yes| Live[Predict waits and apply allowed holds]
+    File --> Run[Generate and decode]
+    Plain --> Run
+    Live --> Run
+    Run --> Out[Deliver PCM]
+```
+
+[Chunk planning](../crates/ggtts-core/src/options.rs) clears the live rate and holds on fallback.
+VoxCPM currently lacks a calibrated rate. Even with one, sequential `frame_all` needs its own
+eligibility decision. Keep the narrator cache inside the engine. Future timing events should
+distinguish cache misses, reference encoding and priming from steady generation. Measure time
+to first PCM separately from playback start, deliberate pauses and unplanned starvation.
+
+## Change tests
+
+| Change | Expected boundary | Evidence |
+| --- | --- | --- |
+| Register or retire a family | The shared capability matrix follows the registry. Concrete loading and packaging still need integration. | [Capability matrix](../crates/ggtts-core/tests/capabilities.rs) |
+| Toggle instructions on a synthetic family | The same loaded engine accepts, then refuses before generating. Plain reads continue. | [Capability transitions](../crates/ggtts-core/tests/capabilities.rs) |
+| Lose calibration or switch to frame streaming | Both hold limits clear. Restoring the inputs reproduces the original profile. | [Playback plans](../crates/ggtts-core/tests/playback_plan.rs) |
+| Add a solver setting | Review its public option and tuning mapping. Only one opener should translate it to native settings. | [VoxCPM opener](../crates/ggtts-load/src/lib.rs) |
+
+## Original proposal
+
+The following records the design at the start of [#1149](https://github.com/dandelion-love/ggtts/issues/1149).
+It describes the pre-migration implementation in the present tense.
 
 **In one paragraph.** Between text and audio, ggtts passes one concrete type: frames of 16-bit codec tokens. That
 fits Qwen3-TTS and, by squeezing, Kitten-TTS 2. It cannot carry an engine whose intermediate is continuous, such as

@@ -417,6 +417,13 @@
   "readerAudiobookExported": "已匯出有聲書。",
   "readerExportStopped": "已停止匯出。進度已儲存，可稍後繼續。",
   "readerStoppingExport": "正在停止匯出…",
+  "readerExportFormat": "匯出格式",
+  "readerExportM4b": "M4B 有聲書（含章節）",
+  "readerExportFlac": "FLAC（無損）",
+  "readerExportingAndroid": "正在匯出有聲書。進度已儲存，可稍後繼續。",
+  "readerExportProgress": "正在匯出有聲書：已完成 {ready} 章，共 {total} 章。",
+  "readerExportSaving": "正在將有聲書儲存到所選資料夾…",
+  "readerAudiobookSavedAs": "有聲書已儲存為 {name}。",
   "readerReadUnavailable": "無法朗讀。",
   "readerPreparingRender": "正在準備生成音訊…",
   "readerPreparingRead": "正在準備朗讀…",
@@ -642,7 +649,7 @@
   "readerPinnedVoice": "已釘選・{name}",
   "readerRenamePin": "重新命名",
   "readerDeletePin": "取消釘選",
-  "readerSeedExportNote": "匯出有聲書時使用預設種子。",
+  "readerSeedExportNote": "匯出有聲書時會以此種子生成。",
   "readerGeneratedSeed": "生成聲線・種子 {seed}",
   "readerGeneratedDefault": "生成聲線・預設種子"
 }

@@ -86,6 +86,7 @@ import 'saved_reads_page.dart';
 import 'listening_page.dart';
 import 'epub_import.dart';
 import 'offline_book_export.dart';
+import 'android_book_export.dart';
 import 'output_timing.dart';
 import 'android_epub_import.dart';
 import 'system_engine.dart';
@@ -2329,7 +2330,8 @@ class _ReadPageState extends State<ReadPage>
             ),
           ],
           if (seed != null &&
-              (widget.offlineExportEnabledOverride ?? Platform.isWindows))
+              (widget.offlineExportEnabledOverride ??
+                  (Platform.isWindows || Platform.isAndroid)))
             Text(
               strings.readerSeedExportNote,
               style: Theme.of(context).textTheme.bodySmall,
@@ -4065,8 +4067,167 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  /// The load and render documents an offline book export uses, on every
+  /// platform: the reader's settings, its model and voice, chunk streaming, no
+  /// short opening chunk and the book's own seeds.
+  (Map<String, Object?>, Map<String, Object?>) _offlineExportDocuments(
+    String? cache,
+  ) {
+    final load = composeLoadDocument(
+      _settings,
+      cache,
+      speaker: _speaker,
+      offline: true,
+    );
+    final shared = _sharedModelLoad;
+    if (shared != null) {
+      applySharedModelForRead(load, shared, speaker: _speaker);
+    } else if (_speaker == null) {
+      (load['load'] as Map).remove('speaker');
+    }
+    _applyClone(load);
+    final render = renderOptions(
+      saved: _settings,
+      steering: _steering.text,
+      steeringPreset: _steeringPreset,
+      streamUnit: 'chunk',
+      supportsStreamUnit:
+          _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
+      readSeed: _seedAvailable ? _readSeed : null,
+    );
+    render.remove('output');
+    (render['render'] as Map)['first_chunk_ceiling'] = 0;
+    // The read's seed becomes the book's seed root (#1350), so a rolled or
+    // pinned seed reaches the audiobook.
+    final book = bookRenderDocument(render);
+    matchPreparedOffline(load, book, _preparedOffline);
+    return (load, book);
+  }
+
+  Future<String?> _chooseExportFormat() {
+    final strings = appStrings(context);
+    return showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(strings.readerExportFormat),
+        children: [
+          SimpleDialogOption(
+            key: const Key('export_format_m4b'),
+            onPressed: () => Navigator.pop(context, 'm4b'),
+            child: Text(strings.readerExportM4b),
+          ),
+          SimpleDialogOption(
+            key: const Key('export_format_flac'),
+            onPressed: () => Navigator.pop(context, 'flac'),
+            child: Text(strings.readerExportFlac),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Android (#1350): the same ggtts-book export as Windows, worked in private
+  /// storage keyed by the book so Stop or a killed app resumes, and published
+  /// into a folder picked with the system picker.
+  Future<void> _exportAndroidBook() async {
+    const picker = MethodChannel('ggtts/epub_picker');
+    final strings = appStrings(context);
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = 'Choose an EPUB to export.';
+    });
+    String? handle;
+    try {
+      final picked = await picker.invokeMapMethod<String, Object?>('pick');
+      if (picked == null || !mounted) return;
+      handle = picked['handle'] as String;
+      final root = Directory(
+        '${(await readAppSupportDirectory()).path}/audiobook_exports',
+      );
+      final place = await keepEpubForExport(picked['path'] as String, root);
+      await picker.invokeMethod<bool>('release', {'handle': handle});
+      handle = null;
+      if (!mounted) return;
+      final format = await _chooseExportFormat();
+      if (format == null || !mounted) return;
+      final tree = await _pickSharedFolder();
+      if (tree == null || !mounted) return;
+      final book = await AndroidEpubInspection().inspect(place.epub);
+      final cache = await _cacheDir();
+      if (!mounted) return;
+      final (load, render) = _offlineExportDocuments(cache);
+      // Release the resident reader before loading a second model for export.
+      await _resident.invalidate();
+      if (!mounted) return;
+      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+      setState(() {
+        _offlineExport = job;
+        _offlineExportStopRequested = false;
+        _status = strings.readerExportingAndroid;
+      });
+      final name =
+          await AndroidBookExportRun(
+            place: place,
+            job: job,
+            publish: publishAudiobook,
+          ).run(
+            loadDocument: load,
+            renderDocument: render,
+            tree: tree,
+            title: book.title,
+            format: format,
+            onProgress: (progress) {
+              if (mounted && !_offlineExportStopRequested) {
+                setState(
+                  () => _status = strings.readerExportProgress(
+                    progress.ready,
+                    progress.total,
+                  ),
+                );
+              }
+            },
+            onPublishing: () {
+              if (mounted) setState(() => _status = strings.readerExportSaving);
+            },
+          );
+      if (mounted) {
+        setState(() => _status = strings.readerAudiobookSavedAs(name));
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          if (_offlineExportStopRequested &&
+              error is GgttsException &&
+              error.code == -5) {
+            _status = 'Export stopped. Progress is kept for resuming.';
+          } else {
+            _error = error.toString();
+          }
+        });
+      }
+    } finally {
+      if (handle != null) {
+        try {
+          await picker.invokeMethod<bool>('release', {'handle': handle});
+        } catch (_) {
+          // The snapshot is in the app's cache; it goes with it.
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _offlineExport = null;
+          _busy = false;
+        });
+      }
+    }
+  }
+
   Future<void> _exportOfflineBook() async {
     if (_busy) return;
+    if (Platform.isAndroid && widget.offlineBookPicker == null) {
+      return _exportAndroidBook();
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -4108,34 +4269,7 @@ class _ReadPageState extends State<ReadPage>
       }
       final cache = await _cacheDir();
       if (!mounted) return;
-      final load = composeLoadDocument(
-        _settings,
-        cache,
-        speaker: _speaker,
-        offline: true,
-      );
-      final shared = _sharedModelLoad;
-      if (shared != null) {
-        applySharedModelForRead(load, shared, speaker: _speaker);
-      } else if (_speaker == null) {
-        (load['load'] as Map).remove('speaker');
-      }
-      _applyClone(load);
-      final render = renderOptions(
-        saved: _settings,
-        steering: _steering.text,
-        steeringPreset: _steeringPreset,
-        streamUnit: 'chunk',
-        supportsStreamUnit:
-            _schema != null &&
-            hasSchemaOption(_schema!, 'render', 'stream_unit'),
-      );
-      render.remove('output');
-      (render['render'] as Map)['first_chunk_ceiling'] = 0;
-      // A book derives its seeds from book.seed_root and refuses
-      // render.seed_salt, so an export reads with the default seeds (#1308).
-      (render['render'] as Map).remove('seed_salt');
-      matchPreparedOffline(load, render, _preparedOffline);
+      final (load, render) = _offlineExportDocuments(cache);
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
       if (!mounted) return;
@@ -8327,7 +8461,7 @@ class _ReadPageState extends State<ReadPage>
                                   },
                                 ),
                                 if (widget.offlineExportEnabledOverride ??
-                                    Platform.isWindows)
+                                    (Platform.isWindows || Platform.isAndroid))
                                   OutlinedButton.icon(
                                     key: const Key('export_book'),
                                     onPressed:

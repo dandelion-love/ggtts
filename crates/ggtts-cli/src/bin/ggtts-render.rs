@@ -2385,7 +2385,8 @@ mod tests {
         assert!(
             err.contains(
                 "render.instruction: the fake engine takes no style instruction, which is only supported by the \
-                 qwen3-tts engine"
+                 qwen3-tts engine's custom_voice (1.7B) and voice_design checkpoints and the voxcpm engine's VoxCPM2 \
+                 checkpoints"
             ),
             "{err}"
         );

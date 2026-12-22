@@ -571,6 +571,7 @@ impl Tuning {
         device: binding::Device,
     ) -> Result<ggtts_voxcpm::engine::VoxCpm, String> {
         let settings = ggtts_voxcpm::engine::Settings {
+            persistent_pool: self.persistent_pool.unwrap_or(false),
             flow_steps: self.flow_steps.and_then(|n| u32::try_from(n).ok()),
             flow_guidance: self.flow_guidance,
             temperature: self.temperature,

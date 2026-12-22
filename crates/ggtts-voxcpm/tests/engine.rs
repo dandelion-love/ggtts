@@ -95,6 +95,7 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
             "length_cap",
             "codec_runtime",
             "decoder_threads",
+            "threadpool",
             "flow"
         ]
     );
@@ -366,6 +367,59 @@ fn a_cancelled_draw_stops_and_an_uncancelled_one_is_the_plain_draw() {
             .unwrap();
         assert!(matches!(out, CancelOutcome::Stopped));
         assert_eq!(seen, 1);
+    }
+}
+
+#[test]
+fn a_persistent_cpu_pool_matches_the_default_and_can_restart_after_cancellation() {
+    for version in VERSIONS {
+        let settings = Settings {
+            max_frames: Some(6),
+            ..quick()
+        };
+        let request = req(TEXT, 9);
+        let mut baseline = open(version, settings);
+        let expected = baseline.generate(&request).unwrap();
+        assert_eq!(latents(&expected).n_frames(), 6);
+        let expected_audio = baseline.decode(&DecodeRequest::new(&expected.units, 9)).unwrap();
+
+        let mut pooled = open(
+            version,
+            Settings {
+                persistent_pool: true,
+                ..settings
+            },
+        );
+        let signal = CancelSignal::new();
+        let mut patches = 0;
+        let cancelled = pooled
+            .split()
+            .unwrap()
+            .generator
+            .generate_framed(&request, &mut NullEvents, &mut Hooks::new(), Some(&signal), &mut |_| {
+                patches += 1;
+                signal.cancel();
+            })
+            .unwrap();
+        assert!(matches!(cancelled, CancelOutcome::Stopped));
+        assert_eq!(patches, 1);
+
+        let drawn = pooled.generate(&request).unwrap();
+        assert_eq!(drawn, expected);
+        let decoder = pooled.split().unwrap().decoder.sendable().unwrap();
+        let audio = std::thread::scope(|scope| {
+            scope
+                .spawn(|| decoder.decode(&DecodeRequest::new(&drawn.units, 9)).unwrap())
+                .join()
+                .unwrap()
+        });
+        assert_eq!(audio.sample_rate, expected_audio.sample_rate);
+        assert_eq!(audio.samples.len(), expected_audio.samples.len());
+        assert!(audio
+            .samples
+            .iter()
+            .zip(&expected_audio.samples)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
     }
 }
 

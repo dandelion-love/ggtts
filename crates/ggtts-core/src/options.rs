@@ -470,9 +470,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--cpu-threadpool"],
         variants: Some(crate::variants::CPU_THREADPOOLS),
-        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; \
-               persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
-               for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+        help: "CPU workers for Qwen3-TTS and VoxCPM. per_compute creates a pool per graph. persistent reuses one pool per CPU backend. VoxCPM requires CPU for persistent. Its native ggml workers sleep between graphs on Android. OpenMP builds manage their own workers. Only Qwen3-TTS on Android defaults to persistent. Other loads default to per_compute (identity class exact).",
         needs: Some("threadpool"),
         ..row(
             "cpu_threadpool",
@@ -1130,8 +1128,7 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder CPU threads (#595); `threads` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoder_threads: Option<i32>,
-    /// Qwen3-TTS's CPU threadpool (#593), one of [`crate::variants::CPU_THREADPOOL_NAMES`]; `per_compute` when not
-    /// given.
+    /// CPU worker lifetime for Qwen3-TTS and VoxCPM. See [`crate::variants::CPU_THREADPOOL_NAMES`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_threadpool: Option<String>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.

@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+- VoxCPM on CPU can reuse a thread pool across graphs with `--cpu-threadpool persistent` (#1375). The default stays `per_compute`.
+
 ## v1.1.1 (2026-12-22)
 
 In the Android reader, a VoxCPM2 read with no voice chosen keeps one narrator. The first chunk of at least a second sets the voice, and every later chunk clones it. A book keeps that narrator across chapters and resumes. Saved reads and pinned voices keep it too, and deleting a pinned voice deletes the narrator it kept. In the CLI and every binding, `render.anchor` (`--anchor`) turns this on or off, and `render.anchor_out` (`--anchor-out`) writes a read's narrator to a file and `render.anchor_clip` (`--anchor-clip`) starts a read from one. An engine that cannot clone from a chunk, which is every engine but VoxCPM2, refuses a chunk reference rather than ignoring it.

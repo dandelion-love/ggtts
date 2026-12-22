@@ -220,7 +220,13 @@ fn voxcpm() -> Capabilities {
         // VoxCPM2 takes a voice description; a loaded VoxCPM 1.5, or a load that continues a clip, says it does not.
         instruction: true,
         devices: vec!["cpu", "cuda"],
-        keys: vec!["sampler.temperature", "length_cap", "codec_runtime", "decoder_threads"],
+        keys: vec![
+            "sampler.temperature",
+            "length_cap",
+            "codec_runtime",
+            "decoder_threads",
+            "threadpool",
+        ],
         codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         flow: Some(VOXCPM_FLOW),
         carried_blocks: true,
@@ -386,7 +392,11 @@ pub const REGISTRY: &[EngineRow] = &[
         device_profiles: None,
         capabilities: voxcpm,
         profile: &VOXCPM_PROFILE,
-        variants: SPLIT,
+        variants: &[
+            ("render.scheduler", &["overlapped", "batched"]),
+            ("render.stream_unit", &["frame", "frame_all"]),
+            ("load.cpu_threadpool", &["persistent"]),
+        ],
         qualifiers: &[(
             "instruction",
             "'s VoxCPM2 checkpoints, with no voice or a reference voice",

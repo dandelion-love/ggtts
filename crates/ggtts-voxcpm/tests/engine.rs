@@ -277,7 +277,7 @@ fn the_flow_and_the_temperature_change_the_draw_and_guidance_off_halves_the_work
         let (base, times) = draw(quick());
         // Three patches of two steps, each asked with and without the steering; the encoder and the language
         // models run between patches.
-        assert_eq!(calls(&times), [1, 12, 2, 2]);
+        assert_eq!(calls(&times), [1, 12, 2, 2, 0, 0, 0, 0]);
         let names: Vec<&str> = times.components().iter().map(|c| c.name).collect();
         assert_eq!(names, COMPONENTS);
 

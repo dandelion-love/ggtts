@@ -201,9 +201,16 @@ fn a_batch_is_each_chunk_drawn_alone_and_says_so_as_it_goes() {
         for (i, f, _) in &ended {
             assert_eq!(f.as_slice(), frames(&batch[*i].units), "chunk {i} at its end");
         }
-        // The times of the whole batch are there to take: every part ran.
+        // Every generation stage ran. This batch has no reference to prepare or look up.
         let times = split.generator.take_component_times().expect("a batch is timed");
-        assert!(times.components().iter().all(|c| c.calls.unwrap_or(0) > 0));
+        for part in times.components() {
+            assert_eq!(
+                part.calls.unwrap() > 0,
+                !part.name.starts_with("reference_"),
+                "{}",
+                part.name
+            );
+        }
     }
 }
 

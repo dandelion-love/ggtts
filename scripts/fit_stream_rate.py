@@ -189,6 +189,15 @@ def terms(rate):
     )
 
 
+def text_folds(rows, key="id"):
+    """Keep all observations of a size-fixture text together, across engines and runs."""
+    for letter in "abc":
+        train = [r for r in rows if not r[key].endswith("-" + letter)]
+        held = [r for r in rows if r[key].endswith("-" + letter)]
+        if train and held:
+            yield letter, train, held
+
+
 def main():
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     reads = fixture["reads"]
@@ -197,9 +206,7 @@ def main():
     print(f"{len(reads)} reads of {len({r['id'] for r in reads})} texts")
     print(f"earlier constants ({terms(EARLIER)}): {report(EARLIER, reads)}")
     print(f"shipped constants ({terms(SHIPPED)}): {report(SHIPPED, reads)}")
-    for letter in "abc":
-        train = [r for r in reads if not r["id"].endswith("-" + letter)]
-        held = [r for r in reads if r["id"].endswith("-" + letter)]
+    for letter, train, held in text_folds(reads):
         rate = fit(train)
         print(f"held out the -{letter} texts: fitted {terms(rate)}")
         print(f"  earlier on the held-out texts: {report(EARLIER, held)}")

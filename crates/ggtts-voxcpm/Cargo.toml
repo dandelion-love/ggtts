@@ -9,6 +9,10 @@ rust-version.workspace = true
 publish = false
 
 [[example]]
+name = "voxcpm_chunk_reference"
+required-features = ["ggml"]
+
+[[example]]
 name = "voxcpm_decode"
 required-features = ["ggml"]
 
@@ -53,6 +57,8 @@ default = []
 # The generator's ggml graphs. Off by default, like ggtts-ggml-sys's own feature, so the default workspace build
 # needs neither the ggml submodule nor a C toolchain; the layout reader, tokenizer, noise and solver need none.
 ggml = ["dep:ggtts-ggml-sys", "ggtts-ggml-sys/ggml"]
+# The same, with ggml built (or linked from GGML_LIB_DIR) with CUDA, for `load.device cuda`.
+cuda = ["ggml", "ggtts-ggml-sys/cuda"]
 # The audio decoder on LiteRT as well (load.codec_runtime litert-cpu, litert-gpu, litert-gpu-fp16), from its export.
 litert = ["ggml", "dep:ggtts-litert"]
 

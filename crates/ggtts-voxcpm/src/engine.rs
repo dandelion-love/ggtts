@@ -11,7 +11,7 @@
 //! The units are latent frames, frame by frame ([`Latents`]). One generation step makes one patch of them, and the
 //! decoder turns each frame into a fixed number of samples as it arrives, with carried state and no lookahead.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
 use ggtts_core::capabilities::{Capabilities, FlowRange, Reference};
@@ -24,7 +24,7 @@ use ggtts_core::hooks::Hooks;
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{Event, Events, NullEvents};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Device};
 use crate::generator::{self, Model, Output, Primed};
 use crate::layout::{Config, Version};
 use crate::noise::{Noise, Seeded};
@@ -65,6 +65,8 @@ pub struct Settings {
     /// decoder's count is capped at every decode so that it and the generator, which run at once under the
     /// overlapped scheduler, ask for no more CPUs than this process may use. The samples do not depend on it.
     pub decoder_threads: Option<i32>,
+    /// Where the generator and the ggml decoder run (`load.device`). A voice is still prepared on the CPU.
+    pub device: Device,
 }
 
 /// The decoder's thread count for a load of `threads` with `load.decoder_threads` `given`, before the cap beside the
@@ -87,12 +89,90 @@ pub struct VoxGenerator {
     /// The voice every draw takes, when the load named one.
     voice: Option<(Prepared, Primed)>,
     times: Option<ComponentTimings>,
+    /// The model file and the threads a chunk reference is encoded with.
+    source: (PathBuf, usize),
+    /// Chunk references already prepared and primed, newest last, each under its [`reference_key`]: a read hands
+    /// the same audio with every chunk, so it is encoded once.
+    references: Vec<(u64, Primed)>,
+    /// How many chunk references were encoded, for a check that a repeated one is not.
+    reference_encodes: usize,
+}
+
+/// How many prepared chunk references a generator keeps.
+const KEPT_REFERENCES: usize = 2;
+
+/// A chunk reference's key: its rate and every sample's bits.
+fn reference_key(r: &ggtts_core::engine::ChunkReference<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    r.sample_rate.hash(&mut h);
+    r.samples.len().hash(&mut h);
+    for x in r.samples {
+        x.to_bits().hash(&mut h);
+    }
+    h.finish()
 }
 
 impl VoxGenerator {
     /// The voice the load named, as it was prepared.
     pub fn voice(&self) -> Option<&Prepared> {
         self.voice.as_ref().map(|(v, _)| v)
+    }
+
+    /// How many chunk references this generator has encoded: one for each audio it was handed, however many chunks
+    /// carried it (up to the last [`KEPT_REFERENCES`]).
+    pub fn reference_encodes(&self) -> usize {
+        self.reference_encodes
+    }
+
+    /// Make sure a request's chunk reference is prepared and primed, refusing one the generator cannot take: on
+    /// VoxCPM 1.5, and on a load that already names a voice.
+    fn prepare_reference(&mut self, req: &ChunkRequest<'_>) -> Result<(), EngineError> {
+        let Some(r) = req.reference else {
+            return Ok(());
+        };
+        if self.voice.is_some() {
+            return Err(EngineError(format!(
+                "the {FAMILY} load names a voice (load.voice), so a chunk reference is refused: a chunk takes one \
+                 voice"
+            )));
+        }
+        let key = reference_key(&r);
+        if let Some(at) = self.references.iter().position(|(k, _)| *k == key) {
+            let kept = self.references.remove(at);
+            self.references.push(kept);
+            return Ok(());
+        }
+        let (path, threads) = &self.source;
+        let prepared = reference::prepare_samples(r.samples, r.sample_rate, path, &self.model.config, *threads)
+            .map_err(EngineError)?;
+        let primed = self.model.prime(&prepared.prompt()).map_err(EngineError)?;
+        self.reference_encodes += 1;
+        if self.references.len() == KEPT_REFERENCES {
+            self.references.remove(0);
+        }
+        self.references.push((key, primed));
+        Ok(())
+    }
+
+    /// The primed voice a request's draw takes: its chunk reference's, else the load's. A chunk reference that is
+    /// not kept is an error, never a draw in no voice: it must have been prepared ([`Self::prepare_reference`]) and
+    /// not pushed out since.
+    fn primed_for(&self, req: &ChunkRequest<'_>) -> Result<Option<&Primed>, EngineError> {
+        match req.reference {
+            Some(r) => {
+                let key = reference_key(&r);
+                match self.references.iter().find(|(k, _)| *k == key) {
+                    Some((_, p)) => Ok(Some(p)),
+                    None => Err(EngineError(format!(
+                        "chunk {}'s reference was not kept: the {FAMILY} engine keeps {KEPT_REFERENCES} chunk \
+                         references at once",
+                        req.chunk
+                    ))),
+                }
+            }
+            None => Ok(self.voice.as_ref().map(|(_, p)| p)),
+        }
     }
 
     /// A request's tokens, and how many of them are the text's own. A voice that is continued puts its
@@ -127,12 +207,14 @@ impl VoxGenerator {
 
     /// How a draw is steered: the load's settings over the model's own, and the cap. `tokens` is every token of
     /// the request and `own` how many are the text's; the cap follows the text, and the room what is held.
-    fn settings_for(&self, tokens: usize, own: usize) -> Result<generator::Settings, EngineError> {
+    fn settings_for(
+        &self,
+        tokens: usize,
+        own: usize,
+        primed: Option<&Primed>,
+    ) -> Result<generator::Settings, EngineError> {
         let c = &self.model.config;
-        let voice = self
-            .voice
-            .as_ref()
-            .map_or(0, |(_, p)| p.prompt().positions((c.feat_dim * c.patch_size) as usize));
+        let voice = primed.map_or(0, |p| p.prompt().positions((c.feat_dim * c.patch_size) as usize));
         let mut s = generator::Settings::for_text(c, own);
         (s.steps, s.guidance) = self.flow();
         if let Some(t) = self.settings.temperature {
@@ -173,10 +255,12 @@ impl VoxGenerator {
     ) -> Result<CancelOutcome<Generated>, EngineError> {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
+        self.prepare_reference(req)?;
+        let primed = self.primed_for(req)?;
         let c = &self.model.config;
         let (dim, per_patch) = (c.feat_dim as usize, c.patch_size as usize);
         let (tokens, own) = self.tokens_for(req.text);
-        let settings = self.settings_for(tokens.len(), own)?;
+        let settings = self.settings_for(tokens.len(), own, primed)?;
         let never = CancelSignal::new();
         let mut framed = vec![0f32; dim * per_patch];
         let out = self
@@ -186,7 +270,7 @@ impl VoxGenerator {
                     tokens: &tokens,
                     settings: &settings,
                     prompt: None,
-                    primed: self.voice.as_ref().map(|(_, p)| p),
+                    primed,
                 },
                 &mut Seeded(req.seed),
                 cancel.unwrap_or(&never),
@@ -262,18 +346,42 @@ impl VoxGenerator {
         for req in reqs {
             refuse_instruction(req, FAMILY)?;
             ggtts_core::steer::refuse_steer(req, FAMILY)?;
+        }
+        // Every reference the batch needs is kept while it runs, so a batch holds no more than are kept.
+        let mut keys: Vec<u64> = reqs
+            .iter()
+            .filter_map(|r| r.reference.as_ref().map(reference_key))
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        if keys.len() > KEPT_REFERENCES {
+            return Err(EngineError(format!(
+                "a batch carries {} different chunk references, and the {FAMILY} engine keeps {KEPT_REFERENCES} at \
+                 once; draw them in smaller batches",
+                keys.len()
+            )));
+        }
+        for req in reqs {
+            self.prepare_reference(req)?;
+        }
+        let mut primed = Vec::with_capacity(reqs.len());
+        for req in reqs {
+            primed.push(self.primed_for(req)?);
+        }
+        for (req, p) in reqs.iter().zip(&primed) {
             let (t, own) = self.tokens_for(req.text);
-            settings.push(self.settings_for(t.len(), own)?);
+            settings.push(self.settings_for(t.len(), own, *p)?);
             tokens.push(t);
         }
         let requests: Vec<generator::Request<'_>> = tokens
             .iter()
             .zip(&settings)
-            .map(|(tokens, settings)| generator::Request {
+            .zip(&primed)
+            .map(|((tokens, settings), primed)| generator::Request {
                 tokens,
                 settings,
                 prompt: None,
-                primed: self.voice.as_ref().map(|(_, p)| p),
+                primed: *primed,
             })
             .collect();
         let mut seeded: Vec<Seeded> = reqs.iter().map(|r| Seeded(r.seed)).collect();
@@ -628,13 +736,13 @@ impl VoxCpm {
         let header = ggtts_core::gguf_meta::header(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tokenizer = Tokenizer::from_header(&header).map_err(|e| format!("{}: {e}", path.display()))?;
         let decoder_threads = decoder_threads(threads, settings.decoder_threads)?;
-        let mut model = Model::load(path, Backend::cpu(threads)?)?;
+        let mut model = Model::load(path, Backend::new(settings.device, threads, None)?)?;
         let flow_runtime = choose_flow(&mut model, runtime, threads, LITERT_LIBRARY)?;
         let beside = Some(threads.max(1) as i32);
         let from = decoder.unwrap_or(path);
         let vae = Vae::load(
             from,
-            Backend::cpu_beside(decoder_threads, beside)?,
+            Backend::new(settings.device, decoder_threads, beside)?,
             Some(model.config.version),
         )
         .map_err(|e| {
@@ -662,7 +770,7 @@ impl VoxCpm {
         Ok(Self {
             info: EngineInfo {
                 family: FAMILY.into(),
-                backend: backend_label(runtime_name, flow_runtime),
+                backend: backend_label(settings.device, runtime_name, flow_runtime),
                 // Held to the reference implementation patch by patch on the reference's own history; a free
                 // run parts ways with it where its quantiser rounds the other way (DESIGN.md).
                 parity: "distribution".into(),
@@ -673,6 +781,9 @@ impl VoxCpm {
                 settings,
                 voice,
                 times: None,
+                source: (path.to_path_buf(), threads),
+                references: Vec::new(),
+                reference_encodes: 0,
             },
             decoder: VoxDecoder {
                 audio: chosen.part,
@@ -695,10 +806,14 @@ impl VoxCpm {
 
 /// The decoder `decoder` names, by [`runtime::choose`]: ggml's `vae`, or LiteRT's from `decoder.litert`, held to
 /// `vae` on [`runtime::check_decoder`] and dropped for it when it fails and no runtime was named.
-/// The engine's `backend`: `ggml-cpu`, then the decoder's runtime when it is not ggml (`ggml-cpu+litert-gpu-fp16`, as
-/// Qwen3-TTS names its codec's), then the flow head's (`+flow-litert-gpu-fp16`).
-fn backend_label(decoder: &str, flow: &str) -> String {
-    let mut out = String::from("ggml-cpu");
+/// The engine's `backend`: the device ggml runs on (`ggml-cpu`, or `ggml-cuda`, with the CPU beside it only for ops
+/// CUDA lacks), then the decoder's runtime when it is not ggml (`ggml-cpu+litert-gpu-fp16`, as Qwen3-TTS names its
+/// codec's), then the flow head's (`+flow-litert-gpu-fp16`).
+fn backend_label(device: Device, decoder: &str, flow: &str) -> String {
+    let mut out = String::from(match device {
+        Device::Cpu => "ggml-cpu",
+        Device::Cuda => "ggml-cuda",
+    });
     if decoder != runtime::GGML {
         out += &format!("+{decoder}");
     }
@@ -920,9 +1035,14 @@ impl Engine for VoxCpm {
                 },
                 sample_rate: Some(self.config().sample_rate as u32),
             }),
+            // VoxCPM2 hears a clip as a reference, so a chunk can take one handed with its request; VoxCPM 1.5
+            // only continues a clip it has the words of, and a load that names a voice keeps that voice (the
+            // pipeline's `render.anchor` reads this, so it hands no reference where one would be refused).
+            chunk_reference: self.config().version == Version::Two && self.generator.voice().is_none(),
             ..Capabilities::of(FAMILY).expect("voxcpm is a registered engine")
         }
         .compiled_codec_runtimes(cfg!(all(feature = "litert", unix)))
+        .compiled_devices(cfg!(feature = "cuda"))
     }
 
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
@@ -1013,13 +1133,21 @@ mod backend_name {
 
     #[test]
     fn the_backend_names_each_part_that_is_not_on_ggml() {
-        assert_eq!(backend_label("ggml", "ggml"), "ggml-cpu");
-        assert_eq!(backend_label("litert-gpu-fp16", "ggml"), "ggml-cpu+litert-gpu-fp16");
-        assert_eq!(backend_label("ggml", "litert-cpu"), "ggml-cpu+flow-litert-cpu");
+        assert_eq!(backend_label(Device::Cpu, "ggml", "ggml"), "ggml-cpu");
         assert_eq!(
-            backend_label("litert-gpu", "litert-gpu"),
+            backend_label(Device::Cpu, "litert-gpu-fp16", "ggml"),
+            "ggml-cpu+litert-gpu-fp16"
+        );
+        assert_eq!(
+            backend_label(Device::Cpu, "ggml", "litert-cpu"),
+            "ggml-cpu+flow-litert-cpu"
+        );
+        assert_eq!(
+            backend_label(Device::Cpu, "litert-gpu", "litert-gpu"),
             "ggml-cpu+litert-gpu+flow-litert-gpu"
         );
+        // A load on CUDA says so: the render log and the engine's `backend` name the device the graphs ran on.
+        assert_eq!(backend_label(Device::Cuda, "ggml", "ggml"), "ggml-cuda");
     }
 
     #[test]

@@ -122,6 +122,7 @@ fn defaults(files: Vec<Pinned>) -> &'static Defaults {
         speakers: &[],
         default_speaker: None,
         memory: None,
+        codec_litert: None,
     }))
 }
 

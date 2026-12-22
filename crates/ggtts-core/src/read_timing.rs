@@ -607,6 +607,7 @@ mod tests {
             batches: Vec::new(),
             batch_decode: None,
             planned_ready_s: None,
+            anchor: None,
         };
         let events = events_for_read("r-mixed", &read, &plan, "ab", &profile, &[0, 1]).unwrap();
         let deliveries = events

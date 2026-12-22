@@ -99,15 +99,23 @@ class ReadTimingTrace {
         }
         final order = observation.order;
         if (outputClosed ||
-            (order != null && (order <= lastOutputOrder || !pieces.contains(observation.pieceId)))) {
-          throw const ReadTimingFormatException('output event has no ordered piece');
+            (order != null &&
+                (order <= lastOutputOrder ||
+                    !pieces.contains(observation.pieceId)))) {
+          throw const ReadTimingFormatException(
+            'output event has no ordered piece',
+          );
         }
         final snapshot = observation.snapshot;
         final epoch = snapshot?.epoch;
         final cursor = snapshot?.cursorFrames;
         if ((epoch != null && outputEpoch != null && epoch < outputEpoch) ||
-            (output.isNotEmpty && observation.elapsedMs < output.last.elapsedMs) ||
-            (cursor != null && epoch == outputEpoch && outputCursor != null && cursor < outputCursor)) {
+            (output.isNotEmpty &&
+                observation.elapsedMs < output.last.elapsedMs) ||
+            (cursor != null &&
+                epoch == outputEpoch &&
+                outputCursor != null &&
+                cursor < outputCursor)) {
           continue; // A stale observation cannot describe the current output epoch.
         }
         if (epoch != null && epoch != outputEpoch) outputCursor = null;
@@ -288,7 +296,9 @@ class ReadTimingSnapshot {
     },
     'pieces': pieces.map((p) => p.toJson()).toList(growable: false),
     if (outputObservations.isNotEmpty)
-      'output_observations': outputObservations.map((row) => row.toJson()).toList(growable: false),
+      'output_observations': outputObservations
+          .map((row) => row.toJson())
+          .toList(growable: false),
   };
   String toJsonString() => jsonEncode(toJson());
 }

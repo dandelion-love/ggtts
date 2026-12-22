@@ -24,7 +24,7 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
             resolver.openOutputStream(created, "w") ?: error("The provider did not open the temporary document")
         } catch (error: Exception) {
             try {
-                check(DocumentsContract.deleteDocument(resolver, created)) { "Temporary document cleanup failed" }
+                resolver.deleteOrGone(created, "Temporary document cleanup failed")
             } catch (cleanup: Exception) {
                 error.addSuppressed(cleanup)
             }
@@ -32,12 +32,72 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
         }
         return SafPendingModel(resolver, created, stream)
     }
+
+    override fun keptPartials(tree: String): List<String> = children(tree).map { it.second }.filter(::isRetirable)
+
+    override fun deletePartial(tree: String, name: String) {
+        require(isRetirable(name))
+        val treeUri = Uri.parse(tree)
+        val id = children(tree).firstOrNull { it.second == name }?.first ?: return
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+        check(uri.authority == treeUri.authority)
+        resolver.deleteOrGone(uri, "Partial document cleanup failed")
+    }
+
+    /** The document id and display name of each child of the tree's root. */
+    private fun children(tree: String): List<Pair<String, String>> {
+        val treeUri = Uri.parse(tree)
+        require(treeUri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(treeUri))
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        return resolver.query(uri, columns, null, null, null)?.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(1) ?: continue
+                    add(cursor.getString(0) to name)
+                }
+            }
+        } ?: emptyList()
+    }
+
+    /** The tree's own document named [temporaryName], reopened to append, with the bytes it already holds. */
+    override fun resume(tree: String, temporaryName: String): PendingSharedModel? {
+        val treeUri = Uri.parse(tree)
+        require(treeUri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(treeUri))
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        val (id, size) = resolver.query(children, columns, null, null, null)?.use { cursor ->
+            var found: Pair<String, Long>? = null
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == temporaryName && !cursor.isNull(2)) {
+                    found = cursor.getString(0) to cursor.getLong(2)
+                    break
+                }
+            }
+            found
+        } ?: return null
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+        check(uri.authority == treeUri.authority)
+        // "wa" appends: the kept bytes stay as they are and the rest follows them. A provider that cannot append
+        // loses the partial, and the transfer starts again from zero under the same name.
+        val stream = runCatching { resolver.openOutputStream(uri, "wa") }.getOrNull()
+        if (stream == null) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            return null
+        }
+        return SafPendingModel(resolver, uri, stream, size)
+    }
 }
 
 private class SafPendingModel(
     private val resolver: ContentResolver,
     private val uri: Uri,
     private var stream: OutputStream?,
+    override val kept: Long = 0,
 ) : PendingSharedModel {
     override fun write(bytes: ByteArray) { checkNotNull(stream).write(bytes) }
 
@@ -77,14 +137,54 @@ private class SafPendingModel(
         return published.toString()
     }
 
+    override fun keep() {
+        val old = stream
+        stream = null
+        old?.flush()
+        old?.close()
+    }
+
     override fun discard() {
         val old = stream
         stream = null
         closeAndDiscard(
             close = { old?.close() },
-            discard = { check(DocumentsContract.deleteDocument(resolver, uri)) { "Temporary document cleanup failed" } },
+            discard = { resolver.deleteOrGone(uri, "Temporary document cleanup failed") },
         )
     }
+}
+
+/** Delete the document at [uri], counting one that is already gone as deleted ([deleteOrGone]). */
+private fun ContentResolver.deleteOrGone(uri: Uri, failure: String) = deleteOrGone(
+    delete = { DocumentsContract.deleteDocument(this, uri) },
+    // A DocumentsProvider answers a query for a missing document with no cursor.
+    exists = {
+        query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            ?.use { it.moveToFirst() } ?: false
+    },
+    failure = failure,
+)
+
+/**
+ * Delete, and count a document that is no longer there as deleted. On Android 15 the external storage provider can
+ * throw "Failed to delete" for a file already gone from the folder (#1339), and a Stop whose cleanup failed that way
+ * was reported as a failure. Only a document still present after a failed delete is an error. If presence cannot be
+ * read, it is assumed present.
+ */
+internal fun deleteOrGone(delete: () -> Boolean, exists: () -> Boolean, failure: String) {
+    val error = try {
+        if (delete()) return
+        null
+    } catch (thrown: Exception) {
+        thrown
+    }
+    val present = try {
+        exists()
+    } catch (check: Exception) {
+        error?.addSuppressed(check)
+        true
+    }
+    if (present) throw error ?: IllegalStateException(failure)
 }
 
 /** Attempt both operations and retain both failures if either one fails. */

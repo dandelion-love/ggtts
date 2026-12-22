@@ -225,4 +225,38 @@ void main() {
       await expectLater(transaction.commit(), throwsStateError);
     },
   );
+
+  test(
+    'retiring kept partials sends every pin to keep and reads both lists',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'retirePartials');
+        expect(call.arguments, {
+          'tree': tree.toString(),
+          'keep': [
+            {'size': file.sizeBytes, 'sha256': file.sha256},
+          ],
+        });
+        return {
+          'deleted': ['.ggtts-0123456789abcdef-42.part'],
+          'failed': ['.ggtts-fedcba9876543210-7.part'],
+        };
+      });
+      final retired = await retireKeptPartials(
+        tree: tree,
+        keep: [file],
+        channel: channel,
+      );
+      expect(retired.deleted, ['.ggtts-0123456789abcdef-42.part']);
+      expect(retired.failed, ['.ggtts-fedcba9876543210-7.part']);
+      expect(
+        () => retireKeptPartials(
+          tree: Uri.parse('file:///models'),
+          keep: [file],
+          channel: channel,
+        ),
+        throwsArgumentError,
+      );
+    },
+  );
 }

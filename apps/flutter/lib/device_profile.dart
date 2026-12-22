@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'model_catalog.dart';
+import 'verified_model_transfer.dart';
 
 /// The device profile ggtts's configure step picked for this install (#830):
 /// its name, how it was picked, and the release files it renders with, by
@@ -96,11 +100,73 @@ class SharedInstallPlan {
       file.optional && _usable(file) && (profile?.wants(file) ?? true);
 }
 
+/// Whether "Optimize for this device" can change a shared-folder install of
+/// `model` (#1301): the release's catalog lists a device-specific file (an
+/// optional one, such as the codec's LiteRT export) that `load` can use and
+/// `profile` renders with, or any such file while no profile is known yet.
+/// Read from the catalog, never from the engine's name: a release with no
+/// such file (VoxCPM2, Kitten-TTS 2 today) has nothing to set up.
+bool optimizeCanApply(PublishedModel? model, Map load, DeviceProfile? profile) {
+  final plan = SharedInstallPlan(profile, load);
+  return model?.files?.any(plan.offers) ?? false;
+}
+
+/// Why "Optimize for this device" failed (#1301).
+enum OptimizeFailure {
+  /// The release has no file for the device's profile.
+  noFile,
+
+  /// A download did not complete.
+  download,
+
+  /// A downloaded file did not match the release's size and SHA-256.
+  checksum,
+
+  /// Anything else: the profile could not be picked.
+  other,
+}
+
+/// The reason `error` names, read from its type and, for errors that cross
+/// the engine or the platform as text, from the engine's and the app's own
+/// wording.
+OptimizeFailure optimizeFailureOf(Object? error) {
+  if (error == null) return OptimizeFailure.other;
+  final text = '$error';
+  if (text.contains('SHA-256') ||
+      text.contains('sha256 mismatch') ||
+      text.contains('does not match its catalog')) {
+    return OptimizeFailure.checksum;
+  }
+  if (error is ModelDownloadInterrupted ||
+      error is HttpException ||
+      error is SocketException ||
+      error is HandshakeException ||
+      error is TimeoutException ||
+      RegExp(r'\bdownload', caseSensitive: false).hasMatch(text)) {
+    return OptimizeFailure.download;
+  }
+  return OptimizeFailure.other;
+}
+
 /// What "Optimize for this device" says when it finishes: the profile, then
-/// what it fetched or that the install already had everything.
-String optimizeNote(DeviceProfile? profile, List<String> fetched) {
-  if (profile == null) {
-    return 'Could not set up for this device; the install is unchanged.';
+/// what it fetched or that the install already had everything; or why it
+/// failed, from `error` (#1301). `deviceFile` false: the profile was picked
+/// and the release has no file for it.
+String optimizeNote(
+  DeviceProfile? profile,
+  List<String> fetched, {
+  Object? error,
+  bool deviceFile = true,
+}) {
+  if (profile == null || error != null) {
+    return switch (optimizeFailureOf(error)) {
+      OptimizeFailure.download => 'Could not set up for this device: a download failed. The install is unchanged.',
+      OptimizeFailure.checksum => 'Could not set up for this device: a downloaded file did not match the release. The install is unchanged.',
+      _ => 'Could not set up for this device; the install is unchanged.',
+    };
+  }
+  if (!deviceFile && fetched.isEmpty) {
+    return 'Set up for ${profile.summary}; this release has no file for this device.';
   }
   return fetched.isEmpty
       ? 'Set up for ${profile.summary}; nothing to fetch.'

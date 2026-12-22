@@ -384,6 +384,7 @@ fn render_cmd(a: &Args) -> Result<bool, String> {
             draw: 0,
             instruction: None,
             steer: None,
+            reference: None,
         };
         let tg = Instant::now();
         let gen = eng.generate(&req).map_err(|e| e.0)?;

@@ -313,6 +313,7 @@ impl Engine for FakeEngine {
     ) -> Result<Generated, EngineError> {
         refuse_instruction(req, &self.info.family)?;
         ggtts_core::steer::refuse_steer(req, &self.info.family)?;
+        ggtts_core::engine::refuse_reference(req, &self.info.family)?;
         if !hooks.layers().is_empty() {
             return Err(EngineError(format!(
                 "the {} engine does not support talker layer hooks",
@@ -456,6 +457,7 @@ mod instruction_tests {
             draw: 0,
             instruction,
             steer: None,
+            reference: None,
         }
     }
 

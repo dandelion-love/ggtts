@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io' show HttpException;
 import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/verified_model_transfer.dart';
 
@@ -33,6 +36,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) => pending.future,
         ),
@@ -59,6 +63,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'model': 'hk-cantonese-0.6b'},
           },
@@ -93,6 +98,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           sharedDocumentOverride: (_, _) => pending.future,
           prepare: (_) async => {},
@@ -133,6 +139,7 @@ void main() {
           child: child!,
         ),
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) async => {
             'schema': {
@@ -171,6 +178,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) async => {
             'schema': {
@@ -217,6 +225,7 @@ void main() {
           child: child!,
         ),
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (doc) async {
             if ((doc['load'] as Map)['offline'] == true) {
@@ -256,6 +265,7 @@ void main() {
           child: child!,
         ),
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepare: (_) async => {
             'schema': {
@@ -307,6 +317,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'model': model.id},
           },
@@ -337,12 +348,39 @@ void main() {
       contains('Restart the app'),
     );
   });
+  test('an Android interruption names its cause, never another app', () {
+    String message(int code, {bool hasBook = false}) => readFailureMessage(
+      StateError(androidInterruptionMessage(code)),
+      restartRequired: false,
+      hasBook: hasBook,
+    );
+    expect(message(1), startsWith('Another app took the audio for a moment'));
+    expect(message(2), startsWith('Another app started playing audio'));
+    expect(message(3), startsWith('The read stopped when the app left'));
+    // An output failure, or a cause this build does not know, is generic.
+    expect(message(4), 'Playback was interrupted. Start the read again.');
+    expect(message(-1), 'Playback was interrupted. Start the read again.');
+    expect(
+      message(4, hasBook: true),
+      'Playback was interrupted. Start again from the selected chapter.',
+    );
+    expect(androidInterruptionMessage(1), contains('(focus-transient)'));
+    expect(androidInterruptionMessage(2), contains('(focus)'));
+    expect(androidInterruptionMessage(3), contains('(activity-stopped)'));
+    expect(androidInterruptionMessage(4), contains('(output)'));
+    for (final code in [1, 2, 3, 4, -1]) {
+      final error = StateError(androidInterruptionMessage(code));
+      expect(isAndroidInterruption(error), isTrue);
+    }
+    expect(isAndroidInterruption(StateError('planted failure')), isFalse);
+  });
   testWidgets(
     'invalid prepared voice gives a useful action instead of a native log',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (_) async => throw GgttsException(
               -1,
@@ -368,6 +406,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (_) async => {
               'schema': {
@@ -416,6 +455,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {
               'model': '/chosen/model.gguf',
@@ -454,6 +494,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepare: (doc) async {
               final offline = (doc['load'] as Map)['offline'] as bool;
@@ -505,6 +546,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {
             'load': {'model': model.id},
           },
@@ -544,6 +586,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ReadPage(
+            collapseModelWhenReady: false,
             loadSettings: () async => {},
             prepareWithProgress: prepare,
             createPrepareCancellation: () {
@@ -584,6 +627,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           loadSettings: () async => {},
           prepareWithProgress: (_, onProgress) {
             notice = onProgress;
@@ -648,7 +692,11 @@ void main() {
       };
       await tester.pumpWidget(
         MaterialApp(
-          home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+          home: ReadPage(
+            collapseModelWhenReady: false,
+            prepare: prepare,
+            loadSettings: () async => {},
+          ),
         ),
       );
       await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
@@ -696,7 +744,11 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+        home: ReadPage(
+          collapseModelWhenReady: false,
+          prepare: prepare,
+          loadSettings: () async => {},
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -713,6 +765,74 @@ void main() {
     expect(find.text('Model ready.'), findsOneWidget);
     expect(attempts, 2);
   });
+  for (final (locale, message, status, resume, details) in [
+    (
+      const Locale('en'),
+      'Download interrupted at 859 / 1518 MB. Resume to continue from there.',
+      'Model download interrupted.',
+      'Resume download',
+      'Technical details',
+    ),
+    (
+      const Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hant',
+        countryCode: 'HK',
+      ),
+      '下載於 859 / 1518 MB 時中斷。按「繼續下載」會由中斷處繼續。',
+      '模型下載中斷。',
+      '繼續下載',
+      '技術詳細資料',
+    ),
+  ]) {
+    testWidgets('a dropped download reads as interrupted at the bytes it '
+        'reached and resumes online ($locale)', (tester) async {
+      final offline = <Object?>[];
+      Future<Map<String, Object?>> prepare(Map<String, Object?> doc) async {
+        offline.add((doc['load'] as Map?)?['offline']);
+        if (offline.length == 1) {
+          throw const ModelDownloadInterrupted(
+            859400000,
+            1517531200,
+            HttpException('Connection closed while receiving data'),
+          );
+        }
+        return {
+          'schema': <String, Object?>{},
+          'capabilities': <String, Object?>{},
+        };
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ReadPage(
+            collapseModelWhenReady: false,
+            prepare: prepare,
+            loadSettings: () async => {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsWidgets);
+      expect(find.text(status), findsWidgets);
+      // Not the generic failure, and the cause is one tap away.
+      expect(find.textContaining('Connection closed'), findsNothing);
+      await tester.tap(find.text(details));
+      await tester.pump();
+      expect(find.textContaining('Connection closed'), findsOneWidget);
+      await tester.tap(find.text(resume));
+      await tester.pumpAndSettle();
+      expect(offline, hasLength(2));
+      expect(offline.last, isNot(true), reason: 'Resume downloads again');
+      expect(find.byKey(const Key('resume_download')), findsNothing);
+    });
+  }
   testWidgets('saved settings are sent in the load options document', (
     tester,
   ) async {
@@ -728,6 +848,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           prepare: prepare,
           loadSettings: () async => {
             'load': {'device': 'cpu', 'threads': 3, 'cache_dir': '/chosen'},
@@ -756,6 +877,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ReadPage(
+          collapseModelWhenReady: false,
           prepare: (doc) async {
             observed = doc;
             return {

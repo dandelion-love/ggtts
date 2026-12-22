@@ -43,6 +43,82 @@ class DelayedCommitDestination extends Destination {
   }
 }
 
+/// A partial that outlives its transfer, as the shared folder's `.part` does.
+class ResumableDestination extends Destination
+    implements ResumableModelWriteTransaction {
+  ResumableDestination(super.uri, this.store, this.expected);
+  final List<int> store;
+  final List<int> expected;
+  @override
+  late final int kept = store.length;
+  bool keptOnEnd = false;
+  @override
+  Future<void> write(Uint8List data) async {
+    await super.write(data);
+    store.addAll(data);
+  }
+
+  @override
+  Future<Uri> commit() async {
+    // The stored file is what is verified, kept bytes included.
+    if (sha256.convert(store).toString() !=
+        sha256.convert(expected).toString()) {
+      throw StateError('Stored model failed verification');
+    }
+    return super.commit();
+  }
+
+  @override
+  Future<void> abort() async {
+    store.clear();
+    await super.abort();
+  }
+
+  @override
+  Future<void> keep() async {
+    keptOnEnd = true;
+  }
+}
+
+/// Serves [body] on the loopback address, with Range when [ranges] is set.
+/// The first [dropAfter] requests close the connection after that many bytes.
+Future<HttpServer> serveModel(
+  List<int> body, {
+  bool ranges = true,
+  int? dropAt,
+  String? contentRange,
+  List<String?>? seen,
+}) async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  var drops = dropAt == null ? 0 : 1;
+  server.listen((request) async {
+    final range = request.headers.value(HttpHeaders.rangeHeader);
+    seen?.add(range);
+    final response = request.response;
+    var start = 0;
+    if (ranges && range != null) {
+      start = int.parse(RegExp(r'^bytes=([0-9]+)-$').firstMatch(range)![1]!);
+      response.statusCode = HttpStatus.partialContent;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        contentRange ?? 'bytes $start-${body.length - 1}/${body.length}',
+      );
+    }
+    response.contentLength = body.length - start;
+    if (drops > 0) {
+      drops--;
+      final socket = await response.detachSocket(writeHeaders: true);
+      socket.add(body.sublist(start, dropAt));
+      await socket.flush();
+      socket.destroy();
+      return;
+    }
+    response.add(body.sublist(start));
+    await response.close();
+  });
+  return server;
+}
+
 void main() {
   final tree = Uri.parse('content://provider/tree/models');
   PublishedModelFile file(String role, List<int> bytes) => PublishedModelFile(
@@ -180,7 +256,7 @@ void main() {
           cancellation: ModelTransferCancellation(),
           destination: (_, pin) async =>
               Destination(Uri.parse('content://provider/document/${pin.role}')),
-          source: (pin, _) async* {
+          source: (pin, _, {from = 0}) async* {
             downloads.add(pin.role);
             yield [4, 5];
           },
@@ -219,7 +295,7 @@ void main() {
       model: singleFileModel,
       cancellation: cancellation,
       destination: (_, _) async => destination,
-      source: (_, _) async* {
+      source: (_, _, {from = 0}) async* {
         yield [1, 2, 3];
       },
     );
@@ -253,8 +329,9 @@ void main() {
       );
       Stream<List<int>> failingSource(
         PublishedModelFile f,
-        ModelTransferCancellation _,
-      ) async* {
+        ModelTransferCancellation _, {
+        int from = 0,
+      }) async* {
         if (f.role == 'codec') throw const HttpException('offline');
         yield [1, 2, 3];
       }
@@ -269,7 +346,12 @@ void main() {
           source: failingSource,
           destination: destination,
         ),
-        throwsA(isA<HttpException>()),
+        // A source that drops before its first byte is an interruption at 0.
+        throwsA(
+          isA<ModelDownloadInterrupted>()
+              .having((e) => e.received, 'received', 0)
+              .having((e) => e.cause, 'cause', isA<HttpException>()),
+        ),
       );
       expect(destinations['talker']!.committed, isTrue);
       expect(destinations['codec']!.aborted, isTrue);
@@ -283,7 +365,7 @@ void main() {
         model: model,
         cancellation: ModelTransferCancellation(),
         destination: destination,
-        source: (f, _) async* {
+        source: (f, _, {from = 0}) async* {
           requested.add(f.role);
           yield [4, 5];
         },
@@ -310,7 +392,7 @@ void main() {
           model: model,
           cancellation: ModelTransferCancellation(),
           destination: (_, _) async => destination,
-          source: (_, _) => throw StateError('source failed'),
+          source: (_, _, {from = 0}) => throw StateError('source failed'),
         ),
         throwsStateError,
       );
@@ -334,7 +416,7 @@ void main() {
         model: model,
         cancellation: ModelTransferCancellation(),
         destination: (_, _) async => destination,
-        source: (_, _) async* {
+        source: (_, _, {from = 0}) async* {
           yield [9, 9, 9];
         },
       ),
@@ -360,7 +442,7 @@ void main() {
       var networkRequests = 0;
       final source = preferCachedModelSource(
         dir,
-        fallback: (_, _) async* {
+        fallback: (_, _, {from = 0}) async* {
           networkRequests++;
           yield [7];
         },
@@ -384,4 +466,217 @@ void main() {
       expect(networkRequests, 1);
     },
   );
+
+  group('resuming from the bytes already kept', () {
+    final body = List<int>.generate(4096, (i) => (i * 7) % 251);
+    PublishedModelFile served(HttpServer server) => PublishedModelFile(
+      role: 'talker',
+      filename: 'talker.gguf',
+      url: Uri.parse('http://127.0.0.1:${server.port}/talker.gguf'),
+      sizeBytes: body.length,
+      sha256: sha256.convert(body).toString(),
+      licence: 'test',
+    );
+    PublishedModel single(PublishedModelFile f) => PublishedModel(
+      id: 'test',
+      title: 'Test',
+      description: '',
+      engine: 'qwen3-tts',
+      sizeBytes: f.sizeBytes,
+      voices: 1,
+      isDefault: true,
+      files: [f],
+    );
+
+    Future<(List<int>, ResumableDestination?)> install(
+      HttpServer server,
+      List<int> store,
+      List<ResumableDestination> made,
+    ) async {
+      final dir = await Directory.systemTemp.createTemp('ggtts-resume-');
+      addTearDown(() => dir.delete(recursive: true));
+      final f = served(server);
+      final store0 = SharedModelInventoryStore(File('${dir.path}/i.json'));
+      await installSharedModel(
+        store: store0,
+        inventory: SharedModelInventory.empty(),
+        tree: tree,
+        model: single(f),
+        cancellation: ModelTransferCancellation(),
+        source: loopbackModelSource,
+        destination: (_, _) async {
+          final d = ResumableDestination(
+            Uri.parse('content://provider/document/talker'),
+            store,
+            body,
+          );
+          made.add(d);
+          return d;
+        },
+      );
+      return (store, made.isEmpty ? null : made.last);
+    }
+
+    test('a dropped connection keeps the bytes, and the retry asks only for '
+        'the rest', () async {
+      final seen = <String?>[];
+      final server = await serveModel(body, dropAt: 1500, seen: seen);
+      addTearDown(server.close);
+      final store = <int>[];
+      final made = <ResumableDestination>[];
+      await expectLater(
+        install(server, store, made),
+        throwsA(
+          isA<ModelDownloadInterrupted>().having(
+            (e) => e.received,
+            'received',
+            1500,
+          ),
+        ),
+      );
+      expect(made.single.keptOnEnd, isTrue);
+      expect(made.single.aborted, isFalse);
+      expect(store, body.sublist(0, 1500));
+
+      await install(server, store, made);
+      expect(made.last.kept, 1500);
+      expect(made.last.committed, isTrue);
+      expect(store, body);
+      expect(seen, [null, 'bytes=1500-']);
+    });
+
+    for (final (name, ranges, contentRange) in [
+      ('a server that ignores Range (200)', false, null),
+      ('a Content-Range that starts elsewhere', true, 'bytes 0-4095/4096'),
+      ('a Content-Range for another size', true, 'bytes 1500-4094/4095'),
+      ('a malformed Content-Range', true, 'bytes 1500-'),
+    ]) {
+      test('$name restarts cleanly from zero', () async {
+        final seen = <String?>[];
+        final server = await serveModel(
+          body,
+          ranges: ranges,
+          contentRange: contentRange,
+          seen: seen,
+        );
+        addTearDown(server.close);
+        final store = body.sublist(0, 1500);
+        final made = <ResumableDestination>[];
+        await install(server, store, made);
+        expect(made.first.kept, 1500);
+        expect(made.first.aborted, isTrue);
+        expect(made.last.kept, 0);
+        expect(made.last.committed, isTrue);
+        expect(store, body);
+        expect(seen, ['bytes=1500-', null]);
+      });
+    }
+
+    test('kept bytes from content that has since changed fail the final '
+        'SHA-256 and restart from zero', () async {
+      final server = await serveModel(body);
+      addTearDown(server.close);
+      final store = List<int>.filled(1500, 9, growable: true);
+      final made = <ResumableDestination>[];
+      await install(server, store, made);
+      expect(made.first.aborted, isTrue);
+      expect(made.first.committed, isFalse);
+      expect(made.last.kept, 0);
+      expect(store, body);
+    });
+
+    test('a stop deletes the kept bytes instead of keeping them', () async {
+      final store = body.sublist(0, 1500);
+      final d = ResumableDestination(
+        Uri.parse('content://provider/document/talker'),
+        store,
+        body,
+      );
+      final cancellation = ModelTransferCancellation();
+      final f = PublishedModelFile(
+        role: 'talker',
+        filename: 'talker.gguf',
+        url: Uri.parse('https://example.com/talker'),
+        sizeBytes: body.length,
+        sha256: sha256.convert(body).toString(),
+        licence: 'test',
+      );
+      await expectLater(
+        transferVerifiedModel(
+          file: f,
+          source: (() async* {
+            yield body.sublist(1500, 2000);
+            cancellation.cancel();
+            yield body.sublist(2000);
+          })(),
+          transaction: d,
+          cancellation: cancellation,
+        ),
+        throwsA(isA<ModelTransferCancelled>()),
+      );
+      expect(d.aborted, isTrue);
+      expect(d.keptOnEnd, isFalse);
+      expect(store, isEmpty);
+    });
+  });
+
+  group('retiring kept partials', () {
+    Future<Destination> install({
+      required Future<void> Function(Uri tree) retire,
+      required List<String> order,
+    }) async {
+      final dir = await Directory.systemTemp.createTemp('ggtts-retire-');
+      addTearDown(() => dir.delete(recursive: true));
+      final destination = Destination(
+        Uri.parse('content://provider/document/talker'),
+      );
+      final single = PublishedModel(
+        id: 'test',
+        title: 'Test',
+        description: '',
+        engine: 'qwen3-tts',
+        sizeBytes: talker.sizeBytes,
+        voices: 1,
+        isDefault: true,
+        files: [talker],
+      );
+      await installSharedModel(
+        store: SharedModelInventoryStore(File('${dir.path}/i.json')),
+        inventory: SharedModelInventory.empty(),
+        tree: tree,
+        model: single,
+        cancellation: ModelTransferCancellation(),
+        retirePartials: retire,
+        destination: (_, _) async => destination,
+        source: (_, _, {from = 0}) async* {
+          order.add('download');
+          yield [1, 2, 3];
+        },
+      );
+      return destination;
+    }
+
+    test('runs for the chosen folder before any download', () async {
+      final order = <String>[];
+      final destination = await install(
+        order: order,
+        retire: (t) async {
+          expect(t, tree);
+          order.add('retire');
+        },
+      );
+      expect(order, ['retire', 'download']);
+      expect(destination.committed, isTrue);
+    });
+
+    test('a failed cleanup is logged and the model still installs', () async {
+      final order = <String>[];
+      final destination = await install(
+        order: order,
+        retire: (_) async => throw StateError('provider refused'),
+      );
+      expect(order, ['download']);
+      expect(destination.committed, isTrue);
+    });
+  });
 }

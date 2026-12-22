@@ -230,6 +230,16 @@ Three keys, three meanings; no key means two things.
 | `render.seed_salt` | the story seed derivation's salt, appended to every chunk's seed key | the `seed` argument of every binding's render |
 | `book.seed_root` | a book's root, from which every chunk's seed is derived | `ggtts-book --seed-root` |
 
+`render.seed_salt` is the **read's seed**
+([#1307](https://github.com/dandelion-love/ggtts/issues/1307)): one value for the whole plan, from which every chunk's
+seed is derived as above, so the same salt, text, model and settings give the same chunk seeds on every front end. The
+Flutter reader writes a read seed `N` as the salt `"N"` (`readSeedSalt`); unset keeps the seeds earlier reads used. Its
+Roll and Pin controls choose and keep that seed ([#1308](https://github.com/dandelion-love/ggtts/issues/1308)); a pinned
+voice stores the seed with the story id every binding render uses (`ggtts-binding`), since a chunk's seed depends on both.
+A book derives its seeds from `book.seed_root` and refuses `render.seed_salt`, so the reader's audiobook export reads with
+the default seeds.
+`crates/ggtts-core/tests/read_seed.rs` holds the derivation.
+
 A one-chunk render at an exact seed is built in one place, `ggtts_core::pipeline::exact`, which `ggtts-render --text`
 and every binding's render document use, so the same text, seed, model and settings give the same samples on each.
 
@@ -404,6 +414,43 @@ an unavoidable wait as a gap. **It changes the chunk plan, not only the silence:
 knowing each mark may hold, and may grow a chunk to arrive up to the hold at the mark before it, so the same text can be
 cut differently with holds on and off (always at real clause marks). A read written whole (a file, a book) never holds, so its output is the same samples with
 the option on or off. Front ends: as `render.live_plan`.
+
+`render.anchor`: type bool; unset is on; phase render, flags `--anchor` and `--no-anchor`, document key
+`render.anchor`. On an engine that clones a chunk from audio given with its request (capability `chunk_reference`:
+VoxCPM2 loaded with no voice), the first chunk whose kept audio is at least 1 s long sets the read's voice, and every
+later chunk is cloned from that chunk's first 10 s, so a long read keeps one narrator instead of a new voice a chunk.
+A shorter first chunk (a chapter title, say) is kept as it is and the next chunk is tried. The chunks up to the one that
+sets the voice are drawn in order, so no chunk is generated before the audio it is cloned from: `overlapped` and
+`batched` start drawing ahead after it. With the option off, or on an engine without the capability (every engine with
+speakers, VoxCPM 1.5, and VoxCPM2 loaded with a voice), each chunk is drawn as before. Front ends: as
+`render.pause_holds`, and a book takes it too. A book keeps the narrator for the whole book: the first chunk long enough
+sets it, it is stored in the work directory (`anchor.f32` and `anchor.json`) the moment it is set, and every later
+chapter, and a resumed render, is cloned from it. A stored anchor is dropped, and set again, when the chunk that set it
+is drawn again (a new plan, or a kill before that chunk was saved). A resume with `--no-anchor` starts a chapter again;
+with it on, a manifest from before the option existed still matches, so a VoxCPM2 book begun on an older build and
+resumed on this one anchors only its new chunks. On the core API a read returns the anchor it used (`Read::anchor`,
+and `render_kept_plan`'s result), hands it to `Observers::on_anchor` the moment a chunk sets it, and takes a given one
+as `RenderOptions::anchor_clip`.
+
+`render.anchor_clip` and `render.anchor_out` ([#1323](https://github.com/dandelion-love/ggtts/issues/1323)): type path;
+unset is none; phase render, flags `--anchor-clip FILE` and `--anchor-out FILE`, document keys as named. They keep a
+narrator across reads. `render.anchor_out` names a new file the read's anchor is written to, as mono 32-bit float WAV
+holding its samples exactly, the moment a chunk sets it and before that chunk's audio is handed on; an existing file is
+refused. `render.anchor_clip` names a clip (WAV or FLAC, read as every reference clip is) given to every chunk as the
+read's anchor, so no new one is set and nothing is written to `render.anchor_out`. Where the read does not anchor (the
+option off, or an engine without `chunk_reference`) neither does anything. A front end keeps a read's narrator by
+naming `render.anchor_out` on the first read and giving that file as `render.anchor_clip` to the next: rendering
+chapter 3 with `--anchor-out narrator.wav`, then chapter 1 with `--anchor-clip narrator.wav`, reads both with one
+voice. Front ends: `ggtts-render` and every binding (C ABI, Kotlin, Python, and Dart through the C ABI) carry both in
+the render document. A book refuses both: it keeps its anchor in its work directory.
+
+`render.max_read_s` ([#1325](https://github.com/dandelion-love/ggtts/issues/1325)): type number, more than 0; unset
+reads the whole text; phase render, flag `--max-read-s`, document key `render.max_read_s`. The longest the read's audio
+may be, in seconds. The chunk that reaches it is cut there and is the read's last, and no later chunk is drawn, through
+every scheduler; a cap that falls in the gap after a chunk ends the read in that gap. It is for a short preview of a
+voice through a loaded model: `load.max_audio_s` caps one chunk's draw instead, and changing it reloads the model. A
+capped read streams by chunk, so an explicit `render.stream_unit` of `frame` or `frame_all` is refused with it, and
+`auto` settles on `chunk`. `ggtts-book` refuses it: a book renders whole chapters.
 
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's

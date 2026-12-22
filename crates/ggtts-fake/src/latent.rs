@@ -170,6 +170,22 @@ pub struct LatentGenerator {
     pub calls: Vec<(String, u64)>,
     /// Every batched pass, in order: how many chunks it drew together.
     pub batches: Vec<usize>,
+    /// Whether it clones a chunk from audio handed with its request ([`LatentFake::anchored`]); otherwise it refuses
+    /// a request that carries some.
+    pub takes_reference: bool,
+    /// The reference each draw carried, in the order of [`calls`](Self::calls): its samples and rate, or none.
+    pub references: Vec<Option<(Vec<f32>, u32)>>,
+}
+
+/// A chunk reference's fingerprint: its rate and every sample's bits.
+fn reference_hash(r: &ggtts_core::engine::ChunkReference<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    r.sample_rate.hash(&mut h);
+    for x in r.samples {
+        x.to_bits().hash(&mut h);
+    }
+    h.finish()
 }
 
 impl LatentGenerator {
@@ -223,8 +239,18 @@ impl LatentGenerator {
     fn draw(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         refuse_instruction(req, FAMILY)?;
         ggtts_core::steer::refuse_steer(req, FAMILY)?;
+        if !self.takes_reference {
+            ggtts_core::engine::refuse_reference(req, FAMILY)?;
+        }
         self.calls.push((req.text.to_string(), req.seed));
-        let mut latents = latents_of(req.text, req.seed);
+        self.references
+            .push(req.reference.map(|r| (r.samples.to_vec(), r.sample_rate)));
+        // A cloned chunk is another voice: its latents are drawn from the seed and the reference together.
+        let seed = req
+            .reference
+            .as_ref()
+            .map_or(req.seed, |r| req.seed ^ reference_hash(r));
+        let mut latents = latents_of(req.text, seed);
         // The solve shapes the latents: at the model's own steps and guidance they are `latents_of` exactly.
         let shaping = self.flow_shaping();
         if shaping != 1.0 {
@@ -525,6 +551,14 @@ impl LatentFake {
         };
     }
 
+    /// The same engine, cloning a chunk from audio handed with its request, as VoxCPM2 with no voice does: it
+    /// declares [`Capabilities::chunk_reference`], records each draw's reference, and draws a referenced chunk from
+    /// its seed and the reference together, so the voice it was cloned from is heard.
+    pub fn anchored(mut self) -> Self {
+        self.generator.takes_reference = true;
+        self
+    }
+
     /// The same engine, each draw stopped at `frames` frames (`None`: no cap).
     pub fn capped(mut self, frames: Option<usize>) -> Self {
         self.generator.cap = frames;
@@ -574,6 +608,7 @@ impl Engine for LatentFake {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             carried_blocks: self.decoder.carried,
+            chunk_reference: self.generator.takes_reference,
             ..Capabilities::of(FAMILY).expect("the latent fake is a named engine")
         }
     }

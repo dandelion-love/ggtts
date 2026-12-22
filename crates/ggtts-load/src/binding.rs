@@ -1360,6 +1360,19 @@ pub fn saved_ignored_notice(picked: &str, why: &str) -> String {
     format!("profile: the saved profile was not used ({why}); auto picked {picked}")
 }
 
+/// The log line for a load refused its device (#1278): every engine's capabilities list `cuda` only where it is
+/// built, and no engine falls back to the CPU on its own, so a load that asked for CUDA where none runs is refused,
+/// and says so in the log as well as in its error.
+fn log_device_refused(engine: &str, message: &str) {
+    tracing::warn!(
+        target: "ggtts",
+        component = "load",
+        event = "device_refused",
+        fields_json = %serde_json::json!({"engine": engine, "device": "cuda"}),
+        "load refused: {engine} on cuda: {message}"
+    );
+}
+
 /// Load an engine. `notice` receives the download notice and progress of a default model file. Every refusal comes
 /// before any text is rendered; a setting the engine does not take, and `cuda` on a build without it, before any file
 /// is read or downloaded.
@@ -1400,9 +1413,9 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         Some("cuda") => Device::Cuda,
         _ => Device::Cpu,
     };
-    if name != "qwen3-tts" {
-        refuse_settings(name, speaker, instruction)?;
-    }
+    // By capability alone: an engine that takes a speaker and an instruction (Qwen3-TTS) passes, any other is refused
+    // in the words `ggtts-render` uses.
+    refuse_settings(name, speaker, instruction)?;
     if let Some(held) = test_engine(name, &req.tuning) {
         if req.device != Device::Cpu {
             return Err(arg_err((wording.cpu_only)(name, req.device)));
@@ -1436,10 +1449,12 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
     }
     // Refused before any file is read or downloaded.
     if req.device == Device::Cuda && !cfg!(feature = "cuda") {
-        return Err(engine_err(format!(
+        let message = format!(
             "this build has no CUDA backend (built without the cuda feature): {} cuda is not available; use cpu",
             wording.device_setting
-        )));
+        );
+        log_device_refused(name, &message);
+        return Err(engine_err(message));
     }
     let mut speaker = speaker.map(String::from);
     // A model named by release is that release's files, resolved like a default: the name is no path.
@@ -1451,18 +1466,8 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         ));
     }
     #[cfg(feature = "ggml")]
-    if named.is_some_and(|release| release.requires_voice && release.engine == "kitten-tts-2") {
-        let reference = ggtts_kitten::engine::Reference::open(req.voice.as_deref().expect("checked above"))
-            .map_err(|error| key_err("load.voice", format!("load.voice: {error}")))?;
-        if reference.s3.is_none() {
-            return Err(key_err(
-                "load.voice",
-                format!(
-                    "load.voice: the reference has no S3Gen conditioning; {}",
-                    ggtts_kitten::engine::PREPARE_HINT
-                ),
-            ));
-        }
+    if named.is_some_and(|release| release.requires_voice) {
+        check_prepared_voice(name, req.voice.as_deref().expect("checked above"))?;
     }
     let given_model = if named.is_some() { None } else { req.model.clone() };
     let need = |p: &Option<PathBuf>, what: &str| {
@@ -1706,6 +1711,30 @@ fn check_gguf(what: &str, path: &Path) -> Result<(), Fail> {
     }
 }
 
+/// Refuses, before any model file is read, a prepared reference voice its engine cannot clone from: the check a
+/// release that requires a voice (`Release::requires_voice`) asks of its engine's crate. Dispatched by engine like
+/// [`load_real`]; an engine whose voice needs no check beyond its load passes.
+#[cfg(feature = "ggml")]
+fn check_prepared_voice(engine: &str, voice: &Path) -> Result<(), Fail> {
+    match engine {
+        "kitten-tts-2" => {
+            let reference = ggtts_kitten::engine::Reference::open(voice)
+                .map_err(|error| key_err("load.voice", format!("load.voice: {error}")))?;
+            if reference.s3.is_none() {
+                return Err(key_err(
+                    "load.voice",
+                    format!(
+                        "load.voice: the reference has no S3Gen conditioning; {}",
+                        ggtts_kitten::engine::PREPARE_HINT
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(feature = "ggml")]
 #[allow(clippy::too_many_arguments)]
 fn load_real(
@@ -1748,9 +1777,6 @@ fn load_real(
                 .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         "voxcpm" => {
-            if device != Device::Cpu {
-                return Err(arg_err((wording.cpu_only)(engine, device)));
-            }
             let settings = ggtts_voxcpm::engine::Settings {
                 flow_steps: tuning.flow_steps.and_then(|n| u32::try_from(n).ok()),
                 flow_guidance: tuning.flow_guidance,
@@ -1758,6 +1784,10 @@ fn load_real(
                 max_frames: tuning.max_frames,
                 max_audio_s: tuning.max_audio_s,
                 decoder_threads: tuning.decoder_threads,
+                device: match device {
+                    Device::Cpu => ggtts_voxcpm::backend::Device::Cpu,
+                    Device::Cuda => ggtts_voxcpm::backend::Device::Cuda,
+                },
             };
             // `codec` is the model file itself unless a second file was given for the decoder.
             let decoder = (codec != model).then_some(codec);
@@ -1771,8 +1801,8 @@ fn load_real(
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
                 // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
                 // a reference to its parts that outlives a call, so the clones always move together and their
-                // counts are only ever touched by the one thread using the engine. The CPU backend keeps no
-                // per-thread state between graph runs. It takes no instruction (refused before loading).
+                // counts are only ever touched by the one thread using the engine. Neither backend keeps per-thread
+                // state between graph runs (as for Qwen3-TTS). It takes no instruction (refused before loading).
                 .map(|e| unsafe { Held::assume_send(Box::new(e), None) })
                 .map_err(engine_err)
         }
@@ -2078,6 +2108,68 @@ mod tests {
         )
     }
 
+    /// #1187: a speaker or an instruction is refused by the engine's capabilities alone, not by its name. The test
+    /// engines declare neither, so each takes the refusal its capability row words, under its option's key; Qwen3-TTS
+    /// declares both, so the same check passes it; and an empty value is no value.
+    #[test]
+    fn a_speaker_or_instruction_is_refused_by_capability_not_by_name() {
+        for name in ["fake", "fake-latent"] {
+            let caps = Capabilities::of(name).expect("a registry engine");
+            assert!(!caps.speakers && !caps.instruction, "{name} declares neither");
+            for (speaker, instruction, key) in [
+                (Some("anyone"), None, "load.speaker"),
+                (None, Some("calm"), "render.instruction"),
+            ] {
+                let _ = take_refused_key();
+                let got = open(
+                    Request {
+                        engine: name,
+                        model: None,
+                        codec: None,
+                        voice: None,
+                        speaker,
+                        instruction,
+                        device: Device::Cpu,
+                        threads: 0,
+                        models: None,
+                        tuning: Default::default(),
+                    },
+                    &wording(),
+                    &mut |_| {},
+                );
+                let (code, message) = got.err().unwrap_or_else(|| panic!("{name} took {key}"));
+                assert_eq!(code, ERR_ARG, "{name} {key}");
+                assert_eq!(take_refused_key().as_deref(), Some(key), "{name}");
+                let mut o = Options::default();
+                o.load.speaker = speaker.map(str::to_string);
+                o.render.instruction = instruction.map(str::to_string);
+                let Err(refusal) = options::check(&o, &caps) else {
+                    panic!("the capability check takes {key} on {name}");
+                };
+                let words = refusal.to_string();
+                assert_eq!(message, words, "{name} {key}");
+            }
+            let quiet = open(
+                Request {
+                    engine: name,
+                    model: None,
+                    codec: None,
+                    voice: None,
+                    speaker: Some(""),
+                    instruction: Some(""),
+                    device: Device::Cpu,
+                    threads: 0,
+                    models: None,
+                    tuning: Default::default(),
+                },
+                &wording(),
+                &mut |_| {},
+            );
+            assert!(quiet.is_ok(), "{name}: an empty speaker and instruction are none");
+        }
+        assert_eq!(refuse_settings("qwen3-tts", Some("anyone"), Some("calm")), Ok(()));
+    }
+
     /// A binding's load gives its positional files to the engine's roles in order, and a further role by key.
     #[test]
     fn a_bindings_files_take_the_engines_roles_in_order() {
@@ -2195,6 +2287,55 @@ mod tests {
             ..Default::default()
         };
         assert!(open_fake(cuda, Device::Cuda).is_err(), "explicit cuda kept");
+    }
+
+    /// #1278 AC4: VoxCPM's capabilities list `cuda` only where it is built, and it never falls back to the CPU on
+    /// its own, so `load.device cuda` on a build without CUDA is refused before any file is read, with a log line.
+    #[cfg(not(feature = "cuda"))]
+    #[test]
+    fn voxcpm_on_cuda_without_cuda_is_refused_with_a_log_line() {
+        assert!(!ggtts_core::capabilities::Capabilities::of("voxcpm")
+            .unwrap()
+            .compiled_devices(false)
+            .devices
+            .contains(&"cuda"));
+        let mut got = None;
+        let rows = logged(|| {
+            got = Some(open(
+                Request {
+                    engine: "voxcpm",
+                    model: Some(PathBuf::from("/nowhere/voxcpm.gguf")),
+                    codec: None,
+                    voice: None,
+                    speaker: None,
+                    instruction: None,
+                    device: Device::Cuda,
+                    threads: 0,
+                    models: None,
+                    tuning: crate::Tuning {
+                        device: Some("cuda".into()),
+                        ..Default::default()
+                    },
+                },
+                &wording(),
+                &mut |_| {},
+            ));
+        });
+        let e = got.unwrap().err().expect("cuda without the backend is refused");
+        assert_eq!(e.0, ERR_ENGINE, "{e:?}");
+        assert!(
+            e.1.starts_with("this build has no CUDA backend (built without the cuda feature)"),
+            "{e:?}"
+        );
+        let (_, message, fields) = rows
+            .iter()
+            .find(|(event, ..)| event == "device_refused")
+            .unwrap_or_else(|| panic!("no device_refused line in {rows:?}"));
+        assert!(message.contains("voxcpm on cuda"), "{message}");
+        assert_eq!(
+            (fields["engine"].as_str(), fields["device"].as_str()),
+            (Some("voxcpm"), Some("cuda"))
+        );
     }
 
     /// A second call while the engine renders is busy; a panic marks it dead and runs `on_panic` once.

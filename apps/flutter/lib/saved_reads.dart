@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'flac.dart';
@@ -330,6 +331,34 @@ class SavedReads {
     return reads;
   }
 
+  /// Rewrites saved and completed reads written before the FLAC layout fix
+  /// in the layout Android plays (#895), samples unchanged. Files already in
+  /// that layout, or not this app's stream, are left alone; a file that fails
+  /// keeps its original and is tried again on the next call. Returns how many
+  /// files were rewritten.
+  Future<int> upgradeAudioLayout() async {
+    final paths = [
+      for (final read in await list())
+        if (!read.missing) read.audioPath,
+      for (final read in await completedPending())
+        if (read.audioPath.isNotEmpty) read.audioPath,
+    ];
+    var upgraded = 0;
+    for (final path in paths) {
+      try {
+        if (!await flacLayoutMayNeedUpgrade(File(path))) continue;
+        // Off the UI isolate: a long read is tens of megabytes to check.
+        if (await Isolate.run(() => upgradeFlacLayout(File(path))) ==
+            FlacUpgrade.upgraded) {
+          upgraded++;
+        }
+      } catch (_) {
+        // The original stays; the next opening tries again.
+      }
+    }
+    return upgraded;
+  }
+
   Future<void> delete(SavedRead read) async {
     if (!_idPattern.hasMatch(read.id)) {
       throw ArgumentError('invalid saved-read ID');
@@ -351,6 +380,17 @@ class PendingRead {
   final String _id;
   final FlacWriter _writer;
   bool _finished = false, _done = false;
+
+  /// Where this read's narrator is kept beside its FLAC (`anchor.wav`): the
+  /// engine writes the one the read sets there (`render.anchor_out`), and a
+  /// read given a narrator keeps a copy of it there ([keepGivenAnchor]). It
+  /// moves with the stage when the read is saved.
+  String get anchorPath =>
+      '${_staging.path}${Platform.pathSeparator}anchor.wav';
+
+  /// Keep a copy of the narrator this read was given, so Render again and a
+  /// pin find it beside the read's audio like one the read set itself.
+  Future<void> keepGivenAnchor(String clip) => File(clip).copy(anchorPath);
 
   /// Write synchronously from the render callback on the worker isolate.
   void append(Pcm piece) {

@@ -284,6 +284,9 @@ pub(super) fn batched<'o>(
         keep(work.observers(), 0, kept)?;
         first = 1;
     }
+    // A read that anchors its voice draws the chunks up to the one that sets it as sequential does, so no chunk is
+    // generated ahead of the voice it is cloned from; the batches start after it.
+    let first = work.open_anchor(first, keep)?;
     if first >= n {
         return Ok(());
     }
@@ -299,8 +302,10 @@ pub(super) fn batched<'o>(
         stop_on_abort,
         batches,
         batch_decode,
+        anchor,
         ..
     } = work;
+    let reference = super::super::reference_of(anchor);
     let (profile, chunks, seeds, opts, stop_on_abort, index_offset) =
         (&*profile, *chunks, *seeds, *opts, *stop_on_abort, *index_offset);
     let Halves::Split(split) = halves else {
@@ -418,6 +423,7 @@ pub(super) fn batched<'o>(
                         .checked_add(i)
                         .ok_or_else(|| EngineError("chunk index overflow".into()))?,
                 ),
+                reference,
             )?;
             send(&mut draw)?;
             Ok(Waiting {
@@ -567,6 +573,7 @@ pub(super) fn batched<'o>(
                             opts,
                             cancel,
                             index_offset,
+                            reference,
                             &mut on_step,
                             &mut on_row_end,
                         );
@@ -666,6 +673,7 @@ fn batch_draws(
     opts: &RenderOptions,
     cancel: Option<&crate::cancel::CancelSignal>,
     index_offset: usize,
+    reference: Option<crate::engine::ChunkReference<'_>>,
     on_step: &mut dyn FnMut(usize, UnitsRef<'_>),
     on_row_end: &mut dyn FnMut(usize, &Generated),
 ) -> Result<Vec<(GeneratedDraw, ChunkDraws)>, RenderError> {
@@ -683,6 +691,7 @@ fn batch_draws(
                 draw: 0,
                 instruction: opts.instruction.as_deref(),
                 steer: None,
+                reference,
             })
         })
         .collect::<Result<_, EngineError>>()?;

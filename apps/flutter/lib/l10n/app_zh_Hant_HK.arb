@@ -655,5 +655,8 @@
   "readerDeletePin": "取消釘選",
   "readerSeedExportNote": "匯出有聲書時會以此種子生成。",
   "readerGeneratedSeed": "生成聲線・種子 {seed}",
-  "readerGeneratedDefault": "生成聲線・預設種子"
+  "readerGeneratedDefault": "生成聲線・預設種子",
+  "readerVoiceDescription": "聲線描述",
+  "readerVoiceDescriptionHint": "例如：語速較慢、聲音溫和嘅中年男人",
+  "readerNoVoiceDescription": "呢個模型唔接受聲線描述，所以唔會用到。"
 }

@@ -158,6 +158,7 @@ Map<String, Object?> renderOptions({
   String? streamUnit,
   bool supportsStreamUnit = true,
   int? readSeed,
+  String? instruction,
 }) {
   playbackPrebufferMs(saved);
   final snapshot = Map<String, Object?>.from(
@@ -175,6 +176,12 @@ Map<String, Object?> renderOptions({
   if (readSeed != null) {
     if (readSeed < 0) throw ArgumentError.value(readSeed, 'readSeed');
     render['seed_salt'] = readSeedSalt(readSeed);
+  }
+  // The voice description (#1372): render.instruction on every chunk. An
+  // empty one is none, and leaves a saved instruction, if any, as it was.
+  final described = instruction?.trim();
+  if (described != null && described.isNotEmpty) {
+    render['instruction'] = described;
   }
   if (steeringPreset != null) {
     const hashes = {
@@ -215,6 +222,18 @@ Map<String, Object?> renderOptions({
   snapshot['output'] = output;
   return snapshot;
 }
+
+/// Whether the loaded model takes a voice description (#1372): its
+/// capabilities say it takes `render.instruction` and the options schema has
+/// the key. Never decided from the engine's name.
+bool takesDescription(
+  Map<String, Object?>? schema,
+  Map<String, Object?>? caps,
+) =>
+    schema != null &&
+    caps != null &&
+    caps['instruction'] == true &&
+    hasSchemaOption(schema, 'render', 'instruction');
 
 /// The `render.seed_salt` value of read seed [seed]: its decimal digits.
 String readSeedSalt(int seed) => '$seed';

@@ -1702,5 +1702,8 @@
       }
     }
   },
-  "readerGeneratedDefault": "Generated · default seed"
+  "readerGeneratedDefault": "Generated · default seed",
+  "readerVoiceDescription": "Voice description",
+  "readerVoiceDescriptionHint": "e.g. a calm, slow-speaking middle-aged man",
+  "readerNoVoiceDescription": "This model does not take a voice description, so it is not used."
 }

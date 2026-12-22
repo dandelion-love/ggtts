@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/pinned_voices.dart';
+import 'package:ggtts_app/epub_import.dart';
 import 'package:ggtts_app/narrators.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
@@ -153,6 +154,159 @@ void main() {
       }
     },
   );
+
+  // #1372: the voice description, driven through the reader's own field and
+  // read back from the document the render worker receives.
+  testWidgets(
+    'a voice description is sent as render.instruction; empty sends none',
+    (tester) async {
+      final harness = await Harness.start(tester, describing: true);
+      try {
+        expect(find.byKey(const Key('voice_description')), findsOneWidget);
+        expect(find.byKey(const Key('voice_description_none')), findsNothing);
+        expect(find.text('Voice description'), findsOneWidget);
+        await readAndStop(harness, 1);
+        expect(
+          renderOf(renderRequests(harness).last),
+          isNot(contains('instruction')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('voice_description')),
+          '  a calm, slow-speaking man  ',
+        );
+        await readAndStop(harness, 2);
+        expect(
+          renderOf(renderRequests(harness).last)['instruction'],
+          'a calm, slow-speaking man',
+        );
+        // The load carries none: the description is each read's.
+        expect(
+          jsonEncode(renderRequests(harness).last['load']),
+          isNot(contains('instruction')),
+        );
+        await tester.enterText(find.byKey(const Key('voice_description')), '');
+        await readAndStop(harness, 3);
+        expect(
+          renderOf(renderRequests(harness).last),
+          isNot(contains('instruction')),
+        );
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets(
+    'a model that takes no description shows no field and sends none',
+    (tester) async {
+      for (final caps in [false, null]) {
+        final harness = await Harness.start(tester, describing: caps);
+        try {
+          expect(find.byKey(const Key('voice_description')), findsNothing);
+          // With no description set there is nothing to explain.
+          expect(find.byKey(const Key('voice_description_none')), findsNothing);
+          await readAndStop(harness, 1);
+          expect(
+            renderOf(renderRequests(harness).last),
+            isNot(contains('instruction')),
+          );
+        } finally {
+          await harness.close();
+        }
+      }
+    },
+  );
+
+  testWidgets('a pin\'s description on a model that takes none is not sent, '
+      'and the reader says so', (tester) async {
+    final store = MemoryPinnedVoiceStore([
+      const PinnedVoice(
+        name: 'Bright',
+        model: '/models/fixture',
+        seed: 51,
+        description: 'a bright young woman',
+      ),
+    ]);
+    final harness = await Harness.start(
+      tester,
+      seedSalt: true,
+      describing: false,
+      pinnedVoices: store,
+    );
+    try {
+      await chooseVoice(tester, 'Pinned · Bright');
+      expect(find.byKey(const Key('voice_description')), findsNothing);
+      expect(
+        find.text(
+          'This model does not take a voice description, so it is not used.',
+        ),
+        findsOneWidget,
+      );
+      await readAndStop(harness, 1);
+      final request = renderOf(renderRequests(harness).last);
+      expect(request, isNot(contains('instruction')));
+      expect(request['seed_salt'], '51');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('a pinned voice keeps its description and editing it unpins', (
+    tester,
+  ) async {
+    final store = MemoryPinnedVoiceStore();
+    final harness = await Harness.start(
+      tester,
+      seedSalt: true,
+      describing: true,
+      pinnedVoices: store,
+    );
+    try {
+      await press(tester, 'roll_seed');
+      final kept = shownSeed(tester);
+      await tester.enterText(
+        find.byKey(const Key('voice_description')),
+        'a bright young woman',
+      );
+      await press(tester, 'pin_voice');
+      await nameIt(tester, 'Bright');
+      expect(store.voices.single.description, 'a bright young woman');
+      expect(
+        store.voices.single.toJson()['description'],
+        'a bright young woman',
+      );
+      expect(
+        PinnedVoice.fromJson(store.voices.single.toJson()),
+        store.voices.single,
+      );
+
+      // Editing the description is another voice: the pin lets go.
+      await tester.enterText(
+        find.byKey(const Key('voice_description')),
+        'an old man',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Bright · seed $kept'), findsNothing);
+      expect(find.byKey(const Key('pin_voice')), findsOneWidget);
+
+      // The selector brings the description back with the seed.
+      await chooseVoice(tester, 'Pinned · Bright');
+      expect(find.text('Bright · seed $kept'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('voice_description')))
+            .controller!
+            .text,
+        'a bright young woman',
+      );
+      await readAndStop(harness, 1);
+      final request = renderOf(renderRequests(harness).last);
+      expect(request['instruction'], 'a bright young woman');
+      expect(request['seed_salt'], '$kept');
+    } finally {
+      await harness.close();
+    }
+  });
 
   testWidgets(
     'Pin keeps a voice that the selector restores, renames and deletes',
@@ -497,7 +651,7 @@ void main() {
     }
   });
 
-  testWidgets('an audiobook export carries no read seed: a book refuses it', (
+  testWidgets('an audiobook export takes the read seed as its book seed root', (
     tester,
   ) async {
     final temp = Directory.systemTemp.createTempSync('ggtts-export-seed-');
@@ -524,8 +678,9 @@ void main() {
     );
     try {
       await press(tester, 'roll_seed');
+      final rolled = '${shownSeed(tester)}';
       expect(
-        find.text('Audiobook export reads with the default seed.'),
+        find.text('Audiobook export draws the book from this seed.'),
         findsOneWidget,
       );
       await tester.ensureVisible(find.byKey(const Key('export_book')));
@@ -535,6 +690,8 @@ void main() {
       }
       expect(capturedRender, isNotNull);
       expect(capturedRender!['render'] as Map, isNot(contains('seed_salt')));
+      // The rolled seed reaches the book as its seed root (#1350).
+      expect((capturedRender!['book'] as Map)['seed_root'], rolled);
       await harness.tap('Stop export');
       await harness.waitText('Export stopped. Progress is kept for resuming.');
     } finally {
@@ -542,6 +699,122 @@ void main() {
       temp.deleteSync(recursive: true);
     }
   });
+  testWidgets('an audiobook export starts from the narrator the reader kept '
+      'for the book', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-narrator-');
+    final finished = Completer<void>();
+    Map<String, Object?>? capturedRender;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) => finished.completeError(GgttsException(-5, 'stopped')),
+      (_) {},
+      (_, render, input, work, output, token) {
+        capturedRender = render;
+        return finished.future;
+      },
+    );
+    final epub = '${temp.path}${Platform.pathSeparator}book.epub';
+    String? inspected;
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      anchoring: true,
+      book: true,
+      offlineExportEnabled: true,
+      offlineBookPicker: () async => epub,
+      offlineSavePicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.flac',
+      offlineExportFactory: () => job,
+      offlineBookInspector: (path) async {
+        inspected = path;
+        return ImportedBook.fromJson(
+          '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"Second words"}],"chunks":[{"paragraph":0}]}]}',
+        );
+      },
+    );
+    try {
+      await tester.ensureVisible(find.byTooltip('Open EPUB'));
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
+      await harness.tap('Render');
+      await finishRead(harness, 1, 'done:narrator-ch1');
+      final narrators = Directory(
+        '${harness.root.path}${Platform.pathSeparator}narrators',
+      );
+      for (var i = 0; i < 100 && !narrators.existsSync(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      final stored = narrators.listSync().whereType<File>().single;
+
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && capturedRender == null; i++) {
+        await harness.tick();
+      }
+      expect(inspected, epub);
+      expect(capturedRender, isNotNull);
+      // The book is drawn from the reader's narrator for it (#1354).
+      expect((capturedRender!['render'] as Map)['anchor_clip'], stored.path);
+      expect(capturedRender!['render'] as Map, isNot(contains('anchor_out')));
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
+
+  testWidgets(
+    'an audiobook export of a book with no kept narrator names none',
+    (tester) async {
+      final temp = Directory.systemTemp.createTempSync('ggtts-export-none-');
+      final finished = Completer<void>();
+      Map<String, Object?>? capturedRender;
+      final job = OfflineBookExport.forTesting(
+        () => 7,
+        (token) => finished.completeError(GgttsException(-5, 'stopped')),
+        (_) {},
+        (_, render, input, work, output, token) {
+          capturedRender = render;
+          return finished.future;
+        },
+      );
+      final harness = await Harness.start(
+        tester,
+        anchoring: true,
+        offlineExportEnabled: true,
+        offlineBookPicker: () async =>
+            '${temp.path}${Platform.pathSeparator}book.epub',
+        offlineSavePicker: () async =>
+            '${temp.path}${Platform.pathSeparator}book.flac',
+        offlineExportFactory: () => job,
+        offlineBookInspector: (_) async => ImportedBook.fromJson(
+          '{"format":"ggtts-book-chapters/1","title":"Other","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"Never read"}],"chunks":[{"paragraph":0}]}]}',
+        ),
+      );
+      try {
+        await tester.ensureVisible(find.byKey(const Key('export_book')));
+        await tester.tap(find.byKey(const Key('export_book')));
+        for (var i = 0; i < 100 && capturedRender == null; i++) {
+          await harness.tick();
+        }
+        expect(capturedRender, isNotNull);
+        expect(
+          capturedRender!['render'] as Map,
+          isNot(contains('anchor_clip')),
+        );
+        await harness.tap('Stop export');
+        await harness.waitText(
+          'Export stopped. Progress is kept for resuming.',
+        );
+      } finally {
+        await harness.close();
+        temp.deleteSync(recursive: true);
+      }
+    },
+  );
   testWidgets('offline export can be stopped and keeps resumable work', (
     tester,
   ) async {
@@ -2316,10 +2589,12 @@ class Harness {
     Future<String?> Function()? offlineBookPicker,
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
+    Future<ImportedBook> Function(String path)? offlineBookInspector,
     bool seedSalt = false,
     bool anchoring = false,
     bool preview = false,
     PinnedVoiceStore? pinnedVoices,
+    bool? describing,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -2414,6 +2689,7 @@ class Harness {
           offlineBookPicker: offlineBookPicker,
           offlineSavePicker: offlineSavePicker,
           offlineExportFactory: offlineExportFactory,
+          offlineBookInspector: offlineBookInspector,
           prepare: (doc) async =>
               downloadFirst && (doc['load'] as Map)['offline'] == true
               ? throw StateError(
@@ -2428,7 +2704,8 @@ class Harness {
                               unsupportedSavedFrame ||
                               steering ||
                               seedSalt ||
-                              anchoring)
+                              anchoring ||
+                              describing != null)
                       ? <String, Object?>{
                           'properties': {
                             if (seedSalt)
@@ -2439,6 +2716,7 @@ class Harness {
                               'properties': {
                                 if (seedSalt || anchoring) 'seed_salt': {},
                                 if (preview) 'max_read_s': {},
+                                if (describing != null) 'instruction': {},
                                 if (frameCapable || unsupportedSavedFrame)
                                   'stream_unit': {},
                                 if (steering) ...{
@@ -2455,6 +2733,10 @@ class Harness {
                     'cancellable': cancellable,
                     if (steering) 'steering': true,
                     if (anchoring) 'chunk_reference': true,
+                    if (describing != null) 'instruction': describing,
+                    if (describing == false)
+                      'no_instruction_why':
+                          'the fixture engine takes no voice description',
                     if (seedSalt)
                       'speaker_names': ['hk_voice_343', 'hk_voice_777'],
                     'stream_units': frameCapable

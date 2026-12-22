@@ -826,6 +826,51 @@
   "readerAudiobookExported": "Audiobook exported.",
   "readerExportStopped": "Export stopped. Progress is kept for resuming.",
   "readerStoppingExport": "Stopping export…",
+  "readerExportFormat": "Export as",
+  "readerExportM4b": "M4B audiobook, with chapters",
+  "readerExportFlac": "FLAC, lossless",
+  "readerExportingAndroid": "Exporting audiobook. Progress is kept for resuming.",
+  "readerExportProgress": "Exporting audiobook: {ready} of {total} chapters ready.",
+  "@readerExportProgress": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerExportSaving": "Saving the audiobook to the chosen folder…",
+  "readerBookExportsChannel": "Audiobook exports",
+  "readerExportPaused": "Export paused at Android's background limit. Rendered chapters are kept: Continue export to finish.",
+  "readerExportPausedNotice": "Paused at Android's background limit ({ready} of {total} chapters ready). Open ggtts to continue.",
+  "@readerExportPausedNotice": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerContinueExport": "Continue export: {title}",
+  "@readerContinueExport": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "readerAudiobookSavedAs": "Audiobook saved as {name}.",
+  "@readerAudiobookSavedAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "readerReadUnavailable": "Read unavailable.",
   "readerPreparingRender": "Preparing render…",
   "readerPreparingRead": "Preparing read…",
@@ -1648,7 +1693,7 @@
   },
   "readerRenamePin": "Rename",
   "readerDeletePin": "Delete pin",
-  "readerSeedExportNote": "Audiobook export reads with the default seed.",
+  "readerSeedExportNote": "Audiobook export draws the book from this seed.",
   "readerGeneratedSeed": "Generated · seed {seed}",
   "@readerGeneratedSeed": {
     "placeholders": {
@@ -1657,5 +1702,8 @@
       }
     }
   },
-  "readerGeneratedDefault": "Generated · default seed"
+  "readerGeneratedDefault": "Generated · default seed",
+  "readerVoiceDescription": "Voice description",
+  "readerVoiceDescriptionHint": "e.g. a calm, slow-speaking middle-aged man",
+  "readerNoVoiceDescription": "This model does not take a voice description, so it is not used."
 }

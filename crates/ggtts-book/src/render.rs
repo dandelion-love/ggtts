@@ -14,6 +14,7 @@
 //! ([`ggtts_instruments::options`]), after every chapter is rendered and the engine is released
 //! ([`render_command_options`]).
 
+use sha2::Digest;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
@@ -429,6 +430,21 @@ pub fn render_identity(options: &Options, info: &EngineInfo) -> serde_json::Valu
     // that does not anchor, nothing changes.
     if options.render.anchor == Some(false) {
         kept.insert("anchor".into(), false.into());
+    }
+    // A given narrator changes every chunk, so a resume under another clip, or none, starts the chapter again. The
+    // clip is named by its content, not its path; with none it is left out, so earlier manifests still match.
+    if options.render.anchor != Some(false) {
+        if let Some(path) = &options.render.anchor_clip {
+            let named = std::fs::read(path)
+                .map(|bytes| {
+                    sha2::Sha256::digest(&bytes)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                })
+                .unwrap_or_else(|e| format!("unreadable: {e}"));
+            kept.insert("anchor_clip".into(), named.into());
+        }
     }
     // A scheduler that is not exact may draw differently (its identity class says how), so a resume under another one
     // starts the chapter again. An exact one (`auto`, the default since #800, `sequential`, `overlapped`) draws the
@@ -965,6 +981,11 @@ pub fn render_book_judged_cancellable(
 /// names all speakable chapters before output begins, so incomplete work is
 /// never mistaken for a finished export. A later planning failure can occur
 /// after earlier chapters have been saved and can be resumed.
+///
+/// Every chunk's seed comes from `seed_root` and its place in the book
+/// ([`DEFAULT_SEED_ROOT`] where the caller has none). A chapter saved under
+/// another seed root, engine or render identity does not match its new plan,
+/// so it is rendered again rather than refused.
 #[allow(clippy::too_many_arguments)]
 pub fn render_book_lazy_cancellable(
     engine: &mut dyn Engine,
@@ -972,6 +993,7 @@ pub fn render_book_lazy_cancellable(
     profile: &Profile,
     engine_identity: &serde_json::Value,
     render_identity: &serde_json::Value,
+    seed_root: &str,
     out: &Path,
     settings: &BookRender,
     judge: &mut dyn Judge,
@@ -1015,7 +1037,7 @@ pub fn render_book_lazy_cancellable(
         book.chapters.len(),
         true,
         &mut |_, chapter| {
-            let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, DEFAULT_SEED_ROOT)?;
+            let mut plan = crate::plan::plan_chapter(profile, &book_id, chapter, seed_root)?;
             plan.engine = engine_identity.clone();
             plan.render = render_identity.clone();
             Ok(plan)
@@ -1048,7 +1070,23 @@ fn render_book_from_planner(
     write_marker(out, &book.book_id(), planned, false)?;
     // The narrator a chunk of the book set, kept across chapters and resumes ([`crate::anchor`]).
     let anchoring = ggtts_core::pipeline::anchors(engine, &settings.opts);
-    let mut stored = if anchoring { crate::anchor::load(out) } else { None };
+    let mut stored = match settings.opts.anchor_clip.as_deref().filter(|_| anchoring) {
+        // A book given its narrator stores it as the anchor from the first chapter, over any it kept.
+        Some(clip) => {
+            let given = crate::anchor::Stored::given(clip.clone());
+            crate::anchor::save(out, &given)?;
+            Some(given)
+        }
+        None if anchoring => match crate::anchor::load(out) {
+            // An anchor a clip gave is not the book's own: with no clip, the book anchors on its own chunk again.
+            Some(s) if s.given.is_some() => {
+                crate::anchor::discard(out)?;
+                None
+            }
+            kept => kept,
+        },
+        None => None,
+    };
     let mut reports = Vec::new();
     let mut track = 0;
     for (i, chapter) in book.chapters.iter().take(count).enumerate() {
@@ -1080,10 +1118,9 @@ fn render_book_from_planner(
         let dir = out.join(&stem);
         // The chapter that set the stored anchor keeps it only while the chunk that set it is still saved under this
         // plan; otherwise that chunk is drawn again and sets it again.
-        if stored
-            .as_ref()
-            .is_some_and(|s| s.chapter == i && crate::manifest::resume(&dir, &plan).todo.contains(&s.chunk))
-        {
+        if stored.as_ref().is_some_and(|s| {
+            s.given.is_none() && s.chapter == i && crate::manifest::resume(&dir, &plan).todo.contains(&s.chunk)
+        }) {
             crate::anchor::discard(out)?;
             stored = None;
         }
@@ -1098,6 +1135,7 @@ fn render_book_from_planner(
                 chapter: i,
                 chunk,
                 anchor: anchor.clone(),
+                given: None,
             };
             crate::anchor::save(out, &s)?;
             stored = Some(s);

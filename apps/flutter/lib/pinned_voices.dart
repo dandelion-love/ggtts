@@ -9,7 +9,8 @@ import 'dart:math';
 const bindingStoryId = 'ggtts-binding';
 
 /// A voice the reader kept (#1308): the model it was heard on, the speaker or
-/// clip voice, and the read's seed (`render.seed_salt`).
+/// clip voice, the read's seed (`render.seed_salt`), and the voice description
+/// (`render.instruction`, #1372) when the model takes one.
 class PinnedVoice {
   const PinnedVoice({
     required this.name,
@@ -19,6 +20,7 @@ class PinnedVoice {
     this.clipName,
     this.clipPath,
     this.anchorPath,
+    this.description,
     this.storyId = bindingStoryId,
   });
 
@@ -34,6 +36,9 @@ class PinnedVoice {
   /// The narrator the read set, on a model that anchors a read with no voice
   /// (#1328): given to the read when this pin is chosen.
   final String? anchorPath;
+
+  /// The voice description the voice was heard with, or null for none.
+  final String? description;
   final String storyId;
 
   /// Pins are values: a reload of the store gives new instances of the same
@@ -48,6 +53,7 @@ class PinnedVoice {
       other.clipName == clipName &&
       other.clipPath == clipPath &&
       other.anchorPath == anchorPath &&
+      other.description == description &&
       other.storyId == storyId;
 
   @override
@@ -59,6 +65,7 @@ class PinnedVoice {
     clipName,
     clipPath,
     anchorPath,
+    description,
     storyId,
   );
 
@@ -70,6 +77,7 @@ class PinnedVoice {
     clipName: clipName,
     clipPath: clipPath,
     anchorPath: anchorPath,
+    description: description,
     storyId: storyId,
   );
 
@@ -81,6 +89,7 @@ class PinnedVoice {
     if (clipName != null) 'clip_name': clipName,
     if (clipPath != null) 'clip_path': clipPath,
     if (anchorPath != null) 'anchor_path': anchorPath,
+    if (description != null) 'description': description,
     'story_id': storyId,
   };
 
@@ -104,6 +113,7 @@ class PinnedVoice {
       clipName: text('clip_name'),
       clipPath: text('clip_path'),
       anchorPath: text('anchor_path'),
+      description: text('description'),
       storyId: story,
     );
   }

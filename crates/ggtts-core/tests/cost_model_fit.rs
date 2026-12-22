@@ -359,3 +359,34 @@ fn the_draw_spread_covers_most_later_pieces() {
     assert!(spread >= 0.88, "{:.0}%", spread * 100.0);
     assert!(none <= 0.4, "{:.0}%", none * 100.0);
 }
+
+/// Reuse the planning gate on a single sequential opener. No batched speedup, narrator cost or extra
+/// buffering is assumed. Even this optimistic case must decline early streaming on the measured Fold3.
+#[test]
+fn fold3_voxcpm_opener_cannot_sustain_live_playback() {
+    use ggtts_core::planning::{flow_step_s, frame_stream_fits, Objectives};
+    let capture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/android/data/voxcpm-fold3-calibration.json")).unwrap();
+    let fit = &capture["fit"];
+    let term = |key: &str| fit[key].as_f64().unwrap();
+    let components = &fit["component_ms_per_patch"];
+    let other = components["lm_step"].as_f64().unwrap() + components["local_encoder"].as_f64().unwrap();
+    let step = flow_step_s(other, term("flow_ms_per_eval"), term("flow_evals_per_patch") as u32);
+    assert!((step - term("recurring_ms_per_patch")).abs() < 1e-6);
+    let rate = StreamRate {
+        steps_per_char: term("patches_per_spoken_char"),
+        step_audio_s: term("step_audio_s"),
+        chunk_s: term("prefill_ms_per_chunk") / 1000.0,
+        solo_step_s: step / 1000.0,
+        pass_step_s: step / 1000.0,
+        decode_s_per_audio_s: term("decode_ms_per_patch") / 1000.0 / term("step_audio_s"),
+        ..StreamRate::UNKNOWN
+    };
+    assert!(rate.is_known());
+    let opener = [Piece {
+        chars: 15,
+        pause_s: 0.0,
+        hold_cap_s: 0.0,
+    }];
+    assert!(!frame_stream_fits(&opener, &rate, 1, &Objectives::DEFAULT));
+}

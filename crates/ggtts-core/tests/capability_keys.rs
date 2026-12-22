@@ -92,7 +92,8 @@ fn a_refusal_lists_the_engines_that_declare_the_key() {
     assert_eq!(declaring("full_head"), "the kitten-tts-2 engine");
     assert_eq!(
         declaring("instruction"),
-        "the qwen3-tts engine's custom_voice (1.7B) and voice_design checkpoints"
+        "the qwen3-tts engine's custom_voice (1.7B) and voice_design checkpoints and the voxcpm engine's VoxCPM2 \
+         checkpoints, with no voice or a reference voice"
     );
     // The latent test engine declares the length cap and is not a model engine.
     assert!(Capabilities::of("fake-latent").unwrap().has("length_cap"));

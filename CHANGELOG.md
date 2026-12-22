@@ -11,6 +11,18 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.2 (2026-12-22)
+
+The Android reader can export a chaptered audiobook in the background. A notification shows progress. The export keeps the book’s narrator and seed. If Android’s daily background limit interrupts the export, restarting with the same settings reuses completed chapters.
+
+With VoxCPM2 you can describe the voice in the reader, with or without a reference voice. The description applies to every chunk.
+
+The CLI can reuse CPU workers across VoxCPM graphs with `--cpu-threadpool persistent` (#1375). The default stays `per_compute`.
+
+### Measured speed
+
+In eight paired Fold3 CLI runs the opt-in setting reduced total render time by 17.3%. One text had a slower start and a longer gap. The Fold8 comparison is deferred. No speedup is claimed for default Android playback. See the attached `benchmark-waiver.md` for coverage and limitations.
+
 ## v1.1.1 (2026-12-22)
 
 In the Android reader, a VoxCPM2 read with no voice chosen keeps one narrator. The first chunk of at least a second sets the voice, and every later chunk clones it. A book keeps that narrator across chapters and resumes. Saved reads and pinned voices keep it too, and deleting a pinned voice deletes the narrator it kept. In the CLI and every binding, `render.anchor` (`--anchor`) turns this on or off, and `render.anchor_out` (`--anchor-out`) writes a read's narrator to a file and `render.anchor_clip` (`--anchor-clip`) starts a read from one. An engine that cannot clone from a chunk, which is every engine but VoxCPM2, refuses a chunk reference rather than ignoring it.

@@ -889,6 +889,142 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
         assert_eq!(value["manifest"]["engine"]["speaker"], "another-voice");
         assert_eq!(super::super::ggtts_cancel_free(next_token), 0);
+        // A reader's seed reaches the book as book.seed_root: the same work directory renders again under it, every
+        // chapter planned from the new root, rather than refusing the work it already holds.
+        let seeded = std::ffi::CString::new(r#"{"book":{"seed_root":"7"}}"#).unwrap();
+        let mut seeded_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut seeded_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                seeded.as_ptr(),
+                seeded_token,
+            )
+        };
+        assert_eq!(rc, 0, "{}", super::super::last_error());
+        let manifests: Vec<serde_json::Value> = std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("manifest.json"))
+            .filter(|path| path.is_file())
+            .map(|path| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
+            .collect();
+        assert!(!manifests.is_empty());
+        for m in &manifests {
+            assert_eq!(m["manifest"]["seed_root"], "7", "{m}");
+        }
+        assert_eq!(super::super::ggtts_cancel_free(seeded_token), 0);
+        // A reader's kept narrator reaches the book as render.anchor_clip: every chapter's render identity names the
+        // clip by its content, so the work directory renders again under it.
+        let clip = out.with_extension("narrator.wav");
+        {
+            let samples: Vec<i16> = (0..24_000).map(|i| ((i % 97) as i16 - 48) * 200).collect();
+            let data: Vec<u8> = samples.iter().flat_map(|x| x.to_le_bytes()).collect();
+            let mut wav = Vec::new();
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&24_000u32.to_le_bytes());
+            wav.extend_from_slice(&48_000u32.to_le_bytes());
+            wav.extend_from_slice(&2u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            wav.extend_from_slice(&data);
+            std::fs::write(&clip, wav).unwrap();
+        }
+        let narrated =
+            std::ffi::CString::new(serde_json::json!({"render": {"anchor_clip": clip.to_string_lossy()}}).to_string())
+                .unwrap();
+        let mut narrated_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut narrated_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                narrated.as_ptr(),
+                narrated_token,
+            )
+        };
+        assert_eq!(rc, 0, "{}", super::super::last_error());
+        let named: Vec<serde_json::Value> = std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("manifest.json"))
+            .filter(|path| path.is_file())
+            .map(|path| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
+            .collect();
+        assert!(!named.is_empty());
+        for m in &named {
+            let sha = m["manifest"]["render"]["anchor_clip"].as_str().unwrap_or_default();
+            assert_eq!(sha.len(), 64, "{m}");
+        }
+        assert_eq!(super::super::ggtts_cancel_free(narrated_token), 0);
+        // A book writes no anchor file: it keeps its narrator in its work directory.
+        let anchor_out = std::ffi::CString::new(
+            serde_json::json!({"render": {"anchor_out": out.with_extension("out.wav").to_string_lossy()}}).to_string(),
+        )
+        .unwrap();
+        let mut out_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut out_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                anchor_out.as_ptr(),
+                out_token,
+            )
+        };
+        assert_eq!(rc, GGTTS_ERR_ARG);
+        assert!(
+            super::super::last_error().contains("render.anchor_out"),
+            "{}",
+            super::super::last_error()
+        );
+        assert_eq!(super::super::ggtts_cancel_free(out_token), 0);
+        std::fs::remove_file(&clip).ok();
+        // A salt would be silently unused by a book, so it is refused with where the seed goes instead.
+        let salted = std::ffi::CString::new(r#"{"render":{"seed_salt":"7"}}"#).unwrap();
+        let mut salted_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut salted_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                salted.as_ptr(),
+                salted_token,
+            )
+        };
+        assert_eq!(rc, GGTTS_ERR_ARG);
+        assert!(
+            super::super::last_error().contains("book.seed_root"),
+            "{}",
+            super::super::last_error()
+        );
+        assert_eq!(super::super::ggtts_cancel_free(salted_token), 0);
+        // The seed root is the one book option the entry takes; the rest stay ggtts-book's own.
+        let skippable = std::ffi::CString::new(r#"{"book":{"include_skippable":true}}"#).unwrap();
+        let mut skippable_token = 0;
+        assert_eq!(unsafe { super::super::ggtts_cancel_new(&mut skippable_token) }, 0);
+        let rc = unsafe {
+            super::super::ggtts_book_render_offline_cancellable(
+                handle,
+                book_c.as_ptr(),
+                out_c.as_ptr(),
+                skippable.as_ptr(),
+                skippable_token,
+            )
+        };
+        assert_eq!(rc, GGTTS_ERR_ARG);
+        assert_eq!(super::super::ggtts_cancel_free(skippable_token), 0);
         let target = out.with_extension("flac");
         let target_c = std::ffi::CString::new(target.to_str().unwrap()).unwrap();
         let mut export_token = 0;

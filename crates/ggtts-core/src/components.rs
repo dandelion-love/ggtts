@@ -29,7 +29,7 @@ pub struct NamedTiming {
 }
 
 /// The most named components one engine reports.
-pub const MAX_NAMED: usize = 6;
+pub const MAX_NAMED: usize = 8;
 
 /// No named component.
 pub const NO_NAMED: [Option<NamedTiming>; MAX_NAMED] = [None; MAX_NAMED];

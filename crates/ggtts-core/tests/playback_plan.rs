@@ -2375,3 +2375,23 @@ fn frame_streaming_fits_a_rate_faster_than_playback_and_not_a_slower_one() {
     // Qwen3-TTS on the phone its rate was fitted on: a step costs more than the 80 ms it plays, so by chunk.
     assert!(!frame_stream_fits(&pieces, &BATCH_STREAM_RATE, 4, &objectives));
 }
+
+#[test]
+fn losing_a_rate_or_batching_retracts_live_holds_and_restoring_both_recovers_them() {
+    let mut opts = live_opts();
+    let mut profile = LIVE_HOLDS;
+    let plan = |o: &Options, p: &Profile| o.chunk_profile_for(p, PlanningMode::Playback);
+    let original = plan(&opts, &profile);
+    assert!(original.hold_clause_s > 0.0 && original.hold_sentence_s > 0.0);
+    let unit = opts.render.stream_unit.clone();
+    for (known, batch) in [(false, true), (true, false), (false, false)] {
+        profile.stream_rate = if known { LIVE.stream_rate } else { StreamRate::UNKNOWN };
+        opts.render.stream_unit = if batch { unit.clone() } else { "frame_all".into() };
+        let fallback = plan(&opts, &profile);
+        assert_eq!(fallback.stream_rate, StreamRate::UNKNOWN);
+        assert_eq!((fallback.hold_clause_s, fallback.hold_sentence_s), (0.0, 0.0));
+    }
+    opts.render.stream_unit = unit;
+    profile.stream_rate = LIVE.stream_rate;
+    assert_eq!(plan(&opts, &profile), original);
+}

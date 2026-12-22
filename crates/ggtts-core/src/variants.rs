@@ -168,11 +168,9 @@ pub fn stream_units_for(family: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// The published values of `load.cpu_threadpool` (#593): what the CPU threads of a graph compute are. `per_compute`
-/// (the default) is ggml's own behaviour, a disposable pool started and joined for every compute, sixteen a frame.
-/// `persistent` keeps one pool per CPU backend for the engine's lifetime and runs every compute on it. The thread
-/// count and its pool change speed only, never the codes or samples, so both are exact. Qwen3-TTS only: Kitten keeps
-/// ggml's default.
+/// Qwen3-TTS and VoxCPM can reuse a pool per CPU backend (`persistent`) or start workers for each graph
+/// (`per_compute`). Both preserve codes and samples. VoxCPM's native ggml workers sleep between graphs on Android.
+/// OpenMP builds manage their own workers.
 pub const CPU_THREADPOOLS: &[Variant] = &[
     Variant {
         name: "per_compute",
@@ -189,7 +187,7 @@ pub const CPU_THREADPOOLS: &[Variant] = &[
 /// `load.cpu_threadpool`'s values by name, as its table row lists them.
 pub const CPU_THREADPOOL_NAMES: &[&str] = &["per_compute", "persistent"];
 
-/// The threadpool every load runs when none is named.
+/// Default outside Qwen3-TTS on Android.
 pub const DEFAULT_CPU_THREADPOOL: &str = "per_compute";
 
 /// `load.subtalker_speculate`'s values by name, as its table row lists them.

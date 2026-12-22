@@ -197,6 +197,79 @@ void main() {
   );
 
   testWidgets(
+    'a saved read keeps its description; Speak replays it only while it '
+    'matches, and Render again reads with it',
+    (tester) async {
+      final plays = <String>[];
+      final harness = await Harness.start(
+        tester,
+        describing: true,
+        realPending: true,
+        replayTesting: true,
+        replayPlay: (path) async {
+          plays.add(path);
+        },
+      );
+      try {
+        await tester.enterText(
+          find.byKey(const Key('voice_description')),
+          'a calm, slow-speaking man',
+        );
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        await harness.tap('Save read');
+        await harness.waitText('Read saved.');
+        await harness.waitSpeakReady();
+        final library = SavedReads(harness.root);
+        final saved = (await tester.runAsync(library.list))!.single;
+        expect(
+          ((saved.options['render_document'] as Map)['render']
+              as Map)['instruction'],
+          'a calm, slow-speaking man',
+        );
+
+        // The same description replays the saved read.
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        await tester.pump();
+        expect(plays, [saved.audioPath]);
+        await harness.tap('Stop');
+        await harness.waitText('Replay stopped.');
+        await harness.waitSpeakReady();
+
+        // Render again reads afresh, with the description.
+        await harness.tap('Render again');
+        await harness.waitFor('worker', count: 2);
+        expect(
+          renderOf(renderRequests(harness).last)['instruction'],
+          'a calm, slow-speaking man',
+        );
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+
+        // Another description is another read: Speak renders, never replays.
+        await tester.enterText(
+          find.byKey(const Key('voice_description')),
+          'a bright young woman',
+        );
+        await harness.speak();
+        await harness.waitFor('worker', count: 3);
+        expect(plays, [saved.audioPath]);
+        expect(
+          renderOf(renderRequests(harness).last)['instruction'],
+          'a bright young woman',
+        );
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  testWidgets(
     'a model that takes no description shows no field and sends none',
     (tester) async {
       for (final caps in [false, null]) {

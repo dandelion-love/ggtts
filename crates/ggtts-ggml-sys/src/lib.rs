@@ -378,7 +378,7 @@ impl ThreadPool {
         Self::new_with_sleep(threads, false)
     }
 
-    /// A pool that starts paused until its first graph and sleeps between graphs.
+    /// Request a paused pool with no idle polling. OpenMP manages its own workers.
     ///
     /// # Safety
     /// The pool must outlive every backend it is attached to.

@@ -470,7 +470,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--cpu-threadpool"],
         variants: Some(crate::variants::CPU_THREADPOOLS),
-        help: "CPU workers for Qwen3-TTS and VoxCPM. per_compute starts workers for each graph. persistent reuses one pool per CPU backend. VoxCPM requires CPU for persistent and sleeps between graphs. Only Qwen3-TTS on Android defaults to persistent. Other loads default to per_compute (identity class exact).",
+        help: "CPU workers for Qwen3-TTS and VoxCPM. per_compute creates a pool per graph. persistent reuses one pool per CPU backend. VoxCPM requires CPU for persistent. Its native ggml workers sleep between graphs on Android. OpenMP builds manage their own workers. Only Qwen3-TTS on Android defaults to persistent. Other loads default to per_compute (identity class exact).",
         needs: Some("threadpool"),
         ..row(
             "cpu_threadpool",

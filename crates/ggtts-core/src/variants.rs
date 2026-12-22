@@ -169,7 +169,8 @@ pub fn stream_units_for(family: &str) -> Vec<&'static str> {
 }
 
 /// Qwen3-TTS and VoxCPM can reuse a pool per CPU backend (`persistent`) or start workers for each graph
-/// (`per_compute`). Both preserve codes and samples. VoxCPM persistent workers sleep between graphs.
+/// (`per_compute`). Both preserve codes and samples. VoxCPM's native ggml workers sleep between graphs on Android.
+/// OpenMP builds manage their own workers.
 pub const CPU_THREADPOOLS: &[Variant] = &[
     Variant {
         name: "per_compute",

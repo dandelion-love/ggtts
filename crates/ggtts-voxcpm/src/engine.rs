@@ -67,7 +67,7 @@ pub struct Settings {
     /// decoder's count is capped at every decode so that it and the generator, which run at once under the
     /// overlapped scheduler, ask for no more CPUs than this process may use. The samples do not depend on it.
     pub decoder_threads: Option<i32>,
-    /// Reuse sleeping CPU workers between graphs. Off by default.
+    /// Reuse a CPU worker pool between graphs. Off by default.
     pub persistent_pool: bool,
     /// Where the generator and the ggml decoder run (`load.device`). A voice is still prepared on the CPU.
     pub device: Device,

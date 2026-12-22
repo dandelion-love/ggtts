@@ -11,7 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-- VoxCPM CPU can reuse sleeping workers across graphs with `--cpu-threadpool persistent` (#1375). The default stays `per_compute`.
+- VoxCPM on CPU can reuse a thread pool across graphs with `--cpu-threadpool persistent` (#1375). The default stays `per_compute`.
 
 ## v1.1.1 (2026-12-22)
 

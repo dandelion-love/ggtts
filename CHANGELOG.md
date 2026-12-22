@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.1 (2026-12-22)
+
 In the Android reader, a VoxCPM2 read with no voice chosen keeps one narrator. The first chunk of at least a second sets the voice, and every later chunk clones it. A book keeps that narrator across chapters and resumes. Saved reads and pinned voices keep it too, and deleting a pinned voice deletes the narrator it kept. In the CLI and every binding, `render.anchor` (`--anchor`) turns this on or off, and `render.anchor_out` (`--anchor-out`) writes a read's narrator to a file and `render.anchor_clip` (`--anchor-clip`) starts a read from one. An engine that cannot clone from a chunk, which is every engine but VoxCPM2, refuses a chunk reference rather than ignoring it.
 
 The reader's voice selector lists every voice the loaded model can use: its speakers, the saved clip voices, and the generated voice where the model has no speakers. A seed row beside it shows the read's seed. Roll draws a new seed and plays a short preview in the new voice, and Pin keeps it. The seed is `render.seed_salt`, which the CLI and bindings already carried. A new option, `render.max_read_s` (`--max-read-s`), ends a read at that many seconds of audio. Roll's preview uses it.
@@ -31,7 +33,11 @@ VoxCPM runs on NVIDIA GPUs when ggtts is built with the `cuda` feature. On an RT
 
 ### Measured speed
 
-No speed work ships in this release, and phone speed was not measured again. The v1.1.0 figures are the latest. One change can affect it: a VoxCPM2 read with no voice chosen now clones every chunk after the first from up to 10 seconds of the first chunk's audio, so each of those chunks has a reference clip to process. Its cost on a phone was not measured. The desktop CUDA figures above come from one RTX 3080 Ti.
+No speed work ships in this release. On the Galaxy Z Fold3, the release check read the Qwen3-TTS short texts (15 to 60 characters) more slowly than v1.1.0 did, at real-time factors of 1.05 to 1.74 against 1.00 to 1.54. That run did not let the phone cool between reads. With the phone cooled to 33 °C before each run, every v1.1.1 median fell within v1.1.0's range at every size, so the difference is put down to the phone's temperature. With three reads a size, a slowdown in the code of up to about 15% is not ruled out ([#1296](https://github.com/dandelion-love/ggtts/issues/1296); further runs: [#1295](https://github.com/dandelion-love/ggtts/issues/1295)). No speed figure is claimed for any phone but the Fold3. One change can affect it: a VoxCPM2 read with no voice chosen now clones every chunk after the first from up to 10 seconds of the first chunk's audio, so each of those chunks has a reference clip to process. Its cost on a phone was not measured. The desktop CUDA figures above come from one RTX 3080 Ti.
+
+### Not checked in this release
+
+Two reader checks on the Fold3 were not run, because each needs a person at the phone: a read continuing with the screen off ([#1283](https://github.com/dandelion-love/ggtts/issues/1283)) and a read with the phone folded ([#1300](https://github.com/dandelion-love/ggtts/issues/1300)).
 
 ## v1.1.0 (2026-12-20)
 

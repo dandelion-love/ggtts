@@ -7,7 +7,7 @@
 //!
 //! The rules are `ggtts-render`'s (`resolve_models_with` and `load_engine` in `crates/ggtts-cli/src/bin/ggtts-render.rs`),
 //! kept the same so a tool built on this crate loads exactly what `ggtts-render` would for the same flags.
-//! `ggtts-render` keeps its own copy for now; moving it onto this crate is a separate change.
+//! The CLI shares the VoxCPM opener with this crate and keeps its own Qwen and Kitten loading paths.
 //!
 //! Without the `ggml` feature only the fake engine loads; `qwen3-tts` and `kitten-tts-2` are refused with a named
 //! reason, and nothing is downloaded for a build that cannot render it.
@@ -358,42 +358,23 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 Box::new(e) as Box<dyn Engine>
             })
         }
-        "voxcpm" => {
-            let device = match req.device.as_deref().unwrap_or("cpu") {
-                "cpu" => ggtts_voxcpm::backend::Device::Cpu,
-                "cuda" => ggtts_voxcpm::backend::Device::Cuda,
-                other => return Err(format!("--device must be cpu or cuda, not {other}")),
-            };
-            let settings = ggtts_voxcpm::engine::Settings {
-                flow_steps: req.flow_steps.and_then(|n| u32::try_from(n).ok()),
-                flow_guidance: req.flow_guidance,
-                temperature: req.temperature,
-                max_frames: req.max_frames,
-                max_audio_s: req.max_audio_s,
-                decoder_threads: req.decoder_threads,
-                device,
-            };
-            let runtime = ggtts_voxcpm::engine::DecoderChoice {
-                runtime: req.codec_runtime.clone(),
-                litert: req.codec_litert.clone(),
-                flow_litert: ggtts_voxcpm::engine::role_file(&req.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
-                litert_cache: litert_cache(req.cache_dir.as_deref()),
-            };
-            ggtts_voxcpm::engine::VoxCpm::open_decoding(
-                model,
-                req.codec.as_deref(),
-                req.voice.as_deref(),
-                threads as usize,
-                settings,
-                &runtime,
-            )
-            .map(|e| Box::new(e) as Box<dyn Engine>)
-        }
+        "voxcpm" => load_voxcpm(req, model),
         // A registered model engine with no arm here: the registry and this loader disagree.
         other => Err(format!(
             "the {other} engine is registered and this loader cannot open it"
         )),
     }
+}
+
+/// The CLI may resolve the model separately from the other load options.
+#[cfg(feature = "ggml")]
+pub fn load_voxcpm(req: &Request, model: &Path) -> Result<Box<dyn Engine>, String> {
+    let name = req.device.as_deref().unwrap_or("cpu");
+    let device = binding::Device::from_name(name).ok_or_else(|| format!("--device must be cpu or cuda, not {name}"))?;
+    let threads = req.threads.unwrap_or(4);
+    Tuning::of(req)
+        .open_voxcpm(model, req.codec.as_deref(), req.voice.as_deref(), threads, device)
+        .map(|e| Box::new(e) as Box<dyn Engine>)
 }
 
 #[cfg(not(feature = "ggml"))]
@@ -579,6 +560,37 @@ pub struct Tuning {
 }
 
 impl Tuning {
+    /// Open either VoxCPM generation with the same solver and decoder settings on every front end.
+    #[cfg(feature = "ggml")]
+    fn open_voxcpm(
+        &self,
+        model: &Path,
+        decoder: Option<&Path>,
+        voice: Option<&Path>,
+        threads: i32,
+        device: binding::Device,
+    ) -> Result<ggtts_voxcpm::engine::VoxCpm, String> {
+        let settings = ggtts_voxcpm::engine::Settings {
+            flow_steps: self.flow_steps.and_then(|n| u32::try_from(n).ok()),
+            flow_guidance: self.flow_guidance,
+            temperature: self.temperature,
+            max_frames: self.max_frames,
+            max_audio_s: self.max_audio_s,
+            decoder_threads: self.decoder_threads,
+            device: match device {
+                binding::Device::Cpu => ggtts_voxcpm::backend::Device::Cpu,
+                binding::Device::Cuda => ggtts_voxcpm::backend::Device::Cuda,
+            },
+        };
+        let runtime = ggtts_voxcpm::engine::DecoderChoice {
+            runtime: self.codec_runtime.clone(),
+            litert: self.codec_litert.clone(),
+            flow_litert: ggtts_voxcpm::engine::role_file(&self.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
+            litert_cache: self.codec_litert_cache.clone(),
+        };
+        ggtts_voxcpm::engine::VoxCpm::open_decoding(model, decoder, voice, threads as usize, settings, &runtime)
+    }
+
     /// Whether the device profile this load resolved to asks `render.scheduler` `auto` to batch (#885,
     /// [`ggtts_models::profiles::Profile::auto_batches`]); `false` for no profile or one that does not.
     pub fn auto_batches(&self) -> bool {

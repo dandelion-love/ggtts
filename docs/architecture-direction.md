@@ -6,7 +6,7 @@ only to that epic.
 
 For the rendering optimization mental model and the boundaries between planning, scheduling, decoding and playback, see [rendering-architecture.md](rendering-architecture.md).
 
-For the proposal to carry engines whose intermediate is not codec tokens, see [engine-middle-layer.md](engine-middle-layer.md).
+For engine boundaries, live planning and change tests, see [engine-middle-layer.md](engine-middle-layer.md).
 
 ## The rule
 

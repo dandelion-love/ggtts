@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -97,5 +98,102 @@ void main() {
       }),
       8,
     );
+  });
+
+  test('an export uses its own channel, with its words under the bar, and '
+      'stops however it ends', () async {
+    const exportChannel = MethodChannel('ggtts/book_export');
+    final calls = <MethodCall>[];
+    final downloads = record();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(exportChannel, (call) async {
+          calls.add(call);
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(exportChannel, null),
+    );
+    const notice = ModelDownloadNotice.bookExport;
+    await expectLater(
+      withModelDownloadNotice(
+        notice,
+        'The Outing',
+        channel: 'Audiobook exports',
+        (_) async {
+          await notice.progress(1, 3, text: '1 of 3 chapters ready');
+          throw StateError('stopped');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(calls.map((c) => c.method), ['start', 'progress', 'stop']);
+    expect(calls.first.arguments, {
+      'title': 'The Outing',
+      'channel': 'Audiobook exports',
+    });
+    expect(calls[1].arguments, {
+      'received': 1,
+      'total': 3,
+      'text': '1 of 3 chapters ready',
+    });
+    expect(downloads, isEmpty, reason: 'the download notice is untouched');
+  });
+
+  test('Android ending an export at its daily limit reaches the export, only '
+      'while it runs', () async {
+    const exportChannel = MethodChannel('ggtts/book_export');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(exportChannel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(exportChannel, null));
+    Future<void> platformSays(String method) => messenger.handlePlatformMessage(
+      exportChannel.name,
+      exportChannel.codec.encodeMethodCall(MethodCall(method)),
+      (_) {},
+    );
+    const notice = ModelDownloadNotice.bookExport;
+    var timeouts = 0;
+    final release = Completer<void>();
+    final run = withModelDownloadNotice(
+      notice,
+      'The Outing',
+      onTimeout: () {
+        timeouts++;
+        release.complete();
+      },
+      (_) => release.future,
+    );
+    await pumpEventQueue();
+    await platformSays('timeout');
+    await run;
+    expect(timeouts, 1);
+    // After the export, a late timeout reaches nothing.
+    await platformSays('timeout');
+    expect(timeouts, 1);
+  });
+
+  test('the paused words travel with the progress', () async {
+    const exportChannel = MethodChannel('ggtts/book_export');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(exportChannel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(exportChannel, null));
+    await ModelDownloadNotice.bookExport.progress(
+      2,
+      5,
+      text: '2 of 5 chapters ready',
+      paused: 'Paused (2 of 5)',
+    );
+    expect(calls.single.arguments, {
+      'received': 2,
+      'total': 5,
+      'text': '2 of 5 chapters ready',
+      'paused': 'Paused (2 of 5)',
+    });
   });
 }

@@ -97,6 +97,7 @@ fn render(engine: &mut Killable, out: &Path, scheduled: bool) -> Result<Vec<Chap
         &PROFILE,
         &serde_json::Value::Null,
         &serde_json::Value::Null,
+        DEFAULT_SEED_ROOT,
         out,
         &settings,
         &mut DurationJudge,

@@ -90,6 +90,7 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
     assert_eq!(
         registered.declared(),
         [
+            "instruction",
             "sampler.temperature",
             "length_cap",
             "codec_runtime",
@@ -99,14 +100,22 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
         ]
     );
     assert!(registered.unhandled().is_empty());
-    assert!(!registered.instruction && !registered.steering && !registered.speakers);
+    // VoxCPM2 takes a voice description; a loaded VoxCPM 1.5 says it does not (`a_description_is_*`).
+    assert!(registered.instruction && !registered.steering && !registered.speakers);
     assert_eq!(registered.devices, ["cpu", "cuda"]);
     assert!(registered.carried_blocks);
     assert_eq!(registered.flow, Some(FLOW));
     for version in VERSIONS {
         let e = open(version, quick());
         let loaded = e.capabilities();
-        assert_eq!(loaded.declared(), registered.declared());
+        // A loaded VoxCPM 1.5 takes no description, and says why; VoxCPM2 with no voice takes one.
+        let mut declared = registered.declared();
+        if version == Version::One {
+            declared.retain(|k| *k != "instruction");
+        }
+        assert_eq!(loaded.declared(), declared);
+        assert_eq!(loaded.instruction, version == Version::Two);
+        assert_eq!(loaded.no_instruction_why.is_some(), version == Version::One);
         assert_eq!(
             loaded.devices,
             if cfg!(feature = "cuda") {
@@ -136,6 +145,8 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
             ggtts_core::capabilities::Capabilities {
                 reference: registered.reference,
                 chunk_reference: registered.chunk_reference,
+                instruction: registered.instruction,
+                no_instruction_why: None,
                 ..loaded
             },
             // A build without LiteRT runs its decoder on ggml alone, and one without CUDA on the CPU alone.
@@ -467,7 +478,7 @@ fn what_the_engine_does_not_take_is_refused_by_name() {
         ..req(TEXT, 1)
     };
     let err = e.generate(&instructed).unwrap_err().0;
-    assert!(err.contains("the voxcpm engine takes no style instruction"), "{err}");
+    assert!(err.contains("on VoxCPM2 only, and this is VoxCPM 1.5"), "{err}");
     // An empty instruction is none.
     let empty = ChunkRequest {
         instruction: Some(""),

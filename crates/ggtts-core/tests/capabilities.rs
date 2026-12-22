@@ -18,8 +18,6 @@ use ggtts_core::steer::{write_safetensors, SteerFile, Steering};
 use ggtts_core::trace::{Events, NullEvents};
 use ggtts_fake::FakeEngine;
 
-const ENGINES: [&str; 3] = ["qwen3-tts", "kitten-tts-2", "fake"];
-
 /// The fake engine with the capabilities it is given, counting its draws. What it is asked for and supports is
 /// rendered as the fake renders without it.
 struct Counting {
@@ -163,7 +161,7 @@ fn refusal(c: &Capabilities, ask: Ask) -> String {
 #[test]
 fn each_engine_renders_what_it_supports_and_refuses_the_rest_in_one_wording() {
     let mut table = Vec::new();
-    for name in ENGINES {
+    for name in ggtts_core::engines::names() {
         let caps = Capabilities::of(name).unwrap();
         let (mut e, _) = Counting::new(caps.clone());
         let plain = render_asking(&mut e, None).unwrap();
@@ -372,5 +370,25 @@ fn compiled_devices_restricts_loaded_engine_without_changing_family_contract() {
         let cuda = family_caps.clone().compiled_devices(true);
         assert_eq!(cuda.devices, ["cpu", "cuda"]);
         assert_eq!(family_caps.devices, ["cpu", "cuda"]);
+    }
+}
+
+#[test]
+fn a_new_family_can_gain_and_lose_instructions_without_a_registry_entry() {
+    let (mut engine, draws) = Counting::new(Capabilities::of("fake").unwrap());
+    engine.caps.family = "future-engine".into();
+    let plain = render_asking(&mut engine, None).unwrap();
+    for enabled in [false, true, false] {
+        engine.caps.instruction = enabled;
+        let before = draws.get();
+        let read = render_asking(&mut engine, Some(Ask::Instruction));
+        if enabled {
+            assert_eq!(read.unwrap(), plain);
+            assert!(draws.get() > before);
+        } else {
+            assert!(matches!(read, Err(RenderError::Refused(_))));
+            assert_eq!(draws.get(), before);
+            assert_eq!(render_asking(&mut engine, None).unwrap(), plain);
+        }
     }
 }

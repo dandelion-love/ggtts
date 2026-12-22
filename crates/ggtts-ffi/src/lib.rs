@@ -1596,10 +1596,15 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
         if out.as_os_str().is_empty() {
             return Err((GGTTS_ERR_ARG, "out_dir is empty".into()));
         }
-        let doc = match unsafe { opt_arg(options_json, "options_json") }? {
+        let mut doc = match unsafe { opt_arg(options_json, "options_json") }? {
             None => Options::default(),
             Some(json) => Options::from_render_json(json).map_err(refused)?,
         };
+        // A book's seed root is the one book option this entry takes: every chunk's seed is derived from it and the
+        // chunk's place in the book. It is taken out before the binding's document check, which refuses ggtts-book's
+        // options on a text read, so `book.include_skippable` and the rest are still refused here.
+        let seed_root = doc.book.seed_root.take();
+        doc.marks.sources.remove("book.seed_root");
         binding::check_document(&doc, false)?;
         if doc.render.seed.is_some() || doc.output.stream.is_some() || doc.output.stream_raw {
             return Err((
@@ -1609,6 +1614,14 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
         }
         if doc.observe != Default::default() {
             return Err((GGTTS_ERR_ARG, "offline book observation is not supported".into()));
+        }
+        if doc.render.seed_salt.is_some() {
+            // A reader's seed reaches a book as its seed root, which every chunk's seed is derived from with its
+            // place in the book; a salt would be silently unused.
+            return Err((
+                GGTTS_ERR_ARG,
+                "render.seed_salt: a book's seeds come from book.seed_root and each chunk's place in the book".into(),
+            ));
         }
         let base = defaults().get_or_insert_with(HashMap::new).get(&handle).cloned();
         let mut options = match base {
@@ -1677,12 +1690,16 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
                 include_skippable: false,
                 opts,
             };
+            let seed_root = seed_root
+                .clone()
+                .unwrap_or_else(|| ggtts_book::plan::DEFAULT_SEED_ROOT.to_string());
             let result = ggtts_book::render::render_book_lazy_cancellable(
                 engine,
                 &book,
                 &profile,
                 &source,
                 &render_identity,
+                &seed_root,
                 &out,
                 &settings,
                 &mut ggtts_core::pipeline::DurationJudge,

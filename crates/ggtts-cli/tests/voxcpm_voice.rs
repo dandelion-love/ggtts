@@ -1,6 +1,5 @@
-//! `ggtts-render` gives VoxCPM the voice it is asked to clone. The program builds its engine itself, apart from the
-//! loader the bindings share, so this is checked on the program: on a tiny synthetic model, a read with `--voice`
-//! differs from one without, the same clip gives the same read, and a clip that cannot be used is refused.
+//! Check the CLI passes the requested voice through the shared VoxCPM opener. On a tiny synthetic model,
+//! a read with `--voice` differs from one without, the same clip gives the same read, and an unusable clip is refused.
 
 #[path = "../../ggtts-voxcpm/tests/common/mod.rs"]
 mod common;

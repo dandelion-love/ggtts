@@ -217,6 +217,8 @@ pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::Flo
 /// LiteRT, on LiteRT from the decoder's export (`load.codec_litert`).
 fn voxcpm() -> Capabilities {
     Capabilities {
+        // VoxCPM2 takes a voice description; a loaded VoxCPM 1.5, or a load that continues a clip, says it does not.
+        instruction: true,
         devices: vec!["cpu", "cuda"],
         keys: vec![
             "sampler.temperature",
@@ -395,7 +397,10 @@ pub const REGISTRY: &[EngineRow] = &[
             ("render.stream_unit", &["frame", "frame_all"]),
             ("load.cpu_threadpool", &["persistent"]),
         ],
-        qualifiers: &[],
+        qualifiers: &[(
+            "instruction",
+            "'s VoxCPM2 checkpoints, with no voice or a reference voice",
+        )],
     },
     // The token fake renders on the Qwen3-TTS profile, joined: the default of every variant option.
     EngineRow {

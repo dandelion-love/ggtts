@@ -1777,28 +1777,9 @@ fn load_real(
                 .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         "voxcpm" => {
-            let settings = ggtts_voxcpm::engine::Settings {
-                persistent_pool: tuning.persistent_pool.unwrap_or(false),
-                flow_steps: tuning.flow_steps.and_then(|n| u32::try_from(n).ok()),
-                flow_guidance: tuning.flow_guidance,
-                temperature: tuning.temperature,
-                max_frames: tuning.max_frames,
-                max_audio_s: tuning.max_audio_s,
-                decoder_threads: tuning.decoder_threads,
-                device: match device {
-                    Device::Cpu => ggtts_voxcpm::backend::Device::Cpu,
-                    Device::Cuda => ggtts_voxcpm::backend::Device::Cuda,
-                },
-            };
-            // `codec` is the model file itself unless a second file was given for the decoder.
-            let decoder = (codec != model).then_some(codec);
-            let runtime = ggtts_voxcpm::engine::DecoderChoice {
-                runtime: tuning.codec_runtime.clone(),
-                litert: tuning.codec_litert.clone(),
-                flow_litert: ggtts_voxcpm::engine::role_file(&tuning.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
-                litert_cache: tuning.codec_litert_cache.clone(),
-            };
-            ggtts_voxcpm::engine::VoxCpm::open_decoding(model, decoder, voice, threads as usize, settings, &runtime)
+            // Bindings use the model path as the sentinel for a bundled decoder.
+            tuning
+                .open_voxcpm(model, (codec != model).then_some(codec), voice, threads, device)
                 // SAFETY: VoxCPM is not `Send` to the compiler for its raw ggml pointers and for the `Rc<Backend>`
                 // each of its halves holds. Every clone of each `Rc` lives inside this engine, and nothing hands out
                 // a reference to its parts that outlives a call, so the clones always move together and their

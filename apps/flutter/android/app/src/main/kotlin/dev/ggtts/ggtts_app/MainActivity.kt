@@ -154,6 +154,14 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result -> DeviceRoom.handle(applicationContext, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ModelDownloadService.NAME)
             .setMethodCallHandler { call, result -> ModelDownloadService.handle(this, call, result) }
+        val exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudiobookExportService.NAME)
+        exportChannel.setMethodCallHandler { call, result -> AudiobookExportService.handle(this, call, result) }
+        BackgroundWork.channels[BackgroundWorkKind.EXPORT] = exportChannel
+        val messengerForExport = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messengerForExport, SafAudiobookFolder.NAME, io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messengerForExport.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            SafAudiobookFolder.handle(applicationContext.contentResolver, call, result)
+        }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
             .setMethodCallHandler { call, result ->

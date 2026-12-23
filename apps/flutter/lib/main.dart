@@ -76,6 +76,7 @@ import 'benchmark.dart';
 import 'live_benchmark.dart';
 import 'live_benchmark_view.dart';
 import 'live_read_feeder.dart';
+import 'live_seek.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
@@ -2223,6 +2224,36 @@ class _ReadPageState extends State<ReadPage>
   /// The live read's feeder (#1396), while the read can move.
   SendPort? _liveFeeder;
 
+  /// The live read's back, forward and drag (#1397), with its feeder.
+  LiveSeek? _liveSeek;
+
+  void _setLiveFeeder(SendPort? feeder) {
+    _liveFeeder = feeder;
+    _liveSeek?.dispose();
+    _liveSeek = feeder == null
+        ? null
+        : (LiveSeek(where: _whereLiveRead, move: moveLiveRead)
+            ..addListener(() => _readTick.value++));
+  }
+
+  /// Where the live read plays, as its feeder reports it; null if it cannot
+  /// say.
+  Future<LiveWhere?> _whereLiveRead() async {
+    final feeder = _liveFeeder;
+    if (feeder == null) return null;
+    final reply = ReceivePort();
+    try {
+      feeder.send({'where': reply.sendPort});
+      return LiveWhere.fromReply(
+        await reply.first.timeout(const Duration(seconds: 2)),
+      );
+    } on TimeoutException {
+      return null;
+    } finally {
+      reply.close();
+    }
+  }
+
   /// Moves the live read to stream sample [sample]: forward no further than
   /// the newest whole frame on file. The reply is where it plays from, or
   /// null if this read cannot move. Its controls are #1397's.
@@ -2923,6 +2954,19 @@ class _ReadPageState extends State<ReadPage>
         } else if (live) {
           stopTooltip = strings.readerStopUnsupported;
         }
+        // Back, forward and drag move within the part already made (#1397).
+        final seek = _liveSeek;
+        final moving =
+            making &&
+            seek != null &&
+            seek.ready &&
+            !_gate.stopRequested &&
+            !_gate.terminal;
+        if (moving) seek.plan(done, total);
+        String clock(num sample) => playerClock(
+          strings,
+          Duration(microseconds: (sample * 1000000 / seek!.rate).round()),
+        );
         return CompactPlayerRow(
           playing: (pausable && !_paused) || _replayActive,
           playTooltip: _replayActive
@@ -2935,17 +2979,47 @@ class _ReadPageState extends State<ReadPage>
               : canPause
               ? _togglePause
               : null,
-          onBack: null,
-          onForward: null,
+          onBack: moving ? seek.back : null,
+          onForward: moving ? seek.forward : null,
           // With no total the bar stays empty rather than full.
-          position: making && total != null ? done.toDouble() : 0,
-          max: making ? total?.toDouble() ?? 0 : 0,
-          positionLabel: making
+          position: moving
+              ? seek.shown.toDouble()
+              : making && total != null
+              ? done.toDouble()
+              : 0,
+          max: moving
+              ? seek.end.toDouble()
+              : making
+              ? total?.toDouble() ?? 0
+              : 0,
+          ready: moving ? seek.readyEnd.toDouble() : null,
+          onSeeking: moving ? (value) => seek.seeking(value.round()) : null,
+          onSeek: moving ? (value) => seek.seek(value.round()) : null,
+          positionLabel: moving
+              ? strings.playerLiveSeek
+              : making
               ? strings.playerLivePosition
               : strings.playerNothingPlaying,
-          time: making
+          positionText: moving
+              ? (value) => strings.playerLiveSeekValue(
+                  clock(value),
+                  clock(seek.readyEnd),
+                )
+              : null,
+          time: moving
+              ? strings.playerTimeDisplay(
+                  clock(seek.shown),
+                  clock(seek.readyEnd),
+                )
+              : making
               ? strings.playerLiveProgress(done, total?.toString() ?? '?')
               : '',
+          timeSemantics: moving
+              ? strings.playerLiveTimeSemantics(
+                  clock(seek.shown),
+                  clock(seek.readyEnd),
+                )
+              : null,
           trailing: [
             if (!narrow) ...unsaved,
             IconButton(
@@ -5117,6 +5191,7 @@ class _ReadPageState extends State<ReadPage>
         ? null
         : Timer.periodic(const Duration(milliseconds: 250), (_) {
             _readTick.value++;
+            _liveSeek?.poll();
           });
   }
 
@@ -6434,7 +6509,7 @@ class _ReadPageState extends State<ReadPage>
             continue;
           }
           if (message['liveFeeder'] case final SendPort feeder) {
-            _liveFeeder = feeder;
+            _setLiveFeeder(feeder);
             continue;
           }
           if (message['generationEnded'] == true) {
@@ -6677,7 +6752,7 @@ class _ReadPageState extends State<ReadPage>
             : endNotice ?? 'Ready to save';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
-        _liveFeeder = null;
+        _setLiveFeeder(null);
         _gate.finish();
         if (queueMonitor != null) {
           monitorShutdownSafe = await stopQueueMonitor() && monitorShutdownSafe;

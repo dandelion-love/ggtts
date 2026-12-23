@@ -143,6 +143,9 @@ abstract interface class LiveFeedFile {
 
   /// Up to [count] samples from [from], in whole frames on file.
   Int16List read(int from, int count);
+
+  /// Samples per second, once the writer has written its header; else 0.
+  int get rate;
   void close();
 }
 
@@ -151,6 +154,8 @@ class _ReaderFile implements LiveFeedFile {
   final GrowingFlacReader _reader;
   @override
   Int16List read(int from, int count) => _reader.read(from, count);
+  @override
+  int get rate => _reader.rate ?? 0;
   @override
   void close() => _reader.close();
 }
@@ -297,6 +302,13 @@ class LiveReadFeeder {
       (_stopped || (_ended && (!active || _at >= _generated))) &&
       output.drained() &&
       output.state() != 2;
+
+  /// The stream sample the listener hears now: from the last move, or from
+  /// the start while the read still pushes its own audio, in order.
+  int hearing() {
+    final played = output.progress();
+    return listening(played) ?? math.max(0, played);
+  }
 
   /// The stream sample the listener reaches at [outputFrames], once moved.
   int? listening(int outputFrames) {
@@ -592,6 +604,18 @@ void liveFeederEntry(Map<String, Object?> start) {
               },
       );
       pump();
+    } else if (message['where'] case final SendPort reply) {
+      // Where playback is, for the live read's controls (#1397).
+      try {
+        reply.send({
+          'sample': feeder.hearing(),
+          'limit': feeder.limit,
+          'ended': feeder.ended,
+          'rate': feeder.file.rate,
+        });
+      } catch (_) {
+        reply.send({'refused': true});
+      }
     } else if (message['end'] == true) {
       ending = true;
       feeder.end();

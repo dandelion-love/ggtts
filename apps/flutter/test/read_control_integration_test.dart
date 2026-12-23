@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'dart:developer' show Timeline;
 import 'dart:typed_data';
 
+import 'package:flutter/rendering.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
@@ -3340,6 +3341,146 @@ void main() {
       }
     }
 
+    for (final locale in [null, DisplayLanguage.hongKong.locale]) {
+      final language = locale == null ? 'English' : 'Hong Kong Chinese';
+      testWidgets('#1397 AC1, AC2, AC4: during a live read in $language, back, '
+          'forward and dragging move within the part made, and the slider '
+          'shows and names the ready range', (tester) async {
+        const rate = 24000;
+        int at(num s) => (s * rate).round();
+        final feeder = _FakeLiveFeeder(rate);
+        final harness = await Harness.start(tester, locale: locale);
+        try {
+          await tapKey(harness, 'player_collapse');
+          await waitUntil(
+            harness,
+            () => rowButton(tester, 'player_play').onPressed != null,
+          );
+          await tester.tap(inRow(find.byKey(const Key('player_play'))));
+          await tester.pump();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          harness.worker!.send({'readPlan': 10});
+          for (var i = 0; i < 4; i++) {
+            harness.worker!.send({
+              'pieceMetrics': [100, 1000],
+            });
+          }
+          // Before the feeder is up the controls stay off, as before #1397.
+          await waitUntil(
+            harness,
+            () => rowButton(tester, 'player_play').onPressed != null,
+          );
+          expect(rowButton(tester, 'player_forward').onPressed, isNull);
+          feeder
+            ..sample = at(1)
+            ..limit = at(15);
+          harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+          Slider slider() => tester.widget<Slider>(
+            inRow(find.byKey(const Key('player_position'))),
+          );
+          Future<void> poll() async {
+            await tester.pump(const Duration(milliseconds: 300));
+            await harness.tick();
+            await harness.tick();
+          }
+
+          Future<void> until(bool Function() ready) async {
+            for (var i = 0; i < 60 && !ready(); i++) {
+              await poll();
+            }
+            expect(ready(), isTrue);
+          }
+
+          await until(
+            () => rowButton(tester, 'player_forward').onPressed != null,
+          );
+          // AC2: the ready part is the secondary track; the rest of the
+          // planned length (4 of 10 pieces made) is not ready.
+          expect(slider().secondaryTrackValue, at(15));
+          expect(slider().max, closeTo(at(15) * 10 / 4, 1));
+          expect(slider().value, at(1));
+          // AC4: the label names the control and the value the ready range.
+          final strings = await AppLocalizations.delegate.load(
+            locale ?? const Locale('en'),
+          );
+          final semanticsHandle = tester.ensureSemantics();
+          await tester.pump();
+          final said = <String>[];
+          void visit(SemanticsNode node) {
+            final data = node.getSemanticsData();
+            said.add('${data.label} ${data.value}');
+            node.visitChildren((child) {
+              visit(child);
+              return true;
+            });
+          }
+
+          visit(
+            tester.getSemantics(
+              inRow(find.byKey(const Key('player_position'))),
+            ),
+          );
+          semanticsHandle.dispose();
+          expect(
+            said.join(' | '),
+            allOf(
+              contains(strings.playerLiveSeek),
+              contains(strings.playerLiveSeekValue('0:01', '0:15')),
+            ),
+          );
+          // AC1: forward 10 s; a second forward stops at the ready end.
+          await tapKey(harness, 'player_forward');
+          await until(() => feeder.moves.isNotEmpty);
+          expect(feeder.moves.last, at(11));
+          await tapKey(harness, 'player_forward');
+          await until(() => feeder.moves.length == 2);
+          expect(feeder.moves.last, at(15));
+          await tapKey(harness, 'player_back');
+          await until(() => feeder.moves.length == 3);
+          expect(feeder.moves.last, at(5));
+          await tapKey(harness, 'player_back');
+          await until(() => feeder.moves.length == 4);
+          expect(feeder.moves.last, 0, reason: 'back stops at 0:00');
+          // A drag is one move, on release.
+          final before = feeder.moves.length;
+          final track = inRow(find.byKey(const Key('player_position')));
+          final gesture = await tester.startGesture(tester.getCenter(track));
+          for (var i = 0; i < 6; i++) {
+            await gesture.moveBy(const Offset(4, 0));
+            await tester.pump();
+          }
+          expect(feeder.moves.length, before);
+          await gesture.up();
+          await until(() => feeder.moves.length == before + 1);
+          await poll();
+          expect(feeder.moves.length, before + 1);
+          // A refused move returns the thumb to where playback is.
+          feeder.refuse = true;
+          final playing = feeder.sample;
+          await tapKey(harness, 'player_forward');
+          await until(() => feeder.moves.length == before + 2);
+          await poll();
+          expect(slider().value, playing);
+          // AC2: the ready track grows, and reaches the end once generation
+          // has ended.
+          feeder
+            ..limit = at(19)
+            ..ended = true;
+          await until(() => slider().secondaryTrackValue == at(19));
+          expect(slider().max, at(19));
+          await tapKey(harness, 'player_stop');
+          await harness.waitFor('stop');
+          harness.worker!.send('stopped');
+          await harness.waitFor('close');
+          await tapKey(harness, 'player_expand');
+        } finally {
+          feeder.port.close();
+          await harness.close();
+        }
+      });
+    }
+
     testWidgets(
       'AC6: with no plan, progress counts pieces and the bar stays empty',
       (tester) async {
@@ -4373,4 +4514,42 @@ class _PlayerAudio implements CompletedReadAudio {
   Future<void> seek(Duration position) async => calls.add(position);
   @override
   Future<void> dispose() async => calls.add('dispose');
+}
+
+/// The feeder isolate's side of a live read (#1397): answers where playback
+/// is, and takes moves, clamped to what is ready.
+class _FakeLiveFeeder {
+  _FakeLiveFeeder(this.rate) {
+    port.listen((message) {
+      if (message is! Map) return;
+      if (message['where'] case final SendPort reply) {
+        reply.send({
+          'sample': sample,
+          'limit': limit,
+          'ended': ended,
+          'rate': rate,
+        });
+      } else if (message['move'] case final int target) {
+        final reply = message['reply'] as SendPort;
+        moves.add(target);
+        if (refuse) {
+          reply.send({'refused': true});
+          return;
+        }
+        sample = target.clamp(0, limit);
+        reply.send({
+          'sample': sample,
+          'outputFrames': 0,
+          'ended': ended,
+          'generated': limit,
+        });
+      }
+    });
+  }
+
+  final int rate;
+  final port = ReceivePort();
+  final moves = <int>[];
+  int sample = 0, limit = 0;
+  bool ended = false, refuse = false;
 }

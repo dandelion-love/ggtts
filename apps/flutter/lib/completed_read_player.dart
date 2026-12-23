@@ -69,6 +69,13 @@ class _FileAudio implements CompletedReadAudio {
 /// How far one skip moves.
 const playerSkip = Duration(seconds: 10);
 
+/// A player time, as m:ss.
+String playerClock(AppLocalizations strings, Duration value) =>
+    strings.playerTime(
+      value.inMinutes,
+      (value.inSeconds % 60).toString().padLeft(2, '0'),
+    );
+
 /// The one compact player row (#1388): back 10 s, play or pause, forward 10 s,
 /// a position slider and the time, then [trailing]. The completed-read player
 /// draws it, in the reader's play area and in focus mode, and the reader draws
@@ -92,6 +99,7 @@ class CompactPlayerRow extends StatelessWidget {
     this.onSeek,
     this.trailing = const [],
     this.sliderKey,
+    this.ready,
   });
 
   final bool playing;
@@ -107,6 +115,10 @@ class CompactPlayerRow extends StatelessWidget {
   final String Function(double value)? positionText;
   final ValueChanged<double>? onSeeking;
   final ValueChanged<double>? onSeek;
+
+  /// Where a read still being made is ready to: drawn as the slider's
+  /// secondary track (#1397). Null for a completed read.
+  final double? ready;
   final String time;
   final String? timeSemantics;
   final List<Widget> trailing;
@@ -159,6 +171,7 @@ class CompactPlayerRow extends StatelessWidget {
           key: const Key('player_position'),
           value: position.clamp(0.0, top),
           max: top,
+          secondaryTrackValue: ready?.clamp(0.0, top),
           semanticFormatterCallback: positionText,
           onChanged: onSeeking,
           onChangeEnd: onSeek,
@@ -539,10 +552,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     super.dispose();
   }
 
-  String _time(AppLocalizations strings, Duration value) => strings.playerTime(
-    value.inMinutes,
-    (value.inSeconds % 60).toString().padLeft(2, '0'),
-  );
+  String _time(AppLocalizations strings, Duration value) =>
+      playerClock(strings, value);
 
   @override
   Widget build(BuildContext context) {

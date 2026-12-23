@@ -1408,6 +1408,41 @@ void main() {
       await harness.close();
     }
   });
+  testWidgets('#1397 AC3: after a move back in a live read, the highlight '
+      'follows the new position', (tester) async {
+    final harness = await Harness.start(tester, book: true, follow: true);
+    final feeder = _FakeLiveFeeder(10)..limit = 10;
+    try {
+      await harness.openContinuousBook();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+      await harness.waitFor('followMonitor');
+      // Playing the second chunk (stream samples 5 to 8).
+      harness.followMonitor!.send(7);
+      await harness.waitText('2 / 2 · Two');
+      // Back to stream sample 1, which the output plays from its frame 7.
+      feeder.outputFrames = 7;
+      final page = tester.state(find.byType(ReadPage)) as LiveReadMoves;
+      final moved = (await tester.runAsync(() => page.moveLiveRead(1)))!;
+      expect(moved.sample, 1);
+      await harness.waitText('1 / 2 · One');
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      // Playing on from there, still in the first chunk.
+      harness.followMonitor!.send(9);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      feeder.port.close();
+      await harness.close();
+    }
+  });
   testWidgets('adaptive EPUB following respects speech gaps and stale output', (
     tester,
   ) async {
@@ -4608,7 +4643,7 @@ class _FakeLiveFeeder {
         sample = target.clamp(0, limit);
         reply.send({
           'sample': sample,
-          'outputFrames': 0,
+          'outputFrames': outputFrames,
           'ended': ended,
           'generated': limit,
         });
@@ -4619,6 +4654,6 @@ class _FakeLiveFeeder {
   final int rate;
   final port = ReceivePort();
   final moves = <int>[];
-  int sample = 0, limit = 0;
+  int sample = 0, limit = 0, outputFrames = 0;
   bool ended = false, refuse = false;
 }

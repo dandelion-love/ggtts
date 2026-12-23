@@ -2282,6 +2282,9 @@ class _ReadPageState extends State<ReadPage>
 
   void _setLiveFeeder(SendPort? feeder) {
     _liveFeeder = feeder;
+    // A read that can move keeps the text of what it has played, so a move
+    // back can show it (#1397 AC3).
+    if (feeder != null) _follower?.keepPresented();
     _liveSeek?.dispose();
     _liveSeek = feeder == null
         ? null
@@ -2319,12 +2322,20 @@ class _ReadPageState extends State<ReadPage>
       feeder.send({'move': sample, 'reply': reply.sendPort});
       final answer = await reply.first.timeout(const Duration(seconds: 5));
       if (answer is! Map || answer['sample'] is! int) return null;
-      return LiveMove(
+      final moved = LiveMove(
         answer['sample'] as int,
         answer['outputFrames'] as int,
         generationEnded: answer['ended'] == true,
         generated: answer['generated'] as int? ?? 0,
       );
+      // The highlight follows the move (#1397 AC3).
+      final follower = _follower;
+      if (follower != null && identical(_liveFeeder, feeder)) {
+        follower.moveTo(sample: moved.sample, outputFrames: moved.outputFrames);
+        final book = _importedBook;
+        if (book != null && mounted) _updateFollowing(book, follower);
+      }
+      return moved;
     } on TimeoutException {
       return null;
     } finally {

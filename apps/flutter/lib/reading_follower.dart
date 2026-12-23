@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'chunk_evidence_index.dart';
 import 'evidence_text_alignment.dart';
 
@@ -25,6 +27,12 @@ class ReadingFollower {
   int? _presentationRate;
   bool _observed = false;
   bool _suspended = false;
+  bool _keepPresented = false;
+
+  // The last move of a live read (#1397 AC3): the output plays stream
+  // sample [sample] at its frame [outputFrames], so a later head maps to
+  // `sample + (head - outputFrames)`. Null before any move.
+  ({int sample, int outputFrames})? _move;
   bool get valid => _index.valid;
   bool get suspended => _suspended && valid;
   int get indexedFrames => _index.frames;
@@ -32,8 +40,17 @@ class ReadingFollower {
   /// Null means no verified speech is currently identified, including a gap
   /// or a device observation that arrived before its corresponding evidence.
   EvidenceTextRange? get current {
-    if (_suspended || !_observed || !_index.valid || _head == 0) return null;
-    final chunk = _index.atFrame(_head - 1);
+    if (_suspended || !_observed || !_index.valid) return null;
+    final move = _move;
+    final int frame;
+    if (move == null) {
+      if (_head == 0) return null;
+      frame = _head - 1;
+    } else {
+      // Nothing played since the move yet: the sentence moved to.
+      frame = move.sample + math.max(0, _head - move.outputFrames - 1);
+    }
+    final chunk = _index.atFrame(frame);
     return chunk == null
         ? null
         : EvidenceTextRange(
@@ -72,6 +89,28 @@ class ReadingFollower {
     return added;
   }
 
+  /// Keeps the evidence of chunks already presented, so a move back can
+  /// show them (#1397 AC3). For a read that can move, before any move.
+  void keepPresented() => _keepPresented = true;
+
+  /// Playback moved to stream sample [sample], which the output plays from
+  /// its frame [outputFrames] (#1397 AC3). Later heads are counted from
+  /// there. A head from before the move, still in flight from the monitor,
+  /// is below [outputFrames] and is dropped rather than read as going
+  /// backwards; the submitted count fell at the move's flush, so it is no
+  /// longer checked to grow.
+  void moveTo({required int sample, required int outputFrames}) {
+    if (followGeneration || !_index.valid) return;
+    if (sample < 0 || outputFrames < 0) {
+      _index.invalidate();
+      return;
+    }
+    _keepPresented = true;
+    _move = (sample: sample, outputFrames: outputFrames);
+    _head = outputFrames;
+    _submitted = outputFrames;
+  }
+
   /// `head` is a count of presented frames, not queued or generated frames.
   /// `submitted` is the number accepted by that same fresh output session.
   void observe({required int head, required int submitted, required int rate}) {
@@ -85,13 +124,17 @@ class ReadingFollower {
     required int rate,
   }) {
     if (!_index.valid) return;
+    final move = _move;
+    // From before the last move: stale, not backwards.
+    if (move != null && head < move.outputFrames) return;
     if (head < 0 ||
         submitted < 0 ||
         head > submitted ||
         rate <= 0 ||
         (_presentationRate != null && rate != _presentationRate) ||
         (_index.rate != null && rate != _index.rate) ||
-        (_observed && (head < _head || submitted < _submitted))) {
+        (_observed &&
+            (head < _head || (move == null && submitted < _submitted)))) {
       _index.invalidate();
       return;
     }
@@ -130,6 +173,7 @@ class ReadingFollower {
   }
 
   void _discardPresented() {
+    if (_keepPresented) return;
     // The monitor and renderer use separate isolates, so a verified head can
     // arrive before its evidence. Retain only what is already indexed.
     final lastPresented = _head == 0 ? 0 : _head - 1;

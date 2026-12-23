@@ -120,6 +120,7 @@ bool selected(String name) {
   if (const {
     'live-benchmark',
     'live-move',
+    'live-move-end',
     'live-controls',
     'compact-player-shots',
     'plain-read-save',
@@ -1810,6 +1811,62 @@ void main() {
       }
     }
     d.mustComplete(read);
+  });
+
+  // Once generation has ended, a move to the exact end with nothing left to
+  // play, then in a second read a move with 300 samples left (#1397 AC9).
+  // An Android track waits for its start threshold after a move, so the end
+  // is padded with silence; each read must complete with its audio kept.
+  flow('live-move-end', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
+    const rate = 24000;
+    Future<void> wait(int ms) => d.tester.runAsync(
+      () => Future<void>.delayed(Duration(milliseconds: ms)),
+    );
+    final notes = <String>[];
+    try {
+      for (final left in [0, 300]) {
+        LiveMove? last;
+        final read = await d.speak(
+          'live move end $left',
+          whilePlaying: () async {
+            // Follow where it plays, a move every 3 s, until generation ends.
+            final waitEnd = Stopwatch()..start();
+            while (last == null || !last!.generationEnded) {
+              if (waitEnd.elapsed > const Duration(minutes: 5)) {
+                throw StateError('Generation did not end within 5 minutes');
+              }
+              await wait(3000);
+              final now = await d.tester.runAsync(
+                () => page.moveLiveRead((last?.sample ?? 0) + 3 * rate),
+              );
+              if (now != null) last = now;
+            }
+            final end = last!.generated;
+            final moved = await d.tester.runAsync(
+              () => page.moveLiveRead(end - left),
+            );
+            if (moved == null) {
+              throw StateError('The move to $left before the end was refused');
+            }
+            notes.add(
+              '$left left: moved to ${moved.sample} of $end, output frame '
+              '${moved.outputFrames}',
+            );
+          },
+        );
+        notes.add('$left left: ${read['ended']}, ${read['status']}');
+        d.mustComplete(read);
+        if ('${read['status']}'.contains('stopped before the end')) {
+          throw StateError('The read lost its end: ${read['status']}');
+        }
+        await d.discard();
+      }
+    } finally {
+      d.record.notes.add('live-move-end: ${notes.join('; ')}');
+    }
   });
 
   // The live read's own Back, Forward and slider (#1397), pressed and dragged

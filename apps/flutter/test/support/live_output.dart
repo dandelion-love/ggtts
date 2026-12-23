@@ -285,10 +285,15 @@ class SlowApi implements SharedModelApi {
       output.set(slotGenerated, i + 1);
       if (!onPiece(Pcm(samples, liveRate))) return;
     }
-    // The engine finishing after its last piece.
-    sleep(Duration(milliseconds: tailMs));
-    if (output.get(slotResidentStop) == 1 && output.get(slotInterrupted) == 1) {
-      throw const ResidentStopped();
+    // The engine finishing after its last piece. A resident engine stops as
+    // soon as the output is interrupted, before the read's own checks see it.
+    final tail = Stopwatch()..start();
+    while (tail.elapsedMilliseconds < tailMs) {
+      if (output.get(slotResidentStop) == 1 &&
+          output.get(slotInterrupted) == 1) {
+        throw const ResidentStopped();
+      }
+      sleep(const Duration(milliseconds: 2));
     }
   }
 }

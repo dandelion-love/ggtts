@@ -599,32 +599,42 @@ void main() {
         }
       });
 
-      test('AC11: an interruption that a resident engine reports as its own '
-          'stop ends the read with the cause', () async {
-        final read = await start(
-          pieces: 6,
-          pieceMs: 20,
-          playPerTick: 24,
-          tailMs: 1500,
+      for (final moved in [false, true]) {
+        test(
+          'AC11: an interruption that a resident engine reports as its own '
+          'stop ends the read with the cause${moved ? ', after a move' : ''}',
+          () async {
+            final read = await start(
+              pieces: 6,
+              pieceMs: 20,
+              playPerTick: 24,
+              tailMs: 1500,
+            );
+            read.output.set(slotResidentStop, 1);
+            try {
+              await read.until(
+                () => read.output.get(_generated) >= 6,
+                what: 'the last piece',
+              );
+              if (moved) expect(await read.move(0), isNotNull);
+              read.output.set(_interrupted, 1);
+              final outcome = await read.end();
+              expect(
+                outcome.containsKey('stopped'),
+                isFalse,
+                reason: '$outcome',
+              );
+              expect(
+                outcome['error'],
+                contains('Android audio was interrupted (test).'),
+                reason: '$outcome',
+              );
+            } finally {
+              await read.close();
+            }
+          },
         );
-        read.output.set(slotResidentStop, 1);
-        try {
-          await read.until(
-            () => read.output.get(_generated) >= 6,
-            what: 'the last piece',
-          );
-          read.output.set(_interrupted, 1);
-          final outcome = await read.end();
-          expect(outcome.containsKey('stopped'), isFalse, reason: '$outcome');
-          expect(
-            outcome['error'],
-            contains('Android audio was interrupted (test).'),
-            reason: '$outcome',
-          );
-        } finally {
-          await read.close();
-        }
-      });
+      }
 
       test(
         'AC10: a track that cannot report its start threshold is taken '

@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'reader_ui_preferences.dart';
+
 enum DisplayLanguage {
   english('en', Locale('en')),
   hongKong(
@@ -26,12 +28,16 @@ class DisplayLanguageScope extends InheritedWidget {
     required this.selected,
     required this.ready,
     required this.save,
+    this.ui,
     required super.child,
   });
 
   final DisplayLanguage selected;
   final bool ready;
   final Future<void> Function(DisplayLanguage) save;
+
+  /// The reader's UI preferences document, shared by every page of the app.
+  final ReaderUiPreferences? ui;
 
   static DisplayLanguageScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<DisplayLanguageScope>();

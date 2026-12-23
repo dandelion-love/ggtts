@@ -58,7 +58,7 @@
       "example": "review:Speak",
       "test": [
         "apps/widgetbook/test/reader_catalog_test.dart",
-        "${scenario.title} uses Play, pause, seek, restart and replay"
+        "${scenario.title} uses Play, pause, seek, skip back and replay"
       ],
       "capture": {
         "kind": "Tab S9",
@@ -72,7 +72,7 @@
       "example": "review:Render",
       "test": [
         "apps/widgetbook/test/reader_catalog_test.dart",
-        "${scenario.title} uses Play, pause, seek, restart and replay"
+        "${scenario.title} uses Play, pause, seek, skip back and replay"
       ],
       "capture": {
         "kind": "Tab S9",
@@ -101,11 +101,11 @@
     },
     {
       "id": "play",
-      "label": "Play, pause, seek or restart",
+      "label": "Play, pause, seek or skip 10 s",
       "example": "transport",
       "test": [
         "apps/widgetbook/test/reader_catalog_test.dart",
-        "${scenario.title} uses Play, pause, seek, restart and replay"
+        "${scenario.title} uses Play, pause, seek, skip back and replay"
       ],
       "capture": {
         "kind": "Tab S9",

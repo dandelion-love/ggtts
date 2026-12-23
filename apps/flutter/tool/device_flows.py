@@ -96,11 +96,28 @@ FLOWS = [
 ]
 # Run only when named in --flows, and never part of a gate: the app's live-read benchmark profile (#1017), whose
 # report and details screenshots are written to DIR/live-benchmark.json and DIR/live-details-N.png.
-OPT_IN_FLOWS = ["live-benchmark"]
+OPT_IN_FLOWS = [
+    "live-benchmark",
+    "live-move",
+    "compact-player-shots",
+    "plain-read-save",
+    "live-stop-at-end",
+    "live-leave-app",
+    "pause-while-generating",
+]
 # Functional flows whose reads are never speed: every-engine reads with every engine in the catalog, one after another,
 # so its reads are neither one engine's speed nor comparable with a baseline. check_speed leaves them out; they pass or
 # fail on what they check.
-FUNCTIONAL_FLOWS = {"every-engine", "clip-import"}
+FUNCTIONAL_FLOWS = {
+    "every-engine",
+    "clip-import",
+    "live-move",
+    "compact-player-shots",
+    "plain-read-save",
+    "live-stop-at-end",
+    "live-leave-app",
+    "pause-while-generating",
+}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 SCROLLS_EACH_WAY = 6  # picker swipes toward one end of a long file list before turning back
@@ -288,6 +305,54 @@ class CoolHelper(threading.Thread):
         self.app(f"rm -f files/{COOL_WAIT}")
         self.app(f"touch files/{COOL_GO}")
         return wait
+
+
+AWAY, BACK = "ui-flows/leave-app.txt", "ui-flows/left-app.txt"  # under the app's files folder
+ACTIVITY = "dev.ggtts.ggtts_app.MainActivity"
+
+
+class AwayHelper(threading.Thread):
+    """A flow that needs the app to lose the foreground writes AWAY (the seconds to stay away). This presses Home,
+    which neither sleeps nor locks the phone, waits, brings the test app back with `am start`, and writes BACK. Each
+    trip records the resumed activity before, while away and after."""
+
+    def __init__(self, adb: Adb):
+        super().__init__(daemon=True)
+        self.adb = adb
+        self.stop = threading.Event()
+        self.trips: list[dict[str, object]] = []
+
+    def app(self, cmd: str) -> str:
+        return self.adb.shell(f"run-as {PACKAGE} {cmd}", check=False)
+
+    def resumed(self) -> str:
+        out = self.adb.shell("dumpsys activity activities", check=False)
+        m = re.search(r"(?:mResumedActivity|topResumedActivity)[=:].*?\{[^}]*?\s(\S+/\S+)", out)
+        return m.group(1) if m else "unknown"
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            try:
+                away = self.app(f"cat files/{AWAY}").strip()
+                if away and "No such file" not in away:
+                    self.trip(float(away) if re.fullmatch(r"[\d.]+", away) else 5.0)
+            except Exception as e:  # a failed poll is retried; the flow's own wait limit ends a stuck run
+                say(f"away: poll failed: {e}")
+            self.stop.wait(0.5)
+
+    def trip(self, seconds: float) -> None:
+        before = self.resumed()
+        self.adb.shell("input keyevent KEYCODE_HOME", check=False)
+        self.stop.wait(1)
+        away = self.resumed()
+        self.stop.wait(max(0.0, seconds - 1))
+        self.adb.shell(f"am start -n {PACKAGE}/{ACTIVITY}", check=False)
+        self.stop.wait(1)
+        after = self.resumed()
+        self.trips.append({"seconds": seconds, "before": before, "away": away, "after": after})
+        say(f"away: {seconds} s; resumed {before} -> {away} -> {after}")
+        self.app(f"rm -f files/{AWAY}")
+        self.app(f"touch files/{BACK}")
 
 
 class PickerHelper(threading.Thread):
@@ -1469,6 +1534,9 @@ def main(argv: list[str] | None = None) -> int:
             adb.shell(f"am force-stop {picker}", check=False)
         helper = PickerHelper(adb)
         helper.start()
+        adb.shell(f"run-as {PACKAGE} rm -f files/{AWAY} files/{BACK}", check=False)
+        away = AwayHelper(adb)
+        away.start()
         cooler = None
         if args.cool_to is not None:
             adb.shell(f"run-as {PACKAGE} rm -f files/{COOL_WAIT} files/{COOL_GO}", check=False)
@@ -1498,6 +1566,7 @@ def main(argv: list[str] | None = None) -> int:
             except subprocess.TimeoutExpired:
                 code = "timeout"
         helper.stop.set()
+        away.stop.set()
         helper.join(5)
         if cooler:
             cooler.stop.set()
@@ -1579,6 +1648,7 @@ def main(argv: list[str] | None = None) -> int:
         "engine_log": {"file": engine_path.name, "reads": len(engine), "attached": attached},
         "flows": flows,
         "picker_steps": helper.log,
+        "away_trips": away.trips,
         "cool_to": args.cool_to,
         "cool_downs": cooler.waits if cooler else [],
         "log": log_path.name,

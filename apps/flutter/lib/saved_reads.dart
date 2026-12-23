@@ -392,6 +392,9 @@ class PendingRead {
   /// pin find it beside the read's audio like one the read set itself.
   Future<void> keepGivenAnchor(String clip) => File(clip).copy(anchorPath);
 
+  /// The staging FLAC, which a move reads back while it grows (#1396).
+  String get audioPath => '${_staging.path}${Platform.pathSeparator}audio.flac';
+
   /// Write synchronously from the render callback on the worker isolate.
   void append(Pcm piece) {
     if (_finished || _done) throw StateError('read is not accepting audio');

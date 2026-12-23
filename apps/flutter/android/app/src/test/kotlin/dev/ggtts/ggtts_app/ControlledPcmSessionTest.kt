@@ -43,6 +43,44 @@ class ControlledPcmSessionTest {
         override fun release() { released++ }
     }
 
+    /** A track the pump thread and the test both touch; records what reached it since its last flush. */
+    private class SharedTrack(val capacity: Int) : ControlledPcmSink {
+        private val queued = ArrayDeque<Float>()
+        val sinceFlush = mutableListOf<Float>()
+        private var playing = false
+        @Synchronized override fun play() { playing = true }
+        @Synchronized override fun pause() { playing = false }
+        @Synchronized override fun write(samples: FloatArray, offset: Int, count: Int): Int {
+            val n = minOf(count, capacity - queued.size)
+            for (i in 0 until n) { queued.addLast(samples[offset + i]); sinceFlush.add(samples[offset + i]) }
+            return n
+        }
+        @Synchronized fun play(frames: Int) { repeat(minOf(frames, queued.size)) { queued.removeFirst() } }
+        @Synchronized override fun head() = 0L
+        @Synchronized override fun flush() { if (!playing) { queued.clear(); sinceFlush.clear() } }
+        override fun release() {}
+        @Synchronized fun since() = sinceFlush.toList()
+    }
+
+    /** With the pump thread running, no frame from before a flush reaches the track after it. */
+    @Test fun flushWithThePumpThreadRunningLetsNoOldFrameThrough() {
+        repeat(200) { round ->
+            val track = SharedTrack(capacity = 16)
+            val s = ControlledPcmSession({ track }, pumpThread = true, pumpIntervalMs = 0)
+            val id = s.open(24000)
+            val player = Thread { repeat(400) { track.play(4); Thread.yield() } }
+            player.start()
+            repeat(8) { s.write(id, FloatArray(64) { 1f }) } // old: queued behind a small track
+            s.flush(id)
+            s.write(id, FloatArray(8) { -1f })
+            player.join()
+            Thread.sleep(2)
+            val since = track.since()
+            assertTrue("round $round: old frames after the flush: $since", since.none { it == 1f })
+            s.stop(id)
+        }
+    }
+
     @Test fun flushWhilePlayingDropsQueuedAndWrittenAudioAndTheNextFramePlaysNext() {
         val track = Track(capacity = 4)
         val s = ControlledPcmSession({ track }, pumpThread = false)

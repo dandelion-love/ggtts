@@ -93,6 +93,8 @@ EXPORT int64_t ma_stream_session_handed_off_frames(uint64_t id);
 // Drops queued samples, keeps the session paused or running, and returns the
 // frames handed off so far (the position the next push plays from); -1 if not.
 EXPORT int64_t ma_stream_session_flush(uint64_t id);
+EXPORT int64_t ma_stream_session_take_producer(uint64_t id);
+EXPORT int64_t ma_stream_session_push_as(uint64_t id, int64_t producer, float* buf, int64_t length);
 // Whether the counter can be read without locking the audio callback.
 EXPORT int64_t ma_stream_handoff_supported(void);
 

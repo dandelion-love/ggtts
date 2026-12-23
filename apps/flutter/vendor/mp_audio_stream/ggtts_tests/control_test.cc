@@ -154,7 +154,14 @@ int main() {
     assert(sessions.sessionState(second, sessionControl) == 2);
     assert(sessions.pushSession(second, [&] { return sessionControl.push([] { return 0; }); }) == -2);
     assert(sessions.invokeSession(second, [&] { return sessionControl.resume() ? 0 : -1; }) == 0);
+    // A taken producer refuses every other one, without running its push.
+    assert(sessions.takeProducer(second) == 1);
+    assert(sessions.pushSession(second, [&] { assert(false); return 0; }) == -10);
+    assert(sessions.pushSession(second, [&] { return 0; }, 1) == 0);
+    assert(sessions.takeProducer(second) == 2);
+    assert(sessions.pushSession(second, [&] { assert(false); return 0; }, 1) == -10);
     assert(sessions.stopSession(second, sessionControl) == 0);
+    assert(sessions.takeProducer(second) == -1);
     assert(sessions.pushSession(second, [&] { assert(false); return 0; }) == -3);
     assert(sessions.release(second, [&] { return sessionControl.teardown() ? 0 : -1; }) == 0);
 

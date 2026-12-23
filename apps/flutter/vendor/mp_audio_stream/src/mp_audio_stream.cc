@@ -519,6 +519,14 @@ int64_t ma_stream_session_uninit(uint64_t id) {
 int64_t ma_stream_session_push(uint64_t id, float* buf, int64_t length) {
     return lifecycle.pushSession(id, [&] { return push_locked(buf, length); });
 }
+// A move's producer (#1396): see GgttsAudioLifecycle::takeProducer. Take the
+// producer, then flush, then push as it; the read's own pushes get -10.
+int64_t ma_stream_session_take_producer(uint64_t id) {
+    return lifecycle.takeProducer(id);
+}
+int64_t ma_stream_session_push_as(uint64_t id, int64_t producer, float* buf, int64_t length) {
+    return lifecycle.pushSession(id, [&] { return push_locked(buf, length); }, producer);
+}
 int64_t ma_stream_session_software_empty(uint64_t id) {
     return lifecycle.invokeSession(id, [&] { return control.softwareEmpty() ? 1 : 0; });
 }

@@ -63,6 +63,10 @@ pub struct Profile {
     // ── redraw, trim and judge (sections 4 to 6) ──
     /// Redraws of a chunk the judge rejects, by default.
     pub redraw: u32,
+    /// The verdicts [`redraw`](Self::redraw) redraws, by default; `None` redraws every rejection. A draw whose verdict
+    /// is not listed is kept, as a first draw with no redraws left is. A render that sets `render.redraw` itself
+    /// redraws every rejection.
+    pub redraw_on: Option<&'static [crate::audio::Verdict]>,
     /// Silence kept at each edge of a chunk after trimming, in seconds.
     pub edge_s: f64,
     /// A frame is loud when its RMS is less than this many dB below the loudest frame's, strictly.

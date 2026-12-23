@@ -454,6 +454,7 @@ mod cancellation_tests {
             balance_opening: 0,
             stream_rate: crate::planning::StreamRate::UNKNOWN,
             redraw: 0,
+            redraw_on: None,
             edge_s: 0.0,
             top_db: 40.0,
             runaway_spc: 1.0,

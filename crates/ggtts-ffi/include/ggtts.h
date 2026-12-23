@@ -29,7 +29,8 @@
  *  18  ggtts_adaptive_enable_boundary_prefetch
  *  19  boundary speech-end offsets and adaptive playback defaults
  *  20  ggtts_render_opts_timing_cancellable
- *  21  ggtts_render_opts_progress_cancellable */
+ *  21  ggtts_render_opts_progress_cancellable
+ *  22  ggtts_boundary_event flag not spoken=16 */
 #ifndef GGTTS_H
 #define GGTTS_H
 
@@ -40,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GGTTS_ABI_VERSION 21
+#define GGTTS_ABI_VERSION 22
 
 #define GGTTS_OK 0
 #define GGTTS_ERR_ARG (-1)
@@ -197,7 +198,7 @@ int32_t ggtts_render_opts_progress_cancellable(uint64_t handle, const char *text
  * cannot preempt a callback; a blocked consumer must wake it on Stop. No
  * original-input byte spans or total count are provided. */
 typedef struct ggtts_boundary_event {
-    uint32_t kind, flags; /* kind: PCM=0, complete=1; flags: provisional=1, sentence=2, paragraph=4, input=8 */
+    uint32_t kind, flags; /* kind: PCM=0, complete=1; flags: provisional=1, sentence=2, paragraph=4, input=8, not spoken=16 (ABI 22) */
     size_t chunk;
     const uint8_t *text;
     size_t text_len, start;

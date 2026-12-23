@@ -2009,6 +2009,7 @@ impl Options {
         let mut o = RenderOptions::for_profile(profile);
         if let Some(n) = r.redraw {
             o.redraw = n;
+            o.redraw_on = None;
         }
         if let Some(salt) = &r.seed_salt {
             o.seed_salt.clone_from(salt);

@@ -122,6 +122,7 @@ pub fn render_incremental(
             .and_then(|n| n.checked_add(gap))
             .ok_or_else(|| RenderError::Engine(EngineError("stream sample offset overflow".into())))?;
         let speech_end = report.samples + kept.samples.len();
+        let not_spoken = kept.kept().judgement.verdict == Some(crate::audio::Verdict::Silent);
         let mut samples = kept.samples;
         samples.resize(samples.len() + gap, 0.0);
         sink(BoundaryStreamEvent::Pcm {
@@ -145,6 +146,7 @@ pub fn render_incremental(
             sentence_end: boundary.sentence_end,
             paragraph_end: boundary.paragraph_end,
             end_of_input,
+            not_spoken,
         })
         .map_err(RenderError::Sink)?;
         report.samples = end;
@@ -286,6 +288,7 @@ fn render_batched_incremental(
                     sentence_end,
                     paragraph_end,
                     end_of_input,
+                    not_spoken,
                 } => {
                     if end_of_input && !last_paragraph {
                         let last = &chunks[chunk];
@@ -319,6 +322,7 @@ fn render_batched_incremental(
                         sentence_end,
                         paragraph_end,
                         end_of_input: end_of_input && last_paragraph,
+                        not_spoken,
                     })
                 }
             }

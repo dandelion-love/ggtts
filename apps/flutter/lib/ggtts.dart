@@ -311,6 +311,7 @@ class PlannedAudioBoundary {
     required this.paragraphEnd,
     required this.inputEnd,
     this.speechEnd,
+    this.notSpoken = false,
   });
   final int chunk, end;
 
@@ -318,6 +319,10 @@ class PlannedAudioBoundary {
   final int? speechEnd;
   final String text;
   final bool sentenceEnd, paragraphEnd, inputEnd;
+
+  /// The chunk's kept draw was judged silent, so [text] was not spoken (ABI
+  /// 22; always false from an older library).
+  final bool notSpoken;
 }
 
 /// One-shot native cancellation IDs. Keep each ID until its render and all
@@ -1064,7 +1069,7 @@ class Ggtts {
             e.len != 0 ||
             e.samples != nullptr ||
             e.rate != 0 ||
-            e.flags & ~14 != 0) {
+            e.flags & ~(_abiVersion() >= 22 ? 30 : 14) != 0) {
           throw StateError('Invalid native chunk completion.');
         }
         // Cheap structural validation precedes the timing hook; text and PCM
@@ -1103,6 +1108,7 @@ class Ggtts {
           paragraphEnd: e.flags & 4 != 0,
           inputEnd: e.flags & 8 != 0,
           speechEnd: speechEnd,
+          notSpoken: e.flags & 16 != 0,
         );
         expectedChunkStart = expectedEnd;
         expectedChunk++;

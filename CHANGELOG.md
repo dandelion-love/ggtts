@@ -11,6 +11,12 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+VoxCPM2 and VoxCPM 1.5 now redraw a chunk that comes out silent, up to twice at new seeds, instead of keeping it ([#1399](https://github.com/dandelion-love/ggtts/issues/1399)). A runaway chunk is still kept as before. This applies to stories, books and every chunk of a live read that is rendered ahead of playback. A new profile setting, `redraw_on`, names the verdicts a profile redraws. A render that sets `render.redraw` (`--redraw`) itself still redraws every rejection. A book resumed with no `--redraw` judges its done chunks again under the new default.
+
+A chunk whose kept draw is still silent is now reported as not spoken. A chunk heard as it is generated, such as the first under `render.stream_unit` `frame`, is drawn only once. `ggtts-render` warns with the chunk's index, and its duration report gains `not_spoken` per chunk. A book's render report lists `not_spoken` chunks with their text for each chapter.
+
+- **C ABI 22** sets flag 16 on a boundary stream's chunk completion when the chunk was not spoken. The Flutter binding accepts the flag from an ABI 22 library and exposes it as `PlannedAudioBoundary.notSpoken`. See the [binding notes](docs/bindings/c.md).
+
 ## v1.1.2 (2026-12-22)
 
 The Android reader can export a chaptered audiobook in the background. A notification shows progress. The export keeps the book’s narrator and seed. If Android’s daily background limit interrupts the export, restarting with the same settings reuses completed chapters.

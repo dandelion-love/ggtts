@@ -45,6 +45,8 @@ pub enum ChapterOutcome {
         refused: Option<String>,
         /// Done chunks rendered again because the redraw setting changed what a render keeps.
         rejudged: usize,
+        /// The chunks whose kept draw the judge found silent, by index: their text was not spoken.
+        not_spoken: Vec<usize>,
     },
     /// Front or back matter, left out.
     Skipped { reason: String },
@@ -598,6 +600,7 @@ pub fn render_command_options(
                 resumed,
                 refused,
                 rejudged,
+                not_spoken,
             } => {
                 let mut c = serde_json::json!({
                     "id": r.id,
@@ -609,6 +612,13 @@ pub fn render_command_options(
                 });
                 if *rejudged > 0 {
                     c["rejudged"] = (*rejudged).into();
+                }
+                if !not_spoken.is_empty() {
+                    let texts = plans.iter().find(|p| p.chapter_id == r.id);
+                    c["not_spoken"] = not_spoken
+                        .iter()
+                        .map(|&i| serde_json::json!({"chunk": i, "text": texts.map(|p| p.chunks[i].text.as_str())}))
+                        .collect();
                 }
                 if let Some(m) = measured.iter().find(|m| m.id == r.id) {
                     c["instruments"] = m.to_json(out);
@@ -1095,6 +1105,7 @@ fn render_book_from_planner(
         }
         let mut plan = make_plan(i, chapter)?;
         plan.redraw = settings.opts.redraw;
+        plan.redraw_on = settings.opts.redraw_on;
         if let Some(reason) = chapter
             .skip_reason
             .clone()
@@ -1205,6 +1216,9 @@ fn render_book_from_planner(
             spans,
         )
         .map_err(|e| format!("chapter {}: {e}", chapter.id))?;
+        let not_spoken = crate::manifest::Manifest::load(&dir, &plan)
+            .map(|m| m.not_spoken())
+            .map_err(|e| format!("chapter {}: {e}", chapter.id))?;
         reports.push(ChapterReport {
             id: chapter.id.clone(),
             outcome: ChapterOutcome::Written {
@@ -1213,6 +1227,7 @@ fn render_book_from_planner(
                 rendered,
                 refused: start.refused.map(|e| e.to_string()),
                 rejudged: start.rejudged.len(),
+                not_spoken,
             },
         });
     }

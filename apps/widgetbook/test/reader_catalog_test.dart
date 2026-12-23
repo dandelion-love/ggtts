@@ -213,7 +213,7 @@ void main() {
     ReaderScenario.completedRender,
   ]) {
     testWidgets(
-      '${scenario.title} uses Play, pause, seek, restart and replay',
+      '${scenario.title} uses Play, pause, seek, skip back and replay',
       (tester) async {
         await tester.runAsync(() async {
           await _open(tester, scenario);
@@ -227,7 +227,7 @@ void main() {
           await _waitFor(tester, resume);
           await _seek(tester, 9500);
           await _waitFor(tester, find.text('0:09 / 0:20'));
-          await tester.tap(find.byTooltip('Restart completed read'));
+          await tester.tap(find.byTooltip('Back 10 seconds'));
           await _waitFor(tester, find.text('0:00 / 0:20'));
           await _seek(tester, 19750);
           await _waitFor(tester, find.text('0:19 / 0:20'));

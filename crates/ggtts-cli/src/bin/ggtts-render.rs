@@ -1359,7 +1359,7 @@ fn render_with_models(
                     BINARY,
                     "story",
                     format_args!(
-                        "chunk {} was not spoken: its kept draw is silent (the duration report names it)",
+                        "chunk {} was not spoken: its kept draw is silent (--duration-report marks it not_spoken)",
                         c.i
                     ),
                 );

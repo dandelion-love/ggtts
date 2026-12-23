@@ -194,6 +194,7 @@ int32_t ggtts_render_opts_progress_cancellable(uint64_t handle, const char *text
  * ends independently. A missing sentence flag means no boundary was recognized
  * by this plan; it is not proof of a forced cut or absence of a sentence.
  * Exact-seed one-chunk plans do not classify sentence punctuation.
+ * Ignore completion flags you do not know: a later ABI may add one.
  * Levelled streams are refused; callback return nonzero stops. Cancellation
  * cannot preempt a callback; a blocked consumer must wake it on Stop. No
  * original-input byte spans or total count are provided. */

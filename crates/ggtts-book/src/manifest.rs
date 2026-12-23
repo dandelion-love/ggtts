@@ -51,10 +51,12 @@ pub struct Draws {
 }
 
 impl Draws {
-    /// Whether a fresh render with `redraw` redraws allowed for the verdicts `redraw_on` (`None`: every verdict) ends at
-    /// the same draw: it stops at the first draw the judge passes or rejects for a verdict it does not redraw, or at
-    /// draw `redraw` either way. A chunk with no record (a render at redraw 0, or one written before draws were
-    /// recorded) was never judged, so it holds only at redraw 0.
+    /// Whether a fresh render with `redraw` redraws allowed for the verdicts `redraw_on` (`None`: every verdict) would
+    /// keep the recorded draw. It would when the kept draw is within `redraw` and either its verdict is one the render
+    /// does not redraw (none included) or it is draw `redraw` itself. So a chunk kept rejected at its last draw is
+    /// rendered again when the book is resumed with a higher `--redraw`. A chunk with no record (a render at redraw 0,
+    /// or one written before draws were recorded) was never judged, so it holds only at redraw 0: a book begun that
+    /// way and resumed under a profile that redraws renders every such chunk again.
     pub fn holds_at(draws: Option<&Draws>, redraw: u32, redraw_on: Option<&[ggtts_core::audio::Verdict]>) -> bool {
         match draws {
             None => redraw == 0,

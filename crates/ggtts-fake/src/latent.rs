@@ -103,7 +103,23 @@ pub fn latent_value(seed: u64, frame: u64, dim: u64) -> f32 {
 
 /// The draw's latents for `text` at `seed`: whole steps of [`FRAMES_PER_STEP`] frames.
 pub fn latents_of(text: &str, seed: u64) -> Latents {
-    let speech = (FakeEngine::default_speech_s(text) * FRAME_RATE).ceil() as usize;
+    latents_spoken(text, seed, 1.0)
+}
+
+/// What a planted draw comes out as ([`LatentFake::planted`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plant {
+    /// As [`latents_of`] draws it.
+    Clean,
+    /// Every frame silent: no speech at all, at the length a clean draw has.
+    Silent,
+    /// Speech five times as long as a clean draw's.
+    Runaway,
+}
+
+/// [`latents_of`] with the speech `scale` times as long.
+fn latents_spoken(text: &str, seed: u64, scale: f64) -> Latents {
+    let speech = (FakeEngine::default_speech_s(text) * scale * FRAME_RATE).ceil() as usize;
     let step = usize::from(FRAMES_PER_STEP);
     let n = (LEAD_FRAMES + speech + TAIL_FRAMES).div_ceil(step) * step;
     let level = 0.5 + f32::from(fake_token(seed, 0, 4095)) / 4096.0;
@@ -175,6 +191,10 @@ pub struct LatentGenerator {
     pub takes_reference: bool,
     /// The reference each draw carried, in the order of [`calls`](Self::calls): its samples and rate, or none.
     pub references: Vec<Option<(Vec<f32>, u32)>>,
+    /// Planted draws by chunk text: what its first, second and later draws come out as (the last repeats).
+    pub plants: std::collections::HashMap<String, Vec<Plant>>,
+    /// Draws made so far of each planted text.
+    pub planted_drawn: std::collections::HashMap<String, usize>,
 }
 
 /// A chunk reference's fingerprint: its rate and every sample's bits.
@@ -250,7 +270,20 @@ impl LatentGenerator {
             .reference
             .as_ref()
             .map_or(req.seed, |r| req.seed ^ reference_hash(r));
-        let mut latents = latents_of(req.text, seed);
+        let plant = self.plants.get(req.text).map(|plan| {
+            let n = self.planted_drawn.entry(req.text.to_string()).or_insert(0);
+            *n += 1;
+            plan[(*n - 1).min(plan.len() - 1)]
+        });
+        let mut latents = match plant {
+            Some(Plant::Runaway) => latents_spoken(req.text, seed, 5.0),
+            _ => latents_of(req.text, seed),
+        };
+        if plant == Some(Plant::Silent) {
+            for frame in latents.frames.chunks_exact_mut(usize::from(DIM)) {
+                frame[0] = 0.0;
+            }
+        }
         // The solve shapes the latents: at the model's own steps and guidance they are `latents_of` exactly.
         let shaping = self.flow_shaping();
         if shaping != 1.0 {
@@ -556,6 +589,18 @@ impl LatentFake {
     /// its seed and the reference together, so the voice it was cloned from is heard.
     pub fn anchored(mut self) -> Self {
         self.generator.takes_reference = true;
+        self
+    }
+
+    /// The same engine declaring `profile` (its judge's bars, redraws and silence floor) in place of its own.
+    pub fn with_profile(mut self, profile: Profile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The same engine, each listed text's draws coming out as planted, in order (the last repeats).
+    pub fn planted(mut self, plants: &[(&str, &[Plant])]) -> Self {
+        self.generator.plants = plants.iter().map(|(t, p)| (t.to_string(), p.to_vec())).collect();
         self
     }
 

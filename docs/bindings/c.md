@@ -40,7 +40,7 @@ text is the planner's rendered text, not an offset into the original source. A s
 exclusive sample end, including any gap, and independent flags for a profile-recognized sentence end, paragraph end
 and end of input. Since ABI 22 a completion also carries flag 16 when the chunk's kept draw was judged silent, so its
 text was not spoken: a chunk heard as it was generated (the first under `frame`, every one under `frame_all`) is drawn
-once and kept whatever the judge says, and any chunk can still be silent once its redraws are spent. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
+once and kept whatever the judge says, and any chunk can still be silent once its redraws are spent. Ignore completion flags you do not know, as a later ABI may add one: a caller that refuses unknown flags, as the Flutter binding before ABI 22 did, fails on the first chunk not spoken. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
 break or that the chunk was forcibly cut. The exact-seed one-chunk path does not classify sentence punctuation.
 Qwen 1.7B's default planner may merge several sentences into one chunk; use the shared
 `render.split_at_sentence_end` option when sentence-end splitting is required. The planner can still split long
@@ -721,6 +721,7 @@ struct, a struct field or a code is added. A function never changes its signatur
 | 19 | Boundary speech-end offsets and shared adaptive playback defaults |
 | 20 | `ggtts_render_opts_timing_cancellable`: versioned timing events alongside raw PCM |
 | 21 | `ggtts_render_opts_progress_cancellable` sends live plan and piece progress alongside raw PCM |
+| 22 | boundary stream completion flag 16: the chunk's kept draw was judged silent, so its text was not spoken |
 
 The evidence callback's UTF-8 text and sample pointers are borrowed until the callback returns. Its `start` and `speech_end` are sample offsets in the generated stream, not a device playback position. A caller must copy anything it retains. Evidence is provisional until the render succeeds. Evidence streams refuse frame streaming because frames can arrive before a draw is kept.
 

@@ -319,7 +319,7 @@ while chunk k+1 generates, with the same tokens and samples; named, an engine th
 `batched` (distribution, qwen3-tts and voxcpm, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
 chunk alone, then the following chunks through one batched pass of the engine's `batch_rows` rows
 ([#353](https://github.com/dandelion-love/ggtts/issues/353)) while the earlier ones decode on a worker thread, and
-keeps them in order. On qwen3-tts and voxcpm a chunk that stops hands its row to the next chunk
+keeps them in order. A chunk the judge redraws is redrawn in a later pass, so on a live read forced to `batched` a redrawn chunk, and every chunk after it, waits for that pass before it plays. On qwen3-tts and voxcpm a chunk that stops hands its row to the next chunk
 ([#811](https://github.com/dandelion-love/ggtts/issues/811)), so every chunk after the first is one pass and no row
 runs empty while a chunk waits; `GGTTS_BATCH_REFILL=0` draws batches of `batch_rows` instead, each as long as its
 longest chunk. A chunk's tokens are the same either way. On a Galaxy Z Fold5 (1.7B q4_0 story, three alternating

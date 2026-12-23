@@ -386,6 +386,84 @@ class PlaybackCoordinatorTest {
         assertEquals(0, c.release(id))
     }
 
+    @Test fun aFlushAfterARouteChangeStartsRecoveryAgainAtTheFlush() {
+        val events = mutableListOf<String>()
+        val sink = Sink().also { it.resetOnFlush = true }
+        lateinit var route: () -> Unit
+        val c = PlaybackCoordinator(Focus(), { events.add(it) }, true) { _, listener ->
+            route = listener; sink
+        }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 10
+        sink.probe = RecoveryProbe(3, 10, 10, 10)
+        route() // headphones in: following waits for the recovery
+        assertEquals(1L, c.recoveryGeneration(id))
+        assertEquals(20, c.push(id, FloatArray(20)))
+        sink.position = 12
+        assertEquals(12L, c.flush(id)) // a move, before the recovery was verified
+        assertEquals(2L, c.recoveryGeneration(id))
+        assertEquals(12L, c.recoveryFence(id)) // fenced at the flush, not dropped
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 2 // the track counts from the flush: 14 in the read's frames
+        sink.probe = RecoveryProbe(3, 1, 20, 20)
+        assertEquals(14L, c.head(id))
+        sink.position = 4
+        sink.probe = RecoveryProbe(3, 3, 30, 30)
+        assertEquals(16L, c.head(id))
+        assertEquals(1, events.count { it == "post-route timestamp candidate verified" })
+        assertEquals(2, events.count { it == "post-route recovery fence established" })
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun adaptiveProgressCountsFromTheReadAfterAFlush() {
+        val sink = Sink().also { it.resetOnFlush = true }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 3
+        assertEquals(3L, c.flush(id))
+        assertArrayEquals(longArrayOf(1, 3, 3, 0, 1), c.adaptiveProgress(id))
+        assertEquals(4, c.push(id, FloatArray(4)))
+        sink.position = 2
+        assertArrayEquals(longArrayOf(1, 5, 7, 0, 1), c.adaptiveProgress(id))
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun aFlushFromAnOldSessionTouchesNothing() {
+        val sink = Sink()
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val old = c.reserve()
+        assertEquals(0, c.init(old, 24000))
+        assertEquals(0, c.release(old))
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 4
+        assertEquals(-1L, c.flush(old))
+        assertEquals(-1L, c.takeProducer(old))
+        assertEquals(1, c.status(id))
+        assertEquals(10L, c.submitted(id))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun aFlushWithNoRouteChangeStartsNoRecovery() {
+        val events = mutableListOf<String>()
+        val sink = Sink().also { it.resetOnFlush = true; it.probe = RecoveryProbe(3, 0, 0, 0) }
+        val c = PlaybackCoordinator(Focus(), { events.add(it) }, true) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 4
+        assertEquals(4L, c.flush(id))
+        assertEquals(1, c.trackingValid(id)) // following was never off
+        assertFalse(events.contains("post-route recovery fence established"))
+        assertEquals(0, c.release(id))
+    }
+
     /** Each cause stays readable through teardown until release, and is
      *  distinct from Stop and from a generic output failure (#1082). */
     @Test fun interruptionReasonSurvivesTeardownAndSeparatesCauses() {

@@ -5,6 +5,7 @@ import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
 import 'output_timing.dart';
+import 'pcm_queue.dart';
 
 /// Android uses controlled AudioTrack playback to observe the presentation
 /// head. A build can opt out if the platform output is unavailable.
@@ -91,12 +92,11 @@ abstract interface class ProducerHandover {
   /// every earlier producer get [producerReplaced].
   int takeProducer();
 
-  /// As [ReadPlayback.push], from [producer].
+  /// Writes what fits from [producer] and returns the samples accepted (0
+  /// when the output is full), or -2 paused, -3 stopped or failed, or
+  /// [producerReplaced]. Never waits, so a move never queues behind it.
   int pushAs(int producer, Float32List samples);
 }
-
-/// What a push returns once a later producer has taken the output.
-const producerReplaced = -10;
 
 /// Optional, passive diagnostics from the controlled Android output.
 abstract interface class PlaybackOutputTimingSource {
@@ -331,9 +331,18 @@ class PlaybackSession
 
   @override
   int pushAs(int producer, Float32List samples) {
-    if (_native != null) return _native.pushAs(producer, samples);
-    final result = _androidPush(samples, producer);
-    return result == -5 ? -3 : result;
+    if (_native != null) {
+      // Desktop writes all or nothing: 0 is all, -1 is a full ring.
+      final result = _native.pushAs(producer, samples);
+      return result == 0 ? samples.length : (result == -1 ? 0 : result);
+    }
+    final buffer = JFloatArray.of(samples);
+    try {
+      final written = _callInt('pushAs', '(JJ[F)I', [id, producer, buffer]);
+      return written == -5 ? -3 : written;
+    } finally {
+      buffer.release();
+    }
   }
 
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
@@ -436,12 +445,6 @@ class PlaybackSession
       // Only the Android coordinator proves the origin of -5.
       return result == -5 ? -3 : result;
     }
-    return _androidPush(samples, null);
-  }
-
-  /// Writes all of [samples] to the Android track, as the read ([producer]
-  /// null) or as a move's producer.
-  int _androidPush(Float32List samples, int? producer) {
     final deadline = Stopwatch()..start();
     var offset = 0;
     while (offset < samples.length) {
@@ -458,9 +461,7 @@ class PlaybackSession
       final buffer = JFloatArray.of(samples.sublist(offset));
       int written;
       try {
-        written = producer == null
-            ? _callInt('push', '(J[F)I', [id, buffer])
-            : _callInt('pushAs', '(JJ[F)I', [id, producer, buffer]);
+        written = _callInt('push', '(J[F)I', [id, buffer]);
       } finally {
         buffer.release();
       }

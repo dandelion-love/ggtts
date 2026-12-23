@@ -97,7 +97,8 @@ internal class PlaybackCoordinator(
 
     /** Drops queued audio and keeps the session paused or playing ([ControlledPcmSession.flush]). Returns the frames
      *  presented so far, where the next push plays from, or -1, after which the session has failed as on any output
-     *  error. A route recovery in progress is dropped: its fence counted frames that will now never play. */
+     *  error. A route recovery in progress is dropped, since its fence counted frames that will now never play, and a
+     *  new one starts at the flush position, so following can come back after a move (#1396). */
     @Synchronized fun flush(session: Long): Long {
         if (!valid(session)) return -1
         return try {
@@ -109,6 +110,7 @@ internal class PlaybackCoordinator(
                 recoveryFrame = -1
                 recoverySubmitted = -1
                 if (recoveryGeneration < Long.MAX_VALUE) recoveryGeneration++
+                startRecovery(session)
             }
             played
         } catch (error: Throwable) { trace("flush failed: ${error.javaClass.simpleName}"); failed = true; -1 }
@@ -253,17 +255,22 @@ internal class PlaybackCoordinator(
         recoverySubmitted = -1
         recoveryFence = -1
         if (recoveryGeneration < Long.MAX_VALUE) recoveryGeneration++
-        if (enableRecovery && valid(session)) {
-            runCatching {
-                val current = bridge!!.snapshot(inner)
-                val route = bridge!!.recoveryRoute(inner) ?: return@runCatching
-                val revision = bridge!!.routeRevision(inner)
-                if (revision == Long.MAX_VALUE || recoveryGeneration == Long.MAX_VALUE) return@runCatching
-                recoveryRevision = revision
-                recoveryFence = current.submitted
-                recovery = PresentationRecovery(route, current.submitted)
-                trace("post-route recovery fence established")
-            }
+        startRecovery(session)
+    }
+
+    /** Fences every frame submitted so far on the current route: following returns once frames after it are seen
+     *  presented there. */
+    private fun startRecovery(session: Long) {
+        if (!enableRecovery || !valid(session)) return
+        runCatching {
+            val current = bridge!!.snapshot(inner)
+            val route = bridge!!.recoveryRoute(inner) ?: return@runCatching
+            val revision = bridge!!.routeRevision(inner)
+            if (revision == Long.MAX_VALUE || recoveryGeneration == Long.MAX_VALUE) return@runCatching
+            recoveryRevision = revision
+            recoveryFence = current.submitted
+            recovery = PresentationRecovery(route, current.submitted)
+            trace("post-route recovery fence established")
         }
     }
 

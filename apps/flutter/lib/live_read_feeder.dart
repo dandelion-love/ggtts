@@ -1,0 +1,507 @@
+// Moving inside a live read (#1396).
+//
+// While a read is being made, the worker pushes each piece straight into the
+// output, so what has played is gone. The read is also written to its
+// staging FLAC as it is made. After a move, this feeder becomes the output's
+// only producer: it takes the output from the read ([ProducerHandover]),
+// flushes what was queued, and plays from the move's position. Whole frames
+// come from the staging file; the samples the writer still holds (under one
+// frame) come from the pieces the worker forwards. Generation keeps running
+// and keeps writing the file; nothing here writes it.
+//
+// Reads that never move are unchanged: until the first move the feeder only
+// keeps the unwritten tail, and the worker pushes as before.
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'flac.dart';
+import 'pcm_queue.dart';
+import 'playback_session.dart';
+
+/// The output a feeder drives: the read's [ReadPlayback], seen through the
+/// two capabilities a move needs.
+abstract interface class LiveFeedOutput {
+  /// See [ProducerHandover.takeProducer].
+  int takeProducer();
+
+  /// See [FlushablePlayback.flush].
+  int flush();
+
+  /// See [ProducerHandover.pushAs]: samples accepted (0 when full), or -2
+  /// paused, -3 stopped or failed, or [producerReplaced]. Never waits.
+  int pushAs(int producer, Float32List samples);
+
+  /// 1 playing, 2 paused, 3 stopped, negative if failed or unavailable.
+  int state();
+
+  /// The frames pushed into this output so far: before any move, where the
+  /// read's next sample would play.
+  int pushed();
+
+  /// Whether everything pushed has played, or the output has stopped.
+  bool drained();
+
+  /// A count that grows while the output plays: frames presented on Android,
+  /// frames taken from the queue on desktop.
+  int progress();
+}
+
+/// Ends the wait for the end of a read when playback stops moving while the
+/// output says it is playing, so a stalled output cannot hold the read
+/// forever. The worker's own drain then reports the stall.
+class EndWatch {
+  EndWatch({this.limit = const Duration(seconds: 30)});
+  final Duration limit;
+  int? _last;
+  Duration? _since;
+
+  /// Whether the output has been playing with no progress for [limit].
+  bool stalled(int state, int progress, Duration now) {
+    if (state != 1 || progress != _last) {
+      _last = progress;
+      _since = now;
+      return false;
+    }
+    return now - _since! >= limit;
+  }
+}
+
+/// A [ReadPlayback] that can hand its output to a feeder, or null.
+LiveFeedOutput? liveFeedOutput(ReadPlayback audio) {
+  if (audio is! ProducerHandover || audio is! FlushablePlayback) return null;
+  final handover = audio as ProducerHandover;
+  final flushable = audio as FlushablePlayback;
+  if (!handover.supportsHandover || !flushable.supportsFlush) return null;
+  if (!audio.usesPresentationTracking &&
+      (audio is! PlaybackHandoffSource ||
+          !(audio as PlaybackHandoffSource).supportsHandoff)) {
+    return null;
+  }
+  return _PlaybackFeedOutput(audio, handover, flushable);
+}
+
+class _PlaybackFeedOutput implements LiveFeedOutput {
+  _PlaybackFeedOutput(this._audio, this._handover, this._flushable);
+  final ReadPlayback _audio;
+  final ProducerHandover _handover;
+  final FlushablePlayback _flushable;
+  @override
+  int state() {
+    try {
+      return _audio.state();
+    } catch (_) {
+      return -1; // Android reports an interruption by throwing.
+    }
+  }
+
+  @override
+  int pushed() => _audio.usesPresentationTracking
+      ? _audio.submitted()
+      : (_audio as PlaybackHandoffSource).handedOffFrames() +
+            _audio.queuedFrames();
+
+  @override
+  int progress() => _audio.usesPresentationTracking
+      ? _audio.head()
+      : (_audio as PlaybackHandoffSource).handedOffFrames();
+
+  @override
+  bool drained() {
+    final current = state();
+    if (current == 3 || current < 0) return true;
+    return _audio.usesPresentationTracking
+        ? _audio.head() >= _audio.submitted()
+        : _audio.queuedFrames() == 0;
+  }
+
+  @override
+  int takeProducer() => _handover.takeProducer();
+  @override
+  int flush() => _flushable.flush();
+  @override
+  int pushAs(int producer, Float32List samples) =>
+      _handover.pushAs(producer, samples);
+}
+
+/// The staging file, as the feeder reads it: [GrowingFlacReader].
+abstract interface class LiveFeedFile {
+  /// The staging FLAC [file], through its own read-only handle.
+  factory LiveFeedFile.flac(File file) => _ReaderFile(GrowingFlacReader(file));
+
+  /// Up to [count] samples from [from], in whole frames on file.
+  Int16List read(int from, int count);
+  void close();
+}
+
+class _ReaderFile implements LiveFeedFile {
+  _ReaderFile(this._reader);
+  final GrowingFlacReader _reader;
+  @override
+  Int16List read(int from, int count) => _reader.read(from, count);
+  @override
+  void close() => _reader.close();
+}
+
+/// Why [LiveReadFeeder.pump] stopped pushing.
+enum FeedState {
+  /// Not moved yet: the read pushes its own audio.
+  idle,
+
+  /// The output is full; pump again shortly.
+  full,
+
+  /// Paused; pump again shortly.
+  paused,
+
+  /// Caught up with generation; pump on the next piece.
+  waiting,
+
+  /// Everything generated is pushed and the read has ended, or the output
+  /// was stopped or failed.
+  done,
+}
+
+/// Where a move put the listener.
+class LiveMove {
+  const LiveMove(this.sample, this.outputFrames);
+
+  /// The stream sample the output plays next.
+  final int sample;
+
+  /// The output's frame count at the move ([FlushablePlayback.flush]): the
+  /// stream position is [sample] plus the output frames played since.
+  final int outputFrames;
+}
+
+/// The feeder's state, without isolates: see the file comment.
+class LiveReadFeeder {
+  LiveReadFeeder(this.output, this.file, {this.maxChunk = 2048});
+
+  final LiveFeedOutput output;
+  final LiveFeedFile file;
+  final int maxChunk;
+
+  static const _block = 4096;
+
+  // The samples generated but maybe not yet in a whole frame on file: from
+  // [_tailStart], the start of the frame the writer is filling, to
+  // [_generated]. Under one frame once each piece is taken in.
+  final _tail = <int>[];
+  int _tailStart = 0, _generated = 0;
+  bool _ended = false, _stopped = false;
+  int? _producer;
+  LiveMove? _base;
+  int _at = 0;
+
+  /// Samples generated so far.
+  int get generated => _generated;
+
+  /// The unwritten samples held; never more than one frame (AC5).
+  int get heldSamples => _tail.length;
+
+  /// Whether a move has taken the output from the read.
+  bool get active => _producer != null;
+
+  /// The next stream sample to push, once [active].
+  int get position => _at;
+
+  /// The furthest a move may reach: the newest whole frame, or the end once
+  /// the read has ended.
+  int get limit => _ended ? _generated : (_generated ~/ _block) * _block;
+
+  /// A piece the read generated, in order, after it was written to the file.
+  /// Its samples are quantized as [FlacWriter] writes them, so the tail and
+  /// the file play the same audio.
+  void piece(Float32List samples) {
+    for (final x in samples) {
+      _tail.add((x.clamp(-1.0, 1.0) * 32767).round());
+    }
+    _generated += samples.length;
+    final keepFrom = (_generated ~/ _block) * _block;
+    if (keepFrom > _tailStart) {
+      _tail.removeRange(0, keepFrom - _tailStart);
+      _tailStart = keepFrom;
+    }
+  }
+
+  /// The read has ended: every piece has been given.
+  void end() => _ended = true;
+
+  /// Moves playback to stream sample [target], clamped to [0, limit]. Takes
+  /// the output from the read on the first move. Null if the move did not
+  /// happen; playback then carries on from where it was, unless the output
+  /// failed.
+  LiveMove? move(int target) {
+    if (_stopped) return null;
+    final first = _producer == null;
+    if (first) {
+      final producer = output.takeProducer();
+      if (producer < 0) return null;
+      _producer = producer;
+      // Until now the read pushed the stream from its start, in order.
+      _at = output.pushed();
+    }
+    var played = output.flush();
+    if (played < 0) {
+      // A failed flush: on Android the output has failed. On desktop the
+      // state says which half failed: still playing (1) means nothing was
+      // dropped, so the queued audio plays on and this feeder continues after
+      // it; paused (2) means it was dropped but the output did not restart,
+      // so everything pushed has played and the move can go ahead.
+      final state = output.state();
+      if (state == 2) {
+        played = output.pushed();
+      } else if (state == 1) {
+        return null;
+      } else {
+        _stopped = true;
+        return null;
+      }
+    }
+    _at = target.clamp(0, limit);
+    return _base = LiveMove(_at, played);
+  }
+
+  /// Whether the read can end: generation ended, everything is pushed, and
+  /// the output has played it all (or stopped).
+  bool get finished =>
+      (_stopped || (_ended && (!active || _at >= _generated))) &&
+      output.drained();
+
+  /// The stream sample the listener reaches at [outputFrames], once moved.
+  int? listening(int outputFrames) {
+    final base = _base;
+    if (base == null) return null;
+    return base.sample + math.max(0, outputFrames - base.outputFrames);
+  }
+
+  /// Pushes what is ready until the output is full, paused or caught up.
+  FeedState pump() {
+    final producer = _producer;
+    if (producer == null) return FeedState.idle;
+    while (true) {
+      if (_stopped) return FeedState.done;
+      if (_at >= _generated) {
+        return _ended ? FeedState.done : FeedState.waiting;
+      }
+      final Int16List samples;
+      if (_at >= _tailStart) {
+        final from = _at - _tailStart;
+        final count = math.min(maxChunk, _tail.length - from);
+        samples = Int16List.fromList(_tail.sublist(from, from + count));
+      } else {
+        // Everything before the tail is in whole frames on file.
+        samples = file.read(_at, math.min(maxChunk, _tailStart - _at));
+        if (samples.isEmpty) return FeedState.waiting;
+      }
+      final floats = Float32List(samples.length);
+      for (var i = 0; i < samples.length; i++) {
+        floats[i] = samples[i] / 32767;
+      }
+      final result = output.pushAs(producer, floats);
+      if (result > 0) {
+        _at += math.min(result, samples.length);
+      } else if (result == 0) {
+        return FeedState.full;
+      } else if (result == -2) {
+        return FeedState.paused;
+      } else {
+        _stopped = true;
+        return FeedState.done;
+      }
+    }
+  }
+
+  void close() => file.close();
+}
+
+/// The worker's side of a feeder isolate.
+class LiveFeederClient {
+  LiveFeederClient._(this._isolate, this.commands, this._events, this._replies);
+
+  final Isolate _isolate;
+
+  /// Where moves go: `{'move': sample, 'reply': SendPort}`. The reply is
+  /// `{'sample': s, 'outputFrames': f}`, or `{'refused': true}`.
+  final SendPort commands;
+  final ReceivePort _events;
+  final StreamIterator<Object?> _replies;
+  bool _ended = false;
+
+  /// Starts a feeder for the read whose output is session [audio] and whose
+  /// staging file is [path]. [attach] opens the output inside the feeder.
+  static Future<LiveFeederClient> spawn({
+    required int audio,
+    required String path,
+    ReadPlayback Function(int)? attach,
+  }) async {
+    final events = ReceivePort();
+    final replies = StreamIterator<Object?>(events);
+    final isolate = await Isolate.spawn(liveFeederEntry, <String, Object?>{
+      'audio': audio,
+      'path': path,
+      'events': events.sendPort,
+      'attach': ?attach,
+    });
+    if (!await replies.moveNext() || replies.current is! SendPort) {
+      isolate.kill(priority: Isolate.immediate);
+      events.close();
+      throw StateError('Feeder did not start.');
+    }
+    return LiveFeederClient._(
+      isolate,
+      replies.current as SendPort,
+      events,
+      replies,
+    );
+  }
+
+  /// A piece the read generated, after it was written to the file.
+  void piece(Float32List samples) => commands.send({
+    'piece': TransferableTypedData.fromList([samples]),
+  });
+
+  /// The read has ended. Moves stay possible until the output has played
+  /// everything (or stopped); then the feeder stops, and this returns
+  /// whether a move took the output.
+  Future<bool> end() async {
+    commands.send({'end': true});
+    if (!await _replies.moveNext()) throw StateError('Feeder stopped.');
+    _ended = true;
+    final reply = _replies.current as Map;
+    if (reply['failed'] case final String failure) throw StateError(failure);
+    return reply['taken'] == true;
+  }
+
+  /// Stops the feeder, which closes its handle on the file.
+  Future<void> close() async {
+    if (_ended) {
+      // The feeder finished at end(); its isolate is exiting.
+      _isolate.kill(priority: Isolate.immediate);
+      _events.close();
+      return;
+    }
+    commands.send({'close': true});
+    try {
+      await _replies.moveNext().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Killed below either way.
+    }
+    _isolate.kill(priority: Isolate.immediate);
+    _events.close();
+  }
+}
+
+/// The feeder isolate: see [LiveFeederClient].
+@pragma('vm:entry-point')
+void liveFeederEntry(Map<String, Object?> start) {
+  final events = start['events'] as SendPort;
+  final LiveReadFeeder feeder;
+  try {
+    final attach =
+        start['attach'] as ReadPlayback Function(int)? ??
+        PlaybackSession.attach;
+    final output = liveFeedOutput(attach(start['audio'] as int));
+    if (output == null) throw StateError('This output cannot be moved.');
+    feeder = LiveReadFeeder(
+      output,
+      LiveFeedFile.flac(File(start['path'] as String)),
+    );
+  } catch (error) {
+    events.send({'failed': '$error'});
+    return;
+  }
+  final commands = ReceivePort();
+  Timer? retry;
+  var ending = false, closed = false;
+  final watch = EndWatch();
+  final clock = Stopwatch()..start();
+
+  void finish(Map<String, Object?> reply) {
+    // Moves stay possible until here, so the worker's drain sees no flush.
+    if (closed) return;
+    closed = true;
+    retry?.cancel();
+    feeder.close();
+    events.send(reply);
+    commands.close();
+  }
+
+  void pump() {
+    retry?.cancel();
+    retry = null;
+    if (closed) return;
+    final FeedState state;
+    try {
+      state = feeder.pump();
+    } catch (error) {
+      finish({'failed': '$error'});
+      return;
+    }
+    if (ending) {
+      // The feeder owns the end of the read: moves stay possible until the
+      // output has played everything, so a drain after it sees no flush.
+      final bool drained;
+      try {
+        drained = feeder.finished;
+      } catch (error) {
+        finish({'failed': '$error'});
+        return;
+      }
+      if (drained) {
+        finish({'taken': feeder.active});
+        return;
+      }
+      try {
+        if (watch.stalled(
+          feeder.output.state(),
+          feeder.output.progress(),
+          clock.elapsed,
+        )) {
+          finish({'taken': feeder.active, 'stalled': true});
+          return;
+        }
+      } catch (error) {
+        finish({'failed': '$error'});
+        return;
+      }
+      retry = Timer(const Duration(milliseconds: 30), pump);
+      return;
+    }
+    if (state == FeedState.full || state == FeedState.paused) {
+      retry = Timer(const Duration(milliseconds: 30), pump);
+    }
+  }
+
+  commands.listen((message) {
+    if (closed || message is! Map) return;
+    if (message['piece'] case final TransferableTypedData data) {
+      feeder.piece(data.materialize().asFloat32List());
+      pump();
+    } else if (message['move'] case final int target) {
+      final reply = message['reply'] as SendPort?;
+      LiveMove? moved;
+      try {
+        moved = feeder.move(target);
+      } catch (_) {
+        moved = null;
+      }
+      reply?.send(
+        moved == null
+            ? {'refused': true}
+            : {'sample': moved.sample, 'outputFrames': moved.outputFrames},
+      );
+      pump();
+    } else if (message['end'] == true) {
+      ending = true;
+      feeder.end();
+      pump();
+    } else if (message['close'] == true) {
+      finish({'closed': true});
+    }
+  });
+  events.send(commands.sendPort);
+}

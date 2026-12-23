@@ -75,6 +75,7 @@ import 'read_timings.dart';
 import 'benchmark.dart';
 import 'live_benchmark.dart';
 import 'live_benchmark_view.dart';
+import 'live_read_feeder.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
@@ -471,6 +472,9 @@ Future<void> renderWithSession(
   PcmQueue? queue;
   OutputTimingRecorder? outputTiming;
   PendingRead? pending;
+  // Moves inside the read (#1396): null where the output cannot hand over.
+  LiveFeederClient? feeder;
+  var outputTaken = false;
   // Sink-owned policy, validated before dispatch. The trial override remains
   // available for isolated measurements and never overrides a saved choice.
   final trialPrebufferMs =
@@ -595,6 +599,23 @@ Future<void> renderWithSession(
         text: request['text'] as String,
         options: Map<String, Object?>.from(request['options'] as Map),
       );
+      if (!silent &&
+          !adaptive &&
+          trialPrebufferMs == 0 &&
+          !trialBufferDiagnostics &&
+          liveFeedOutput(audio) != null) {
+        try {
+          feeder = await LiveFeederClient.spawn(
+            audio: request['audio'] as int,
+            path: pending!.audioPath,
+            attach: attachAudio,
+          );
+          port.send({'liveFeeder': feeder!.commands});
+        } catch (_) {
+          // Moving is an addition: without a feeder the read plays as before.
+          feeder = null;
+        }
+      }
       final cancellable = request['cancellable'] == true;
       var nativeLoadAttempted = false;
       int? nativeLoadUs;
@@ -707,10 +728,17 @@ Future<void> renderWithSession(
                 },
                 handoff: () {
                   if (deferEmpty) return;
+                  // Saved above, so the feeder finds its frames on file.
+                  feeder?.piece(piece.samples);
                   if (adaptiveProducer != null) {
                     adaptiveProducer!.pushPiece(piece);
-                  } else {
-                    queue!.add(piece.samples);
+                  } else if (!outputTaken) {
+                    try {
+                      queue!.add(piece.samples);
+                    } on OutputTaken {
+                      // A move: the feeder plays from here on (#1396).
+                      outputTaken = true;
+                    }
                   }
                 },
               );
@@ -1008,6 +1036,8 @@ Future<void> renderWithSession(
         if (request['benchmark'] == true) 'benchmarkEndUs': Timeline.now,
       });
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
+      // After a move the feeder pushes the rest; the drain waits for it.
+      if (feeder != null) await feeder!.end();
       if (audioReady) {
         timings.drain(() {
           if (audio.usesPresentationTracking) {
@@ -1025,6 +1055,8 @@ Future<void> renderWithSession(
     },
     cleanup: () => closeReadResources(
       closeAudio: () async {
+        // Before the output is released and the staging file is moved.
+        await feeder?.close();
         outputTiming?.finish(
           readTimingFormat,
           (line) => port.send({'readTimingEvent': line}),
@@ -2128,6 +2160,30 @@ class _ReadPageState extends State<ReadPage>
   bool _replayed = false;
   bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
+
+  /// The live read's feeder (#1396), while the read can move.
+  SendPort? _liveFeeder;
+
+  /// Moves the live read to stream sample [sample]: forward no further than
+  /// the newest whole frame on file. The reply is where it plays from, or
+  /// null if this read cannot move. Its controls are #1397's.
+  @visibleForTesting
+  Future<LiveMove?> moveLiveRead(int sample) async {
+    final feeder = _liveFeeder;
+    if (feeder == null) return null;
+    final reply = ReceivePort();
+    try {
+      feeder.send({'move': sample, 'reply': reply.sendPort});
+      final answer = await reply.first.timeout(const Duration(seconds: 5));
+      if (answer is! Map || answer['sample'] is! int) return null;
+      return LiveMove(answer['sample'] as int, answer['outputFrames'] as int);
+    } on TimeoutException {
+      return null;
+    } finally {
+      reply.close();
+    }
+  }
+
   String? _error;
   String? _errorDetails;
   String? _detailsErrorLabel;
@@ -6312,6 +6368,10 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          if (message['liveFeeder'] case final SendPort feeder) {
+            _liveFeeder = feeder;
+            continue;
+          }
           if (message['generationEnded'] == true) {
             if (silent && message['silentGenerationMs'] is int) {
               _silentGenerationMs = message['silentGenerationMs'] as int;
@@ -6551,6 +6611,7 @@ class _ReadPageState extends State<ReadPage>
             : 'Ready to save';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
+        _liveFeeder = null;
         _gate.finish();
         if (queueMonitor != null) {
           monitorShutdownSafe = await stopQueueMonitor() && monitorShutdownSafe;

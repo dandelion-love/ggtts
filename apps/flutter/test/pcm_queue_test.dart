@@ -217,4 +217,25 @@ void main() {
     );
     expect(calls, 1);
   });
+
+  test('a push refused for a later producer stops the queue at once', () {
+    var calls = 0;
+    final queue = PcmQueue((_) {
+      calls++;
+      return producerReplaced;
+    }, pause: (_) => fail('a taken output is not waited for'));
+    expect(() => queue.add(Float32List(4096)), throwsA(isA<OutputTaken>()));
+    expect(calls, 1);
+  });
+
+  test('a push held by a pause is refused once a move takes the output', () {
+    // The read pauses, a move takes the output, then the listener resumes:
+    // the held piece must not play after the move's flush (#1396).
+    final results = [-2, -2, -2, producerReplaced];
+    var calls = 0, waits = 0;
+    final queue = PcmQueue((_) => results[calls++], pause: (_) => waits++);
+    expect(() => queue.add(Float32List(512)), throwsA(isA<OutputTaken>()));
+    expect(calls, 4);
+    expect(waits, 3);
+  });
 }

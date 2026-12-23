@@ -22,19 +22,28 @@ File _sdkFont(String name) {
     if (dir.parent.path == dir.path) break;
     dir = dir.parent;
   }
+  // The name's case differs between the SDK's cache on Windows and on Linux,
+  // so the folder is listed and the name matched without case.
+  final seen = <String>[];
   for (final root in roots) {
     for (final relative in [
-      'bin/cache/artifacts/material_fonts/$name',
-      'cache/artifacts/material_fonts/$name',
-      'artifacts/material_fonts/$name',
-      'material_fonts/$name',
+      'bin/cache/artifacts/material_fonts',
+      'cache/artifacts/material_fonts',
+      'artifacts/material_fonts',
+      'material_fonts',
     ]) {
-      final file = File('$root/$relative');
-      if (file.existsSync()) return file;
+      final dir = Directory('$root/$relative');
+      if (!dir.existsSync()) continue;
+      for (final entry in dir.listSync().whereType<File>()) {
+        final base = entry.uri.pathSegments.last;
+        if (base.toLowerCase() == name) return entry;
+        seen.add(base);
+      }
     }
   }
   throw StateError(
-    'Roboto not found in the Flutter SDK (tried $roots). '
+    'Roboto not found in the Flutter SDK (tried $roots; material_fonts '
+    'held ${seen.isEmpty ? 'nothing' : seen.join(', ')}). '
     'Run `flutter precache --universal` to fetch the material fonts.',
   );
 }

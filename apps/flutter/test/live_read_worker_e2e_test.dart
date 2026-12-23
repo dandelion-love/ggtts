@@ -599,6 +599,100 @@ void main() {
         }
       });
 
+      test('AC11: an interruption that a resident engine reports as its own '
+          'stop ends the read with the cause', () async {
+        final read = await start(
+          pieces: 6,
+          pieceMs: 20,
+          playPerTick: 24,
+          tailMs: 1500,
+        );
+        read.output.set(slotResidentStop, 1);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 6,
+            what: 'the last piece',
+          );
+          read.output.set(_interrupted, 1);
+          final outcome = await read.end();
+          expect(outcome.containsKey('stopped'), isFalse, reason: '$outcome');
+          expect(
+            outcome['error'],
+            contains('Android audio was interrupted (test).'),
+            reason: '$outcome',
+          );
+        } finally {
+          await read.close();
+        }
+      });
+
+      test(
+        'AC10: a track that cannot report its start threshold is taken '
+        'to need 1 s: a move that leaves 0.7 s queued is not a stall',
+        () async {
+          final read = await start(
+            pieces: 12,
+            pieceMs: 20,
+            stallMs: 300,
+            gapAfter: 7,
+            gapMs: 800,
+            minFill: 24000,
+            room: 48000,
+          );
+          read.output.set(slotStartUnknown, 1);
+          try {
+            await read.until(
+              () => read.output.get(_generated) >= 7,
+              what: '7 pieces',
+            );
+            expect(await read.move(0), isNotNull);
+            final outcome = await read.end();
+            expect(outcome, containsPair('done', true), reason: '$outcome');
+            expect(outcome.containsKey('notice'), isFalse);
+          } finally {
+            await read.close();
+          }
+        },
+      );
+
+      for (final left in [0, 300]) {
+        test('AC9: a move to ${left == 0 ? 'the exact end' : '$left samples '
+                      'before the end'} of a finished read, with a 1 s start '
+            'threshold, ends as finished', () async {
+          final read = await start(
+            pieces: 8,
+            pieceMs: 2,
+            stallMs: 300,
+            minFill: 24000,
+            room: 48000,
+            playPerTick: 24,
+          );
+          try {
+            await generationEnded(read);
+            const total = 8 * _pieceSamples;
+            final at = read.clock.elapsed;
+            expect(await read.move(total - left), isNotNull);
+            read.output.set(_speed, 4800);
+            final outcome = await read.end();
+            expect(outcome, containsPair('done', true), reason: '$outcome');
+            expect(outcome.containsKey('notice'), isFalse, reason: '$outcome');
+            endsWithin(read, at, const Duration(seconds: 2));
+            final heard = read.output.heardSamples();
+            if (left > 0) {
+              var from = heard.length - left;
+              while (from >= 0 && heard[from + left - 1] == 0) {
+                from--;
+              }
+              expect(heard.sublist(from, from + left), [
+                for (var k = total - left; k < total; k++) expected(k),
+              ]);
+            }
+          } finally {
+            await read.close();
+          }
+        });
+      }
+
       for (final moved in [false, true]) {
         test(
           'AC11: an interruption after the last piece, before the engine '

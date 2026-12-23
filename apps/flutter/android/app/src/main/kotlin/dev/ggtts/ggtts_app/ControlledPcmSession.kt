@@ -270,6 +270,12 @@ internal class ControlledPcmSession(
     /** Frames the sink must hold after a flush before it starts (#1397). */
     @Synchronized fun startFrames(session: Long): Long = requireSession(session).startFrames().toLong()
 
+    /** The head the last [snapshot] read, without asking the track: a read that cannot fail (#1397). */
+    @Synchronized fun lastHead(session: Long): Long {
+        requireSession(session)
+        return head
+    }
+
     /** A stop discards remaining audio, queued or written; it never confirms presentation. */
     @Synchronized fun stop(session: Long) {
         requireSession(session)

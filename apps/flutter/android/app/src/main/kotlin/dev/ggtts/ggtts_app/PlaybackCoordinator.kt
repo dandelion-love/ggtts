@@ -122,6 +122,13 @@ internal class PlaybackCoordinator(
         return runCatching { bridge!!.startFrames(inner) }.getOrDefault(-1)
     }
 
+    /** Where the read's own position checks last found playback, or -1. It never asks the device, so it cannot end
+     *  the read when the device has just changed: the live read's controls ask it four times a second (#1397). */
+    @Synchronized fun lastHead(session: Long): Long {
+        if (!valid(session)) return -1
+        return runCatching { bridge!!.lastHead(inner) }.getOrDefault(-1)
+    }
+
     /** Hands the output to a new producer for a move (#1396) and returns its number, or -1. Writes are admitted under
      *  this same lock, so once it returns no write from an earlier producer can land: a [flush] after it drops all of
      *  theirs. */

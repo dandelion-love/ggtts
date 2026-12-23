@@ -48,6 +48,10 @@ abstract interface class LiveFeedOutput {
   /// frames taken from the queue on desktop.
   int progress();
 
+  /// [progress] as the read last checked it, without asking the device:
+  /// negative if unknown. Only for answering where playback is (#1397).
+  int lastProgress();
+
   /// Stops the output, as Stop does. 0 on success, negative if it cannot.
   int stop();
 
@@ -121,6 +125,14 @@ class _PlaybackFeedOutput implements LiveFeedOutput {
   int progress() => _audio.usesPresentationTracking
       ? _audio.head()
       : (_audio as PlaybackHandoffSource).handedOffFrames();
+
+  @override
+  int lastProgress() {
+    if (!_audio.usesPresentationTracking) return progress();
+    return _audio is LastHeadPlayback
+        ? (_audio as LastHeadPlayback).lastHead()
+        : -1;
+  }
 
   @override
   bool drained() {
@@ -318,10 +330,15 @@ class LiveReadFeeder {
       output.state() != 2;
 
   /// The stream sample the listener hears now: from the last move, or from
-  /// the start while the read still pushes its own audio, in order.
-  int hearing() {
-    final played = output.progress();
-    return listening(played) ?? math.max(0, played);
+  /// the start while the read still pushes its own audio, in order; null if
+  /// unknown. It uses the position the read last checked, so asking cannot
+  /// end the read. The silence padding the end after a move is not part of
+  /// the read, so the answer stops at the last sample made.
+  int? hearing() {
+    final played = output.lastProgress();
+    if (played < 0) return null;
+    final at = listening(played) ?? played;
+    return math.min(at, _generated);
   }
 
   /// The stream sample the listener reaches at [outputFrames], once moved.
@@ -360,11 +377,12 @@ class LiveReadFeeder {
       _padded = true;
       return null;
     }
-    final result = output.pushAs(producer, Float32List(start - queued));
-    if (result > 0) {
-      _padded = true;
-      return null;
-    }
+    // In pieces the output accepts: it refuses more than [maxChunk] at once.
+    final result = output.pushAs(
+      producer,
+      Float32List(math.min(maxChunk, start - queued)),
+    );
+    if (result > 0) return _padEnd(producer);
     if (result == 0) return FeedState.full;
     if (result == -2) return FeedState.paused;
     _stopped = true;
@@ -707,8 +725,10 @@ void liveFeederEntry(Map<String, Object?> start) {
     } else if (message['where'] case final SendPort reply) {
       // Where playback is, for the live read's controls (#1397).
       try {
+        final sample = feeder.hearing();
+        if (sample == null) throw StateError('position unknown');
         reply.send({
-          'sample': feeder.hearing(),
+          'sample': sample,
           'limit': feeder.limit,
           'ended': feeder.ended,
           'rate': feeder.file.rate,

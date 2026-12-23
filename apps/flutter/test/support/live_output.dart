@@ -11,14 +11,18 @@ import 'package:ffi/ffi.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/pcm_queue.dart' show producerReplaced;
 import 'package:ggtts_app/playback_session.dart';
+import 'package:ggtts_app/resident_model.dart' show ResidentStopped;
 import 'package:ggtts_app/shared_engine_session.dart';
 
 const liveRate = 24000;
 const livePieceSamples = 2400;
+
+/// The most frames one write takes, as on Android.
+const liveMaxWrite = 2048;
 const liveCapacity = 9600;
 const liveRing = 1 << 16;
 const liveHeardMax = 1 << 19;
-const liveHeader = 16;
+const liveHeader = 18;
 
 // Header slots.
 const slotProducer = 0,
@@ -39,6 +43,12 @@ const slotAttaches = 12;
 const slotMinFill = 13, slotStarted = 14;
 // Samples the output's queue holds; 0 for [liveCapacity].
 const slotRoom = 15;
+// 1: the output cannot report its start threshold, as an Android build
+// that cannot read it, though the track still waits for [slotMinFill].
+const slotStartUnknown = 16;
+// 1: once the output is interrupted, the engine reports the stop as a
+// resident engine does ([ResidentStopped]) rather than as [ReadStopped].
+const slotResidentStop = 17;
 
 /// The sample value the fake engine generates at stream sample [k], as int16.
 int expected(int k) => (k * 7919) % 20001 - 10000;
@@ -55,7 +65,8 @@ class SharedOutput
         FlushablePlayback,
         PlaybackHandoffSource,
         StoppablePlayback,
-        StartThresholdPlayback {
+        StartThresholdPlayback,
+        LastHeadPlayback {
   SharedOutput(int address)
     : _h = Pointer<Int64>.fromAddress(address),
       _q = Pointer<Float>.fromAddress(address + liveHeader * 8),
@@ -112,6 +123,10 @@ class SharedOutput
     if (_h[slotFailFeeder] == 1) {
       throw StateError('Feeder output failed (test).');
     }
+    // Android's ControlledPcmSession.write refuses more at once.
+    if (samples.length > liveMaxWrite) {
+      throw StateError('Failed requirement: ${samples.length} > $liveMaxWrite');
+    }
     if (producer != _h[slotProducer]) return producerReplaced;
     if (_down || _h[slotState] == 3) return -3;
     if (_h[slotState] == 2) return -2;
@@ -158,7 +173,9 @@ class SharedOutput
   @override
   int queuedFrames() => _queued;
   @override
-  int startFrames() => _h[slotMinFill];
+  int startFrames() => _h[slotStartUnknown] == 1 ? -1 : _h[slotMinFill];
+  @override
+  int lastHead() => _h[slotPlayed];
 
   // A flush drops the queued frames from the count, as on Android.
   @override
@@ -270,6 +287,9 @@ class SlowApi implements SharedModelApi {
     }
     // The engine finishing after its last piece.
     sleep(Duration(milliseconds: tailMs));
+    if (output.get(slotResidentStop) == 1 && output.get(slotInterrupted) == 1) {
+      throw const ResidentStopped();
+    }
   }
 }
 

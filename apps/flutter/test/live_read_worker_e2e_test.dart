@@ -794,24 +794,36 @@ void main() {
 
       test('a move to the newest audio, on a track that starts only once '
           'enough is queued, waits for the next piece: not a stall', () async {
-        // After a flush the track holds 2,048 samples before it starts,
-        // as an Android track waits for its start threshold. The next
-        // piece takes 0.8 s, longer than the 0.3 s stall limit.
+        // After a flush the track holds 4,800 samples (0.2 s) before it
+        // starts, as an Android track waits for its start threshold. The
+        // move lands on a whole frame on file and leaves less than that
+        // queued. The next piece takes 0.8 s, longer than the 0.3 s stall
+        // limit.
         final read = await start(
           pieces: 6,
           pieceMs: 20,
           stallMs: 300,
           gapAfter: 3,
           gapMs: 800,
-          minFill: 2048,
+          minFill: 4800,
         );
         try {
           await read.until(
             () => read.output.get(_generated) >= 3,
             what: '3 pieces',
           );
-          // The last 1,000 samples made so far: less than the threshold.
-          expect(await read.move(3 * _pieceSamples - 1000), isNotNull);
+          final moved = await read.move(3 * _pieceSamples - 1000);
+          expect(moved, isNotNull);
+          await read.until(
+            () => read.output.queuedFrames() > 0,
+            what: 'the feeder pushing from the move',
+          );
+          expect(
+            read.output.queuedFrames(),
+            lessThan(4800),
+            reason: 'the move leaves less than the start threshold queued',
+          );
+          expect(read.output.get(_started), 0);
           final outcome = await read.end();
           expect(outcome, containsPair('done', true), reason: '$outcome');
           expect(outcome.containsKey('notice'), isFalse);

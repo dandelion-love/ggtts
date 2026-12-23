@@ -15,6 +15,7 @@ use ggtts_core::engines::VOXCPM_PROFILE;
 use ggtts_core::options::Options;
 use ggtts_core::pipeline::{render_story, Read, RenderOptions};
 use ggtts_core::text::PlannedChunk;
+use ggtts_core::trace::{emit_header, parse, replay, Header, JsonlEvents};
 use ggtts_fake::FakeEngine;
 
 const SILENT: f64 = 0.1;
@@ -133,4 +134,69 @@ fn a_render_that_sets_redraw_redraws_every_verdict() {
         .render_options(&VOXCPM_PROFILE)
         .unwrap();
     assert_eq!((unset.redraw, unset.redraw_on), (2, VOXCPM_PROFILE.redraw_on));
+}
+
+/// A VoxCPM render traced at level 1, as a file would hold it.
+fn traced(e: &mut FakeEngine, opts: &RenderOptions) -> String {
+    let mut w = JsonlEvents::new(Vec::new(), 1);
+    emit_header(&mut w, &Header::for_engine(e, 1));
+    ggtts_core::pipeline::render_story_traced(e, "redraw-on", &plan(), opts, &mut w).unwrap();
+    String::from_utf8(w.finish().unwrap()).unwrap()
+}
+
+/// A render that set `render.redraw` redrew a runaway; replay makes the same draws, though the profile alone would
+/// keep the runaway.
+#[test]
+fn a_trace_that_redrew_a_runaway_replays() {
+    let draws: [&[f64]; 3] = [&[CLEAN], &[RUNAWAY, CLEAN], &[CLEAN]];
+    let opts = Options::from_json(r#"{"render": {"redraw": 2}}"#)
+        .unwrap()
+        .render_options(&VOXCPM_PROFILE)
+        .unwrap();
+    let text = traced(&mut engine(draws), &opts);
+    let report = replay(&mut engine(draws), &parse(&text).unwrap()).unwrap();
+    assert_eq!(report.draws, 4);
+    assert_eq!(report.mismatch, None);
+}
+
+/// A default VoxCPM render kept a runaway at its first draw; replay makes that one draw.
+#[test]
+fn a_default_trace_that_kept_a_runaway_replays() {
+    let draws: [&[f64]; 3] = [&[CLEAN], &[RUNAWAY, CLEAN], &[CLEAN]];
+    let opts = RenderOptions::for_profile(&VOXCPM_PROFILE);
+    let text = traced(&mut engine(draws), &opts);
+    let report = replay(&mut engine(draws), &parse(&text).unwrap()).unwrap();
+    assert_eq!(report.draws, 3);
+    assert_eq!(report.mismatch, None);
+}
+
+/// A trace recorded before the silence floor keeps replaying: here the floor would call every draw silent, and the
+/// recording holds the span judge's verdicts.
+#[test]
+fn a_trace_recorded_before_the_silence_floor_replays() {
+    use ggtts_core::audio::SilenceFloor;
+    use ggtts_core::profile::Profile;
+    let draws: [&[f64]; 3] = [&[CLEAN], &[RUNAWAY], &[CLEAN]];
+    let with = |silence_floor| {
+        let script = TEXTS
+            .iter()
+            .zip(draws)
+            .map(|(t, d)| (t.to_string(), d.to_vec()))
+            .collect();
+        FakeEngine::with_profile(
+            Profile {
+                silence_floor,
+                ..VOXCPM_PROFILE
+            },
+            script,
+            HashMap::new(),
+        )
+    };
+    let mut before = with(None);
+    let opts = RenderOptions::for_profile(before.profile());
+    let text = traced(&mut before, &opts);
+    let mut after = with(Some(SilenceFloor { dbfs: 0.0, spc: 0.01 }));
+    let report = replay(&mut after, &parse(&text).unwrap()).unwrap();
+    assert_eq!(report.draws, 3);
+    assert_eq!(report.mismatch, None);
 }

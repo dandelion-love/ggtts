@@ -609,11 +609,14 @@ void main() {
               pieceMs: 20,
               playPerTick: 24,
               tailMs: 1500,
+              // Room for every piece, so the last push is done before the
+              // interruption and the engine's own stop is what ends the read.
+              room: 48000,
             );
             read.output.set(slotResidentStop, 1);
             try {
               await read.until(
-                () => read.output.get(_generated) >= 6,
+                () => read.output.get(slotTail) >= 6 * _pieceSamples,
                 what: 'the last piece',
               );
               if (moved) expect(await read.move(0), isNotNull);

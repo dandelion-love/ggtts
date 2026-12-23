@@ -3678,6 +3678,58 @@ void main() {
       }
     });
 
+    for (final stop in [false, true]) {
+      testWidgets('#1397: a read that ${stop ? 'is stopped' : 'ends'} with a '
+          'position question open ${stop ? 'stops cleanly' : 'keeps its '
+                    'player and Save'}', (tester) async {
+        const rate = 24000;
+        final feeder = _FakeLiveFeeder(rate)
+          ..sample = rate
+          ..limit = 15 * rate;
+        final harness = await Harness.start(tester);
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+          harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+          await tapKey(harness, 'player_collapse');
+          for (
+            var i = 0;
+            i < 60 && rowButton(tester, 'player_forward').onPressed == null;
+            i++
+          ) {
+            await tester.pump(const Duration(milliseconds: 300));
+            await harness.tick();
+          }
+          expect(rowButton(tester, 'player_forward').onPressed, isNotNull);
+          // The next question goes unanswered and is still open when the
+          // feeder finishes.
+          feeder.silent = true;
+          await tester.pump(const Duration(milliseconds: 300));
+          await harness.tick();
+          harness.worker!.send({'liveFeederClosed': true});
+          await harness.tick();
+          await harness.tick();
+          expect(tester.takeException(), isNull);
+          await tapKey(harness, 'player_expand');
+          if (stop) {
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } else {
+            harness.worker!.send('done');
+            await harness.waitSpeakReady();
+            await harness.waitText('Save read');
+          }
+          expect(find.textContaining('could not be completed'), findsNothing);
+          expect(tester.takeException(), isNull);
+        } finally {
+          feeder.port.close();
+          await harness.close();
+        }
+      });
+    }
+
     testWidgets('#1397: with the real read worker, the controls turn on and '
         'stay on after first audio is handed over, and Forward moves the '
         'read', (tester) async {
@@ -4815,6 +4867,7 @@ class _FakeLiveFeeder {
     port.listen((message) {
       if (message is! Map) return;
       if (message['where'] case final SendPort reply) {
+        if (silent) return;
         reply.send({
           'sample': sample,
           'limit': limit,
@@ -4844,6 +4897,10 @@ class _FakeLiveFeeder {
   final moves = <int>[];
   int sample = 0, limit = 0, outputFrames = 0;
   bool ended = false, refuse = false;
+
+  /// Leaves position questions unanswered, so one is open when the read
+  /// ends.
+  bool silent = false;
 }
 
 /// A read worker that runs the app's own read code against the shared

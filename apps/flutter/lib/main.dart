@@ -2302,7 +2302,8 @@ class _ReadPageState extends State<ReadPage>
     _liveSeek = null;
     // A question the old feeder will never answer ends now, not at its
     // timeout.
-    for (final waiting in _liveAsks) {
+    // Closing a reply removes it from the set, so walk a copy.
+    for (final waiting in _liveAsks.toList()) {
       waiting.close();
     }
     _liveAsks.clear();

@@ -80,6 +80,24 @@ abstract interface class FlushablePlayback {
   int flush();
 }
 
+/// Handing a read's output to a new producer, for a move (#1396). Pushes are
+/// admitted one at a time, so once [takeProducer] returns no push from an
+/// earlier producer lands, and a flush after it leaves only the new
+/// producer's audio to follow.
+abstract interface class ProducerHandover {
+  bool get supportsHandover;
+
+  /// The new producer's number, or a negative value. From then on [push] and
+  /// every earlier producer get [producerReplaced].
+  int takeProducer();
+
+  /// As [ReadPlayback.push], from [producer].
+  int pushAs(int producer, Float32List samples);
+}
+
+/// What a push returns once a later producer has taken the output.
+const producerReplaced = -10;
+
 /// Optional, passive diagnostics from the controlled Android output.
 abstract interface class PlaybackOutputTimingSource {
   bool get supportsOutputTiming;
@@ -170,7 +188,8 @@ class PlaybackSession
         PlaybackHandoffSource,
         PlaybackOutputTimingSource,
         BufferedReadPlayback,
-        FlushablePlayback {
+        FlushablePlayback,
+        ProducerHandover {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -303,6 +322,20 @@ class PlaybackSession
   @override
   int flush() => _native?.flush() ?? _call('flush', '(J)J', [id]);
 
+  @override
+  bool get supportsHandover => _native?.supportsHandover ?? true;
+
+  @override
+  int takeProducer() =>
+      _native?.takeProducer() ?? _call('takeProducer', '(J)J', [id]);
+
+  @override
+  int pushAs(int producer, Float32List samples) {
+    if (_native != null) return _native.pushAs(producer, samples);
+    final result = _androidPush(samples, producer);
+    return result == -5 ? -3 : result;
+  }
+
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);
@@ -403,6 +436,12 @@ class PlaybackSession
       // Only the Android coordinator proves the origin of -5.
       return result == -5 ? -3 : result;
     }
+    return _androidPush(samples, null);
+  }
+
+  /// Writes all of [samples] to the Android track, as the read ([producer]
+  /// null) or as a move's producer.
+  int _androidPush(Float32List samples, int? producer) {
     final deadline = Stopwatch()..start();
     var offset = 0;
     while (offset < samples.length) {
@@ -419,11 +458,14 @@ class PlaybackSession
       final buffer = JFloatArray.of(samples.sublist(offset));
       int written;
       try {
-        written = _callInt('push', '(J[F)I', [id, buffer]);
+        written = producer == null
+            ? _callInt('push', '(J[F)I', [id, buffer])
+            : _callInt('pushAs', '(JJ[F)I', [id, producer, buffer]);
       } finally {
         buffer.release();
       }
       if (written == -5) return -5;
+      if (written == producerReplaced) return producerReplaced;
       if (written == -3) throw StateError(_interruption());
       if (written < 0) throw StateError('Android audio write failed.');
       if (written == 0) {

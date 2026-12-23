@@ -71,6 +71,35 @@ class PlaybackCoordinatorTest {
         assertEquals(-1, c.release(id))
         assertEquals(-1L, c.flush(id))
     }
+    @Test fun aTakenProducerRefusesTheReadsOwnWrites() {
+        val sink = Sink().also { it.resetOnFlush = true }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(-1L, c.takeProducer(id)) // not initialized
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(-10, c.push(id, FloatArray(4), 1L))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        assertEquals(1L, c.takeProducer(id))
+        assertEquals(-10, c.push(id, FloatArray(4))) // the read's own write lands nowhere
+        assertEquals(10L, c.submitted(id))
+        sink.position = 3
+        assertEquals(3L, c.flush(id))
+        assertEquals(4, c.push(id, FloatArray(4), 1L))
+        assertEquals(7L, c.submitted(id))
+        assertEquals(0, c.pause(id))
+        assertEquals(-10, c.push(id, FloatArray(1))) // refused before the pause says wait
+        assertEquals(-2, c.push(id, FloatArray(1), 1L))
+        assertEquals(0, c.resume(id))
+        assertEquals(2L, c.takeProducer(id))
+        assertEquals(-10, c.push(id, FloatArray(1), 1L))
+        assertEquals(0, c.stop(id))
+        assertEquals(-1L, c.takeProducer(id))
+        assertEquals(0, c.release(id))
+        // The next read starts again with the read itself as the producer.
+        val next = c.reserve()
+        assertEquals(0, c.init(next, 24000))
+        assertEquals(2, c.push(next, FloatArray(2)))
+    }
     @Test fun cleanStopIsDistinctFromFailureAndStaleSessions() {
         val focus = Focus()
         val sink = Sink().also { it.writeLimit = 0 }

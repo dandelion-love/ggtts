@@ -28,7 +28,14 @@ class FakeAndroidOutput {
     state: state,
     write: write ?? (offset) => this.write(offset, length),
     now: () => now,
-    wait: (d) => now += d,
+    wait: (d) {
+      now += d;
+      // A push that never ends (a broken stall limit) fails the test here,
+      // in seconds, instead of looping until the job times out (#1415).
+      if (now > const Duration(hours: 2)) {
+        fail('the push did not end within 2 hours of fake time');
+      }
+    },
   );
 }
 
@@ -73,9 +80,11 @@ void main() {
     expect(output.now, lessThan(const Duration(seconds: 31)));
   });
 
-  test('AC2: a pause does not reset a stall that began while playing', () {
-    // 20 s accepting nothing, a 10 s pause, then nothing again: the stall
-    // counts from the resume, so it is reported 30 s after it.
+  test('AC2: a pause restarts the stall limit: the 30 s start again at the '
+      'resume', () {
+    // 20 s accepting nothing, a 10 s pause, then nothing again: the 20 s
+    // before the pause do not count, so the stall is reported 30 s after the
+    // resume.
     final output = FakeAndroidOutput(
       (now) =>
           now >= const Duration(seconds: 20) &&
@@ -135,5 +144,89 @@ void main() {
       FakeAndroidOutput((_) => 1).push(10, write: (_) => producerReplaced),
       producerReplaced,
     );
+  });
+
+  group('#1415', () {
+    test('AC1: a write refused because a pause landed after the state check '
+        'counts as nothing accepted, and every sample plays once after the '
+        'resume', () {
+      // Playing when checked; the pause lands before the write, which
+      // answers -2. Then paused for a minute, then playing again.
+      const pausedAt = Duration(seconds: 1);
+      final output = FakeAndroidOutput(
+        (now) =>
+            now >= pausedAt + const Duration(milliseconds: 10) &&
+                now < pausedAt + const Duration(minutes: 1)
+            ? 2
+            : 1,
+      );
+      var refused = 0;
+      final result = output.push(
+        1000,
+        write: (offset) => androidWriteOutcome(() {
+          if (output.now >= pausedAt &&
+              output.now < pausedAt + const Duration(milliseconds: 10)) {
+            refused++;
+            return -2;
+          }
+          if (output.now < pausedAt) return 0; // full until the pause
+          return output.write(offset, 1000);
+        }(), interruption: () => 'interrupted'),
+      );
+      expect(refused, 1);
+      expect(result, 0);
+      expect(output.played, List.generate(1000, (i) => i));
+      expect(
+        output.now,
+        greaterThanOrEqualTo(pausedAt + const Duration(minutes: 1)),
+      );
+    });
+
+    test('AC2: what each Android write code means', () {
+      int outcome(int code) =>
+          androidWriteOutcome(code, interruption: () => 'a call');
+      expect(outcome(250), 250);
+      expect(outcome(0), 0);
+      expect(outcome(-2), 0, reason: 'paused: nothing accepted, not -2');
+      expect(outcome(-5), -5);
+      expect(outcome(producerReplaced), producerReplaced);
+      expect(
+        () => outcome(-3),
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', 'a call'),
+        ),
+      );
+      for (final code in [-1, -4, -6, -11]) {
+        expect(
+          () => outcome(code),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Android audio write failed.',
+            ),
+          ),
+        );
+      }
+    });
+
+    test('AC4: on the real clock, a short stall limit is reported', () {
+      var writes = 0;
+      final watch = Stopwatch()..start();
+      expect(
+        () => pushUntilAccepted(
+          length: 10,
+          state: () => 1,
+          write: (_) {
+            // 3 s of 10 ms ticks: a clock that never runs fails here.
+            if (++writes > 300) fail('the stall limit never fired');
+            return 0;
+          },
+          stallAfter: const Duration(milliseconds: 100),
+        ),
+        throwsStateError,
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
   });
 }

@@ -5,8 +5,8 @@
 //! and carried decodes), and incrementally both sequential and batched. Each gives the kept draws, verdicts and
 //! not-spoken chunks the plants call for, and the samples `sequential` gives.
 //!
-//! Not covered: a batched row whose draw stops early while the others run on. The latent fake stops every row at its
-//! own length, so no plant here makes one row of a pass end before the rest are judged.
+//! A pass of 2 rows leaves a chunk over, drawn alone; a pass of 3 does not. A last test plants runaways that a batched
+//! pass keeps, so a row that stops early with a verdict the profile does not redraw is settled as `sequential` settles it.
 
 use ggtts_core::audio::Verdict;
 use ggtts_core::engine::Engine;
@@ -105,6 +105,7 @@ fn every_scheduler_redraws_and_names_the_same_chunks_in_every_order() {
         assert_eq!(flags(&sequential), named, "order {r}");
         for (scheduler, decode, rows) in [
             ("overlapped", "auto", 1),
+            ("batched", "whole", 2),
             ("batched", "whole", 3),
             ("batched", "carried", 3),
         ] {
@@ -168,11 +169,54 @@ fn an_incremental_read_streams_and_flags_what_a_sequential_one_does_in_every_ord
         })
         .unwrap();
         let (_, named) = expected(r);
-        for (scheduler, rows) in [("sequential", 1), ("batched", 3)] {
+        for (scheduler, rows) in [("sequential", 1), ("batched", 2), ("batched", 3)] {
             let (pcm, flags) = incremental(r, scheduler, rows);
             let what = format!("order {r}, incremental {scheduler}");
             assert_eq!(flags, named, "{what}");
             assert_eq!(bits(&pcm), bits(&expected_pcm), "{what}");
         }
+    }
+}
+
+/// A batched pass whose rows stop early with a runaway the profile keeps: an opener, then three chunks in one pass of
+/// three rows, the second and third planted runaway (kept) then clean (never drawn). The kept draws, verdicts and
+/// samples are `sequential`'s.
+#[test]
+fn a_batched_pass_keeps_the_runaways_sequential_keeps() {
+    let story: Vec<String> = [PARAS[0], PARAS[3], PARAS[1], PARAS[2]]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let plants: [(&str, &[Plant]); 2] = [
+        (PARAS[1], &[Plant::Runaway, Plant::Clean]),
+        (PARAS[2], &[Plant::Runaway, Plant::Clean]),
+    ];
+    let read = |scheduler: &str, decode: &str, rows: usize| {
+        let mut e = LatentFake::new(rows).with_profile(VOXCPM_PROFILE).planted(&plants);
+        e.decoder.carried = decode == "carried";
+        let chunks = plan_story(e.profile(), &story).unwrap();
+        assert_eq!(chunks.len(), 4, "one chunk a paragraph");
+        let mut opts = RenderOptions::for_profile(e.profile());
+        opts.scheduler = scheduler.into();
+        opts.batch_decode = decode.into();
+        let seeds = StorySeeds {
+            story_id: "redraws",
+            salt: "",
+        };
+        let (mut events, mut hooks) = (NullEvents, Hooks::new());
+        let obs = &mut Observers::new(&mut events, &mut hooks);
+        render_plan(&mut e, &chunks, &seeds, &mut DurationJudge, &opts, obs, Output::Whole).unwrap()
+    };
+    let sequential = read("sequential", "auto", 1);
+    let kept = (0, Some(Verdict::Runaway), Some(Verdict::Runaway));
+    assert_eq!(
+        outcome(&sequential),
+        vec![(0, None, None), (0, None, None), kept, kept],
+        "the plants land as planted"
+    );
+    for decode in ["whole", "carried"] {
+        let r = read("batched", decode, 3);
+        assert_eq!(outcome(&r), outcome(&sequential), "batched {decode}");
+        assert_eq!(bits(&r.samples), bits(&sequential.samples), "batched {decode}");
     }
 }

@@ -8,8 +8,8 @@ Choose an EPUB in the app, then choose **Export audiobook** and an output file.
 The app retains a work directory beside the output so a cancelled or interrupted
 render can resume. Completed work is reused only when its recorded input and
 model identity match. A render interrupted before all chapters finish cannot be
-exported until it is resumed. Older work directories without a completion record
-are resumed once before export; completed chunks can still be reused. Render and
+exported until it is resumed. A work directory made by another build of ggtts is
+rendered again from the start, because the recorded model identity includes the build. Render and
 export hold an exclusive work-directory lock while they run. Export publishes a
 new file without replacing an existing
 one; the destination filesystem must support hard links. M4B output includes

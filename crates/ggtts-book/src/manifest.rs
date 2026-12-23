@@ -54,9 +54,11 @@ impl Draws {
     /// Whether a fresh render with `redraw` redraws allowed for the verdicts `redraw_on` (`None`: every verdict) would
     /// keep the recorded draw. It would when the kept draw is within `redraw` and either its verdict is one the render
     /// does not redraw (none included) or it is draw `redraw` itself. So a chunk kept rejected at its last draw is
-    /// rendered again when the book is resumed with a higher `--redraw`. A chunk with no record (a render at redraw 0)
-    /// was never judged, so it holds only at redraw 0. This only decides within one build: a book begun on another
-    /// build never reaches it, because the render identity includes the ggtts build and the whole book starts over.
+    /// rendered again when the book is resumed with a higher `--redraw`. A render at redraw 0 records its draws and
+    /// verdicts too, so its chunks are judged by the same rule. A chunk with no record comes only from a manifest
+    /// written without those fields; it holds only at redraw 0. This decides within one build: a book begun on
+    /// another build never reaches it, because the render identity includes the ggtts build and the whole book starts
+    /// over.
     pub fn holds_at(draws: Option<&Draws>, redraw: u32, redraw_on: Option<&[ggtts_core::audio::Verdict]>) -> bool {
         match draws {
             None => redraw == 0,

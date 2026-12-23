@@ -2288,6 +2288,8 @@ class _ReadPageState extends State<ReadPage>
   /// Asks the live read's feeder where playback is, for its controls. Its
   /// own timer: the page's read ticker stops at first audio (#1397).
   Timer? _liveSeekTimer;
+  // Replies the live controls are waiting for from the feeder.
+  final _liveAsks = <ReceivePort>{};
 
   void _setLiveFeeder(SendPort? feeder) {
     _liveFeeder = feeder;
@@ -2298,6 +2300,12 @@ class _ReadPageState extends State<ReadPage>
     _liveSeekTimer = null;
     _liveSeek?.dispose();
     _liveSeek = null;
+    // A question the old feeder will never answer ends now, not at its
+    // timeout.
+    for (final waiting in _liveAsks) {
+      waiting.close();
+    }
+    _liveAsks.clear();
     if (feeder == null) return;
     final seek = LiveSeek(where: _whereLiveRead, move: moveLiveRead)
       ..addListener(() => _readTick.value++);
@@ -2315,6 +2323,7 @@ class _ReadPageState extends State<ReadPage>
     final feeder = _liveFeeder;
     if (feeder == null) return null;
     final reply = ReceivePort();
+    _liveAsks.add(reply);
     try {
       feeder.send({'where': reply.sendPort});
       return LiveWhere.fromReply(
@@ -2322,7 +2331,11 @@ class _ReadPageState extends State<ReadPage>
       );
     } on TimeoutException {
       return null;
+    } on StateError {
+      // The feeder went away while asked.
+      return null;
     } finally {
+      _liveAsks.remove(reply);
       reply.close();
     }
   }
@@ -2335,6 +2348,7 @@ class _ReadPageState extends State<ReadPage>
     final feeder = _liveFeeder;
     if (feeder == null) return null;
     final reply = ReceivePort();
+    _liveAsks.add(reply);
     try {
       feeder.send({'move': sample, 'reply': reply.sendPort});
       final answer = await reply.first.timeout(const Duration(seconds: 5));
@@ -2355,7 +2369,10 @@ class _ReadPageState extends State<ReadPage>
       return moved;
     } on TimeoutException {
       return null;
+    } on StateError {
+      return null;
     } finally {
+      _liveAsks.remove(reply);
       reply.close();
     }
   }

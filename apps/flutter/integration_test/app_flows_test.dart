@@ -1813,9 +1813,9 @@ void main() {
   });
 
   // The live read's own Back, Forward and slider (#1397), pressed and dragged
-  // as a listener would, with the time shown checked after each. The
-  // highlighted sentence is not checked here: an Android build follows the
-  // text only with experimental playback, so a default build shows none.
+  // as a listener would, with the time shown checked after each. Then a book
+  // chapter with default settings (chunk mode, no adaptive buffer), where the
+  // highlighted sentence must go back with Back and on with Forward.
   flow('live-controls', (d) async {
     await d.ready();
     await d.enterText(storyText);
@@ -1909,6 +1909,85 @@ void main() {
         },
       );
       d.mustComplete(read);
+
+      // The book part: the runner pushes the two-chapter story EPUB and
+      // answers the picker.
+      await d.tap(find.byTooltip('Open EPUB'));
+      await d.waitAny(
+        [find.byKey(const Key('chapter'))],
+        const Duration(minutes: 2),
+        what: 'the opened book',
+      );
+      final active = find.byKey(const Key('active_spoken_text'));
+      String? sentence() {
+        if (!d.shown(active)) return null;
+        final span = d.tester.widget<SelectableText>(active.first).textSpan;
+        final parts = span?.children;
+        if (parts == null || parts.length < 2) return null;
+        return (parts[1] as TextSpan).text;
+      }
+
+      // The sentences in the order the highlight reached them.
+      final heard = <String>[];
+      void note() {
+        final now = sentence();
+        if (now != null && now.trim().isNotEmpty && !heard.contains(now)) {
+          heard.add(now);
+        }
+      }
+
+      Future<void> following(bool Function() ok, String what) async {
+        final wait = Stopwatch()..start();
+        while (!ok()) {
+          if (wait.elapsed > const Duration(seconds: 20)) {
+            throw StateError(
+              '$what: not within 20 s (time ${time()}, highlight '
+              '"${sentence()}", heard ${heard.length} sentences)',
+            );
+          }
+          note();
+          await d.pump(200);
+        }
+      }
+
+      final book = await d.speak(
+        'live controls book',
+        whilePlaying: () async {
+          await d.tap(find.byKey(const Key('player_collapse')));
+          await following(
+            () => sentence() != null && on('player_back') && clock() != null,
+            'the highlight and Back during the chapter',
+          );
+          steps.add('book on: ${time()} "${sentence()}"');
+          await following(
+            () => clock()!.$1 >= 12 && heard.length >= 3,
+            '12 s and three sentences played',
+          );
+          final at = heard.indexOf(sentence()!);
+          await d.tap(inRow('player_back'));
+          await following(() {
+            final now = sentence();
+            return now != null &&
+                heard.contains(now) &&
+                heard.indexOf(now) < at;
+          }, 'Back moving the highlight to an earlier sentence');
+          final back = heard.indexOf(sentence()!);
+          steps.add('book back: ${time()} sentence ${at + 1} -> ${back + 1}');
+          await d.tap(inRow('player_forward'));
+          await following(() {
+            final now = sentence();
+            return now != null &&
+                heard.indexOf(now) != back &&
+                (heard.indexOf(now) > back || !heard.contains(now));
+          }, 'Forward moving the highlight on');
+          steps.add('book forward: ${time()} "${sentence()}"');
+          await d.tap(find.byKey(const Key('player_expand')));
+          await d.tap(find.text('Stop'));
+        },
+      );
+      if (book['ended'] != 'stopped') {
+        throw StateError('The chapter read ended ${book['ended']}');
+      }
     } finally {
       d.record.notes.add('live-controls: ${steps.join('; ')}');
       final expand = find.byKey(const Key('player_expand'));

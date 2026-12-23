@@ -3601,6 +3601,77 @@ void main() {
       });
     }
 
+    testWidgets('#1397: a drag still held when the read ends sends no move, '
+        'and the controls go off', (tester) async {
+      const rate = 24000;
+      int at(num s) => (s * rate).round();
+      final feeder = _FakeLiveFeeder(rate);
+      final harness = await Harness.start(tester);
+      try {
+        await tapKey(harness, 'player_collapse');
+        await waitUntil(
+          harness,
+          () => rowButton(tester, 'player_play').onPressed != null,
+        );
+        await tester.tap(inRow(find.byKey(const Key('player_play'))));
+        await tester.pump();
+        await harness.waitFor('worker');
+        harness.worker!.send('audio');
+        harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+        harness.worker!.send({'readPlan': 4});
+        for (var i = 0; i < 4; i++) {
+          harness.worker!.send({
+            'pieceMetrics': [100, 1000],
+          });
+        }
+        feeder
+          ..sample = at(1)
+          ..limit = at(15);
+        harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+        Future<void> poll() async {
+          await tester.pump(const Duration(milliseconds: 300));
+          await harness.tick();
+          await harness.tick();
+        }
+
+        for (
+          var i = 0;
+          i < 60 && rowButton(tester, 'player_forward').onPressed == null;
+          i++
+        ) {
+          await poll();
+        }
+        expect(rowButton(tester, 'player_forward').onPressed, isNotNull);
+        final track = inRow(find.byKey(const Key('player_position')));
+        final gesture = await tester.startGesture(tester.getCenter(track));
+        for (var i = 0; i < 6; i++) {
+          await gesture.moveBy(const Offset(4, 0));
+          await tester.pump();
+        }
+        // Generation ends and the feeder finishes while the finger is down.
+        feeder
+          ..limit = at(19)
+          ..ended = true;
+        await poll();
+        feeder.port.close();
+        harness.worker!.send({'liveFeederClosed': true});
+        await poll();
+        expect(rowButton(tester, 'player_forward').onPressed, isNull);
+        expect(rowButton(tester, 'player_back').onPressed, isNull);
+        await gesture.up();
+        await poll();
+        await poll();
+        expect(feeder.moves, isEmpty, reason: 'the release sent a move');
+        expect(tester.takeException(), isNull);
+        await tapKey(harness, 'player_expand');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+      } finally {
+        feeder.port.close();
+        await harness.close();
+      }
+    });
+
     testWidgets('#1397: with the real read worker, the controls turn on and '
         'stay on after first audio is handed over, and Forward moves the '
         'read', (tester) async {

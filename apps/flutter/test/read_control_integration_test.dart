@@ -23,6 +23,7 @@ import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
+import 'package:ggtts_app/android_book_export.dart';
 import 'package:ggtts_app/queue_monitor.dart';
 
 import 'replay_player_fake.dart';
@@ -3462,6 +3463,139 @@ void main() {
         );
       }
     }
+
+    // The collapsed row's status line (#1402).
+    Future<SettingsStore> collapsedStore(WidgetTester tester) async {
+      final dir = Directory.systemTemp.createTempSync('ggtts-ui-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final store = SettingsStore(File('${dir.path}/reader-ui.json'));
+      await tester.runAsync(() => store.save({'player_collapsed': true}));
+      return store;
+    }
+
+    OfflineBookExport failingExport() => OfflineBookExport.forTesting(
+      () => 7,
+      (_) {},
+      (_) {},
+      (_, render, input, work, output, token) async =>
+          throw StateError('the disk is full'),
+    );
+
+    /// After a failed export and a cleared error, nothing says it exports.
+    Future<void> expectNoExportingLine(Harness harness) async {
+      await waitFound(harness, find.textContaining('the disk is full'));
+      // The error does not sit under an "Exporting" heading.
+      expect(find.textContaining('Exporting audiobook'), findsNothing);
+      // Opening a book clears the error, and the status stays as it was.
+      await harness.tester.ensureVisible(find.byTooltip('Open EPUB'));
+      await harness.tester.tap(find.byTooltip('Open EPUB'));
+      await waitUntil(
+        harness,
+        () => find.textContaining('the disk is full').evaluate().isEmpty,
+      );
+      for (var i = 0; i < 20; i++) {
+        await harness.tick();
+      }
+      expect(find.textContaining('Exporting audiobook'), findsNothing);
+      expect(inRow(find.byKey(const Key('collapsed_status'))), findsNothing);
+      // Nor does the full play area.
+      await tapKey(harness, 'player_expand');
+      await harness.tick();
+      expect(find.textContaining('Exporting audiobook'), findsNothing);
+    }
+
+    testWidgets(
+      'AC2 (#1402): after a desktop export fails and the error is cleared, '
+      'no line says it is exporting',
+      (tester) async {
+        final temp = Directory.systemTemp.createTempSync('ggtts-1402-');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final store = await collapsedStore(tester);
+        final harness = await Harness.start(
+          tester,
+          book: true,
+          readerUi: () async => store,
+          offlineExportEnabled: true,
+          offlineBookPicker: () async =>
+              '${temp.path}${Platform.pathSeparator}book.epub',
+          offlineSavePicker: () async =>
+              '${temp.path}${Platform.pathSeparator}book.flac',
+          offlineExportFactory: failingExport,
+        );
+        try {
+          await tapKey(harness, 'export_book');
+          await expectNoExportingLine(harness);
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets(
+      'AC2 (#1402): after an Android export fails and the error is cleared, '
+      'no line says it is exporting',
+      (tester) async {
+        final temp = Directory.systemTemp.createTempSync('ggtts-1402-');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final store = await collapsedStore(tester);
+        final harness = await Harness.start(
+          tester,
+          book: true,
+          readerUi: () async => store,
+          offlineExportEnabled: true,
+          offlineExportFactory: failingExport,
+          pendingExport: PendingBookExport(
+            // The picker's step made the folder; the export keeps its record there.
+            place: AndroidBookExportPlace(
+              Directory('${temp.path}/place')..createSync(),
+            ),
+            tree: Uri.parse('content://test/tree'),
+            title: 'Test book',
+            format: 'flac',
+          ),
+        );
+        try {
+          await tapKey(harness, 'continue_export');
+          await expectNoExportingLine(harness);
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets(
+      'AC3 (#1402): a cancelled export picker leaves the row at its idle '
+      'height, with no prompt',
+      (tester) async {
+        final store = await collapsedStore(tester);
+        final harness = await Harness.start(
+          tester,
+          readerUi: () async => store,
+          offlineExportEnabled: true,
+          offlineBookPicker: () async => null,
+        );
+        try {
+          await waitFound(harness, collapsed);
+          final idle = tester.getSize(collapsed).height;
+          await tapKey(harness, 'export_book');
+          for (var i = 0; i < 20; i++) {
+            await harness.tick();
+          }
+          expect(find.textContaining('Choose an EPUB to export'), findsNothing);
+          expect(
+            inRow(find.byKey(const Key('collapsed_status'))),
+            findsNothing,
+          );
+          expect(tester.getSize(collapsed).height, idle);
+          // Nor does the full play area show the prompt.
+          await tapKey(harness, 'player_expand');
+          await harness.tick();
+          expect(find.textContaining('Choose an EPUB to export'), findsNothing);
+        } finally {
+          await harness.close();
+        }
+      },
+    );
   });
 }
 
@@ -3541,6 +3675,7 @@ class Harness {
     Locale? locale,
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
+    PendingBookExport? pendingExport,
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
     Future<ImportedBook> Function(String path)? offlineBookInspector,
@@ -3715,6 +3850,7 @@ class Harness {
           : null,
       offlineExportEnabledOverride: offlineExportEnabled,
       offlineBookPicker: offlineBookPicker,
+      pendingExportForTesting: pendingExport,
       offlineSavePicker: offlineSavePicker,
       offlineExportFactory: offlineExportFactory,
       offlineBookInspector: offlineBookInspector,

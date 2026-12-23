@@ -64,6 +64,8 @@ internal class ControlledPcmSession(
     private var submitted = 0L
     private var written = 0L
     private var head = 0L
+    /** Frames a flush dropped from the sink's own count: the session's position is [headBase] + the sink's head. */
+    private var headBase = 0L
     private var diagnosticHead = 0L
     private var diagnosticHeadReset = false
     private var paused = false
@@ -88,6 +90,7 @@ internal class ControlledPcmSession(
         submitted = 0
         written = 0
         head = 0
+        headBase = 0
         diagnosticHead = 0
         diagnosticHeadReset = false
         paused = false
@@ -176,7 +179,7 @@ internal class ControlledPcmSession(
         var cursor = -1L
         if (!diagnosticHeadReset && target.presentationValid() &&
             before.size == 3 && before[1] == 1L && before[2] == 1L) {
-            val candidate = runCatching { target.diagnosticHead() }.getOrNull()
+            val candidate = runCatching { target.diagnosticHead() }.getOrNull()?.let { it + headBase }
             val after = target.adaptiveObservation()
             if (candidate != null && before.contentEquals(after)) {
                 if (candidate in maxOf(head, diagnosticHead)..written) {
@@ -195,7 +198,7 @@ internal class ControlledPcmSession(
     @Synchronized fun snapshot(session: Long): Snapshot {
         val target = requireSession(session)
         return try {
-            val now = target.head()
+            val now = headBase + target.head()
             check(now in head..written)
             head = now
             Snapshot(submitted, head, paused)
@@ -205,7 +208,7 @@ internal class ControlledPcmSession(
     @Synchronized fun adaptiveSnapshot(session: Long): Snapshot {
         val target = requireSession(session)
         return try {
-            val now = target.adaptiveHead()
+            val now = headBase + target.adaptiveHead()
             check(now in head..written)
             head = now
             Snapshot(submitted, head, paused)
@@ -214,7 +217,9 @@ internal class ControlledPcmSession(
 
     @Synchronized fun adaptiveObservation(session: Long): LongArray = requireSession(session).adaptiveObservation()
 
-    @Synchronized fun recoveryProbe(session: Long): RecoveryProbe? = requireSession(session).recoveryProbe()
+    /** The track's timestamp frame is rebased like its head, on AudioTrack's word that a flush resets both. */
+    @Synchronized fun recoveryProbe(session: Long): RecoveryProbe? =
+        requireSession(session).recoveryProbe()?.let { it.copy(frame = it.frame + headBase) }
     @Synchronized fun recoveryRoute(session: Long): Int? = requireSession(session).recoveryRoute()
     @Synchronized fun presentationValid(session: Long): Boolean = requireSession(session).presentationValid()
     @Synchronized fun routeRevision(session: Long): Long = requireSession(session).routeRevision()
@@ -231,6 +236,33 @@ internal class ControlledPcmSession(
         try { if (paused) { target.play(); paused = false } }
         catch (e: Throwable) { invalidate(); throw e }
         pumpLocked()
+    }
+
+    /**
+     * Drops every frame not yet presented, queued here or written to the sink, and keeps the session open, paused
+     * or playing as it was. Returns the frames presented so far; the next accepted frame plays next.
+     *
+     * The dropped frames will never play, so they leave the count: head, written and submitted all become that
+     * position, and a caller waiting for the head to reach `submitted` waits only for what it writes next. AudioTrack
+     * flushes only a paused track and resets its own head when it does, so a playing sink is paused around the flush
+     * and the session keeps the frames presented before it in [headBase].
+     */
+    @Synchronized fun flush(session: Long): Long {
+        val target = requireSession(session)
+        return try {
+            if (!paused) target.pause()
+            val played = headBase + target.head()
+            check(played in head..written)
+            target.flush()
+            clearPending()
+            headBase = played - target.head()
+            head = played
+            written = played
+            submitted = played
+            diagnosticHead = played
+            if (!paused) target.play()
+            played
+        } catch (e: Throwable) { invalidate(); throw e }
     }
 
     /** A stop discards remaining audio, queued or written; it never confirms presentation. */

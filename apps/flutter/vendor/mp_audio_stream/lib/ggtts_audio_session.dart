@@ -39,6 +39,7 @@ class AudioSession {
         _buffering = _optionalOp(lib, 'ma_stream_session_buffering'),
         _bufferDiagnostics = _optionalDiagnostics(lib),
         _handoff = _optionalHandoff(lib),
+        _flush = _optionalOp(lib, 'ma_stream_session_flush'),
         _handoffSupported = _optionalHandoffSupported(lib);
 
   static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
@@ -119,7 +120,7 @@ class AudioSession {
   final int id;
   final _InitD _init;
   final _OpD _pause, _resume, _stop, _release, _empty, _state, _queued;
-  final _OpD? _handoff;
+  final _OpD? _handoff, _flush;
   final _SupportedD? _handoffSupported;
   final _PushD _push;
   final _BufferedInitD? _initBuffered;
@@ -207,6 +208,17 @@ class AudioSession {
 
   /// Source frames supplied to output callbacks, or -1 if unavailable.
   int handedOffFrames() => _handoff?.call(id) ?? -1;
+
+  /// False for older libraries, and where the handoff count is not kept.
+  bool get supportsFlush => _flush != null && supportsHandoff;
+
+  /// Drops every queued frame and keeps the session paused or running.
+  /// Returns the frames handed off so far, where the next push plays from,
+  /// or -1. Unsupported libraries never silently fall back.
+  int flush() {
+    if (_flush == null) throw UnsupportedError('Audio flush is unavailable.');
+    return _flush(id);
+  }
 
   /// -1 invalid, 0 reserved, 1 running, 2 paused, 3 stopped.
   int state() => _state(id);

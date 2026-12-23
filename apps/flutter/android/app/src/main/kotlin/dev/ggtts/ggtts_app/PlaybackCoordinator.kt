@@ -90,6 +90,25 @@ internal class PlaybackCoordinator(
         return try { bridge!!.write(inner, samples) } catch (error: Throwable) { trace("write failed: ${error.javaClass.simpleName}"); failed = true; -3 }
     }
 
+    /** Drops queued audio and keeps the session paused or playing ([ControlledPcmSession.flush]). Returns the frames
+     *  presented so far, where the next push plays from, or -1, after which the session has failed as on any output
+     *  error. A route recovery in progress is dropped: its fence counted frames that will now never play. */
+    @Synchronized fun flush(session: Long): Long {
+        if (!valid(session)) return -1
+        return try {
+            val played = bridge!!.flush(inner)
+            if (recovery != null || recoveryFence >= 0) {
+                recovery = null
+                recoveryReported = false
+                recoveryFence = -1
+                recoveryFrame = -1
+                recoverySubmitted = -1
+                if (recoveryGeneration < Long.MAX_VALUE) recoveryGeneration++
+            }
+            played
+        } catch (error: Throwable) { trace("flush failed: ${error.javaClass.simpleName}"); failed = true; -1 }
+    }
+
     /** Coherent, bounded AudioTrack observation, not audible presentation.
      *  [0,0,0,0,0] means initialization/baseline pending; a negative status
      *  means invalid/closed. A valid observation is linearized between the

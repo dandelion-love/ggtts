@@ -64,6 +64,24 @@ public:
         return true;
     }
 
+    // Drops everything queued and keeps the session as it was, paused or
+    // running. The ring has one consumer, the device callback, so a running
+    // device is stopped around the clear: ma_device_stop returns only after
+    // its callback has finished. A device that will not start again is left
+    // paused, which is the state it is in.
+    bool flush() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_ != State::running && state_ != State::paused) return false;
+        const bool running = state_ == State::running;
+        if (running && !backend_.stop()) return false;
+        backend_.clear();
+        if (running && !backend_.start()) {
+            state_ = State::paused;
+            return false;
+        }
+        return true;
+    }
+
     // Always destroy the device even when the explicit stop fails. The
     // result reports that failure; no producer can race device destruction.
     bool teardown() {

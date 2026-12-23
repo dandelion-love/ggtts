@@ -438,6 +438,7 @@
   "readerReadStopped": "已停止朗讀。",
   "readerRenderComplete": "音訊已生成",
   "readerReadyToSave": "可以儲存",
+  "readerPlaybackEndedShort": "播放在朗讀完結前停止。朗讀已可儲存。",
   "readerFinishing": "正在完成朗讀…",
   "readerReadFailed": "朗讀失敗。",
   "readerPlayingSaved": "正在播放已儲存的朗讀…",

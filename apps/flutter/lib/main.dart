@@ -533,8 +533,27 @@ Future<void> renderWithSession(
     }
   }
 
+  // Set when every sample is on file but playback stopped short of the end
+  // after a move: the read is kept, with this notice (#1397).
+  String? endNotice;
+  // After a move the feeder stops the output when it fails; the read then
+  // ends with the feeder's reason, not as a Stop (#1397).
+  Future<void> Function() feederFailureIsTheOutcome(
+    Future<void> Function() read,
+  ) => () async {
+    try {
+      await read();
+    } on ReadStopped {
+      if (outputTaken && feeder != null) {
+        final failure = await feeder!.failureAfterMove();
+        if (failure != null) throw StateError(failure);
+      }
+      rethrow;
+    }
+  };
+
   await runReadOutcome(
-    generate: () async {
+    generate: feederFailureIsTheOutcome(() async {
       if (!silent) {
         final fixedPrebuffer =
             request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
@@ -609,6 +628,10 @@ Future<void> renderWithSession(
             audio: request['audio'] as int,
             path: pending!.audioPath,
             attach: attachAudio,
+            // Tests shorten the feeder's 30 s stall wait.
+            stallAfter: request['feederStallMs'] is int
+                ? Duration(milliseconds: request['feederStallMs'] as int)
+                : null,
           );
           port.send({'liveFeeder': feeder!.commands});
         } catch (_) {
@@ -1049,8 +1072,15 @@ Future<void> renderWithSession(
       // the drain is skipped.
       var feederPlayedAll = false;
       if (feeder != null && audioReady) {
-        feederPlayedAll = await feeder!.end();
-        if (audioAttached && audio.state() == 3) throw ReadStopped();
+        final ended = await feeder!.end();
+        feederPlayedAll = ended.taken;
+        if (ended.taken && (ended.stalled || ended.failure != null)) {
+          // Every sample is on file; only playback stopped short. Keep the
+          // read rather than report it finished, or discard it.
+          endNotice = readEndedShortNotice;
+        } else if (audioAttached && audio.state() == 3) {
+          throw ReadStopped();
+        }
       }
       if (audioReady && !feederPlayedAll) {
         timings.drain(() {
@@ -1065,8 +1095,11 @@ Future<void> renderWithSession(
           }
         });
       }
-      if (audioAttached && audio.state() == 3) throw ReadStopped();
-    },
+      if (endNotice == null && audioAttached && audio.state() == 3) {
+        throw ReadStopped();
+      }
+    }),
+    notice: () => endNotice,
     cleanup: () => closeReadResources(
       closeAudio: () async {
         // Before the output is released and the staging file is moved.
@@ -1156,6 +1189,11 @@ Future<void> renderWithSession(
         (error is GgttsException && error.code == -5),
   );
 }
+
+/// The status of a read kept although playback stopped short of its end
+/// after a move: a stalled output, or a feeder that failed (#1397).
+const readEndedShortNotice =
+    'Playback stopped before the end. The read is ready to save.';
 
 // One isolate owns the shared handle; native cancellation remains independent.
 @visibleForTesting
@@ -1819,6 +1857,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "Read stopped." => text.readerReadStopped,
   "Render complete" => text.readerRenderComplete,
   "Ready to save" => text.readerReadyToSave,
+  readEndedShortNotice => text.readerPlaybackEndedShort,
   "Finishing read..." => text.readerFinishing,
   "Read failed." => text.readerReadFailed,
   "Playing the saved read…" => text.readerPlayingSaved,
@@ -5667,6 +5706,7 @@ class _ReadPageState extends State<ReadPage>
     final steering = _steering.text;
     final speaker = _speaker;
     String? completedStatus;
+    String? endNotice;
     Map<String, Object?>? evidenceSummary;
     try {
       await _completedPlayer.currentState?.interrupt();
@@ -6616,6 +6656,7 @@ class _ReadPageState extends State<ReadPage>
           if (message['done'] == true) {
             _gate.finish();
             final token = message['token'] as String;
+            if (message['notice'] case final String notice) endNotice = notice;
             if (_gate.stopRequested) {
               await library.discardPending(token);
             } else {
@@ -6633,7 +6674,7 @@ class _ReadPageState extends State<ReadPage>
             ? 'Read stopped.'
             : silent
             ? 'Render complete'
-            : 'Ready to save';
+            : endNotice ?? 'Ready to save';
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
         _liveFeeder = null;

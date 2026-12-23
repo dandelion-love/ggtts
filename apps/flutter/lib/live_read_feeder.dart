@@ -47,7 +47,13 @@ abstract interface class LiveFeedOutput {
   /// A count that grows while the output plays: frames presented on Android,
   /// frames taken from the queue on desktop.
   int progress();
+
+  /// Stops the output, as Stop does. 0 on success, negative if it cannot.
+  int stop();
 }
+
+/// How a feeder's wait for the end of a read ended.
+typedef FeederEnd = ({bool taken, bool stalled, String? failure});
 
 /// Ends the wait for the end of a read when playback stops moving while the
 /// output says it is playing, so a stalled output cannot hold the read
@@ -116,6 +122,10 @@ class _PlaybackFeedOutput implements LiveFeedOutput {
         ? _audio.head() >= _audio.submitted()
         : _audio.queuedFrames() == 0;
   }
+
+  @override
+  int stop() =>
+      _audio is StoppablePlayback ? (_audio as StoppablePlayback).stop() : -1;
 
   @override
   int takeProducer() => _handover.takeProducer();
@@ -347,6 +357,13 @@ class LiveFeederClient {
   final ReceivePort _events;
   final StreamIterator<Object?> _replies;
   bool _ended = false;
+  FeederEnd? _end;
+
+  // The feeder's one terminal reply (an end, a failure, a close, or its exit),
+  // read once and shared by every wait, so a wait that timed out never leaves
+  // a second read of the stream pending.
+  Future<FeederEnd>? _terminal;
+  Future<FeederEnd> get _next => _terminal ??= _nextEnd();
 
   /// Starts a feeder for the read whose output is session [audio] and whose
   /// staging file is [path]. [attach] opens the output inside the feeder.
@@ -354,6 +371,7 @@ class LiveFeederClient {
     required int audio,
     required String path,
     ReadPlayback Function(int)? attach,
+    Duration? stallAfter,
   }) async {
     final events = ReceivePort();
     final replies = StreamIterator<Object?>(events);
@@ -366,6 +384,7 @@ class LiveFeederClient {
         'path': path,
         'events': events.sendPort,
         'attach': ?attach,
+        'stallMs': ?stallAfter?.inMilliseconds,
       },
       onExit: events.sendPort,
       onError: events.sendPort,
@@ -389,17 +408,46 @@ class LiveFeederClient {
   });
 
   /// The read has ended. Moves stay possible until the output has played
-  /// everything (or stopped); then the feeder stops, and this returns
-  /// whether a move took the output. A feeder that exited or failed ends
-  /// the wait at once and returns false: the read's own drain follows.
-  Future<bool> end() async {
+  /// everything (or stopped); then the feeder stops, and this says whether a
+  /// move took the output, and whether playback then stalled or the feeder
+  /// failed. A feeder that exited, or failed before any move, ends the wait
+  /// at once with `taken` false: the read's own drain follows.
+  Future<FeederEnd> end() async {
+    if (_end case final FeederEnd ended) return ended;
     commands.send({'end': true});
     _ended = true;
-    if (!await _replies.moveNext()) return false;
+    return _end = await _next;
+  }
+
+  /// After the output stopped while a move held it: the feeder's failure,
+  /// if that is why it stopped, or null for a Stop. A feeder that fails
+  /// after a move stops the output, which is how the read, busy generating,
+  /// learns of it; the reason arrives here once generation unwinds (#1397).
+  Future<String?> failureAfterMove({
+    Duration wait = const Duration(milliseconds: 500),
+  }) async {
+    if (_end case final FeederEnd ended) return ended.failure;
+    final FeederEnd ended;
+    try {
+      ended = await _next.timeout(wait);
+    } on TimeoutException {
+      return null;
+    }
+    _ended = true;
+    _end = ended;
+    return ended.failure;
+  }
+
+  Future<FeederEnd> _nextEnd() async {
+    const gone = (taken: false, stalled: false, failure: null);
+    if (!await _replies.moveNext()) return gone;
     final reply = _replies.current;
-    if (reply is! Map) return false;
-    if (reply['failed'] case final String failure) throw StateError(failure);
-    return reply['taken'] == true;
+    if (reply is! Map) return gone;
+    final taken = reply['taken'] == true;
+    final failure = reply['failed'] as String?;
+    // A failure before any move leaves the read's own output playing.
+    if (failure != null && !taken) return gone;
+    return (taken: taken, stalled: reply['stalled'] == true, failure: failure);
   }
 
   /// Stops the feeder, which closes its handle on the file.
@@ -412,7 +460,8 @@ class LiveFeederClient {
     }
     commands.send({'close': true});
     try {
-      await _replies.moveNext().timeout(const Duration(seconds: 2));
+      // The feeder closes its handle on the file before it answers.
+      await _next.timeout(const Duration(seconds: 2));
     } catch (_) {
       // Killed below either way.
     }
@@ -443,7 +492,9 @@ void liveFeederEntry(Map<String, Object?> start) {
   final commands = ReceivePort();
   Timer? retry;
   var ending = false, closed = false;
-  final watch = EndWatch();
+  final watch = start['stallMs'] is int
+      ? EndWatch(limit: Duration(milliseconds: start['stallMs'] as int))
+      : EndWatch();
   final clock = Stopwatch()..start();
 
   void finish(Map<String, Object?> reply) {
@@ -456,6 +507,21 @@ void liveFeederEntry(Map<String, Object?> start) {
     commands.close();
   }
 
+  // After a move the read's audio plays only through this feeder, so a
+  // failure stops the output: the read sees it stopped at its next piece,
+  // instead of generating the rest in silence. The reason is sent first.
+  void fail(Object error) {
+    final taken = feeder.active;
+    finish({'failed': '$error', 'taken': taken});
+    if (taken) {
+      try {
+        feeder.output.stop();
+      } catch (_) {
+        // The output is already gone.
+      }
+    }
+  }
+
   void pump() {
     retry?.cancel();
     retry = null;
@@ -464,7 +530,7 @@ void liveFeederEntry(Map<String, Object?> start) {
     try {
       state = feeder.pump();
     } catch (error) {
-      finish({'failed': '$error'});
+      fail(error);
       return;
     }
     if (ending) {
@@ -474,7 +540,7 @@ void liveFeederEntry(Map<String, Object?> start) {
       try {
         drained = feeder.finished;
       } catch (error) {
-        finish({'failed': '$error'});
+        fail(error);
         return;
       }
       if (drained) {
@@ -491,7 +557,7 @@ void liveFeederEntry(Map<String, Object?> start) {
           return;
         }
       } catch (error) {
-        finish({'failed': '$error'});
+        fail(error);
         return;
       }
       retry = Timer(const Duration(milliseconds: 30), pump);

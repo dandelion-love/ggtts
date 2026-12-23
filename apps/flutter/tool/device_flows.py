@@ -940,6 +940,29 @@ def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
     return attached
 
 
+def check_leave_app(flows: list[dict]) -> None:
+    """Fails a passed live-leave-app flow unless the engine log shows its read stopped generating early: fewer pieces
+    than its chunk plan. Leaving the app interrupts the output, so a read that generated everything did so for nobody.
+    Needs the engine record attach_engine() gave the read; without one the flow cannot be judged and fails."""
+    for flow in flows:
+        if flow.get("name") != "live-leave-app" or not flow.get("passed"):
+            continue
+        reads = [r for r in flow.get("reads") or [] if isinstance(r, dict)]
+        engine = reads[0].get("engine") if reads else None
+        plan = engine.get("chunk_chars") if isinstance(engine, dict) else None
+        pieces = engine.get("pieces") if isinstance(engine, dict) else None
+        if not isinstance(plan, list) or not isinstance(pieces, int):
+            why = "no engine record for its read, so early stopping could not be checked"
+        elif pieces >= len(plan):
+            why = f"the engine made {pieces} of {len(plan)} planned pieces after the app left the screen"
+        else:
+            flow.setdefault("notes", []).append(f"leave the app: {pieces} of {len(plan)} planned pieces made")
+            continue
+        flow["passed"] = False
+        flow.setdefault("notes", []).append(f"leave the app: {why}")
+        say(f"FAIL live-leave-app: {why}")
+
+
 def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
     """Every read in a device report, keyed by (flow, read label): how it ended, its RTF and its first audio. A label
     repeated inside one flow gets " #2", " #3"; the ui-benchmark flow contributes its median as one read."""
@@ -1618,6 +1641,7 @@ def main(argv: list[str] | None = None) -> int:
     missing = [f for f in chosen if f not in {x.get("name") for x in flows}]
     engine = engine_reads(engine_path.read_text(encoding="utf-8", errors="replace").splitlines())
     attached = attach_engine(flows, engine)
+    check_leave_app(flows)
     report = {
         "schema": "ggtts-device-flows/1",
         "run_id": run_id,

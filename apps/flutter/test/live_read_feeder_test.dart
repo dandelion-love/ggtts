@@ -37,6 +37,12 @@ class FakeOutput implements LiveFeedOutput {
   int push(Float32List samples) => pushAs(0, samples) < 0 ? -10 : 0;
 
   @override
+  int stop() {
+    stopped = true;
+    return 0;
+  }
+
+  @override
   int takeProducer() {
     if (stopped) return -1;
     takes++;
@@ -393,7 +399,7 @@ void main() {
         'ended': false,
         'generated': 9000,
       });
-      expect(await client.end(), isTrue);
+      expect((await client.end()).taken, isTrue);
       final pushed = <double>[];
       final messages = StreamIterator(events);
       while (pushed.length < 5000 && await messages.moveNext()) {

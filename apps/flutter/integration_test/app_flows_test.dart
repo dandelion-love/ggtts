@@ -115,8 +115,13 @@ bool selected(String name) {
       (offlineEpub.isEmpty || offlineOutput.isEmpty)) {
     return false;
   }
-  // The live-read profile takes about half an hour: run only when named.
-  if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);
+  // The live-read profile takes about half an hour, and the move and
+  // screenshot flows check one change each: run only when named.
+  if (name == 'live-benchmark' ||
+      name == 'live-move' ||
+      name == 'compact-player-shots') {
+    return onlyFlows.split(',').contains(name);
+  }
   return onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
 }
 
@@ -1745,6 +1750,92 @@ void main() {
     d.record.notes.add('live-move moves: ${jsonEncode(moves)}');
     d.record.notes.add('live-move read ended: ${read['ended']}');
     d.mustComplete(read);
+  });
+
+  // Screenshots of the collapsed play area for the compact player's layout
+  // criterion: the unfolded screen as it is and a 360 dp view of it, each at
+  // text scales 1.0 and 1.3, idle and during a read. The view size and text
+  // scale are the test binding's, so no phone setting changes. Records the
+  // smallest row button and the text block's share of the view.
+  flow('compact-player-shots', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final view = d.tester.view;
+    final dispatcher = d.tester.platformDispatcher;
+    final fullSize = view.physicalSize;
+    if (!d.shown(find.byKey(const Key('player_expand')))) {
+      final collapse = find.byKey(const Key('player_collapse'));
+      if (!d.shown(collapse)) {
+        throw StateError('No collapse control on the play area');
+      }
+      await d.tap(collapse);
+      await d.waitAny(
+        [find.byKey(const Key('player_expand'))],
+        const Duration(seconds: 10),
+        what: 'the collapsed row',
+      );
+    }
+    Future<void> shoot(String name) async {
+      await d.pump(500);
+      final overflow = d.tester.takeException();
+      final logical = view.physicalSize / view.devicePixelRatio;
+      final buttons = find.descendant(
+        of: find.byKey(const Key('compact_player')),
+        matching: find.byType(IconButton),
+      );
+      var smallest = double.infinity;
+      for (final e in buttons.evaluate()) {
+        final size = (e.renderObject as RenderBox).size;
+        smallest = [
+          smallest,
+          size.width,
+          size.height,
+        ].reduce((a, b) => a < b ? a : b);
+      }
+      final field = find.byType(TextField);
+      final textShare = d.shown(field)
+          ? d.tester.getSize(field.first).height / logical.height
+          : null;
+      d.record.screenshots.add(await d.screenshot(name));
+      d.record.notes.add(
+        'shot $name: view ${logical.width.round()}x${logical.height.round()} dp, '
+        'smallest row button ${smallest.isFinite ? smallest.toStringAsFixed(1) : 'none'} dp, '
+        'text block ${textShare == null ? 'not shown' : '${(textShare * 100).toStringAsFixed(1)}%'} of the view, '
+        'overflow ${overflow ?? 'none'}',
+      );
+    }
+
+    Future<void> sizes(String phase) async {
+      for (final narrow in [false, true]) {
+        view.physicalSize = narrow
+            ? Size(360 * view.devicePixelRatio, fullSize.height)
+            : fullSize;
+        for (final scale in [1.0, 1.3]) {
+          dispatcher.textScaleFactorTestValue = scale;
+          await shoot(
+            'compact-$phase-${narrow ? '360dp' : 'unfolded'}-x$scale',
+          );
+        }
+      }
+      view.resetPhysicalSize();
+      dispatcher.clearTextScaleFactorTestValue();
+      await d.pump();
+    }
+
+    try {
+      await sizes('idle');
+      final read = await d.speak(
+        'compact shots',
+        whilePlaying: () => sizes('reading'),
+      );
+      d.mustComplete(read);
+    } finally {
+      view.resetPhysicalSize();
+      dispatcher.clearTextScaleFactorTestValue();
+      await d.pump();
+      final expand = find.byKey(const Key('player_expand'));
+      if (d.shown(expand)) await d.tap(expand);
+    }
   });
 
   flow('stop-and-speak-again', (d) async {

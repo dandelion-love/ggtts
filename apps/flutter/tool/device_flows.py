@@ -96,11 +96,11 @@ FLOWS = [
 ]
 # Run only when named in --flows, and never part of a gate: the app's live-read benchmark profile (#1017), whose
 # report and details screenshots are written to DIR/live-benchmark.json and DIR/live-details-N.png.
-OPT_IN_FLOWS = ["live-benchmark", "live-move"]
+OPT_IN_FLOWS = ["live-benchmark", "live-move", "compact-player-shots"]
 # Functional flows whose reads are never speed: every-engine reads with every engine in the catalog, one after another,
 # so its reads are neither one engine's speed nor comparable with a baseline. check_speed leaves them out; they pass or
 # fail on what they check.
-FUNCTIONAL_FLOWS = {"every-engine", "clip-import", "live-move"}
+FUNCTIONAL_FLOWS = {"every-engine", "clip-import", "live-move", "compact-player-shots"}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 SCROLLS_EACH_WAY = 6  # picker swipes toward one end of a long file list before turning back

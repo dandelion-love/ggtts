@@ -240,10 +240,15 @@ class ProfileTest(unittest.TestCase):
                         pathlib.Path(tmp),
                     )
 
-    def test_the_live_benchmark_is_opt_in(self):
-        self.assertNotIn("live-benchmark", flows.FLOWS)
+    def test_opt_in_flows_run_only_when_named(self):
         source = (flows.APP / "integration_test/app_flows_test.dart").read_text(encoding="utf-8")
-        self.assertIn("if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);", source)
+        start = source.index("bool selected(String name)")
+        gate = source[start:source.index("return onlyFlows.isEmpty", start)]
+        self.assertIn("return onlyFlows.split(',').contains(name);", gate)
+        for name in flows.OPT_IN_FLOWS:
+            self.assertNotIn(name, flows.FLOWS)
+            self.assertIn(f"name == '{name}'", gate, name)
+            self.assertIn(f"flow('{name}'", source, name)
 
 
 class StampTest(unittest.TestCase):

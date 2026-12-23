@@ -906,6 +906,10 @@
   "readerInterruptedAppLeft": "The read stopped when the app left the screen. Continue reading starts it again.",
   "readerContinueReading": "Continue reading",
   "readerReadCouldNotComplete": "The read could not be completed. Check your settings and try again.",
+  "readerLivePlaybackFailed": "Playback stopped working, so the read ended. Start it again.",
+  "@readerLivePlaybackFailed": {
+    "description": "Shown when playback failed or stuck after the listener moved within a read being made, so the read ended."
+  },
   "readerPresetNeedsModel": "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.",
   "readerStreamingUnavailable": "Selected streaming mode is unavailable for this model. Choose another mode to continue.",
   "readerRawRequired": "All-chunk frame streaming requires raw output. Change output settings to continue.",

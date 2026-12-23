@@ -421,16 +421,17 @@ the option on or off. Front ends: as `render.live_plan`.
 `render.anchor`. On an engine that clones a chunk from audio given with its request (capability `chunk_reference`:
 VoxCPM2 loaded with no voice), the first chunk whose kept audio is at least 1 s long sets the read's voice, and every
 later chunk is cloned from that chunk's first 10 s, so a long read keeps one narrator instead of a new voice a chunk.
-A shorter first chunk (a chapter title, say) is kept as it is and the next chunk is tried. The chunks up to the one that
+A shorter first chunk (a chapter title, say), or one whose kept draw is judged silent, is kept as it is and the next
+chunk is tried. The chunks up to the one that
 sets the voice are drawn in order, so no chunk is generated before the audio it is cloned from: `overlapped` and
 `batched` start drawing ahead after it. With the option off, or on an engine without the capability (every engine with
 speakers, VoxCPM 1.5, and VoxCPM2 loaded with a voice), each chunk is drawn as before. Front ends: as
 `render.pause_holds`, and a book takes it too. A book keeps the narrator for the whole book: the first chunk long enough
 sets it, it is stored in the work directory (`anchor.f32` and `anchor.json`) the moment it is set, and every later
 chapter, and a resumed render, is cloned from it. A stored anchor is dropped, and set again, when the chunk that set it
-is drawn again (a new plan, or a kill before that chunk was saved). A resume with `--no-anchor` starts a chapter again;
-with it on, a manifest from before the option existed still matches, so a VoxCPM2 book begun on an older build and
-resumed on this one anchors only its new chunks. On the core API a read returns the anchor it used (`Read::anchor`,
+is drawn again (a new plan, or a kill before that chunk was saved). A resume with `--no-anchor` starts a chapter again.
+A book begun on another build starts over when resumed, because its render identity includes the ggtts build, so it
+is anchored from its first chunk again. On the core API a read returns the anchor it used (`Read::anchor`,
 and `render_kept_plan`'s result), hands it to `Observers::on_anchor` the moment a chunk sets it, and takes a given one
 as `RenderOptions::anchor_clip`.
 

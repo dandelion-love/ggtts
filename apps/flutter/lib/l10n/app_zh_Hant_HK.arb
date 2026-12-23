@@ -460,6 +460,7 @@
   "readerInterruptedAppLeft": "應用程式離開畫面時，朗讀已停止。按「繼續朗讀」可重新開始。",
   "readerContinueReading": "繼續朗讀",
   "readerReadCouldNotComplete": "無法完成朗讀。請檢查設定後重試。",
+  "readerLivePlaybackFailed": "播放停止運作，朗讀已結束。請重新開始。",
   "readerPresetNeedsModel": "這些預設需要已發佈的香港粵語模型。請重新選擇模型或清除預設。",
   "readerStreamingUnavailable": "此模型不支援所選的串流模式。請選擇其他模式。",
   "readerRawRequired": "所有片段逐幀串流需要原始音訊輸出。請更改輸出設定。",

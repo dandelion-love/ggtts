@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
+import 'android_push.dart';
 import 'output_timing.dart';
 import 'pcm_queue.dart';
 
@@ -81,10 +82,6 @@ abstract interface class FlushablePlayback {
   int flush();
 }
 
-/// Handing a read's output to a new producer, for a move (#1396). Pushes are
-/// admitted one at a time, so once [takeProducer] returns no push from an
-/// earlier producer lands, and a flush after it leaves only the new
-/// producer's audio to follow.
 /// An output another isolate can stop, as Stop does: a feeder that fails
 /// after a move stops the output so the read learns of it at once (#1397).
 abstract interface class StoppablePlayback {
@@ -92,6 +89,10 @@ abstract interface class StoppablePlayback {
   int stop();
 }
 
+/// Handing a read's output to a new producer, for a move (#1396). Pushes are
+/// admitted one at a time, so once [takeProducer] returns no push from an
+/// earlier producer lands, and a flush after it leaves only the new
+/// producer's audio to follow.
 abstract interface class ProducerHandover {
   bool get supportsHandover;
 
@@ -454,37 +455,20 @@ class PlaybackSession
       // Only the Android coordinator proves the origin of -5.
       return result == -5 ? -3 : result;
     }
-    final deadline = Stopwatch()..start();
-    var offset = 0;
-    while (offset < samples.length) {
-      if (deadline.elapsed > const Duration(seconds: 30)) {
-        throw StateError('Android audio output stalled.');
-      }
-      final status = state();
-      if (status == 3) return -5;
-      if (status < 0) return -3;
-      if (status == 2) {
-        sleep(const Duration(milliseconds: 10));
-        continue;
-      }
-      final buffer = JFloatArray.of(samples.sublist(offset));
-      int written;
-      try {
-        written = _callInt('push', '(J[F)I', [id, buffer]);
-      } finally {
-        buffer.release();
-      }
-      if (written == -5) return -5;
-      if (written == producerReplaced) return producerReplaced;
-      if (written == -3) throw StateError(_interruption());
-      if (written < 0) throw StateError('Android audio write failed.');
-      if (written == 0) {
-        sleep(const Duration(milliseconds: 10));
-        continue;
-      }
-      offset += written;
-      deadline.reset();
-    }
-    return 0;
+    return pushUntilAccepted(
+      length: samples.length,
+      state: state,
+      write: (offset) {
+        final buffer = JFloatArray.of(samples.sublist(offset));
+        int written;
+        try {
+          written = _callInt('push', '(J[F)I', [id, buffer]);
+        } finally {
+          buffer.release();
+        }
+        return written;
+      },
+      interruption: _interruption,
+    );
   }
 }

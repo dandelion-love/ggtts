@@ -537,17 +537,25 @@ Future<void> renderWithSession(
   // Set when every sample is on file but playback stopped short of the end
   // after a move: the read is kept, with this notice (#1397).
   String? endNotice;
-  // After a move the feeder stops the output when it fails; the read then
-  // ends with the feeder's reason, not as a Stop (#1397).
+  // After a move the feeder stops the output when it fails or the output
+  // sticks; the read then ends with the feeder's reason, not as a Stop
+  // (#1397). Any stop asks: the worker may see the output stopped before its
+  // own push is refused, such as right after a move or after the last piece.
   Future<void> Function() feederFailureIsTheOutcome(
     Future<void> Function() read,
   ) => () async {
     try {
       await read();
-    } on ReadStopped {
-      if (outputTaken && feeder != null) {
-        final failure = await feeder!.failureAfterMove();
-        if (failure != null) throw StateError(failure);
+    } on Exception catch (error) {
+      final stopped =
+          error is ReadStopped ||
+          error is ResidentStopped ||
+          (error is GgttsException && error.code == -5);
+      if (stopped && feeder != null) {
+        final failure = await feeder!.failureAfterMove(
+          wait: const Duration(milliseconds: 200),
+        );
+        if (failure != null) throw LivePlaybackFailed(failure);
       }
       rethrow;
     }
@@ -1191,8 +1199,36 @@ Future<void> renderWithSession(
   );
 }
 
+/// The feeder failed or the output stuck after a move, so the read ended
+/// (#1397). Its text says so for [readFailureMessage].
+class LivePlaybackFailed implements Exception {
+  const LivePlaybackFailed(this.reason);
+  final String reason;
+  static const prefix = 'Live playback failed: ';
+  @override
+  String toString() => '$prefix$reason';
+}
+
 /// The status of a read kept although playback stopped short of its end
 /// after a move: a stalled output, or a feeder that failed (#1397).
+/// The notice a finished read's worker sent with it, if any (#1397).
+@visibleForTesting
+String? readEndNotice(Map message) =>
+    message['notice'] is String ? message['notice'] as String : null;
+
+/// The status a read ends with: a notice from its worker, such as playback
+/// stopping short after a move, replaces "Ready to save" (#1397).
+@visibleForTesting
+String completedReadStatus({
+  required bool stopped,
+  required bool silent,
+  String? notice,
+}) => stopped
+    ? 'Read stopped.'
+    : silent
+    ? 'Render complete'
+    : notice ?? 'Ready to save';
+
 const readEndedShortNotice =
     'Playback stopped before the end. The read is ready to save.';
 
@@ -1749,6 +1785,9 @@ String readFailureMessage(
         ? 'Playback was interrupted. Start again from the selected chapter.'
         : 'Playback was interrupted. Start the read again.';
   }
+  if (detail.contains(LivePlaybackFailed.prefix)) {
+    return 'Playback stopped working, so the read ended. Start it again.';
+  }
   return 'The read could not be completed. Check your settings and try again.';
 }
 
@@ -1885,6 +1924,8 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerInterruptedFocus,
   "The read stopped when the app left the screen. Continue reading starts it again." =>
     text.readerInterruptedAppLeft,
+  "Playback stopped working, so the read ended. Start it again." =>
+    text.readerLivePlaybackFailed,
   "The read could not be completed. Check your settings and try again." =>
     text.readerReadCouldNotComplete,
   "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset." =>
@@ -6731,7 +6772,7 @@ class _ReadPageState extends State<ReadPage>
           if (message['done'] == true) {
             _gate.finish();
             final token = message['token'] as String;
-            if (message['notice'] case final String notice) endNotice = notice;
+            endNotice = readEndNotice(message);
             if (_gate.stopRequested) {
               await library.discardPending(token);
             } else {
@@ -6745,11 +6786,11 @@ class _ReadPageState extends State<ReadPage>
         } else if (!silent) {
           _queue.draining();
         }
-        completedStatus = _gate.stopRequested || workerStopped
-            ? 'Read stopped.'
-            : silent
-            ? 'Render complete'
-            : endNotice ?? 'Ready to save';
+        completedStatus = completedReadStatus(
+          stopped: _gate.stopRequested || workerStopped,
+          silent: silent,
+          notice: endNotice,
+        );
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
         _setLiveFeeder(null);

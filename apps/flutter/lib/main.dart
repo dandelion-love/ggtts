@@ -558,7 +558,10 @@ Future<void> renderWithSession(
             );
             if (failure != null) throw LivePlaybackFailed(failure);
           }
-          if (stopped && audioAttached) {
+          // The engine's cancel is the user's Stop, which wins over an
+          // interruption it meets (#1342); only a stop the output made
+          // itself asks it for a cause.
+          if (stopped && audioAttached && error is! GgttsException) {
             Object? cause;
             try {
               audio.state();

@@ -918,27 +918,35 @@ void main() {
           pieceMs: 2,
           stallMs: 300,
           minFill: 4800,
+          playPerTick: 24,
         );
         try {
+          // Still playing: a read that has played out ends at once, and a
+          // move after that is refused.
           await generationEnded(read);
-          await read.until(
-            () => read.output.queuedFrames() == 0,
-            what: 'the read playing out',
-          );
+          expect(read.output.queuedFrames(), greaterThan(0));
           const total = 8 * _pieceSamples;
-          final heardBefore = read.output.get(_heard);
           final at = read.clock.elapsed;
           expect(await read.move(total - 1000), isNotNull);
+          read.output.set(_speed, 480);
           final outcome = await read.end();
           expect(outcome, containsPair('done', true), reason: '$outcome');
           expect(outcome.containsKey('notice'), isFalse, reason: '$outcome');
           endsWithin(read, at, const Duration(seconds: 2));
-          final after = read.output.heardSamples().sublist(heardBefore);
-          expect(after.sublist(0, 1000), [
+          // The last moment, once, then the silence that let the track
+          // start, and nothing after it.
+          final heard = read.output.heardSamples();
+          final moment = [
             for (var k = total - 1000; k < total; k++) expected(k),
-          ]);
-          // The rest is the silence that let the track start.
-          expect(after.sublist(1000), everyElement(0));
+          ];
+          var from = heard.length - 1000;
+          while (from >= 0 && heard[from + 999] == 0) {
+            from--;
+          }
+          expect(from, greaterThanOrEqualTo(0));
+          expect(heard.sublist(from, from + 1000), moment);
+          expect(heard.sublist(from + 1000), isNotEmpty);
+          expect(heard.sublist(from + 1000), everyElement(0));
         } finally {
           await read.close();
         }

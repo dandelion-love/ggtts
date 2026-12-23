@@ -1671,6 +1671,7 @@ void main() {
     final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
     final moves = <Map<String, Object?>>[];
     LiveMove? last;
+    final clock = Stopwatch()..start();
     Future<LiveMove?> move(String what, int target) async {
       final moved = await d.tester.runAsync(() => page.moveLiveRead(target));
       final before = moved == null
@@ -1680,10 +1681,12 @@ void main() {
           : last!.sample + (moved.outputFrames - last!.outputFrames);
       moves.add({
         'what': what,
+        'at_s': clock.elapsedMilliseconds / 1000,
         'target': target,
         'before': before,
         'after': moved?.sample,
         'output_frames': moved?.outputFrames,
+        'generated': moved?.generated,
         'generation_ended': moved?.generationEnded,
       });
       if (moved != null) last = moved;
@@ -1703,52 +1706,83 @@ void main() {
     }
 
     const rate = 24000;
+    const block = 4096;
     var flushes = 0;
-    final read = await d.speak(
-      'live move',
-      whilePlaying: () async {
-        await wait(3000);
-        if (await move('back to 1 s', rate) == null) {
-          throw StateError('The live read refused its first move');
-        }
-        flushes++;
-        await wait(1500);
-        await togglePause('Pause');
-        await wait(1000);
-        if (await move('while paused, to 2 s', 2 * rate) == null) {
-          throw StateError('A move while paused was refused');
-        }
-        flushes++;
-        await wait(1000);
-        await togglePause('Resume');
-        await wait(2000);
-        for (var i = 0; i < 20; i++) {
-          final from = last!.sample;
-          if (await move('repeat ${i + 1}', from + rate ~/ 4) != null) {
+    Map<String, Object?>? read;
+    try {
+      read = await d.speak(
+        'live move',
+        whilePlaying: () async {
+          await wait(3000);
+          if (await move('back to 1 s', rate) == null) {
+            throw StateError('The live read refused its first move');
+          }
+          flushes++;
+          await wait(1500);
+          await togglePause('Pause');
+          await wait(1000);
+          if (await move('while paused, to 2 s', 2 * rate) == null) {
+            throw StateError('A move while paused was refused');
+          }
+          flushes++;
+          await wait(1000);
+          await togglePause('Resume');
+          await wait(2000);
+          for (var i = 0; i < 20; i++) {
+            if (await move('repeat ${i + 1}', last!.sample + rate ~/ 4) !=
+                null) {
+              flushes++;
+            }
+            await wait(300);
+          }
+          // Forward past the newest frame while generation runs: it must
+          // land on a whole frame, at or before what was generated.
+          final forward = await move('forward past the newest frame', 1 << 40);
+          if (forward == null) throw StateError('The forward move was refused');
+          flushes++;
+          if (!forward.generationEnded &&
+              (forward.sample % block != 0 ||
+                  forward.sample > forward.generated)) {
+            throw StateError(
+              'Forward landed at ${forward.sample}, not the newest whole '
+              'frame of ${forward.generated} generated',
+            );
+          }
+          // Then back a little, and keep playing (moving each 3 s to where it
+          // plays) until generation ends.
+          var now = await move(
+            'back 5 s',
+            forward.sample - 5 * rate < 0 ? 0 : forward.sample - 5 * rate,
+          );
+          flushes++;
+          final waitEnd = Stopwatch()..start();
+          while (now == null || !now.generationEnded) {
+            if (waitEnd.elapsed > const Duration(minutes: 5)) {
+              throw StateError('Generation did not end within 5 minutes');
+            }
+            await wait(3000);
+            now = await move(
+              'following, waiting for the end',
+              (last?.sample ?? 0) + 3 * rate,
+            );
             flushes++;
           }
-          await wait(300);
-        }
-        var forward = await move('forward to the newest frame', 1 << 40);
-        flushes++;
-        final clock = Stopwatch()..start();
-        while (forward == null || !forward.generationEnded) {
-          if (clock.elapsed > const Duration(minutes: 5)) {
-            throw StateError('Generation did not end within 5 minutes');
-          }
-          await wait(3000);
-          forward = await move('forward, waiting for the end', 1 << 40);
+          final end = now.generated;
+          final tail = await move('into the last 50 ms', end - rate ~/ 20);
+          if (tail == null) throw StateError('The move to the end was refused');
           flushes++;
-        }
-        final end = forward.sample;
-        final tail = await move('into the last 50 ms', end - rate ~/ 20);
-        if (tail == null) throw StateError('The move to the end was refused');
-        flushes++;
-      },
-    );
-    d.record.notes.add('live-move flushes while playing: $flushes');
-    d.record.notes.add('live-move moves: ${jsonEncode(moves)}');
-    d.record.notes.add('live-move read ended: ${read['ended']}');
+        },
+      );
+    } finally {
+      d.record.notes.add('live-move flushes while playing: $flushes');
+      d.record.notes.add('live-move moves: ${jsonEncode(moves)}');
+      if (read != null) {
+        d.record.notes.add(
+          'live-move read ended: ${read['ended']} after '
+          '${clock.elapsedMilliseconds / 1000} s',
+        );
+      }
+    }
     d.mustComplete(read);
   });
 
@@ -1775,6 +1809,16 @@ void main() {
         what: 'the collapsed row',
       );
     }
+    Future<void> closeKeyboard() async {
+      FocusManager.instance.primaryFocus?.unfocus();
+      final wait = Stopwatch()..start();
+      while (view.viewInsets.bottom > 0 &&
+          wait.elapsed < const Duration(seconds: 5)) {
+        await d.pump(200);
+      }
+      await d.pump(300);
+    }
+
     Future<void> shoot(String name) async {
       await d.pump(500);
       final overflow = d.tester.takeException();
@@ -1823,10 +1867,19 @@ void main() {
     }
 
     try {
+      await closeKeyboard();
       await sizes('idle');
+      // Speak is on the full play area: expand, start, then collapse.
+      await d.tap(find.byKey(const Key('player_expand')));
       final read = await d.speak(
         'compact shots',
-        whilePlaying: () => sizes('reading'),
+        whilePlaying: () async {
+          await d.tap(find.byKey(const Key('player_collapse')));
+          await closeKeyboard();
+          await sizes('reading');
+          // The end of a read is read off the full play area.
+          await d.tap(find.byKey(const Key('player_expand')));
+        },
       );
       d.mustComplete(read);
     } finally {

@@ -365,7 +365,12 @@ void main() {
       final reply = ReceivePort();
       client.commands.send({'move': 4000, 'reply': reply.sendPort});
       final moved = await reply.first as Map;
-      expect(moved, {'sample': 4000, 'outputFrames': 0, 'ended': false});
+      expect(moved, {
+        'sample': 4000,
+        'outputFrames': 0,
+        'ended': false,
+        'generated': 9000,
+      });
       expect(await client.end(), isTrue);
       final pushed = <double>[];
       final messages = StreamIterator(events);

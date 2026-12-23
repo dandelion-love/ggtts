@@ -2186,6 +2186,7 @@ class _ReadPageState extends State<ReadPage>
         answer['sample'] as int,
         answer['outputFrames'] as int,
         generationEnded: answer['ended'] == true,
+        generated: answer['generated'] as int? ?? 0,
       );
     } on TimeoutException {
       return null;

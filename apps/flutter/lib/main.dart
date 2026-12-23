@@ -2242,6 +2242,8 @@ class _ReadPageState extends State<ReadPage>
   }
 
   void _setPlayerCollapsed(bool collapsed) {
+    // Expanding removes the row, and with it the slider a finger may hold.
+    if (!collapsed) _liveSeek?.cancelDrag();
     setState(() => _playerCollapsed = collapsed);
     // A failed save leaves the choice for this session only.
     _readerUi!
@@ -2288,6 +2290,9 @@ class _ReadPageState extends State<ReadPage>
   /// Asks the live read's feeder where playback is, for its controls. Its
   /// own timer: the page's read ticker stops at first audio (#1397).
   Timer? _liveSeekTimer;
+  // The live row's slider, kept across a change of shape (a turn or an
+  // unfold), so a drag in progress survives it.
+  final _liveSliderKey = GlobalKey();
   // Replies the live controls are waiting for from the feeder.
   final _liveAsks = <ReceivePort>{};
 
@@ -3067,6 +3072,7 @@ class _ReadPageState extends State<ReadPage>
           Duration(microseconds: (sample * 1000000 / seek!.rate).round()),
         );
         return CompactPlayerRow(
+          sliderKey: _liveSliderKey,
           playing: (pausable && !_paused) || _replayActive,
           playTooltip: _replayActive
               ? strings.readerPause

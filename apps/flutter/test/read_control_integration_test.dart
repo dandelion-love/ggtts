@@ -3678,6 +3678,88 @@ void main() {
       }
     });
 
+    for (final change in ['turn', 'expand']) {
+      testWidgets(
+        '#1397: a drag held while the phone '
+        '${change == 'turn' ? 'turns, keeps going and moves once' : 'expands the play area, leaves the slider on playback and moves nothing'}',
+        (tester) async {
+          const rate = 24000;
+          final feeder = _FakeLiveFeeder(rate)
+            ..sample = rate
+            ..limit = 15 * rate;
+          final harness = await Harness.start(
+            tester,
+            viewSize: const Size(1100, 800),
+          );
+          try {
+            await harness.speak();
+            await harness.waitFor('worker');
+            harness.worker!.send('audio');
+            harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+            harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+            await tapKey(harness, 'player_collapse');
+            Future<void> poll() async {
+              await tester.pump(const Duration(milliseconds: 300));
+              await harness.tick();
+            }
+
+            for (
+              var i = 0;
+              i < 60 && rowButton(tester, 'player_forward').onPressed == null;
+              i++
+            ) {
+              await poll();
+            }
+            expect(rowButton(tester, 'player_forward').onPressed, isNotNull);
+            final track = inRow(find.byKey(const Key('player_position')));
+            Slider slider() => tester.widget<Slider>(track);
+            final gesture = await tester.startGesture(tester.getCenter(track));
+            for (var i = 0; i < 6; i++) {
+              await gesture.moveBy(const Offset(10, 0));
+              await tester.pump();
+            }
+            final dragged = slider().value;
+            expect(dragged, greaterThan(rate * 2.0), reason: 'no drag');
+            if (change == 'turn') {
+              final wide = tester
+                  .getSize(find.byKey(const Key('compact_player')))
+                  .height;
+              tester.view.physicalSize = const Size(360, 800);
+              await tester.pump();
+              expect(
+                tester.getSize(find.byKey(const Key('compact_player'))).height,
+                greaterThan(wide),
+                reason: 'the row did not change shape',
+              );
+              await gesture.moveBy(const Offset(-4, 0));
+              await tester.pump();
+              expect(slider().value, isNot(feeder.sample.toDouble()));
+              await gesture.up();
+              await poll();
+              await poll();
+              expect(feeder.moves, hasLength(1), reason: 'the drag was lost');
+            } else {
+              await tapKey(harness, 'player_expand');
+              await tapKey(harness, 'player_collapse');
+              await poll();
+              await poll();
+              expect(slider().value, feeder.sample.toDouble());
+              await gesture.up();
+              await poll();
+              expect(feeder.moves, isEmpty);
+            }
+            expect(tester.takeException(), isNull);
+            await tapKey(harness, 'player_expand');
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } finally {
+            feeder.port.close();
+            await harness.close();
+          }
+        },
+      );
+    }
+
     for (final stop in [false, true]) {
       testWidgets('#1397: a read that ${stop ? 'is stopped' : 'ends'} with a '
           'position question open ${stop ? 'stops cleanly' : 'keeps its '

@@ -165,6 +165,15 @@ class LiveSeek extends ChangeNotifier {
     _queue(math.max(0, sample));
   }
 
+  /// A drag whose slider went away before release: the thumb returns to
+  /// playback, and no move is made.
+  void cancelDrag() {
+    if (_drag == null && _dragEnd == null) return;
+    _drag = null;
+    _dragEnd = null;
+    if (!_closed) notifyListeners();
+  }
+
   void _queue(int target) {
     _skipTo = target;
     notifyListeners();

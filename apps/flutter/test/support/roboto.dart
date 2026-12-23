@@ -33,5 +33,8 @@ File _sdkFont(String name) {
       if (file.existsSync()) return file;
     }
   }
-  throw StateError('Roboto not found in the Flutter SDK (tried $roots)');
+  throw StateError(
+    'Roboto not found in the Flutter SDK (tried $roots). '
+    'Run `flutter precache --universal` to fetch the material fonts.',
+  );
 }

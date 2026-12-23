@@ -825,6 +825,126 @@ void main() {
       }
     }
   });
+
+  testWidgets('a release at the end before the first Play counts as the end, '
+      'even where the player is a little longer than the header', (
+    tester,
+  ) async {
+    final writer = FlacWriter(file);
+    writer.append(Pcm(Float32List(80000), 8000));
+    writer.finish();
+    final audio = TestAudio()
+      ..length = const Duration(seconds: 10, milliseconds: 1);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () => audio,
+            ),
+          ),
+        ),
+      );
+      await pumpUntil(
+        tester,
+        () => find.text('0:00 / 0:10').evaluate().isNotEmpty,
+      );
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.max, 10000);
+      slider.onChanged!(10000);
+      slider.onChangeEnd!(10000);
+      await pumpUntil(
+        tester,
+        () => audio.calls.contains(const Duration(seconds: 10)),
+      );
+      await pumpUntil(
+        tester,
+        () =>
+            tester
+                .widget<IconButton>(find.byKey(const Key('player_play')))
+                .onPressed !=
+            null,
+      );
+      await tester.tap(find.byKey(const Key('player_play')));
+      await pumpUntil(tester, () => audio.calls.contains('resume'));
+      expect(audio.calls.sublist(audio.calls.length - 2), [
+        Duration.zero,
+        'resume',
+      ]);
+    });
+  });
+
+  testWidgets('a drag survives a width change that moves the slider to the '
+      'second line', (tester) async {
+    await tester.runAsync(loadRoboto);
+    final writer = FlacWriter(file);
+    writer.append(Pcm(Float32List(8000 * 60), 8000));
+    writer.finish();
+    final audio = TestAudio()..length = const Duration(seconds: 60);
+    final width = ValueNotifier<double>(900);
+    tester.view.physicalSize = const Size(1000, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Roboto'),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: ValueListenableBuilder<double>(
+                valueListenable: width,
+                builder: (context, w, _) => SizedBox(
+                  width: w,
+                  child: CompletedReadPlayer(
+                    path: file.path,
+                    enabled: true,
+                    createAudio: () => audio,
+                    trailing: [
+                      IconButton(
+                        onPressed: () {},
+                        icon: const Icon(Icons.expand_less),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await pumpUntil(
+        tester,
+        () => find.text('0:00 / 1:00').evaluate().isNotEmpty,
+      );
+      final sliderFinder = find.byType(Slider);
+      final oneLine = tester
+          .getSize(find.byKey(const Key('compact_player')))
+          .height;
+      final start = tester.getCenter(sliderFinder);
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump();
+      width.value = 360;
+      await tester.pump();
+      expect(
+        tester.getSize(find.byKey(const Key('compact_player'))).height,
+        greaterThan(oneLine),
+        reason: 'the slider moved to the second line',
+      );
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump();
+      final dragged = tester.widget<Slider>(sliderFinder).value;
+      await gesture.up();
+      await tester.pump();
+      await pumpUntil(tester, () => audio.calls.any((c) => c is Duration));
+      final seek = audio.calls.whereType<Duration>().single;
+      expect(seek.inMilliseconds, closeTo(dragged, 1));
+      expect(seek, greaterThan(Duration.zero));
+    });
+  });
 }
 
 /// Holds the first seek until [gate] completes, so taps can arrive during it.

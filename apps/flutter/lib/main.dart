@@ -1612,8 +1612,7 @@ class ReadPage extends StatefulWidget {
   final AudioPlayer Function()? replayPlayerForTesting;
 
   /// The reader's own UI preferences, beside the display language: whether the
-  /// play area is one row (#1388). Tests pass their own.
-  /// The reader's UI preferences. Null: the app's, shared through
+  /// play area is one row (#1388). Null: the app's, shared through
   /// [DisplayLanguageScope], or the default file when there is no app.
   final Future<SettingsStore> Function()? openReaderUi;
 
@@ -2634,6 +2633,10 @@ class _ReadPageState extends State<ReadPage>
   /// Pieces delivered in the live read, uncapped (#1388).
   int _livePieces = 0;
 
+  /// The status was last written by a preparation or an export, whose outcome
+  /// (stopped, failed, saved) the collapsed play area keeps in view (#1388).
+  bool _workStatus = false;
+
   void _updateTextCounts() {
     final text = _text.text;
     final book = _importedBook;
@@ -2694,40 +2697,26 @@ class _ReadPageState extends State<ReadPage>
 
   bool get _hasReadableText => _hasBookView || _text.text.trim().isNotEmpty;
 
-  /// The play area as one row (#1388): the completed read's player, or the same
-  /// row for a read still being made, with Stop and the expand button. An
-  /// error, an unsaved read and the progress of a preparation, download or
-  /// export stay visible below it; everything else is one tap away.
   /// The text block's height. Collapsed, it takes at least 60% of the screen
   /// (#1388), less what keeps 48 dp of the page in view above the play row so
   /// the page can still be scrolled. Expanded, it keeps its earlier share.
   double _textBlockHeight(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     if (!_playerCollapsed) return (size.height * .46).clamp(240.0, 540.0);
-    // The page between the app bar and the play row, as last laid out.
-    final page =
-        size.height -
-        MediaQuery.paddingOf(context).top -
-        kToolbarHeight -
-        _bottomBarHeight;
-    final room = page - 48;
-    return max(min(240.0, room), min(size.height * .62, room));
+    // The page's own height: what the app bar, the play row, system bars and
+    // the keyboard leave. Keep 48 dp of page in view beside the text block's
+    // padding, and never less than a few lines of text.
+    final page = _pageHeight ?? size.height * .62 + 80;
+    return max(160.0, page - 48 - 32);
   }
 
-  final _bottomBar = GlobalKey();
-  double _bottomBarHeight = 2 * 48 + 8;
+  /// The reader page's height at its last layout, for [_textBlockHeight].
+  double? _pageHeight;
 
-  /// Track the play row's height while collapsed, for [_textBlockHeight].
-  void _measureBottomBar() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final height = _bottomBar.currentContext?.size?.height;
-      if (!mounted || height == null) return;
-      if ((height - _bottomBarHeight).abs() > .5) {
-        setState(() => _bottomBarHeight = height);
-      }
-    });
-  }
-
+  /// The play area as one row (#1388): the completed read's player, or the same
+  /// row for a read still being made, with Stop and the expand button. An
+  /// error, an unsaved read and the progress of a preparation, download or
+  /// export stay visible below it; everything else is one tap away.
   Widget _collapsedPlayArea(BuildContext context, AppLocalizations strings) {
     final colors = Theme.of(context).colorScheme;
     final small = Theme.of(context).textTheme.bodySmall;
@@ -2768,6 +2757,11 @@ class _ReadPageState extends State<ReadPage>
     ];
     final canSpeak =
         !_busy && !_savingStreamChoice && _caps != null && _countedReadable;
+    // Too narrow for the three controls, Save, Discard, Stop and expand on one
+    // line: Save and Discard take their own line below the row.
+    final narrow =
+        MediaQuery.sizeOf(context).width - 8 <
+        48.0 * (3 + CompactPlayerRow.reservedTrailing);
     final otherRow = AnimatedBuilder(
       animation: _readTick,
       builder: (context, _) {
@@ -2783,6 +2777,9 @@ class _ReadPageState extends State<ReadPage>
             !_gate.stopRequested &&
             !_gate.terminal;
         final idle = !_busy && !_replayActive && !_preparing && !exporting;
+        // The count, bar and label belong to a read being made, and to
+        // nothing else that keeps the reader busy.
+        final making = live && !_preparing && !exporting && !_replayActive;
         // Stop is always in the row, enabled for whatever is running.
         VoidCallback? stop;
         var stopTooltip = strings.readerStop;
@@ -2803,7 +2800,9 @@ class _ReadPageState extends State<ReadPage>
         }
         return CompactPlayerRow(
           playing: (pausable && !_paused) || _replayActive,
-          playTooltip: pausable
+          playTooltip: _replayActive
+              ? strings.readerPause
+              : pausable
               ? (_paused ? strings.readerResume : strings.readerPause)
               : strings.readerSpeak,
           onPlay: idle
@@ -2814,16 +2813,16 @@ class _ReadPageState extends State<ReadPage>
           onBack: null,
           onForward: null,
           // With no total the bar stays empty rather than full.
-          position: total == null ? 0 : done.toDouble(),
-          max: total?.toDouble() ?? 0,
-          positionLabel: _busy
+          position: making && total != null ? done.toDouble() : 0,
+          max: making ? total?.toDouble() ?? 0 : 0,
+          positionLabel: making
               ? strings.playerLivePosition
               : strings.playerNothingPlaying,
-          time: _busy
+          time: making
               ? strings.playerLiveProgress(done, total?.toString() ?? '?')
               : '',
           trailing: [
-            ...unsaved,
+            if (!narrow) ...unsaved,
             IconButton(
               key: const Key('player_stop'),
               tooltip: stopTooltip,
@@ -2837,13 +2836,16 @@ class _ReadPageState extends State<ReadPage>
     );
     final download = _downloadProgress;
     // A preparation, a download or an export shows its progress here; so does
-    // what the last one left (stopped, failed to finish). A read being made
-    // shows its progress in the row, so it adds no line that would move it.
+    // what the last one left (stopped, failed to finish). A read shows its
+    // progress in the row, so it adds no line that would move it.
     final working =
         _error == null &&
         (_preparing ||
             exporting ||
-            (!_busy && !_replayActive && _status != 'Model ready.'));
+            (_workStatus &&
+                !_busy &&
+                !_replayActive &&
+                _status != 'Model ready.'));
     return Align(
       alignment: Alignment.topCenter,
       heightFactor: 1,
@@ -2864,10 +2866,16 @@ class _ReadPageState extends State<ReadPage>
                     createAudio: widget.completedAudioForTesting,
                     path: completed.path,
                     enabled: showCompleted,
-                    trailing: [...unsaved, expand],
+                    trailing: [if (!narrow) ...unsaved, expand],
                   ),
                 ),
               if (!showCompleted) otherRow,
+              if (narrow && unsaved.isNotEmpty)
+                Row(
+                  key: const Key('collapsed_unsaved_line'),
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: unsaved,
+                ),
               if (working)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -4010,6 +4018,7 @@ class _ReadPageState extends State<ReadPage>
     setState(() {
       _busy = true;
       _preparing = true;
+      _workStatus = true;
       _downloadProgress = null;
       _prepareStopped = false;
       _error = null;
@@ -4647,6 +4656,7 @@ class _ReadPageState extends State<ReadPage>
       final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
       setState(() {
         _offlineExport = job;
+        _workStatus = true;
         _offlineExportStopRequested = false;
         _pendingExport = export;
         _status = strings.readerExportingAndroid;
@@ -4790,6 +4800,7 @@ class _ReadPageState extends State<ReadPage>
       final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
       setState(() {
         _offlineExport = job;
+        _workStatus = true;
         _offlineExportStopRequested = false;
         _status = 'Exporting audiobook. Progress is kept beside the output.';
       });
@@ -5423,6 +5434,7 @@ class _ReadPageState extends State<ReadPage>
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
     _livePieces = 0;
+    _workStatus = false;
     _plannedPieces = _generationEndMs = _planStreamStartUs = null;
     _readTimingEvents.clear();
     _readTimingUnavailableReason = null;
@@ -7389,6 +7401,7 @@ class _ReadPageState extends State<ReadPage>
       },
     );
     _replayActive = true;
+    _workStatus = false;
     _replayDone = done;
     try {
       setState(() {
@@ -8065,7 +8078,6 @@ class _ReadPageState extends State<ReadPage>
               ],
             ),
             bottomNavigationBar: SafeArea(
-              key: _bottomBar,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: colors.surfaceContainerHigh,
@@ -8076,10 +8088,7 @@ class _ReadPageState extends State<ReadPage>
                   ),
                 ),
                 child: _playerCollapsed
-                    ? (() {
-                        _measureBottomBar();
-                        return _collapsedPlayArea(context, strings);
-                      })()
+                    ? _collapsedPlayArea(context, strings)
                     : Align(
                         alignment: Alignment.topCenter,
                         heightFactor: 1,
@@ -8706,788 +8715,872 @@ class _ReadPageState extends State<ReadPage>
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 960),
-                child: SingleChildScrollView(
-                  key: const Key('reader_content'),
-                  child: SafeArea(
-                    top: false,
-                    bottom: false,
-                    minimum: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Card.filled(
-                          key: const Key('model_panel'),
-                          margin: EdgeInsets.zero,
-                          color: colors.surfaceContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (modelCollapsed)
-                                  modelLine
-                                else ...[
-                                  LayoutBuilder(
-                                    builder: (context, constraints) {
-                                      if (constraints.maxWidth /
-                                              MediaQuery.textScalerOf(context)
-                                                  .scale(1) >=
-                                          650) {
-                                        return Row(
+                child: LayoutBuilder(
+                  builder: (context, viewport) {
+                    _pageHeight = viewport.maxHeight;
+                    return SingleChildScrollView(
+                      key: const Key('reader_content'),
+                      child: SafeArea(
+                        top: false,
+                        bottom: false,
+                        minimum: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Card.filled(
+                              key: const Key('model_panel'),
+                              margin: EdgeInsets.zero,
+                              color: colors.surfaceContainer,
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (modelCollapsed)
+                                      modelLine
+                                    else ...[
+                                      LayoutBuilder(
+                                        builder: (context, constraints) {
+                                          if (constraints.maxWidth /
+                                                  MediaQuery.textScalerOf(
+                                                    context,
+                                                  ).scale(1) >=
+                                              650) {
+                                            return Row(
+                                              children: [
+                                                Expanded(child: modelSummary),
+                                                const SizedBox(width: 16),
+                                                SizedBox(
+                                                  width: 220,
+                                                  child: voiceControl,
+                                                ),
+                                              ],
+                                            );
+                                          }
+                                          return Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              modelSummary,
+                                              const SizedBox(height: 16),
+                                              voiceControl,
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                      if (_caps != null && _seedAvailable)
+                                        _seedRow(context),
+                                      if (_caps != null)
+                                        _descriptionRow(context),
+                                      if (_deviceProfile != null ||
+                                          _caps != null)
+                                        Wrap(
+                                          key: const Key('device_profile'),
+                                          spacing: 12,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
                                           children: [
-                                            Expanded(child: modelSummary),
-                                            const SizedBox(width: 16),
-                                            SizedBox(
-                                              width: 220,
-                                              child: voiceControl,
+                                            Text(
+                                              _deviceProfile == null
+                                                  ? strings.readerProfilesNotSet
+                                                  : strings.readerDeviceProfile(
+                                                      _deviceProfile!.summary,
+                                                    ),
+                                              style: type.bodyMedium?.copyWith(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                            ),
+                                            if (_configureError != null)
+                                              Text(
+                                                appStrings(context)
+                                                    .readerConfigureFailed(
+                                                      _configureError!,
+                                                    ),
+                                                key: const Key(
+                                                  'configure_error',
+                                                ),
+                                              ),
+                                            if (_optimizeOffered)
+                                              TextButton(
+                                                key: const Key(
+                                                  'optimize_for_device',
+                                                ),
+                                                onPressed: _busy
+                                                    ? null
+                                                    : _optimizeForDevice,
+                                                child: Text(
+                                                  strings.readerOptimize,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      if (_optimizeNote != null)
+                                        Text(
+                                          displayOptimizeNote(
+                                            strings,
+                                            _optimizeNote!,
+                                          ),
+                                          key: const Key('optimize_note'),
+                                        ),
+                                      if (_decoderOffer != null && !_preparing)
+                                        Row(
+                                          key: const Key(
+                                            'faster_decoder_offer',
+                                          ),
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                strings.readerFasterDecoder(
+                                                  (_decoderOffer! / 1000000)
+                                                      .round(),
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            TextButton(
+                                              onPressed: _busy
+                                                  ? null
+                                                  : _downloadDecoder,
+                                              child: Text(
+                                                strings.readerDownload,
+                                              ),
                                             ),
                                           ],
-                                        );
-                                      }
-                                      return Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          modelSummary,
-                                          const SizedBox(height: 16),
-                                          voiceControl,
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                  if (_caps != null && _seedAvailable)
-                                    _seedRow(context),
-                                  if (_caps != null) _descriptionRow(context),
-                                  if (_deviceProfile != null || _caps != null)
-                                    Wrap(
-                                      key: const Key('device_profile'),
-                                      spacing: 12,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          _deviceProfile == null
-                                              ? strings.readerProfilesNotSet
-                                              : strings.readerDeviceProfile(
-                                                  _deviceProfile!.summary,
-                                                ),
-                                          style: type.bodyMedium?.copyWith(
-                                            color: colors.onSurfaceVariant,
-                                          ),
                                         ),
-                                        if (_configureError != null)
-                                          Text(
-                                            appStrings(context)
-                                                .readerConfigureFailed(
-                                                  _configureError!,
-                                                ),
-                                            key: const Key('configure_error'),
+                                    ],
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        if (_missingSharedModel ||
+                                            _unavailableSharedModel != null)
+                                          OutlinedButton.icon(
+                                            onPressed: _busy
+                                                ? null
+                                                : _changeSharedFolder,
+                                            icon: const Icon(Icons.folder_open),
+                                            label: Text(
+                                              _missingSharedModel &&
+                                                      !_sharedFolderChosen
+                                                  ? strings.readerUseFolder
+                                                  : strings.readerChangeFolder,
+                                            ),
                                           ),
-                                        if (_optimizeOffered)
-                                          TextButton(
+                                        if (_unavailableSharedModel != null)
+                                          OutlinedButton(
+                                            onPressed: _busy
+                                                ? null
+                                                : _redownloadSharedModel,
+                                            child: Text(
+                                              strings.readerDownloadAgain,
+                                            ),
+                                          ),
+                                        if (_missingCachedModel)
+                                          FilledButton(
+                                            onPressed: _busy
+                                                ? null
+                                                : () =>
+                                                      _prepare(offline: false),
+                                            child: Text(
+                                              _missingSharedModel &&
+                                                      !_sharedFolderChosen
+                                                  ? strings.readerDownloadModel
+                                                  : strings
+                                                        .readerDownloadMissing,
+                                            ),
+                                          )
+                                        else if (_interruptedDownload &&
+                                            !_preparing)
+                                          FilledButton(
+                                            key: const Key('resume_download'),
+                                            onPressed: _busy
+                                                ? null
+                                                : () =>
+                                                      _prepare(offline: false),
+                                            child: Text(
+                                              strings.readerResumeDownload,
+                                            ),
+                                          )
+                                        else if (_caps == null && !_preparing)
+                                          FilledButton(
+                                            onPressed: _busy
+                                                ? null
+                                                : () => _prepare(offline: true),
+                                            child: Text(
+                                              strings.readerRetryPreparation,
+                                            ),
+                                          ),
+                                        if (_readInterrupted &&
+                                            _caps != null &&
+                                            !_preparing)
+                                          FilledButton(
+                                            key: const Key('continue_reading'),
+                                            onPressed: _busy
+                                                ? null
+                                                : () => _speak(),
+                                            child: Text(
+                                              strings.readerContinueReading,
+                                            ),
+                                          ),
+                                        if (_schedulerRefused && !_preparing)
+                                          OutlinedButton(
                                             key: const Key(
-                                              'optimize_for_device',
+                                              'use_default_scheduler',
                                             ),
                                             onPressed: _busy
                                                 ? null
-                                                : _optimizeForDevice,
-                                            child: Text(strings.readerOptimize),
-                                          ),
-                                      ],
-                                    ),
-                                  if (_optimizeNote != null)
-                                    Text(
-                                      displayOptimizeNote(
-                                        strings,
-                                        _optimizeNote!,
-                                      ),
-                                      key: const Key('optimize_note'),
-                                    ),
-                                  if (_decoderOffer != null && !_preparing)
-                                    Row(
-                                      key: const Key('faster_decoder_offer'),
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            strings.readerFasterDecoder(
-                                              (_decoderOffer! / 1000000)
-                                                  .round(),
+                                                : _useDefaultScheduler,
+                                            child: Text(
+                                              strings.readerUseFastestScheduler,
                                             ),
-                                            overflow: TextOverflow.ellipsis,
                                           ),
-                                        ),
-                                        TextButton(
-                                          onPressed: _busy
-                                              ? null
-                                              : _downloadDecoder,
-                                          child: Text(strings.readerDownload),
-                                        ),
+                                        if (_codecRuntimeRefused &&
+                                            _caps == null &&
+                                            !_preparing)
+                                          OutlinedButton(
+                                            key: const Key(
+                                              'use_default_decoder',
+                                            ),
+                                            onPressed: _busy
+                                                ? null
+                                                : _useDefaultDecoder,
+                                            child: Text(
+                                              strings.readerUseDefaultDecoder,
+                                            ),
+                                          ),
+                                        if (_missingCachedModel)
+                                          OutlinedButton(
+                                            onPressed: _busy
+                                                ? null
+                                                : _openSettings,
+                                            child: Text(
+                                              strings.readerChooseModel,
+                                            ),
+                                          ),
                                       ],
                                     ),
-                                ],
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    if (_missingSharedModel ||
-                                        _unavailableSharedModel != null)
-                                      OutlinedButton.icon(
-                                        onPressed: _busy
-                                            ? null
-                                            : _changeSharedFolder,
-                                        icon: const Icon(Icons.folder_open),
-                                        label: Text(
-                                          _missingSharedModel &&
-                                                  !_sharedFolderChosen
-                                              ? strings.readerUseFolder
-                                              : strings.readerChangeFolder,
-                                        ),
-                                      ),
-                                    if (_unavailableSharedModel != null)
-                                      OutlinedButton(
-                                        onPressed: _busy
-                                            ? null
-                                            : _redownloadSharedModel,
-                                        child: Text(
-                                          strings.readerDownloadAgain,
-                                        ),
-                                      ),
-                                    if (_missingCachedModel)
-                                      FilledButton(
-                                        onPressed: _busy
-                                            ? null
-                                            : () => _prepare(offline: false),
-                                        child: Text(
-                                          _missingSharedModel &&
-                                                  !_sharedFolderChosen
-                                              ? strings.readerDownloadModel
-                                              : strings.readerDownloadMissing,
-                                        ),
-                                      )
-                                    else if (_interruptedDownload &&
-                                        !_preparing)
-                                      FilledButton(
-                                        key: const Key('resume_download'),
-                                        onPressed: _busy
-                                            ? null
-                                            : () => _prepare(offline: false),
-                                        child: Text(
-                                          strings.readerResumeDownload,
-                                        ),
-                                      )
-                                    else if (_caps == null && !_preparing)
-                                      FilledButton(
-                                        onPressed: _busy
-                                            ? null
-                                            : () => _prepare(offline: true),
-                                        child: Text(
-                                          strings.readerRetryPreparation,
-                                        ),
-                                      ),
-                                    if (_readInterrupted &&
-                                        _caps != null &&
-                                        !_preparing)
-                                      FilledButton(
-                                        key: const Key('continue_reading'),
-                                        onPressed: _busy
-                                            ? null
-                                            : () => _speak(),
-                                        child: Text(
-                                          strings.readerContinueReading,
-                                        ),
-                                      ),
-                                    if (_schedulerRefused && !_preparing)
-                                      OutlinedButton(
-                                        key: const Key('use_default_scheduler'),
-                                        onPressed: _busy
-                                            ? null
-                                            : _useDefaultScheduler,
-                                        child: Text(
-                                          strings.readerUseFastestScheduler,
-                                        ),
-                                      ),
-                                    if (_codecRuntimeRefused &&
-                                        _caps == null &&
-                                        !_preparing)
-                                      OutlinedButton(
-                                        key: const Key('use_default_decoder'),
-                                        onPressed: _busy
-                                            ? null
-                                            : _useDefaultDecoder,
-                                        child: Text(
-                                          strings.readerUseDefaultDecoder,
-                                        ),
-                                      ),
-                                    if (_missingCachedModel)
-                                      OutlinedButton(
-                                        onPressed: _busy ? null : _openSettings,
-                                        child: Text(strings.readerChooseModel),
-                                      ),
                                   ],
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        if (_sharedPending != null) ...[
-                          Text(
-                            strings.readerSharedPreview(
-                              '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
-                            ),
-                            key: const Key('shared_text_preview'),
-                          ),
-                          Wrap(
-                            children: [
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _finishSharedText(use: true),
-                                child: Text(strings.readerUseSharedText),
                               ),
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _finishSharedText(use: false),
-                                child: Text(strings.readerDiscardSharedText),
-                              ),
-                            ],
-                          ),
-                        ],
-                        DecoratedBox(
-                          key: const Key('book_block'),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: colors.outlineVariant),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final focus = IconButton(
-                                      key: const Key('enter_focus'),
-                                      tooltip: strings.readerFocus,
-                                      onPressed: _hasReadableText
-                                          ? () => setState(
-                                              () => _focusMode = true,
-                                            )
-                                          : null,
-                                      icon: const Icon(Icons.fullscreen),
-                                    );
-                                    final title = Text(
-                                      _importedBook == null
-                                          ? strings.readerReadAloud
-                                          : _importedBook!.title.isEmpty
-                                          ? strings.readerYourBook
-                                          : _importedBook!.title,
-                                      style: type.titleLarge,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    );
-                                    if (!Platform.isWindows &&
-                                        !Platform.isAndroid &&
-                                        widget.androidEpubImport == null) {
-                                      return Row(
-                                        children: [
-                                          Expanded(child: title),
-                                          focus,
-                                        ],
-                                      );
-                                    }
-                                    final openBook = Tooltip(
-                                      message: strings.readerOpenEpub,
-                                      child: FilledButton.tonalIcon(
-                                        onPressed: _busy ? null : _openEpub,
-                                        icon: const Icon(Icons.book_outlined),
-                                        label: Text(
-                                          _importedBook == null
-                                              ? strings.readerOpenBook
-                                              : strings.readerChangeBook,
-                                        ),
-                                      ),
-                                    );
-                                    if (constraints.maxWidth /
-                                            MediaQuery.textScalerOf(context)
-                                                .scale(1) <
-                                        300) {
-                                      return Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          title,
-                                          Wrap(
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            children: [openBook, focus],
-                                          ),
-                                        ],
-                                      );
-                                    }
-                                    return Row(
-                                      children: [
-                                        Expanded(child: title),
-                                        openBook,
-                                        focus,
-                                      ],
-                                    );
-                                  },
+                            ),
+                            const SizedBox(height: 16),
+                            if (_sharedPending != null) ...[
+                              Text(
+                                strings.readerSharedPreview(
+                                  '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
                                 ),
-                                if (widget.offlineExportEnabledOverride ??
-                                    (Platform.isWindows || Platform.isAndroid))
-                                  OutlinedButton.icon(
-                                    key: const Key('export_book'),
-                                    onPressed:
-                                        !_busy && _caps?['cancellable'] == true
-                                        ? _exportOfflineBook
-                                        : null,
-                                    icon: const Icon(Icons.download_outlined),
-                                    label: Text(strings.readerExportAudiobook),
+                                key: const Key('shared_text_preview'),
+                              ),
+                              Wrap(
+                                children: [
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _finishSharedText(use: true),
+                                    child: Text(strings.readerUseSharedText),
                                   ),
-                                if (_pendingExport != null &&
-                                    _offlineExport == null &&
-                                    Platform.isAndroid)
-                                  OutlinedButton.icon(
-                                    key: const Key('continue_export'),
-                                    onPressed:
-                                        !_busy && _caps?['cancellable'] == true
-                                        ? () => unawaited(
-                                            _continueAndroidExport(),
-                                          )
-                                        : null,
-                                    icon: const Icon(Icons.play_arrow_outlined),
-                                    label: Text(
-                                      strings.readerContinueExport(
-                                        _pendingExport!.title.isEmpty
-                                            ? strings.readerExportAudiobook
-                                            : _pendingExport!.title,
-                                      ),
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _finishSharedText(use: false),
+                                    child: Text(
+                                      strings.readerDiscardSharedText,
                                     ),
                                   ),
-                                const SizedBox(height: 12),
-                                if (_importedBook != null &&
-                                    _importedBook!.chapterOffsets.length ==
-                                        _importedBook!
-                                            .chapterTitles
-                                            .length) ...[
-                                  Row(
-                                    children: [
-                                      IconButton(
-                                        tooltip: strings.readerPreviousChapter,
-                                        onPressed: _chapter > 0
-                                            ? () => _viewChapter(_chapter - 1)
-                                            : null,
-                                        icon: const Icon(Icons.chevron_left),
-                                      ),
-                                      Expanded(
-                                        child: OutlinedButton.icon(
-                                          key: const Key('chapter'),
-                                          onPressed: _showChapterPicker,
-                                          icon: const Icon(
-                                            Icons.menu_book_outlined,
-                                          ),
-                                          label: Text(
-                                            strings.readerChapterNumber(
-                                              _chapter + 1,
-                                              _importedBook!
-                                                  .chapterTitles
-                                                  .length,
-                                              _importedBook!
-                                                  .chapterTitles[_chapter],
+                                ],
+                              ),
+                            ],
+                            DecoratedBox(
+                              key: const Key('book_block'),
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: colors.outlineVariant,
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    LayoutBuilder(
+                                      builder: (context, constraints) {
+                                        final focus = IconButton(
+                                          key: const Key('enter_focus'),
+                                          tooltip: strings.readerFocus,
+                                          onPressed: _hasReadableText
+                                              ? () => setState(
+                                                  () => _focusMode = true,
+                                                )
+                                              : null,
+                                          icon: const Icon(Icons.fullscreen),
+                                        );
+                                        final title = Text(
+                                          _importedBook == null
+                                              ? strings.readerReadAloud
+                                              : _importedBook!.title.isEmpty
+                                              ? strings.readerYourBook
+                                              : _importedBook!.title,
+                                          style: type.titleLarge,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        );
+                                        if (!Platform.isWindows &&
+                                            !Platform.isAndroid &&
+                                            widget.androidEpubImport == null) {
+                                          return Row(
+                                            children: [
+                                              Expanded(child: title),
+                                              focus,
+                                            ],
+                                          );
+                                        }
+                                        final openBook = Tooltip(
+                                          message: strings.readerOpenEpub,
+                                          child: FilledButton.tonalIcon(
+                                            onPressed: _busy ? null : _openEpub,
+                                            icon: const Icon(
+                                              Icons.book_outlined,
                                             ),
+                                            label: Text(
+                                              _importedBook == null
+                                                  ? strings.readerOpenBook
+                                                  : strings.readerChangeBook,
+                                            ),
+                                          ),
+                                        );
+                                        if (constraints.maxWidth /
+                                                MediaQuery.textScalerOf(context)
+                                                    .scale(1) <
+                                            300) {
+                                          return Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              title,
+                                              Wrap(
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [openBook, focus],
+                                              ),
+                                            ],
+                                          );
+                                        }
+                                        return Row(
+                                          children: [
+                                            Expanded(child: title),
+                                            openBook,
+                                            focus,
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                    if (widget.offlineExportEnabledOverride ??
+                                        (Platform.isWindows ||
+                                            Platform.isAndroid))
+                                      OutlinedButton.icon(
+                                        key: const Key('export_book'),
+                                        onPressed:
+                                            !_busy &&
+                                                _caps?['cancellable'] == true
+                                            ? _exportOfflineBook
+                                            : null,
+                                        icon: const Icon(
+                                          Icons.download_outlined,
+                                        ),
+                                        label: Text(
+                                          strings.readerExportAudiobook,
+                                        ),
+                                      ),
+                                    if (_pendingExport != null &&
+                                        _offlineExport == null &&
+                                        Platform.isAndroid)
+                                      OutlinedButton.icon(
+                                        key: const Key('continue_export'),
+                                        onPressed:
+                                            !_busy &&
+                                                _caps?['cancellable'] == true
+                                            ? () => unawaited(
+                                                _continueAndroidExport(),
+                                              )
+                                            : null,
+                                        icon: const Icon(
+                                          Icons.play_arrow_outlined,
+                                        ),
+                                        label: Text(
+                                          strings.readerContinueExport(
+                                            _pendingExport!.title.isEmpty
+                                                ? strings.readerExportAudiobook
+                                                : _pendingExport!.title,
+                                          ),
+                                        ),
+                                      ),
+                                    const SizedBox(height: 12),
+                                    if (_importedBook != null &&
+                                        _importedBook!.chapterOffsets.length ==
+                                            _importedBook!
+                                                .chapterTitles
+                                                .length) ...[
+                                      Row(
+                                        children: [
+                                          IconButton(
+                                            tooltip:
+                                                strings.readerPreviousChapter,
+                                            onPressed: _chapter > 0
+                                                ? () =>
+                                                      _viewChapter(_chapter - 1)
+                                                : null,
+                                            icon: const Icon(
+                                              Icons.chevron_left,
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: OutlinedButton.icon(
+                                              key: const Key('chapter'),
+                                              onPressed: _showChapterPicker,
+                                              icon: const Icon(
+                                                Icons.menu_book_outlined,
+                                              ),
+                                              label: Text(
+                                                strings.readerChapterNumber(
+                                                  _chapter + 1,
+                                                  _importedBook!
+                                                      .chapterTitles
+                                                      .length,
+                                                  _importedBook!
+                                                      .chapterTitles[_chapter],
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: strings.readerNextChapter,
+                                            onPressed:
+                                                _chapter + 1 <
+                                                    _importedBook!
+                                                        .chapterTitles
+                                                        .length
+                                                ? () =>
+                                                      _viewChapter(_chapter + 1)
+                                                : null,
+                                            icon: const Icon(
+                                              Icons.chevron_right,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (_importedBook!.chapterTitles.length >
+                                          1)
+                                        SwitchListTile(
+                                          key: const Key('read_to_end'),
+                                          contentPadding: EdgeInsets.zero,
+                                          title: Text(strings.readerReadToEnd),
+                                          subtitle: Text(
+                                            _readToEnd
+                                                ? strings.readerAllChaptersHint
+                                                : strings.readerThisChapterHint,
+                                          ),
+                                          value: _readToEnd,
+                                          onChanged: _busy
+                                              ? null
+                                              : (value) => setState(
+                                                  () => _readToEnd = value,
+                                                ),
+                                        ),
+                                      Wrap(
+                                        key: const Key(
+                                          'chapter_follow_controls',
+                                        ),
+                                        spacing: 12,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          if (_followingGeneration &&
+                                              _follower != null &&
+                                              _follower!.valid &&
+                                              _followReading)
+                                            Text(
+                                              strings.readerFollowGenerated,
+                                              key: const Key(
+                                                'generation_follow_label',
+                                              ),
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall,
+                                            ),
+                                          if (_followingHandoff &&
+                                              _follower != null &&
+                                              _follower!.valid &&
+                                              _followReading)
+                                            Text(
+                                              strings.readerFollowOutput,
+                                              key: const Key(
+                                                'handoff_follow_label',
+                                              ),
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall,
+                                            ),
+                                          if (_follower != null &&
+                                              !_followReading &&
+                                              _follower!.valid &&
+                                              !_follower!.suspended)
+                                            TextButton.icon(
+                                              key: const Key(
+                                                'resume_following',
+                                              ),
+                                              onPressed: _resumeFollowing,
+                                              icon: const Icon(
+                                                Icons.my_location,
+                                              ),
+                                              label: Text(
+                                                strings.readerFollowReading,
+                                              ),
+                                            ),
+                                          if (_busy &&
+                                              _control != null &&
+                                              _cancellable)
+                                            TextButton.icon(
+                                              key: const Key(
+                                                'read_selected_chapter',
+                                              ),
+                                              onPressed:
+                                                  _gate.stopRequested ||
+                                                      _gate.terminal
+                                                  ? null
+                                                  : _restartAtChapter,
+                                              icon: const Icon(
+                                                Icons.play_arrow,
+                                              ),
+                                              label: Text(
+                                                strings.readerFromChapter,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        key: const Key('text_block'),
+                                        height: _textBlockHeight(context),
+                                        padding: const EdgeInsets.all(16),
+                                        decoration: BoxDecoration(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .surfaceContainerLow,
+                                          borderRadius: BorderRadius.circular(
+                                            16,
+                                          ),
+                                        ),
+                                        child: _chapterView(_importedBook!),
+                                      ),
+                                    ] else
+                                      SizedBox(
+                                        key: const Key('text_block'),
+                                        // Collapsed, the field fills the room the
+                                        // play area gave back (#1388).
+                                        height: _playerCollapsed
+                                            ? _textBlockHeight(context)
+                                            : null,
+                                        child: TextField(
+                                          key: const Key('text'),
+                                          controller: _text,
+                                          // The passage remains reading content when editing is locked.
+                                          style: TextStyle(
+                                            color: colors.onSurface,
+                                          ),
+                                          minLines: _playerCollapsed ? null : 4,
+                                          maxLines: _playerCollapsed
+                                              ? null
+                                              : 12,
+                                          expands: _playerCollapsed,
+                                          textAlignVertical:
+                                              TextAlignVertical.top,
+                                          keyboardType: TextInputType.multiline,
+                                          enabled: !_busy,
+                                          onChanged: (_) => setState(() {
+                                            _importedBook = null;
+                                          }),
+                                          decoration: InputDecoration(
+                                            labelText: strings.readerText,
+                                            labelStyle: TextStyle(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                            filled: true,
+                                            fillColor:
+                                                colors.surfaceContainerHighest,
+                                            alignLabelWithHint: true,
+                                            border: const OutlineInputBorder(),
+                                          ),
+                                        ),
+                                      ),
+                                    LayoutBuilder(
+                                      builder: (context, constraints) {
+                                        final count = Text(
+                                          _importedBook == null
+                                              ? strings.readerCharacters(
+                                                  _countedCharacters,
+                                                )
+                                              : _readToEnd
+                                              ? strings.readerChapterCharacters(
+                                                  _countedCharacters,
+                                                )
+                                              : strings
+                                                    .readerCurrentChapterCharacters(
+                                                      _countedCharacters,
+                                                    ),
+                                          key: const Key('char_count'),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
+                                        );
+                                        final actions = [
+                                          TextButton(
+                                            onPressed: _busy
+                                                ? null
+                                                : _pasteText,
+                                            child: Text(strings.readerPaste),
+                                          ),
+                                          TextButton(
+                                            onPressed:
+                                                _busy || _text.text.isEmpty
+                                                ? null
+                                                : _clearText,
+                                            child: Text(strings.readerClear),
+                                          ),
+                                        ];
+                                        if (constraints.maxWidth /
+                                                MediaQuery.textScalerOf(context)
+                                                    .scale(1) <
+                                            300) {
+                                          return Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              count,
+                                              Wrap(children: actions),
+                                            ],
+                                          );
+                                        }
+                                        return Row(
+                                          children: [
+                                            Expanded(child: count),
+                                            ...actions,
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Card.outlined(
+                              key: const Key('advanced_panel'),
+                              margin: EdgeInsets.zero,
+                              color: colors.surfaceContainerLow,
+                              clipBehavior: Clip.antiAlias,
+                              child: ExpansionTile(
+                                key: const Key('advanced_controls'),
+                                leading: const Icon(Icons.tune),
+                                shape: const Border(),
+                                collapsedShape: const Border(),
+                                childrenPadding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  16,
+                                ),
+                                initiallyExpanded: _frameSelected,
+                                title: Text(strings.readerAdvanced),
+                                subtitle: Text(strings.readerSteeringStreaming),
+                                children: [
+                                  SwitchListTile(
+                                    key: const Key('playback_diagnostics'),
+                                    title: Text(strings.readerDiagnostics),
+                                    subtitle: Text(
+                                      strings.readerDiagnosticsHint,
+                                    ),
+                                    value: _playbackDiagnostics,
+                                    onChanged: _busy
+                                        ? null
+                                        : (value) => setState(
+                                            () => _playbackDiagnostics = value,
+                                          ),
+                                  ),
+                                  if (_presetsAvailable ||
+                                      _steeringPreset != null)
+                                    DropdownButtonFormField<String>(
+                                      key: const Key('steering_preset'),
+                                      initialValue: _steeringPreset ?? '',
+                                      isExpanded: true,
+                                      itemHeight: null,
+                                      selectedItemBuilder: (context) => [
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            strings.readerManualSteering,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(strings.readerAngry),
+                                        ),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(strings.readerFearful),
+                                        ),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(strings.readerSad),
+                                        ),
+                                      ],
+                                      decoration: InputDecoration(
+                                        labelText: strings.readerEmotion,
+                                        helperText: strings.readerEmotionHint,
+                                        helperMaxLines: 3,
                                       ),
-                                      IconButton(
-                                        tooltip: strings.readerNextChapter,
-                                        onPressed:
-                                            _chapter + 1 <
-                                                _importedBook!
-                                                    .chapterTitles
-                                                    .length
-                                            ? () => _viewChapter(_chapter + 1)
-                                            : null,
-                                        icon: const Icon(Icons.chevron_right),
-                                      ),
-                                    ],
-                                  ),
-                                  if (_importedBook!.chapterTitles.length > 1)
-                                    SwitchListTile(
-                                      key: const Key('read_to_end'),
-                                      contentPadding: EdgeInsets.zero,
-                                      title: Text(strings.readerReadToEnd),
-                                      subtitle: Text(
-                                        _readToEnd
-                                            ? strings.readerAllChaptersHint
-                                            : strings.readerThisChapterHint,
-                                      ),
-                                      value: _readToEnd,
+                                      items: [
+                                        DropdownMenuItem(
+                                          value: '',
+                                          child: Text(
+                                            strings.readerManualSteering,
+                                          ),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'angry',
+                                          child: Text(strings.readerAngry),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'fear',
+                                          child: Text(strings.readerFearful),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'sad',
+                                          child: Text(strings.readerSad),
+                                        ),
+                                      ],
                                       onChanged: _busy
                                           ? null
-                                          : (value) => setState(
-                                              () => _readToEnd = value,
-                                            ),
+                                          : (value) => setState(() {
+                                              _steeringPreset =
+                                                  value == null || value.isEmpty
+                                                  ? null
+                                                  : value;
+                                            }),
                                     ),
-                                  Wrap(
-                                    key: const Key('chapter_follow_controls'),
-                                    spacing: 12,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: [
-                                      if (_followingGeneration &&
-                                          _follower != null &&
-                                          _follower!.valid &&
-                                          _followReading)
-                                        Text(
-                                          strings.readerFollowGenerated,
-                                          key: const Key(
-                                            'generation_follow_label',
-                                          ),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall,
-                                        ),
-                                      if (_followingHandoff &&
-                                          _follower != null &&
-                                          _follower!.valid &&
-                                          _followReading)
-                                        Text(
-                                          strings.readerFollowOutput,
-                                          key: const Key(
-                                            'handoff_follow_label',
-                                          ),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall,
-                                        ),
-                                      if (_follower != null &&
-                                          !_followReading &&
-                                          _follower!.valid &&
-                                          !_follower!.suspended)
-                                        TextButton.icon(
-                                          key: const Key('resume_following'),
-                                          onPressed: _resumeFollowing,
-                                          icon: const Icon(Icons.my_location),
-                                          label: Text(
-                                            strings.readerFollowReading,
-                                          ),
-                                        ),
-                                      if (_busy &&
-                                          _control != null &&
-                                          _cancellable)
-                                        TextButton.icon(
-                                          key: const Key(
-                                            'read_selected_chapter',
-                                          ),
-                                          onPressed:
-                                              _gate.stopRequested ||
-                                                  _gate.terminal
-                                              ? null
-                                              : _restartAtChapter,
-                                          icon: const Icon(Icons.play_arrow),
-                                          label: Text(
-                                            strings.readerFromChapter,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    key: const Key('text_block'),
-                                    height: _textBlockHeight(context),
-                                    padding: const EdgeInsets.all(16),
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .surfaceContainerLow,
-                                      borderRadius: BorderRadius.circular(16),
+                                  TextField(
+                                    key: const Key('steering'),
+                                    controller: _steering,
+                                    enabled:
+                                        !_busy &&
+                                        steeringAvailable &&
+                                        _steeringPreset == null,
+                                    decoration: InputDecoration(
+                                      labelText: strings.readerSteeringUrl,
+                                      helperText: strings.readerSteeringUrlHint,
+                                      helperMaxLines: 2,
                                     ),
-                                    child: _chapterView(_importedBook!),
                                   ),
-                                ] else
-                                  SizedBox(
-                                    key: const Key('text_block'),
-                                    // Collapsed, the field fills the room the
-                                    // play area gave back (#1388).
-                                    height: _playerCollapsed
-                                        ? _textBlockHeight(context)
-                                        : null,
-                                    child: TextField(
-                                      key: const Key('text'),
-                                      controller: _text,
-                                      // The passage remains reading content when editing is locked.
-                                      style: TextStyle(color: colors.onSurface),
-                                      minLines: _playerCollapsed ? null : 4,
-                                      maxLines: _playerCollapsed ? null : 12,
-                                      expands: _playerCollapsed,
-                                      textAlignVertical: TextAlignVertical.top,
-                                      keyboardType: TextInputType.multiline,
-                                      enabled: !_busy,
-                                      onChanged: (_) => setState(() {
-                                        _importedBook = null;
-                                      }),
+                                  if (_adaptiveTrial)
+                                    Text(strings.readerAdaptiveNoFollow),
+                                  if (supportsAllFrameStreaming(_schema, _caps))
+                                    DropdownButtonFormField<String>(
+                                      key: const Key('stream_unit'),
+                                      isExpanded: true,
+                                      itemHeight: null,
+                                      initialValue: _streamSelected,
                                       decoration: InputDecoration(
-                                        labelText: strings.readerText,
-                                        labelStyle: TextStyle(
-                                          color: colors.onSurfaceVariant,
+                                        labelText: strings.readerStreamingMode,
+                                      ),
+                                      items: [
+                                        DropdownMenuItem(
+                                          value: 'chunk',
+                                          child: Text(
+                                            strings.readerCompleteChunks,
+                                          ),
                                         ),
-                                        filled: true,
-                                        fillColor:
-                                            colors.surfaceContainerHighest,
-                                        alignLabelWithHint: true,
-                                        border: const OutlineInputBorder(),
-                                      ),
-                                    ),
-                                  ),
-                                LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final count = Text(
-                                      _importedBook == null
-                                          ? strings.readerCharacters(
-                                              _countedCharacters,
-                                            )
-                                          : _readToEnd
-                                          ? strings.readerChapterCharacters(
-                                              _countedCharacters,
-                                            )
-                                          : strings
-                                                .readerCurrentChapterCharacters(
-                                                  _countedCharacters,
-                                                ),
-                                      key: const Key('char_count'),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall,
-                                    );
-                                    final actions = [
-                                      TextButton(
-                                        onPressed: _busy ? null : _pasteText,
-                                        child: Text(strings.readerPaste),
-                                      ),
-                                      TextButton(
-                                        onPressed: _busy || _text.text.isEmpty
-                                            ? null
-                                            : _clearText,
-                                        child: Text(strings.readerClear),
-                                      ),
-                                    ];
-                                    if (constraints.maxWidth /
-                                            MediaQuery.textScalerOf(context)
-                                                .scale(1) <
-                                        300) {
-                                      return Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          count,
-                                          Wrap(children: actions),
-                                        ],
-                                      );
-                                    }
-                                    return Row(
-                                      children: [
-                                        Expanded(child: count),
-                                        ...actions,
+                                        DropdownMenuItem(
+                                          value: 'frame',
+                                          child: Text(strings.readerFirstFrame),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'frame_all',
+                                          child: Text(strings.readerAllFrames),
+                                        ),
                                       ],
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Card.outlined(
-                          key: const Key('advanced_panel'),
-                          margin: EdgeInsets.zero,
-                          color: colors.surfaceContainerLow,
-                          clipBehavior: Clip.antiAlias,
-                          child: ExpansionTile(
-                            key: const Key('advanced_controls'),
-                            leading: const Icon(Icons.tune),
-                            shape: const Border(),
-                            collapsedShape: const Border(),
-                            childrenPadding: const EdgeInsets.fromLTRB(
-                              16,
-                              0,
-                              16,
-                              16,
-                            ),
-                            initiallyExpanded: _frameSelected,
-                            title: Text(strings.readerAdvanced),
-                            subtitle: Text(strings.readerSteeringStreaming),
-                            children: [
-                              SwitchListTile(
-                                key: const Key('playback_diagnostics'),
-                                title: Text(strings.readerDiagnostics),
-                                subtitle: Text(strings.readerDiagnosticsHint),
-                                value: _playbackDiagnostics,
-                                onChanged: _busy
-                                    ? null
-                                    : (value) => setState(
-                                        () => _playbackDiagnostics = value,
+                                      onChanged: _busy || _savingStreamChoice
+                                          ? null
+                                          : (value) {
+                                              if (value != null)
+                                                _chooseStreamUnit(value);
+                                            },
+                                    ),
+                                  if (!supportsAllFrameStreaming(
+                                    _schema,
+                                    _caps,
+                                  ))
+                                    SwitchListTile(
+                                      key: const Key('frame_streaming'),
+                                      title: Text(strings.readerStartSooner),
+                                      subtitle: Text(
+                                        strings.readerStartSoonerHint,
                                       ),
+                                      value: _frameSelected,
+                                      onChanged:
+                                          !_busy &&
+                                              !_savingStreamChoice &&
+                                              _caps != null &&
+                                              (supportsFrameStreaming(
+                                                    _schema,
+                                                    _caps,
+                                                  ) ||
+                                                  _frameSelected)
+                                          ? (value) => _chooseStreamUnit(
+                                              value ? 'frame' : 'chunk',
+                                            )
+                                          : null,
+                                    ),
+                                  if (_caps != null &&
+                                      !supportsFrameStreaming(_schema, _caps))
+                                    Text(
+                                      strings.readerEarlierPlaybackUnavailable,
+                                    ),
+                                ],
                               ),
-                              if (_presetsAvailable || _steeringPreset != null)
-                                DropdownButtonFormField<String>(
-                                  key: const Key('steering_preset'),
-                                  initialValue: _steeringPreset ?? '',
-                                  isExpanded: true,
-                                  itemHeight: null,
-                                  selectedItemBuilder: (context) => [
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        strings.readerManualSteering,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(strings.readerAngry),
-                                    ),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(strings.readerFearful),
-                                    ),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(strings.readerSad),
-                                    ),
-                                  ],
-                                  decoration: InputDecoration(
-                                    labelText: strings.readerEmotion,
-                                    helperText: strings.readerEmotionHint,
-                                    helperMaxLines: 3,
-                                  ),
-                                  items: [
-                                    DropdownMenuItem(
-                                      value: '',
-                                      child: Text(strings.readerManualSteering),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'angry',
-                                      child: Text(strings.readerAngry),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'fear',
-                                      child: Text(strings.readerFearful),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'sad',
-                                      child: Text(strings.readerSad),
-                                    ),
-                                  ],
-                                  onChanged: _busy
-                                      ? null
-                                      : (value) => setState(() {
-                                          _steeringPreset =
-                                              value == null || value.isEmpty
-                                              ? null
-                                              : value;
-                                        }),
-                                ),
-                              TextField(
-                                key: const Key('steering'),
-                                controller: _steering,
-                                enabled:
-                                    !_busy &&
-                                    steeringAvailable &&
-                                    _steeringPreset == null,
-                                decoration: InputDecoration(
-                                  labelText: strings.readerSteeringUrl,
-                                  helperText: strings.readerSteeringUrlHint,
-                                  helperMaxLines: 2,
+                            ),
+                            if (_pendingCount != null && _pendingCount! > 0)
+                              TextButton(
+                                onPressed: _busy ? null : _openReads,
+                                child: Text(
+                                  strings.readerPendingCount(_pendingCount!),
                                 ),
                               ),
-                              if (_adaptiveTrial)
-                                Text(strings.readerAdaptiveNoFollow),
-                              if (supportsAllFrameStreaming(_schema, _caps))
-                                DropdownButtonFormField<String>(
-                                  key: const Key('stream_unit'),
-                                  isExpanded: true,
-                                  itemHeight: null,
-                                  initialValue: _streamSelected,
-                                  decoration: InputDecoration(
-                                    labelText: strings.readerStreamingMode,
-                                  ),
-                                  items: [
-                                    DropdownMenuItem(
-                                      value: 'chunk',
-                                      child: Text(strings.readerCompleteChunks),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'frame',
-                                      child: Text(strings.readerFirstFrame),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'frame_all',
-                                      child: Text(strings.readerAllFrames),
-                                    ),
-                                  ],
-                                  onChanged: _busy || _savingStreamChoice
-                                      ? null
-                                      : (value) {
-                                          if (value != null)
-                                            _chooseStreamUnit(value);
-                                        },
+                            if (_epubImporting &&
+                                (Platform.isAndroid ||
+                                    widget.androidEpubImport != null))
+                              TextButton(
+                                onPressed: () => _cancelEpubImport(),
+                                child: Text(strings.readerStopEpubImport),
+                              ),
+                            if (_pendingError != null)
+                              Text(
+                                _readerMessage(strings, _pendingError!),
+                                key: const Key('pending_error'),
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
                                 ),
-                              if (!supportsAllFrameStreaming(_schema, _caps))
-                                SwitchListTile(
-                                  key: const Key('frame_streaming'),
-                                  title: Text(strings.readerStartSooner),
-                                  subtitle: Text(strings.readerStartSoonerHint),
-                                  value: _frameSelected,
-                                  onChanged:
-                                      !_busy &&
-                                          !_savingStreamChoice &&
-                                          _caps != null &&
-                                          (supportsFrameStreaming(
-                                                _schema,
-                                                _caps,
-                                              ) ||
-                                              _frameSelected)
-                                      ? (value) => _chooseStreamUnit(
-                                          value ? 'frame' : 'chunk',
-                                        )
-                                      : null,
-                                ),
-                              if (_caps != null &&
-                                  !supportsFrameStreaming(_schema, _caps))
-                                Text(strings.readerEarlierPlaybackUnavailable),
-                            ],
-                          ),
+                              ),
+                          ],
                         ),
-                        if (_pendingCount != null && _pendingCount! > 0)
-                          TextButton(
-                            onPressed: _busy ? null : _openReads,
-                            child: Text(
-                              strings.readerPendingCount(_pendingCount!),
-                            ),
-                          ),
-                        if (_epubImporting &&
-                            (Platform.isAndroid ||
-                                widget.androidEpubImport != null))
-                          TextButton(
-                            onPressed: () => _cancelEpubImport(),
-                            child: Text(strings.readerStopEpubImport),
-                          ),
-                        if (_pendingError != null)
-                          Text(
-                            _readerMessage(strings, _pendingError!),
-                            key: const Key('pending_error'),
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ),

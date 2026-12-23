@@ -91,6 +91,7 @@ class CompactPlayerRow extends StatelessWidget {
     this.onSeeking,
     this.onSeek,
     this.trailing = const [],
+    this.sliderKey,
   });
 
   final bool playing;
@@ -109,6 +110,10 @@ class CompactPlayerRow extends StatelessWidget {
   final String time;
   final String? timeSemantics;
   final List<Widget> trailing;
+
+  /// Keeps the slider, and a drag in progress, when a width change moves it
+  /// between the one-line and two-line shapes. The caller owns it.
+  final GlobalKey? sliderKey;
 
   /// The least usable track the slider keeps (fine enough to drag a long
   /// read), and the slider's own insets around that track.
@@ -148,6 +153,7 @@ class CompactPlayerRow extends StatelessWidget {
     ];
     final slider = Expanded(
       child: Semantics(
+        key: sliderKey,
         label: positionLabel,
         child: Slider(
           key: const Key('player_position'),
@@ -281,6 +287,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       ? _duration
       : _metadataDuration ?? Duration.zero;
   double? _dragMs;
+  final _sliderKey = GlobalKey();
   bool _playing = false;
   bool _ended = false;
   bool _closing = false;
@@ -408,7 +415,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     await audio.resume();
   }
 
-  Future<void> _seek(Duration position) async {
+  Future<void> _seek(Duration position, {bool atEnd = false}) async {
     await _open();
     final audio = _audio;
     if (audio == null || _closing || identical(_failedAudio, audio)) return;
@@ -418,7 +425,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     // A drag to the very end leaves the read ended, as playing to the end
     // does: the next Play starts again from 0:00.
     final total = _totalDuration;
-    _ended = total > Duration.zero && position >= total;
+    _ended = atEnd || (total > Duration.zero && position >= total);
   }
 
   /// Where pending skips will land. Quick taps add up: each one moves from
@@ -590,12 +597,21 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
           onSeek: canMove
               ? (value) {
                   _dragMs = null;
-                  _run(() => _seek(Duration(milliseconds: value.round())));
+                  // A release at the slider's end is the end, even where the
+                  // player's own length is a little longer than the header's.
+                  final atEnd = value >= maxMs;
+                  _run(
+                    () => _seek(
+                      Duration(milliseconds: value.round()),
+                      atEnd: atEnd,
+                    ),
+                  );
                 }
               : null,
           time: strings.playerTimeDisplay(elapsed, total),
           timeSemantics: strings.playerTimeSemantics(elapsed, total),
           trailing: widget.trailing,
+          sliderKey: _sliderKey,
         ),
         if (_error != null)
           Semantics(

@@ -2651,17 +2651,51 @@ void main() {
     IconButton rowButton(WidgetTester tester, String key) =>
         tester.widget<IconButton>(inRow(find.byKey(Key(key))));
 
-    /// The stored preferences; a save renaming over the file reads as empty,
-    /// and the caller's wait tries again.
-    Map<String, Object?> readerUi(Harness harness) {
-      try {
+    /// The stored preferences, once every write the page asked for is done.
+    /// The writes run in the test's zone, so the wait pumps until they settle.
+    Future<Map<String, Object?>> savedUi(
+      Harness harness, [
+      SettingsStore? store,
+    ]) async {
+      final page = harness.tester.state(find.byType(ReadPage)) as dynamic;
+      var settled = false;
+      (page.readerUiSettled as Future<void>).whenComplete(() => settled = true);
+      for (var i = 0; i < 300 && !settled; i++) {
+        await harness.tick();
+      }
+      expect(settled, isTrue, reason: 'the preference writes settled');
+      return (await harness.tester.runAsync(() async {
+        if (store != null) return store.load();
         final file = harness.readerUiFile;
         return file.existsSync()
-            ? (jsonDecode(file.readAsStringSync()) as Map).cast()
-            : {};
-      } on Object {
-        return {};
-      }
+            ? (jsonDecode(file.readAsStringSync()) as Map)
+                  .cast<String, Object?>()
+            : <String, Object?>{};
+      }))!;
+    }
+
+    /// The live row's count, bar and label show that no read is being made.
+    void expectNoReadCount(WidgetTester tester) {
+      final slider = tester.widget<Slider>(
+        inRow(find.byKey(const Key('player_position'))),
+      );
+      // The bar is empty (a zero max reaches the slider as 1).
+      expect(slider.value, 0);
+      expect(
+        tester.widget<Text>(inRow(find.byKey(const Key('player_time')))).data,
+        '',
+      );
+      expect(
+        tester
+            .getSemantics(inRow(find.byKey(const Key('player_position'))))
+            .label,
+        contains(
+          lookupAppLocalizations(
+            Localizations.maybeLocaleOf(tester.element(collapsed)) ??
+                const Locale('en'),
+          ).playerNothingPlaying,
+        ),
+      );
     }
 
     testWidgets(
@@ -2696,10 +2730,7 @@ void main() {
           expect(inRow(find.bySemanticsLabel('Not saved')), findsOneWidget);
           expect(inRow(find.byTooltip('Save read')), findsOneWidget);
           expect(inRow(find.byTooltip('Discard read')), findsOneWidget);
-          await waitUntil(
-            harness,
-            () => readerUi(harness)['player_collapsed'] == true,
-          );
+          expect((await savedUi(harness))['player_collapsed'], true);
 
           await tapKey(harness, 'collapsed_save');
           final library = SavedReads(harness.root);
@@ -2753,10 +2784,7 @@ void main() {
           expect(collapsed, findsNothing);
           expect(find.byKey(const Key('activity_controls')), findsOneWidget);
           await harness.waitSpeakReady();
-          await waitUntil(
-            harness,
-            () => readerUi(harness)['player_collapsed'] == false,
-          );
+          expect((await savedUi(harness))['player_collapsed'], false);
         } finally {
           await harness.close();
         }
@@ -2785,14 +2813,11 @@ void main() {
           contains('No read is playing'),
         );
         await tapKey(harness, 'player_expand');
-        Map<String, Object?>? saved;
-        for (var i = 0; i < 300; i++) {
-          await harness.tick();
-          saved = await tester.runAsync(store.load);
-          if (saved?['player_collapsed'] == false) break;
-        }
         // The display language is kept beside the choice.
-        expect(saved, {'display_language': 'en', 'player_collapsed': false});
+        expect(await savedUi(harness, store), {
+          'display_language': 'en',
+          'player_collapsed': false,
+        });
       } finally {
         await harness.close();
       }
@@ -2928,56 +2953,91 @@ void main() {
       }
     });
 
-    testWidgets(
-      'AC5: an export shows its progress and Stop on the collapsed row',
-      (tester) async {
-        final temp = Directory.systemTemp.createTempSync('ggtts-export-1388-');
-        final finished = Completer<void>();
-        var started = false;
-        final job = OfflineBookExport.forTesting(
-          () => 7,
-          (token) => finished.completeError(GgttsException(-5, 'stopped')),
-          (_) {},
-          (_, render, input, work, output, token) {
-            started = true;
-            return finished.future;
-          },
-        );
-        final harness = await Harness.start(
-          tester,
-          seedSalt: true,
-          offlineExportEnabled: true,
-          offlineBookPicker: () async =>
-              '${temp.path}${Platform.pathSeparator}book.epub',
-          offlineSavePicker: () async =>
-              '${temp.path}${Platform.pathSeparator}book.flac',
-          offlineExportFactory: () => job,
-        );
-        try {
-          await tapKey(harness, 'player_collapse');
-          await tester.ensureVisible(find.byKey(const Key('export_book')));
-          await tester.tap(find.byKey(const Key('export_book')));
-          await waitUntil(harness, () => started);
-          await waitFound(
-            harness,
-            inRow(find.byKey(const Key('collapsed_status'))),
+    for (final width in [800.0, 317.0]) {
+      testWidgets(
+        'AC5: at $width dp an export after an unsaved read shows its progress '
+        'and Stop on the collapsed row, and no read count',
+        (tester) async {
+          final temp = Directory.systemTemp.createTempSync(
+            'ggtts-export-1388-',
           );
-          await waitUntil(
-            harness,
-            () => rowButton(tester, 'player_stop').onPressed != null,
+          final finished = Completer<void>();
+          var started = false;
+          final job = OfflineBookExport.forTesting(
+            () => 7,
+            (token) => finished.completeError(GgttsException(-5, 'stopped')),
+            (_) {},
+            (_, render, input, work, output, token) {
+              started = true;
+              return finished.future;
+            },
           );
-          expect(rowButton(tester, 'player_stop').tooltip, 'Stop export');
-          await tapKey(harness, 'player_stop');
-          await harness.waitText(
-            'Export stopped. Progress is kept for resuming.',
+          final audio = _PlayerAudio();
+          final harness = await Harness.start(
+            tester,
+            seedSalt: true,
+            realPending: true,
+            completedAudio: () => audio,
+            viewSize: Size(width, 700),
+            offlineExportEnabled: true,
+            offlineBookPicker: () async =>
+                '${temp.path}${Platform.pathSeparator}book.epub',
+            offlineSavePicker: () async =>
+                '${temp.path}${Platform.pathSeparator}book.flac',
+            offlineExportFactory: () => job,
           );
-          await tapKey(harness, 'player_expand');
-        } finally {
-          await harness.close();
-          temp.deleteSync(recursive: true);
-        }
-      },
-    );
+          try {
+            await harness.speak();
+            await finishRead(harness);
+            await harness.waitSpeakReady();
+            await tapKey(harness, 'player_collapse');
+            await tester.ensureVisible(find.byKey(const Key('export_book')));
+            await tester.tap(find.byKey(const Key('export_book')));
+            await waitUntil(harness, () => started);
+            await waitFound(
+              harness,
+              inRow(find.byKey(const Key('collapsed_status'))),
+            );
+            await waitUntil(
+              harness,
+              () => rowButton(tester, 'player_stop').onPressed != null,
+            );
+            expect(tester.takeException(), isNull);
+            expectNoReadCount(tester);
+            // Save, Discard, Stop and expand all show, each whole on screen;
+            // too narrow for one line, Save and Discard take their own.
+            for (final key in [
+              'collapsed_save',
+              'collapsed_discard',
+              'player_stop',
+              'player_expand',
+            ]) {
+              final rect = tester.getRect(inRow(find.byKey(Key(key))));
+              expect(rect.left, greaterThanOrEqualTo(0), reason: key);
+              expect(rect.right, lessThanOrEqualTo(width), reason: key);
+            }
+            expect(
+              inRow(find.byKey(const Key('collapsed_unsaved_line'))),
+              width < 344 ? findsOneWidget : findsNothing,
+            );
+            expect(rowButton(tester, 'player_stop').tooltip, 'Stop export');
+            await tapKey(harness, 'player_stop');
+            await waitFound(
+              harness,
+              inRow(
+                find.textContaining(
+                  'Export stopped. Progress is kept for resuming.',
+                ),
+              ),
+            );
+            await tapKey(harness, 'player_expand');
+          } finally {
+            await harness.close();
+            temp.deleteSync(recursive: true);
+          }
+        },
+      );
+    }
 
     testWidgets(
       'AC5: a model download shows its progress and Stop on the collapsed row',
@@ -2999,7 +3059,9 @@ void main() {
             final stop = rowButton(tester, 'player_stop');
             expect(stop.tooltip, 'Stop preparation');
             expect(stop.onPressed, isNotNull);
+            expectNoReadCount(tester);
             seen = true;
+            return true;
           },
         );
         try {
@@ -3017,6 +3079,154 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'AC5: Stop on the collapsed row stops a model download, which shows its '
+      'percent until then',
+      (tester) async {
+        final dir = Directory.systemTemp.createTempSync('ggtts-ui-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final store = SettingsStore(File('${dir.path}/reader-ui.json'));
+        await tester.runAsync(() => store.save({'player_collapsed': true}));
+        final harness = await Harness.start(
+          tester,
+          readerUi: () async => store,
+          downloadFirst: true,
+          whilePreparing: (harness) async {
+            final status = inRow(find.byKey(const Key('collapsed_status')));
+            await waitFound(harness, inRow(find.textContaining('50%')));
+            expect(status, findsOneWidget);
+            await waitUntil(
+              harness,
+              () => rowButton(tester, 'player_stop').onPressed != null,
+            );
+            await tapKey(harness, 'player_stop');
+            return false;
+          },
+        );
+        try {
+          await waitFound(
+            harness,
+            inRow(find.textContaining('Model preparation stopped.')),
+          );
+          expectNoReadCount(tester);
+          await tapKey(harness, 'player_expand');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets(
+      'AC1: inside ReadApp the collapse is kept in the app\'s preferences',
+      (tester) async {
+        final harness = await Harness.start(tester, throughReadApp: true);
+        try {
+          await tapKey(harness, 'player_collapse');
+          expect(collapsed, findsOneWidget);
+          expect((await savedUi(harness))['player_collapsed'], true);
+          await tapKey(harness, 'player_expand');
+          expect((await savedUi(harness))['player_collapsed'], false);
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets(
+      'AC6: a saved read replaying in the collapsed row shows Pause, labelled '
+      'Pause, no read count, and Stop',
+      (tester) async {
+        final harness = await Harness.start(
+          tester,
+          realPending: true,
+          replayTesting: true,
+          replayPlay: (path) async {},
+        );
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send('done');
+          await harness.waitSpeakReady();
+          await harness.tap('Save read');
+          await harness.waitText('Read saved.');
+          await harness.waitSpeakReady();
+          await tapKey(harness, 'player_collapse');
+          // The saved read's player fills the row; Speak is behind expand.
+          await tapKey(harness, 'player_expand');
+          await harness.speak();
+          await harness.waitText('Playing the saved read…');
+          await tapKey(harness, 'player_collapse');
+          await waitFound(harness, inRow(find.byKey(const Key('player_stop'))));
+          final play = rowButton(tester, 'player_play');
+          expect(play.tooltip, 'Pause');
+          expect((play.icon as Icon).icon, Icons.pause);
+          expectNoReadCount(tester);
+          expect(rowButton(tester, 'player_stop').onPressed, isNotNull);
+          await tapKey(harness, 'player_stop');
+          // Stopped, the saved read's player is back in the row.
+          await waitUntil(
+            harness,
+            () =>
+                inRow(find.byKey(const Key('player_stop'))).evaluate().isEmpty,
+          );
+          await tapKey(harness, 'player_expand');
+          await harness.waitText('Replay stopped.');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets('AC7: with the keyboard up the text block fits above it', (
+      tester,
+    ) async {
+      tester.view.padding = const FakeViewPadding(top: 24);
+      tester.view.viewPadding = const FakeViewPadding(top: 24);
+      final harness = await Harness.start(
+        tester,
+        viewSize: const Size(360, 780),
+      );
+      try {
+        await tapKey(harness, 'player_collapse');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pump();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final text = tester.getSize(find.byKey(const Key('text_block'))).height;
+        final appBar = tester.getRect(find.byType(AppBar)).bottom;
+        // The page between the app bar and the keyboard holds the text block
+        // and 48 dp more.
+        expect(text + 48, lessThanOrEqualTo(780 - 300 - appBar));
+        tester.view.resetViewInsets();
+        await tester.pump();
+        await tapKey(harness, 'player_expand');
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('AC7: a window 220 dp high keeps a usable text block', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        viewSize: const Size(700, 220),
+      );
+      try {
+        await tapKey(harness, 'player_collapse');
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getSize(find.byKey(const Key('text_block'))).height,
+          greaterThanOrEqualTo(160),
+        );
+        await tapKey(harness, 'player_expand');
+      } finally {
+        await harness.close();
+      }
+    });
 
     for (final locale in [null, DisplayLanguage.hongKong.locale]) {
       for (final (name, size) in [
@@ -3107,6 +3317,18 @@ void main() {
                 await harness.waitFor('stop');
                 harness.worker!.send('stopped');
                 await harness.waitFor('close');
+                // Idle again: no count, and "Read stopped." adds no line that
+                // would move the row.
+                await waitUntil(
+                  harness,
+                  () => rowButton(tester, 'player_play').onPressed != null,
+                );
+                expectNoReadCount(tester);
+                expect(
+                  inRow(find.byKey(const Key('collapsed_status'))),
+                  findsNothing,
+                );
+                expect(tester.getSize(collapsed).height, height);
                 await tapKey(harness, 'player_expand');
               } finally {
                 await harness.close();
@@ -3312,7 +3534,10 @@ class Harness {
     bool steering = false,
     Future<bool> Function(String, String?)? prefetchSteering,
     bool downloadFirst = false,
-    Future<void> Function(Harness harness)? whilePreparing,
+
+    /// Runs while an online prepare is held; false: the test stopped it, so
+    /// the model never becomes ready.
+    Future<bool> Function(Harness harness)? whilePreparing,
     Locale? locale,
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
@@ -3326,6 +3551,7 @@ class Harness {
     bool? describing,
     CompletedReadAudio Function()? completedAudio,
     Future<SettingsStore> Function()? readerUi,
+    bool throughReadApp = false,
     Size? viewSize,
     double textScale = 1,
   }) async {
@@ -3411,163 +3637,180 @@ class Harness {
       addTearDown(tester.view.reset);
     }
     final scale = enlargedText ? 2.0 : textScale;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: locale,
-        localizationsDelegates: locale == null
-            ? null
-            : [
-                AppLocalizations.delegate,
-                ...GlobalMaterialLocalizations.delegates,
-              ],
-        supportedLocales: DisplayLanguage.values.map((l) => l.locale),
-        builder: scale != 1
-            ? (context, child) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              )
-            : null,
-        home: ReadPage(
-          collapseModelWhenReady: false,
-          completedAudioForTesting: completedAudio,
-          openReaderUi:
-              readerUi ?? () async => SettingsStore(harness.readerUiFile),
-          residentForTesting: resident,
-          openVoiceStore: openVoiceStore,
-          openPinnedVoices: () async =>
-              pinnedVoices ?? MemoryPinnedVoiceStore(),
-          sharedDocumentOverride: sharedDocument,
-          libraryBuildOverride: () => '0.0.0-test abc1234',
-          replayPlayerForTesting: replayTesting || replayPlay != null
-              ? () => ReplayPlayerFake(
-                  playFile: replayPlay,
-                  ends: replayEnds,
-                  releasePlayer: replayDispose,
-                )
-              : null,
-          offlineExportEnabledOverride: offlineExportEnabled,
-          offlineBookPicker: offlineBookPicker,
-          offlineSavePicker: offlineSavePicker,
-          offlineExportFactory: offlineExportFactory,
-          offlineBookInspector: offlineBookInspector,
-          // An online prepare waits for `prepareGate` when a test holds it.
-          prepare: (doc) async => (
-            (doc['load'] as Map)['offline'] == true
-                ? null
-                : await (harness.prepareGate?.future.then((_) => 0) ??
-                      Future.value(0)),
-            downloadFirst && (doc['load'] as Map)['offline'] == true
-                ? throw StateError(
-                    'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
-                  )
-                : {
-                    'stream_evidence':
-                        follow || followGeneration || followHandoff,
-                    'schema':
-                        !legacySchema &&
-                            (frameCapable ||
-                                unsupportedSavedFrame ||
-                                steering ||
-                                seedSalt ||
-                                anchoring ||
-                                describing != null)
-                        ? <String, Object?>{
-                            'properties': {
-                              if (seedSalt)
-                                'load': {
-                                  'properties': {'speaker': {}},
-                                },
-                              'render': {
-                                'properties': {
-                                  if (seedSalt || anchoring) 'seed_salt': {},
-                                  if (preview) 'max_read_s': {},
-                                  if (describing != null) 'instruction': {},
-                                  if (frameCapable || unsupportedSavedFrame)
-                                    'stream_unit': {},
-                                  if (steering) ...{
-                                    'steer': {},
-                                    'steer_scale': {},
-                                    'steer_layers': {},
-                                  },
-                                },
-                              },
+    Future<Map<String, Object?>> fakePrepare(
+      Map<String, Object?> doc,
+    ) async => (
+      (doc['load'] as Map)['offline'] == true
+          ? null
+          : await (harness.prepareGate?.future.then((_) => 0) ??
+                Future.value(0)),
+      downloadFirst && (doc['load'] as Map)['offline'] == true
+          ? throw StateError(
+              'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
+            )
+          : {
+              'stream_evidence': follow || followGeneration || followHandoff,
+              'schema':
+                  !legacySchema &&
+                      (frameCapable ||
+                          unsupportedSavedFrame ||
+                          steering ||
+                          seedSalt ||
+                          anchoring ||
+                          describing != null)
+                  ? <String, Object?>{
+                      'properties': {
+                        if (seedSalt)
+                          'load': {
+                            'properties': {'speaker': {}},
+                          },
+                        'render': {
+                          'properties': {
+                            if (seedSalt || anchoring) 'seed_salt': {},
+                            if (preview) 'max_read_s': {},
+                            if (describing != null) 'instruction': {},
+                            if (frameCapable || unsupportedSavedFrame)
+                              'stream_unit': {},
+                            if (steering) ...{
+                              'steer': {},
+                              'steer_scale': {},
+                              'steer_layers': {},
                             },
-                          }
-                        : <String, Object?>{},
-                    'capabilities': <String, Object?>{
-                      'cancellable': cancellable,
-                      if (steering) 'steering': true,
-                      if (anchoring) 'chunk_reference': true,
-                      if (describing != null) 'instruction': describing,
-                      if (describing == false)
-                        'no_instruction_why':
-                            'the fixture engine takes no voice description',
-                      if (seedSalt)
-                        'speaker_names': ['hk_voice_343', 'hk_voice_777'],
-                      'stream_units': frameCapable
-                          ? ['chunk', 'frame']
-                          : ['chunk'],
-                    },
-                  },
-          ).$2,
-          loadSettings: choiceStore.load,
-          openSettingsStore: () async => choiceStore,
-          readDirectory: () async {
-            readDirectoryCalls++;
-            if (delayInitial && readDirectoryCalls == 1)
-              return await harness.initialDirectory!.future;
-            if (failRecovery && readDirectoryCalls > 2)
-              throw StateError('recovery unavailable');
-            return root;
-          },
-          pendingScan: delayManagerScan
-              ? (library) {
-                  pendingScanCalls++;
-                  if (pendingScanCalls == 3) {
-                    harness.managerScan = Completer<List<PendingReadInfo>>();
-                    harness.managerScanStarted.complete();
-                    return harness.managerScan!.future;
-                  }
-                  return library.completedPending();
-                }
-              : null,
-          controlEntry: fakeControl,
-          renderEntry: fakeRender,
-          adaptiveTrialOverride: adaptive ? true : null,
-          adaptiveConfig: adaptive ? const {'waitMs': 7000} : null,
-          allowMissingAdaptiveClockForTesting: adaptive,
-          followPlaybackOverride: follow,
-          followHandoffOverride: followHandoff,
-          followRecoveryOverride: recovery,
-          prefetchSteeringOverride: prefetchSteering,
-          queueMonitorEntry: follow || followHandoff
-              ? makeFollowMonitor(eventPort, handoff: followHandoff)
-              : queueMonitorWorker,
-          androidEpubImport: book
-              ? () => AndroidEpubImport(
-                  pick: () async => {'handle': 'owned', 'path': 'snapshot'},
-                  release: (_) async => true,
-                  cancelPicker: () async {},
-                  inspector: () => AndroidEpubInspection.forTesting(
-                    () => 1,
-                    (_) {},
-                    (_) {},
-                    (_, _) async =>
-                        '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
-                  ),
-                )
-              : null,
-        ),
-      ),
+                          },
+                        },
+                      },
+                    }
+                  : <String, Object?>{},
+              'capabilities': <String, Object?>{
+                'cancellable': cancellable,
+                if (steering) 'steering': true,
+                if (anchoring) 'chunk_reference': true,
+                if (describing != null) 'instruction': describing,
+                if (describing == false)
+                  'no_instruction_why':
+                      'the fixture engine takes no voice description',
+                if (seedSalt) 'speaker_names': ['hk_voice_343', 'hk_voice_777'],
+                'stream_units': frameCapable ? ['chunk', 'frame'] : ['chunk'],
+              },
+            },
+    ).$2;
+    final page = ReadPage(
+      collapseModelWhenReady: false,
+      completedAudioForTesting: completedAudio,
+      // Through ReadApp the page finds the app's preferences itself.
+      openReaderUi: throughReadApp
+          ? null
+          : readerUi ?? () async => SettingsStore(harness.readerUiFile),
+      residentForTesting: resident,
+      openVoiceStore: openVoiceStore,
+      openPinnedVoices: () async => pinnedVoices ?? MemoryPinnedVoiceStore(),
+      sharedDocumentOverride: sharedDocument,
+      libraryBuildOverride: () => '0.0.0-test abc1234',
+      replayPlayerForTesting: replayTesting || replayPlay != null
+          ? () => ReplayPlayerFake(
+              playFile: replayPlay,
+              ends: replayEnds,
+              releasePlayer: replayDispose,
+            )
+          : null,
+      offlineExportEnabledOverride: offlineExportEnabled,
+      offlineBookPicker: offlineBookPicker,
+      offlineSavePicker: offlineSavePicker,
+      offlineExportFactory: offlineExportFactory,
+      offlineBookInspector: offlineBookInspector,
+      // An online prepare waits for `prepareGate` when a test holds it, and
+      // reports one download notice first.
+      prepare: whilePreparing == null ? fakePrepare : null,
+      prepareWithProgress: whilePreparing == null
+          ? null
+          : (doc, progress) {
+              if ((doc['load'] as Map)['offline'] != true) {
+                progress('test.gguf: 5.0 of 10.0 MB (50%), 2.0 MB/s');
+              }
+              return fakePrepare(doc);
+            },
+      loadSettings: choiceStore.load,
+      openSettingsStore: () async => choiceStore,
+      readDirectory: () async {
+        readDirectoryCalls++;
+        if (delayInitial && readDirectoryCalls == 1)
+          return await harness.initialDirectory!.future;
+        if (failRecovery && readDirectoryCalls > 2)
+          throw StateError('recovery unavailable');
+        return root;
+      },
+      pendingScan: delayManagerScan
+          ? (library) {
+              pendingScanCalls++;
+              if (pendingScanCalls == 3) {
+                harness.managerScan = Completer<List<PendingReadInfo>>();
+                harness.managerScanStarted.complete();
+                return harness.managerScan!.future;
+              }
+              return library.completedPending();
+            }
+          : null,
+      controlEntry: fakeControl,
+      renderEntry: fakeRender,
+      adaptiveTrialOverride: adaptive ? true : null,
+      adaptiveConfig: adaptive ? const {'waitMs': 7000} : null,
+      allowMissingAdaptiveClockForTesting: adaptive,
+      followPlaybackOverride: follow,
+      followHandoffOverride: followHandoff,
+      followRecoveryOverride: recovery,
+      prefetchSteeringOverride: prefetchSteering,
+      queueMonitorEntry: follow || followHandoff
+          ? makeFollowMonitor(eventPort, handoff: followHandoff)
+          : queueMonitorWorker,
+      androidEpubImport: book
+          ? () => AndroidEpubImport(
+              pick: () async => {'handle': 'owned', 'path': 'snapshot'},
+              release: (_) async => true,
+              cancelPicker: () async {},
+              inspector: () => AndroidEpubInspection.forTesting(
+                () => 1,
+                (_) {},
+                (_) {},
+                (_, _) async =>
+                    '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
+              ),
+            )
+          : null,
+    );
+    await tester.pumpWidget(
+      throughReadApp
+          ? ReadApp(
+              openDisplaySettings: () async =>
+                  SettingsStore(harness.readerUiFile),
+              home: page,
+            )
+          : MaterialApp(
+              locale: locale,
+              localizationsDelegates: locale == null
+                  ? null
+                  : [
+                      AppLocalizations.delegate,
+                      ...GlobalMaterialLocalizations.delegates,
+                    ],
+              supportedLocales: DisplayLanguage.values.map((l) => l.locale),
+              builder: scale != 1
+                  ? (context, child) => MediaQuery(
+                      data: MediaQuery.of(context)
+                          .copyWith(textScaler: TextScaler.linear(scale)),
+                      child: child!,
+                    )
+                  : null,
+              home: page,
+            ),
     );
     if (downloadFirst) {
       await harness.waitText('Download missing model files');
       if (whilePreparing != null) harness.prepareGate = Completer<void>();
       await tester.tap(find.text('Download missing model files'));
       if (whilePreparing != null) {
-        await whilePreparing(harness);
+        final ready = await whilePreparing(harness);
         harness.prepareGate!.complete();
+        if (!ready) return harness;
       }
     }
     await harness.waitText(

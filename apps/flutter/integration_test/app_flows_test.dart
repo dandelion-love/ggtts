@@ -1947,8 +1947,9 @@ void main() {
             seconds: 3,
           );
           steps.add('forward from ${from}s: ${time()}');
-          // A real drag on the slider, from three quarters to a quarter of
-          // its width, released where the thumb shows.
+          // A real drag on the slider, from three quarters of its width to
+          // near its start, released where the thumb shows: well back from
+          // where it plays, which is past 12 s.
           final slider = inRow('player_position');
           final box = d.tester.getRect(slider);
           final dragFrom = clock()!.$1;
@@ -1958,7 +1959,7 @@ void main() {
           await d.pump(100);
           for (var i = 1; i <= 10; i++) {
             await gesture.moveTo(
-              Offset(box.left + box.width * (0.75 - 0.05 * i), box.center.dy),
+              Offset(box.left + box.width * (0.75 - 0.07 * i), box.center.dy),
             );
             await d.pump(50);
           }

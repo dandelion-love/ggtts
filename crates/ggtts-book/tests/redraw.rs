@@ -13,6 +13,7 @@ use ggtts_book::plan::{plan_book, ChapterPlan, DEFAULT_SEED_ROOT};
 use ggtts_book::render::{render_command_options, LoadedEngine};
 use ggtts_book::Book;
 use ggtts_core::engine::{ChunkRequest, Engine, EngineError, EngineInfo, Generated, Pcm};
+use ggtts_core::engines::VOXCPM_PROFILE;
 use ggtts_core::pipeline::{DurationJudge, Judge};
 use ggtts_core::profile::Profile;
 use ggtts_fake::FakeEngine;
@@ -26,6 +27,10 @@ enum Plant {
     FirstDraw,
     /// Every draw.
     Always,
+    /// Every chunk's first draw is silent (a twentieth of a clean draw's length); redraws are clean.
+    SilentFirst,
+    /// Every draw is silent.
+    SilentAlways,
 }
 
 /// The fake engine with planted runaways, recording each request's (chunk, draw, seed). Each request gets a fresh
@@ -39,7 +44,8 @@ struct Planted {
     shown: FakeEngine,
     pending: Option<FakeEngine>,
     plant: Plant,
-    runaway: bool,
+    /// Seconds a character of the draw being decoded.
+    per_char: f64,
     chars: usize,
     seen: Arc<Mutex<Vec<(u32, u32, u64)>>>,
 }
@@ -62,9 +68,10 @@ impl Engine for Planted {
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
         self.seen.lock().unwrap().push((req.chunk, req.draw, req.seed));
         self.chars = ggtts_core::audio::judge_chars(req.text);
-        self.runaway = match self.plant {
-            Plant::FirstDraw => req.draw == 0,
-            Plant::Always => true,
+        self.per_char = match (self.plant, req.draw) {
+            (Plant::FirstDraw, 0) | (Plant::Always, _) => 1.2,
+            (Plant::SilentFirst, 0) | (Plant::SilentAlways, _) => 0.015,
+            _ => 0.3,
         };
         let mut fresh = FakeEngine::default();
         let generated = fresh.generate(req)?;
@@ -73,8 +80,7 @@ impl Engine for Planted {
     }
     fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
         let mut pcm = self.pending.take().expect("decode follows generate").decode(req)?;
-        let per_char = if self.runaway { 1.2 } else { 0.3 };
-        pcm.samples = tone(per_char * self.chars as f64, pcm.sample_rate);
+        pcm.samples = tone(self.per_char * self.chars as f64, pcm.sample_rate);
         Ok(pcm)
     }
 }
@@ -86,6 +92,11 @@ struct Run {
 }
 
 fn render(book: &Path, out: &Path, plant: Plant, args: &[&str]) -> Run {
+    render_as(&PROFILE, book, out, plant, args)
+}
+
+/// As [`render`], on an engine that declares `profile`.
+fn render_as(profile: &Profile, book: &Path, out: &Path, plant: Plant, args: &[&str]) -> Run {
     let mut all = vec![
         book.to_string_lossy().into_owned(),
         "--out".into(),
@@ -97,10 +108,10 @@ fn render(book: &Path, out: &Path, plant: Plant, args: &[&str]) -> Run {
     let (path, options) = ggtts_book::options::parse("render", &all, &|_| None).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let engine = Planted {
-        shown: FakeEngine::default(),
+        shown: FakeEngine::with_profile(*profile, Default::default(), Default::default()),
         pending: None,
         plant,
-        runaway: false,
+        per_char: 0.3,
         chars: 1,
         seen: seen.clone(),
     };
@@ -124,8 +135,13 @@ fn temp(name: &str) -> (PathBuf, PathBuf) {
 
 /// The planned chapters that are written, with their directories under `out`.
 fn written(out: &Path) -> Vec<(ChapterPlan, PathBuf)> {
+    written_as(&PROFILE, out)
+}
+
+/// As [`written`], planned with `profile`.
+fn written_as(profile: &Profile, out: &Path) -> Vec<(ChapterPlan, PathBuf)> {
     let book = Book::read(nested().bytes()).unwrap();
-    let plans = plan_book(&PROFILE, &book, DEFAULT_SEED_ROOT).unwrap();
+    let plans = plan_book(profile, &book, DEFAULT_SEED_ROOT).unwrap();
     book.chapters
         .iter()
         .zip(plans)
@@ -158,7 +174,7 @@ fn the_planted_draw_is_one_the_judge_rejects() {
         shown: FakeEngine::default(),
         pending: None,
         plant: Plant::FirstDraw,
-        runaway: false,
+        per_char: 0.3,
         chars: 1,
         seen: Arc::new(Mutex::new(Vec::new())),
     };
@@ -331,6 +347,91 @@ fn a_chunk_rejected_at_every_draw_is_redrawn_further_when_the_setting_rises() {
         for c in manifest_chunks(&dir) {
             assert_eq!(c["kept_draw"].as_u64(), Some(2), "{c}");
         }
+    }
+    std::fs::remove_dir_all(book.parent().unwrap()).ok();
+}
+
+/// #1399 AC1, a book on the VoxCPM profile with no `--redraw`: every chunk's first draw is silent and is redrawn once,
+/// at its next seed, and the redraw is kept. Red without the change: the profile redrew nothing.
+#[test]
+fn a_voxcpm_book_redraws_a_silent_first_draw_by_default() {
+    let (book, out) = temp("vox-silent");
+    let run = render_as(&VOXCPM_PROFILE, &book, &out, Plant::SilentFirst, &[]);
+    let chapters = written_as(&VOXCPM_PROFILE, &out);
+    let n: usize = chapters.iter().map(|(p, _)| p.chunks.len()).sum();
+    assert_eq!(run.seen.len(), 2 * n, "each chunk is drawn twice: silent, then kept");
+    for (_, dir) in &chapters {
+        for c in manifest_chunks(dir) {
+            assert_eq!(
+                (c["kept_draw"].as_u64(), c["draws"].as_u64()),
+                (Some(1), Some(2)),
+                "{c}"
+            );
+            assert!(c["verdict"].is_null(), "{c}");
+        }
+    }
+    assert!(
+        run.report["chapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("not_spoken").is_none()),
+        "{}",
+        run.report
+    );
+    std::fs::remove_dir_all(book.parent().unwrap()).ok();
+}
+
+/// #1399 AC1: on the VoxCPM profile a runaway first draw is kept as it is, and a resume at the same setting keeps it
+/// rather than rendering it again (a chunk kept for a verdict the render does not redraw holds).
+#[test]
+fn a_voxcpm_book_keeps_a_runaway_draw_and_a_resume_holds_it() {
+    let (book, out) = temp("vox-runaway");
+    let run = render_as(&VOXCPM_PROFILE, &book, &out, Plant::FirstDraw, &[]);
+    let chapters = written_as(&VOXCPM_PROFILE, &out);
+    let n: usize = chapters.iter().map(|(p, _)| p.chunks.len()).sum();
+    assert_eq!(run.seen.len(), n, "no chunk is redrawn");
+    for (_, dir) in &chapters {
+        for c in manifest_chunks(dir) {
+            assert_eq!(c["kept_draw"].as_u64(), Some(0), "{c}");
+            assert_eq!(c["verdict"], "runaway", "{c}");
+        }
+    }
+    let again = render_as(&VOXCPM_PROFILE, &book, &out, Plant::FirstDraw, &[]);
+    assert!(again.seen.is_empty(), "the resume rendered {:?}", again.seen);
+    assert_eq!(total(&again, "resumed"), n as u64);
+    std::fs::remove_dir_all(book.parent().unwrap()).ok();
+}
+
+/// #1399 AC3: a chunk silent on every draw keeps its last draw, and the book's report names each such chunk and its
+/// text as not spoken.
+#[test]
+fn a_voxcpm_book_names_chunks_silent_on_every_draw() {
+    let (book, out) = temp("vox-always");
+    let run = render_as(&VOXCPM_PROFILE, &book, &out, Plant::SilentAlways, &[]);
+    let chapters = written_as(&VOXCPM_PROFILE, &out);
+    let n: usize = chapters.iter().map(|(p, _)| p.chunks.len()).sum();
+    assert_eq!(run.seen.len(), 3 * n, "each chunk takes its two redraws");
+    for (plan, _) in &chapters {
+        let c = run.report["chapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == plan.chapter_id.as_str())
+            .unwrap();
+        let named: Vec<(u64, String)> = c["not_spoken"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["chunk"].as_u64().unwrap(), e["text"].as_str().unwrap().to_string()))
+            .collect();
+        let want: Vec<(u64, String)> = plan
+            .chunks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i as u64, c.text.clone()))
+            .collect();
+        assert_eq!(named, want);
     }
     std::fs::remove_dir_all(book.parent().unwrap()).ok();
 }

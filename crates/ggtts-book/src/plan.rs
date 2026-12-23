@@ -117,6 +117,9 @@ pub struct ChapterPlan {
     /// a done chunk whose recorded draws a render at this setting would not end at is rendered again
     /// ([`Draws::holds_at`](crate::manifest::Draws::holds_at)).
     pub redraw: u32,
+    /// The verdicts [`redraw`](Self::redraw) applies to (the render options' `redraw_on`); `None` for every
+    /// rejection. Like `redraw`, not recorded in a manifest.
+    pub redraw_on: Option<&'static [ggtts_core::audio::Verdict]>,
 }
 
 impl ChapterPlan {
@@ -192,6 +195,7 @@ pub fn plan_chapter(
         engine: Value::Null,
         render: Value::Null,
         redraw: 0,
+        redraw_on: None,
     })
 }
 

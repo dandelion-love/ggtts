@@ -5,8 +5,9 @@
 //! and carried decodes), and incrementally both sequential and batched. Each gives the kept draws, verdicts and
 //! not-spoken chunks the plants call for, and the samples `sequential` gives.
 //!
-//! A pass of 2 rows leaves a chunk over, drawn alone; a pass of 3 does not. A last test plants runaways that a batched
-//! pass keeps, so a row that stops early with a verdict the profile does not redraw is settled as `sequential` settles it.
+//! A pass of 2 rows leaves a chunk over, drawn alone; a pass of 3 does not. A last test plants runaways on the first two
+//! rows of a three-row pass, so rows that stop before the third, with a verdict the profile does not redraw, are settled
+//! as `sequential` settles them.
 
 use ggtts_core::audio::Verdict;
 use ggtts_core::engine::Engine;
@@ -179,8 +180,8 @@ fn an_incremental_read_streams_and_flags_what_a_sequential_one_does_in_every_ord
 }
 
 /// A batched pass whose rows stop early with a runaway the profile keeps: an opener, then three chunks in one pass of
-/// three rows, the second and third planted runaway (kept) then clean (never drawn). The kept draws, verdicts and
-/// samples are `sequential`'s.
+/// three rows, the first two planted runaway (kept) then clean (never drawn) and the last clean, so two rows end
+/// before the third. The kept draws, verdicts and samples are `sequential`'s.
 #[test]
 fn a_batched_pass_keeps_the_runaways_sequential_keeps() {
     let story: Vec<String> = [PARAS[0], PARAS[3], PARAS[1], PARAS[2]]
@@ -188,8 +189,8 @@ fn a_batched_pass_keeps_the_runaways_sequential_keeps() {
         .map(|s| s.to_string())
         .collect();
     let plants: [(&str, &[Plant]); 2] = [
+        (PARAS[3], &[Plant::Runaway, Plant::Clean]),
         (PARAS[1], &[Plant::Runaway, Plant::Clean]),
-        (PARAS[2], &[Plant::Runaway, Plant::Clean]),
     ];
     let read = |scheduler: &str, decode: &str, rows: usize| {
         let mut e = LatentFake::new(rows).with_profile(VOXCPM_PROFILE).planted(&plants);
@@ -211,7 +212,7 @@ fn a_batched_pass_keeps_the_runaways_sequential_keeps() {
     let kept = (0, Some(Verdict::Runaway), Some(Verdict::Runaway));
     assert_eq!(
         outcome(&sequential),
-        vec![(0, None, None), (0, None, None), kept, kept],
+        vec![(0, None, None), kept, kept, (0, None, None)],
         "the plants land as planted"
     );
     for decode in ["whole", "carried"] {

@@ -109,8 +109,9 @@ class SharedOutput
 
   @override
   int pushAs(int producer, Float32List samples) {
-    if (_h[slotFailFeeder] == 1)
+    if (_h[slotFailFeeder] == 1) {
       throw StateError('Feeder output failed (test).');
+    }
     if (producer != _h[slotProducer]) return producerReplaced;
     if (_down || _h[slotState] == 3) return -3;
     if (_h[slotState] == 2) return -2;

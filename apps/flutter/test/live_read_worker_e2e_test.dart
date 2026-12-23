@@ -599,7 +599,7 @@ void main() {
         }
       });
 
-      for (final moved in [false, true])
+      for (final moved in [false, true]) {
         test(
           'AC11: an interruption after the last piece, before the engine '
           'returns, ends the read with its cause${moved ? ', after a move' : ''}',
@@ -633,6 +633,7 @@ void main() {
             }
           },
         );
+      }
 
       test('AC10: with a 1 s start threshold, a move that leaves 0.7 s '
           'queued waits for the next pieces: not a stall', () async {

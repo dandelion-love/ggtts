@@ -3648,6 +3648,9 @@ void main() {
           await gesture.moveBy(const Offset(4, 0));
           await tester.pump();
         }
+        Slider slider() => tester.widget<Slider>(track);
+        final dragged = slider().value;
+        expect(dragged, isNot(at(1)), reason: 'the drag did not move');
         // Generation ends and the feeder finishes while the finger is down.
         feeder
           ..limit = at(19)
@@ -3662,6 +3665,9 @@ void main() {
         await poll();
         await poll();
         expect(feeder.moves, isEmpty, reason: 'the release sent a move');
+        // The slider shows the read, not where the finger let go.
+        expect(slider().value, isNot(dragged));
+        expect(slider().onChanged, isNull);
         expect(tester.takeException(), isNull);
         await tapKey(harness, 'player_expand');
         harness.worker!.send('done');

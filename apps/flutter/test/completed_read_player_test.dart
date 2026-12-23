@@ -16,7 +16,7 @@ class TestAudio implements CompletedReadAudio {
   final positionEvents = StreamController<Duration>.broadcast(sync: true);
   final completionEvents = StreamController<void>.broadcast(sync: true);
   final calls = <Object>[];
-  Completer<void>? resumeGate;
+  Completer<void>? resumeGate, pauseGate;
   bool refuseDispose = false;
   Duration length = const Duration(seconds: 10);
 
@@ -38,7 +38,10 @@ class TestAudio implements CompletedReadAudio {
   }
 
   @override
-  Future<void> pause() async => calls.add('pause');
+  Future<void> pause() async {
+    calls.add('pause');
+    await pauseGate?.future;
+  }
 
   @override
   Future<void> seek(Duration position) async => calls.add(position);
@@ -416,6 +419,71 @@ void main() {
       await pumpUntil(tester, () => second.calls.last == 'dispose');
     });
   });
+
+  for (final skip in [false, true]) {
+    testWidgets(
+      'a ${skip ? 'skip' : 'drag'} straight after Pause, while the pause is '
+      'still finishing, is kept and lands once it ends',
+      (tester) async {
+        final audio = TestAudio()..pauseGate = Completer<void>();
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: CompletedReadPlayer(
+                  path: file.path,
+                  enabled: true,
+                  createAudio: () => audio,
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.byTooltip('Play completed read'));
+          await pumpUntil(tester, () => audio.calls.contains('resume'));
+          audio.positionEvents.add(const Duration(seconds: 1));
+          await tester.pump();
+          await tester.tap(find.byTooltip('Pause completed read'));
+          await pumpUntil(tester, () => audio.calls.contains('pause'));
+          // The pause has not returned; the button already says Resume.
+          expect(find.byTooltip('Resume completed read'), findsOneWidget);
+          final slider = tester.widget<Slider>(find.byType(Slider));
+          if (skip) {
+            final forward = find.byTooltip('Forward 10 seconds');
+            expect(
+              tester
+                  .widget<IconButton>(
+                    find.ancestor(
+                      of: forward,
+                      matching: find.byType(IconButton),
+                    ),
+                  )
+                  .onPressed,
+              isNotNull,
+            );
+            await tester.tap(forward);
+          } else {
+            expect(slider.onChanged, isNotNull);
+            slider.onChanged!(6000);
+            slider.onChangeEnd!(6000);
+          }
+          await tester.pump();
+          final target = skip
+              ? const Duration(seconds: 10)
+              : const Duration(seconds: 6);
+          expect(audio.calls, isNot(contains(target)));
+          audio.pauseGate!.complete();
+          await pumpUntil(
+            tester,
+            () => skip
+                ? find.text('0:10 / 0:10').evaluate().isNotEmpty
+                : audio.calls.contains(target),
+          );
+          expect(find.byTooltip('Pause completed read'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        });
+      },
+    );
+  }
 
   testWidgets('stream failure retires pending playback before a fresh retry', (
     tester,

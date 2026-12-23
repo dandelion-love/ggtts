@@ -567,6 +567,7 @@ pub const QWEN3_TTS_PROFILE: Profile = Profile {
     top_db: 40.0,
     runaway_spc: 0.60,
     silent_spc: 0.07,
+    silence_floor: None,
     pauses: &[
         ("，", 0.20),
         ("、", 0.16),
@@ -612,6 +613,7 @@ pub const KITTEN_TTS_2_PROFILE: Profile = Profile {
     top_db: 40.0,
     runaway_spc: 0.60,
     silent_spc: 0.01,
+    silence_floor: None,
     pauses: &[(".", 0.30), ("!", 0.30), ("?", 0.30)],
     default_pause_s: 0.2,
     para_extra_s: 0.4,
@@ -653,6 +655,7 @@ pub const VOXCPM_PROFILE: Profile = Profile {
     top_db: 40.0,
     runaway_spc: 0.60,
     silent_spc: 0.07,
+    silence_floor: Some(crate::audio::SilenceFloor { dbfs: -60.0, spc: 0.01 }),
     pauses: &[
         ("，", 0.20),
         ("、", 0.16),

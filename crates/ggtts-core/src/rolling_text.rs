@@ -459,6 +459,7 @@ mod cancellation_tests {
             top_db: 40.0,
             runaway_spc: 1.0,
             silent_spc: 0.0,
+            silence_floor: None,
             pauses: &[],
             default_pause_s: 0.0,
             para_extra_s: 0.0,

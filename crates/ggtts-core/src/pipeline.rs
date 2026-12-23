@@ -769,6 +769,10 @@ pub const ANCHOR_MIN_S: f64 = 1.0;
 /// that draws chunks one at a time ([`render_chunk`]) asks this, so the rule stays here.
 pub fn anchor_of(kept: &KeptChunk) -> Option<Anchor> {
     let rate = kept.sample_rate;
+    // A chunk kept silent has no voice to clone; the next spoken chunk sets the anchor instead.
+    if kept.kept().judgement.verdict == Some(Verdict::Silent) {
+        return None;
+    }
     if rate == 0 || (kept.samples.len() as f64) < ANCHOR_MIN_S * f64::from(rate) {
         return None;
     }

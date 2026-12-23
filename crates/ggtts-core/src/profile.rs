@@ -75,6 +75,10 @@ pub struct Profile {
     pub runaway_spc: f64,
     /// Below this many seconds of speech per character, a draw is near-silent (strict).
     pub silent_spc: f64,
+    /// An absolute floor for the silent verdict, or `None` to judge silence by the speech span alone. The span is
+    /// measured against the draw's own loudest frame, so a draw that is quiet from end to end reads as speech
+    /// throughout; this floor catches it.
+    pub silence_floor: Option<crate::audio::SilenceFloor>,
 
     // ── joins (section 7) ──
     /// The pause after a chunk, by the mark that ended it, in seconds.

@@ -41,12 +41,12 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | --- | --- | --- | --- | --- |
 | Select an EPUB | — | [Select an EPUB](books.feature#L4) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2301) — The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform. | — |
 | Search or choose a chapter | — | [Search or choose a chapter](books.feature#L10) | [Flutter](../../apps/flutter/test/chapter_picker_test.dart#L53) — Widget fixture with synthetic chapters. | — |
-| Read one chapter or continue to the end | — | [Read one chapter or continue to the end](books.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1168) — Worker payload test with a 200,000-character later chapter. No device latency measurement. | — |
-| Follow the playback position | — | [Follow the playback position](books.feature#L23) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1358) — Injected playback evidence. No acoustic timing measurement. | — |
-| Browse and return to following | — | [Browse and return to following](books.feature#L29) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1358) — Widget check uses a synthetic head. | — |
-| Stop highlighting on invalid timing | — | [Stop highlighting on invalid timing](books.feature#L35) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1519) — Injected desktop output evidence. Sound can lag. | — |
-| Read from the selected chapter | — | [Read from the selected chapter](books.feature#L41) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1596) — Widget flow with fake audio and engine controls. | — |
-| Keep a failed restart stopped | — | [Keep a failed restart stopped](books.feature#L47) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1567) — Injected cleanup failure. | — |
+| Read one chapter or continue to the end | — | [Read one chapter or continue to the end](books.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1169) — Worker payload test with a 200,000-character later chapter. No device latency measurement. | — |
+| Follow the playback position | — | [Follow the playback position](books.feature#L23) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1359) — Injected playback evidence. No acoustic timing measurement. | — |
+| Browse and return to following | — | [Browse and return to following](books.feature#L29) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1359) — Widget check uses a synthetic head. | — |
+| Stop highlighting on invalid timing | — | [Stop highlighting on invalid timing](books.feature#L35) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1555) — Injected desktop output evidence. Sound can lag. | — |
+| Read from the selected chapter | — | [Read from the selected chapter](books.feature#L41) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1632) — Widget flow with fake audio and engine controls. | — |
+| Keep a failed restart stopped | — | [Keep a failed restart stopped](books.feature#L47) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1603) — Injected cleanup failure. | — |
 | Check Linux control availability | — | [Check Linux control availability](books.feature#L53) | Unverified — No supported Linux EPUB controls are demonstrated by the Windows and Android evidence. | — |
 
 [Journey source](books.json) · [How to update](README.md)

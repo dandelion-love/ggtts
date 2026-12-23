@@ -247,7 +247,7 @@ class ProfileTest(unittest.TestCase):
         self.assertIn("return onlyFlows.split(',').contains(name);", gate)
         for name in flows.OPT_IN_FLOWS:
             self.assertNotIn(name, flows.FLOWS)
-            self.assertIn(f"name == '{name}'", gate, name)
+            self.assertIn(f"'{name}',", gate, name)
             self.assertIn(f"flow('{name}'", source, name)
 
 

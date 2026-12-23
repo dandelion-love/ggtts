@@ -281,9 +281,12 @@ class LiveReadFeeder {
 
   /// Whether the read can end: generation ended, everything is pushed, and
   /// the output has played it all (or stopped).
+  /// A paused output never finishes the read: the listener may still move
+  /// back before resuming.
   bool get finished =>
       (_stopped || (_ended && (!active || _at >= _generated))) &&
-      output.drained();
+      output.drained() &&
+      output.state() != 2;
 
   /// The stream sample the listener reaches at [outputFrames], once moved.
   int? listening(int outputFrames) {
@@ -354,12 +357,19 @@ class LiveFeederClient {
   }) async {
     final events = ReceivePort();
     final replies = StreamIterator<Object?>(events);
-    final isolate = await Isolate.spawn(liveFeederEntry, <String, Object?>{
-      'audio': audio,
-      'path': path,
-      'events': events.sendPort,
-      'attach': ?attach,
-    });
+    // An exit or an uncaught error arrives as a message that is not a Map,
+    // so a feeder that dies never holds the read's end.
+    final isolate = await Isolate.spawn(
+      liveFeederEntry,
+      <String, Object?>{
+        'audio': audio,
+        'path': path,
+        'events': events.sendPort,
+        'attach': ?attach,
+      },
+      onExit: events.sendPort,
+      onError: events.sendPort,
+    );
     if (!await replies.moveNext() || replies.current is! SendPort) {
       isolate.kill(priority: Isolate.immediate);
       events.close();
@@ -380,12 +390,14 @@ class LiveFeederClient {
 
   /// The read has ended. Moves stay possible until the output has played
   /// everything (or stopped); then the feeder stops, and this returns
-  /// whether a move took the output.
+  /// whether a move took the output. A feeder that exited or failed ends
+  /// the wait at once and returns false: the read's own drain follows.
   Future<bool> end() async {
     commands.send({'end': true});
-    if (!await _replies.moveNext()) throw StateError('Feeder stopped.');
     _ended = true;
-    final reply = _replies.current as Map;
+    if (!await _replies.moveNext()) return false;
+    final reply = _replies.current;
+    if (reply is! Map) return false;
     if (reply['failed'] case final String failure) throw StateError(failure);
     return reply['taken'] == true;
   }

@@ -39,7 +39,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Select an EPUB | — | [Select an EPUB](books.feature#L4) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1860) — The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform. | — |
+| Select an EPUB | — | [Select an EPUB](books.feature#L4) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2292) — The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform. | — |
 | Search or choose a chapter | — | [Search or choose a chapter](books.feature#L10) | [Flutter](../../apps/flutter/test/chapter_picker_test.dart#L53) — Widget fixture with synthetic chapters. | — |
 | Read one chapter or continue to the end | — | [Read one chapter or continue to the end](books.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1168) — Worker payload test with a 200,000-character later chapter. No device latency measurement. | — |
 | Follow the playback position | — | [Follow the playback position](books.feature#L23) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1358) — Injected playback evidence. No acoustic timing measurement. | — |

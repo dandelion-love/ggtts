@@ -288,6 +288,28 @@ void main() {
     expect(feeder.finished, isTrue);
   });
 
+  test('paused at the end, the read waits so a move back still plays', () {
+    generate(8192);
+    feeder.end();
+    output.paused = true;
+    expect(feeder.move(1 << 40)!.sample, 8192, reason: 'the end of the read');
+    feeder.pump();
+    expect(output.queue, isEmpty);
+    expect(feeder.finished, isFalse, reason: 'paused, nothing is decided yet');
+    expect(feeder.move(1000)!.sample, 1000);
+    output.paused = false;
+    feeder.pump();
+    output.play(3);
+    expect(output.heardSamples, [heard(1000), heard(1001), heard(1002)]);
+    expect(feeder.finished, isFalse);
+    for (var i = 0; i < 100 && !feeder.finished; i++) {
+      feeder.pump();
+      output.play(1 << 20);
+    }
+    expect(feeder.finished, isTrue);
+    expect(output.heardSamples.last, heard(8191));
+  });
+
   test(
     'AC4: caught up, each new piece plays at once, before its frame fills',
     () {

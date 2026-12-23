@@ -739,6 +739,12 @@ Future<void> renderWithSession(
                       // A move: the feeder plays from here on (#1396).
                       outputTaken = true;
                     }
+                  } else {
+                    // The feeder plays, but the read still ends with its
+                    // output: a stop, a failure, or an interruption, which
+                    // throws.
+                    final state = audio.state();
+                    if (state == 3 || state < 0) throw ReadStopped();
                   }
                 },
               );
@@ -1036,9 +1042,17 @@ Future<void> renderWithSession(
         if (request['benchmark'] == true) 'benchmarkEndUs': Timeline.now,
       });
       if (adaptiveOutput != null) await adaptiveOutput!.finish();
-      // After a move the feeder pushes the rest; the drain waits for it.
-      if (feeder != null) await feeder!.end();
-      if (audioReady) {
+      // The feeder owns the end of the read (#1396): it returns once the
+      // output has played everything, or stopped. A Stop during that wait
+      // ends the read as stopped, before the drain asks a stopped session for
+      // its count. After a move the feeder has already played everything, so
+      // the drain is skipped.
+      var feederPlayedAll = false;
+      if (feeder != null && audioReady) {
+        feederPlayedAll = await feeder!.end();
+        if (audioAttached && audio.state() == 3) throw ReadStopped();
+      }
+      if (audioReady && !feederPlayedAll) {
         timings.drain(() {
           if (audio.usesPresentationTracking) {
             drainPresentation(
@@ -1904,14 +1918,14 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
         },
 };
 
-/// Read-only test observation of the saved player's completed handoff.
-@visibleForTesting
 /// Moves inside a live read (#1396); the reader's controls are #1397's.
 abstract interface class LiveReadMoves {
   /// Moves the live read to stream sample [sample]; null if it cannot move.
   Future<LiveMove?> moveLiveRead(int sample);
 }
 
+/// Read-only test observation of the saved player's completed handoff.
+@visibleForTesting
 abstract interface class ReplayHandoffObservation {
   int get readIdForTesting;
   (int, Duration)? get replayHandoffForTesting;

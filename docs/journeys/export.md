@@ -31,8 +31,8 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Choose the book and destination | — | [Choose the book and destination](export.feature#L4) | [Source](../book.md#L7) — Documented chooser. Integration flows supply paths. | — |
-| Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L10) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1781) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |
-| Stop and resume | — | [Stop and resume](export.feature#L16) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1801) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
+| Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L10) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2213) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |
+| Stop and resume | — | [Stop and resume](export.feature#L16) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2233) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
 | Reject incompatible resume data | — | [Reject incompatible resume data](export.feature#L22) | [Rust](../../crates/ggtts-book/tests/engine.rs#L125) — Native fixture checks model identity with a fake engine. | — |
 | Protect the destination | — | [Protect the destination](export.feature#L28) | [Rust](../../crates/ggtts-book/tests/export.rs#L426) — Native no-clobber check. OS-protected or read-only folder handling was not directly observed. | — |
 

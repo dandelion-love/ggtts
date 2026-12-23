@@ -80,6 +80,7 @@ import 'settings_page.dart';
 import 'shared_text.dart';
 import 'settings_store.dart';
 import 'display_language.dart';
+import 'reader_ui_preferences.dart';
 import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 import 'saved_reads_page.dart';
@@ -119,10 +120,12 @@ class _ReadAppState extends State<ReadApp> {
     unawaited(_loadDisplayLanguage());
   }
 
+  late final _ui = ReaderUiPreferences(widget.openDisplaySettings);
+
   Future<void> _loadDisplayLanguage() async {
     var language = DisplayLanguage.english;
     try {
-      final settings = await (await widget.openDisplaySettings()).load();
+      final settings = await _ui.load();
       language = DisplayLanguage.fromStored(settings['display_language']);
     } catch (_) {
       // The reader stays in English if its separate UI preference is unreadable.
@@ -137,15 +140,8 @@ class _ReadAppState extends State<ReadApp> {
 
   Future<void> _saveDisplayLanguage(DisplayLanguage language) async {
     if (!_languageReady || language == _language) return;
-    final store = await widget.openDisplaySettings();
-    var ui = <String, Object?>{};
-    try {
-      ui = await store.load();
-    } catch (_) {
-      // An unreadable document is replaced by one that holds the language.
-    }
     // The reader keeps its own choices in the same document (#1388).
-    await store.save({...ui, 'display_language': language.tag});
+    await _ui.update({'display_language': language.tag});
     if (mounted) setState(() => _language = language);
   }
 
@@ -169,6 +165,7 @@ class _ReadAppState extends State<ReadApp> {
       selected: _language,
       ready: _languageReady,
       save: _saveDisplayLanguage,
+      ui: _ui,
       child: child!,
     ),
     home: widget.home,
@@ -1517,7 +1514,7 @@ class ReadPage extends StatefulWidget {
     this.bookExportNotice,
     this.systemEngine,
     this.replayPlayerForTesting,
-    this.openReaderUi = displaySettingsStore,
+    this.openReaderUi,
     this.completedAudioForTesting,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
@@ -1616,7 +1613,9 @@ class ReadPage extends StatefulWidget {
 
   /// The reader's own UI preferences, beside the display language: whether the
   /// play area is one row (#1388). Tests pass their own.
-  final Future<SettingsStore> Function() openReaderUi;
+  /// The reader's UI preferences. Null: the app's, shared through
+  /// [DisplayLanguageScope], or the default file when there is no app.
+  final Future<SettingsStore> Function()? openReaderUi;
 
   /// Stands in for the completed read's audio output; tests pass their own.
   @visibleForTesting
@@ -2059,12 +2058,27 @@ class _ReadPageState extends State<ReadPage>
   /// The text block takes the screen, with one compact bar of read controls.
   bool _focusMode = false;
   bool _playerCollapsed = false;
-  Future<void> _readerUiSave = Future<void>.value();
+  ReaderUiPreferences? _readerUi;
+
+  @visibleForTesting
+  Future<void> get readerUiSettled => _readerUi?.settled ?? Future.value();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_readerUi != null) return;
+    final open = widget.openReaderUi;
+    _readerUi = open != null
+        ? ReaderUiPreferences(open)
+        : DisplayLanguageScope.maybeOf(context)?.ui ??
+              ReaderUiPreferences(displaySettingsStore);
+    _loadPlayerCollapsed();
+  }
 
   /// The play area's one-row choice (#1388), kept in the reader's UI preferences.
   Future<void> _loadPlayerCollapsed() async {
     try {
-      final ui = await (await widget.openReaderUi()).load();
+      final ui = await _readerUi!.load();
       if (ui['player_collapsed'] == true && mounted) {
         setState(() => _playerCollapsed = true);
       }
@@ -2075,20 +2089,10 @@ class _ReadPageState extends State<ReadPage>
 
   void _setPlayerCollapsed(bool collapsed) {
     setState(() => _playerCollapsed = collapsed);
-    _readerUiSave = _readerUiSave.then((_) async {
-      try {
-        final store = await widget.openReaderUi();
-        var ui = <String, Object?>{};
-        try {
-          ui = await store.load();
-        } catch (_) {
-          // An unreadable document is replaced by one that holds this choice.
-        }
-        await store.save({...ui, 'player_collapsed': collapsed});
-      } catch (_) {
-        // The choice still holds for this session.
-      }
-    });
+    // A failed save leaves the choice for this session only.
+    _readerUi!
+        .update({'player_collapsed': collapsed})
+        .catchError((Object _) {});
   }
 
   bool _codecRuntimeRefused = false;
@@ -2627,6 +2631,9 @@ class _ReadPageState extends State<ReadPage>
   int? _silentGenerationMs, _silentAudioMs;
   int _silentPieces = 0;
 
+  /// Pieces delivered in the live read, uncapped (#1388).
+  int _livePieces = 0;
+
   void _updateTextCounts() {
     final text = _text.text;
     final book = _importedBook;
@@ -2687,14 +2694,43 @@ class _ReadPageState extends State<ReadPage>
 
   bool get _hasReadableText => _hasBookView || _text.text.trim().isNotEmpty;
 
-  /// Focus mode (#1300): the text block and one compact bar with Speak or
-  /// Render, pause and resume, the position and Stop. Model, voice and engine
-  /// selection are hidden. One tap on the bar's close control, or Back, leaves.
   /// The play area as one row (#1388): the completed read's player, or the same
-  /// row for a read still being made, with Stop and the expand button. An error
-  /// and an unsaved read stay visible below it; everything else is one tap away.
+  /// row for a read still being made, with Stop and the expand button. An
+  /// error, an unsaved read and the progress of a preparation, download or
+  /// export stay visible below it; everything else is one tap away.
+  /// The text block's height. Collapsed, it takes at least 60% of the screen
+  /// (#1388), less what keeps 48 dp of the page in view above the play row so
+  /// the page can still be scrolled. Expanded, it keeps its earlier share.
+  double _textBlockHeight(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    if (!_playerCollapsed) return (size.height * .46).clamp(240.0, 540.0);
+    // The page between the app bar and the play row, as last laid out.
+    final page =
+        size.height -
+        MediaQuery.paddingOf(context).top -
+        kToolbarHeight -
+        _bottomBarHeight;
+    final room = page - 48;
+    return max(min(240.0, room), min(size.height * .62, room));
+  }
+
+  final _bottomBar = GlobalKey();
+  double _bottomBarHeight = 2 * 48 + 8;
+
+  /// Track the play row's height while collapsed, for [_textBlockHeight].
+  void _measureBottomBar() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final height = _bottomBar.currentContext?.size?.height;
+      if (!mounted || height == null) return;
+      if ((height - _bottomBarHeight).abs() > .5) {
+        setState(() => _bottomBarHeight = height);
+      }
+    });
+  }
+
   Widget _collapsedPlayArea(BuildContext context, AppLocalizations strings) {
     final colors = Theme.of(context).colorScheme;
+    final small = Theme.of(context).textTheme.bodySmall;
     final expand = IconButton(
       key: const Key('player_expand'),
       tooltip: strings.playerExpand,
@@ -2704,28 +2740,72 @@ class _ReadPageState extends State<ReadPage>
     final completed = _completedRead;
     final showCompleted = completed != null && !_busy && !_benchmarking;
     final live = _busy && _control != null;
+    final exporting = _offlineExport != null;
+    // An unsaved read keeps Save read (badged: not saved yet) and Discard
+    // read in the row itself, so the row stays one block.
+    final unsaved = [
+      if (_pendingToken != null && !_replayActive) ...[
+        IconButton(
+          key: const Key('collapsed_save'),
+          tooltip: strings.readerSaveRead,
+          onPressed: _busy ? null : _saveRead,
+          icon: Badge(
+            key: const Key('collapsed_unsaved'),
+            smallSize: 8,
+            child: Semantics(
+              label: strings.playerUnsaved,
+              child: const Icon(Icons.save_outlined),
+            ),
+          ),
+        ),
+        IconButton(
+          key: const Key('collapsed_discard'),
+          tooltip: strings.readerDiscardRead,
+          onPressed: _busy ? null : _discardRead,
+          icon: const Icon(Icons.delete_outline),
+        ),
+      ],
+    ];
     final canSpeak =
         !_busy && !_savingStreamChoice && _caps != null && _countedReadable;
     final otherRow = AnimatedBuilder(
       animation: _readTick,
       builder: (context, _) {
-        final pieces = _plannedPieces ?? 0;
-        final done = _silentRead ? _silentPieces : _deliveryTimings.length;
+        final done = _silentRead ? _silentPieces : _livePieces;
+        // A plan the read has outgrown is no longer a total.
+        final planned = _plannedPieces;
+        final total = planned != null && planned >= done ? planned : null;
+        final pausable = live && !_silentRead;
         final canPause =
-            live &&
-            !_silentRead &&
+            pausable &&
             _audioReady &&
             !_controlPending &&
             !_gate.stopRequested &&
             !_gate.terminal;
-        final idle = !live && !_replayActive && !_preparing;
+        final idle = !_busy && !_replayActive && !_preparing && !exporting;
+        // Stop is always in the row, enabled for whatever is running.
+        VoidCallback? stop;
+        var stopTooltip = strings.readerStop;
+        if (_preparing) {
+          stopTooltip = strings.readerStopPreparation;
+          if (!_prepareStopped) stop = _stopPreparation;
+        } else if (exporting) {
+          stopTooltip = strings.readerStopExport;
+          if (!_offlineExportStopRequested) stop = _stopOfflineExport;
+        } else if (_replayActive) {
+          stop = _stopReplay;
+        } else if (live && _cancellable) {
+          if (!_gate.stopRequested && !_gate.terminal) {
+            stop = () => _stopRead();
+          }
+        } else if (live) {
+          stopTooltip = strings.readerStopUnsupported;
+        }
         return CompactPlayerRow(
-          playing: (live && !_silentRead && !_paused) || _replayActive,
-          playTooltip: idle
-              ? strings.readerSpeak
-              : _paused
-              ? strings.readerResume
-              : strings.readerPause,
+          playing: (pausable && !_paused) || _replayActive,
+          playTooltip: pausable
+              ? (_paused ? strings.readerResume : strings.readerPause)
+              : strings.readerSpeak,
           onPlay: idle
               ? (canSpeak ? _speak : null)
               : canPause
@@ -2733,34 +2813,37 @@ class _ReadPageState extends State<ReadPage>
               : null,
           onBack: null,
           onForward: null,
-          position: done.toDouble(),
-          max: live ? pieces.toDouble() : 0,
-          positionLabel: strings.playerLivePosition,
-          time: live
-              ? strings.playerLiveProgress(done, pieces > 0 ? '$pieces' : '?')
+          // With no total the bar stays empty rather than full.
+          position: total == null ? 0 : done.toDouble(),
+          max: total?.toDouble() ?? 0,
+          positionLabel: _busy
+              ? strings.playerLivePosition
+              : strings.playerNothingPlaying,
+          time: _busy
+              ? strings.playerLiveProgress(done, total?.toString() ?? '?')
               : '',
           trailing: [
-            if (live && _cancellable)
-              IconButton(
-                key: const Key('player_stop'),
-                tooltip: strings.readerStop,
-                onPressed: _gate.stopRequested || _gate.terminal
-                    ? null
-                    : () => _stopRead(),
-                icon: const Icon(Icons.stop),
-              )
-            else if (_replayActive)
-              IconButton(
-                key: const Key('player_stop'),
-                tooltip: strings.readerStop,
-                onPressed: _stopReplay,
-                icon: const Icon(Icons.stop),
-              ),
+            ...unsaved,
+            IconButton(
+              key: const Key('player_stop'),
+              tooltip: stopTooltip,
+              onPressed: stop,
+              icon: const Icon(Icons.stop),
+            ),
             expand,
           ],
         );
       },
     );
+    final download = _downloadProgress;
+    // A preparation, a download or an export shows its progress here; so does
+    // what the last one left (stopped, failed to finish). A read being made
+    // shows its progress in the row, so it adds no line that would move it.
+    final working =
+        _error == null &&
+        (_preparing ||
+            exporting ||
+            (!_busy && !_replayActive && _status != 'Model ready.'));
     return Align(
       alignment: Alignment.topCenter,
       heightFactor: 1,
@@ -2781,10 +2864,29 @@ class _ReadPageState extends State<ReadPage>
                     createAudio: widget.completedAudioForTesting,
                     path: completed.path,
                     enabled: showCompleted,
-                    trailing: [expand],
+                    trailing: [...unsaved, expand],
                   ),
                 ),
               if (!showCompleted) otherRow,
+              if (working)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Semantics(
+                    key: const Key('collapsed_status'),
+                    container: true,
+                    liveRegion: true,
+                    child: Text(
+                      [
+                        _displayReaderStatus(),
+                        if (_preparing && download != null)
+                          '${download.percent}%',
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: small,
+                    ),
+                  ),
+                ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -2795,34 +2897,9 @@ class _ReadPageState extends State<ReadPage>
                       key: const Key('collapsed_error'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: colors.error),
+                      style: small?.copyWith(color: colors.error),
                     ),
                   ),
-                ),
-              if (_pendingToken != null && !_replayActive)
-                Wrap(
-                  key: const Key('collapsed_unsaved'),
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 12),
-                      child: Text(strings.playerUnsaved),
-                    ),
-                    IconButton(
-                      key: const Key('collapsed_save'),
-                      tooltip: strings.readerSaveRead,
-                      onPressed: _busy ? null : _saveRead,
-                      icon: const Icon(Icons.save_outlined),
-                    ),
-                    IconButton(
-                      key: const Key('collapsed_discard'),
-                      tooltip: strings.readerDiscardRead,
-                      onPressed: _busy ? null : _discardRead,
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                  ],
                 ),
             ],
           ),
@@ -2831,6 +2908,9 @@ class _ReadPageState extends State<ReadPage>
     );
   }
 
+  /// Focus mode (#1300): the text block and one compact bar with Speak or
+  /// Render, pause and resume, the position and Stop. Model, voice and engine
+  /// selection are hidden. One tap on the bar's close control, or Back, leaves.
   Widget _focusPage(BuildContext context, AppLocalizations strings) {
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
@@ -3017,7 +3097,6 @@ class _ReadPageState extends State<ReadPage>
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
     _refreshPending();
-    unawaited(_loadPlayerCollapsed());
     unawaited(_readKeptProfile());
     if (Platform.isAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
@@ -5343,6 +5422,7 @@ class _ReadPageState extends State<ReadPage>
     _bufferRate = null;
     _bufferSnapshotSequence = 0;
     _deliveryTimings.clear();
+    _livePieces = 0;
     _plannedPieces = _generationEndMs = _planStreamStartUs = null;
     _readTimingEvents.clear();
     _readTimingUnavailableReason = null;
@@ -6279,8 +6359,14 @@ class _ReadPageState extends State<ReadPage>
               (metrics[1] as int) >= 0 &&
               mounted &&
               !_gate.terminal &&
-              !_gate.stopRequested &&
-              _deliveryTimings.length < maxDeliveries) {
+              !_gate.stopRequested) {
+            // Every piece counts toward the read's progress; the timings kept
+            // for diagnostics stop at [maxDeliveries].
+            _livePieces++;
+            if (_deliveryTimings.length >= maxDeliveries) {
+              _readTick.value++;
+              continue;
+            }
             setState(() {
               _deliveryTimings.add(
                 DeliveryTiming(
@@ -7979,6 +8065,7 @@ class _ReadPageState extends State<ReadPage>
               ],
             ),
             bottomNavigationBar: SafeArea(
+              key: _bottomBar,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: colors.surfaceContainerHigh,
@@ -7989,7 +8076,10 @@ class _ReadPageState extends State<ReadPage>
                   ),
                 ),
                 child: _playerCollapsed
-                    ? _collapsedPlayArea(context, strings)
+                    ? (() {
+                        _measureBottomBar();
+                        return _collapsedPlayArea(context, strings);
+                      })()
                     : Align(
                         alignment: Alignment.topCenter,
                         heightFactor: 1,
@@ -9107,10 +9197,8 @@ class _ReadPageState extends State<ReadPage>
                                   ),
                                   const SizedBox(height: 8),
                                   Container(
-                                    height:
-                                        (MediaQuery.sizeOf(context).height *
-                                                .46)
-                                            .clamp(240.0, 540.0),
+                                    key: const Key('text_block'),
+                                    height: _textBlockHeight(context),
                                     padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
                                       color: Theme.of(context)
@@ -9121,27 +9209,38 @@ class _ReadPageState extends State<ReadPage>
                                     child: _chapterView(_importedBook!),
                                   ),
                                 ] else
-                                  TextField(
-                                    key: const Key('text'),
-                                    controller: _text,
-                                    // The passage remains reading content when editing is locked.
-                                    style: TextStyle(color: colors.onSurface),
-                                    minLines: 4,
-                                    maxLines: 12,
-                                    keyboardType: TextInputType.multiline,
-                                    enabled: !_busy,
-                                    onChanged: (_) => setState(() {
-                                      _importedBook = null;
-                                    }),
-                                    decoration: InputDecoration(
-                                      labelText: strings.readerText,
-                                      labelStyle: TextStyle(
-                                        color: colors.onSurfaceVariant,
+                                  SizedBox(
+                                    key: const Key('text_block'),
+                                    // Collapsed, the field fills the room the
+                                    // play area gave back (#1388).
+                                    height: _playerCollapsed
+                                        ? _textBlockHeight(context)
+                                        : null,
+                                    child: TextField(
+                                      key: const Key('text'),
+                                      controller: _text,
+                                      // The passage remains reading content when editing is locked.
+                                      style: TextStyle(color: colors.onSurface),
+                                      minLines: _playerCollapsed ? null : 4,
+                                      maxLines: _playerCollapsed ? null : 12,
+                                      expands: _playerCollapsed,
+                                      textAlignVertical: TextAlignVertical.top,
+                                      keyboardType: TextInputType.multiline,
+                                      enabled: !_busy,
+                                      onChanged: (_) => setState(() {
+                                        _importedBook = null;
+                                      }),
+                                      decoration: InputDecoration(
+                                        labelText: strings.readerText,
+                                        labelStyle: TextStyle(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                        filled: true,
+                                        fillColor:
+                                            colors.surfaceContainerHighest,
+                                        alignLabelWithHint: true,
+                                        border: const OutlineInputBorder(),
                                       ),
-                                      filled: true,
-                                      fillColor: colors.surfaceContainerHighest,
-                                      alignLabelWithHint: true,
-                                      border: const OutlineInputBorder(),
                                     ),
                                   ),
                                 LayoutBuilder(

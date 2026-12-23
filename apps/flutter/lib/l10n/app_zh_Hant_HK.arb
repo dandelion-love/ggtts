@@ -471,6 +471,7 @@
   "playerExpand": "顯示所有朗讀控制",
   "playerUnsaved": "未儲存",
   "playerLivePosition": "製作緊嘅朗讀進度",
+  "playerNothingPlaying": "冇朗讀播放緊",
   "playerLiveProgress": "{done} / {total}",
   "playerSeek": "調整已完成朗讀的播放位置",
   "playerUnavailable": "無法取得",

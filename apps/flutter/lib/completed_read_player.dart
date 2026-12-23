@@ -110,8 +110,17 @@ class CompactPlayerRow extends StatelessWidget {
   final String? timeSemantics;
   final List<Widget> trailing;
 
-  /// The slider's least useful width before the row takes a second line.
-  static const minSlider = 64.0;
+  /// The least usable track the slider keeps (fine enough to drag a long
+  /// read), and the slider's own insets around that track.
+  static const minTrack = 120.0, trackInsets = 48.0;
+
+  /// Controls after the time that a row may carry (Stop or Save read, Discard
+  /// read, and expand). The shape reserves room for them whether or not they
+  /// are shown.
+  static const reservedTrailing = 4;
+
+  /// The widest time the row shows, reserved so it never changes shape.
+  static const widestTime = '00:00:00';
 
   @override
   Widget build(BuildContext context) {
@@ -151,44 +160,78 @@ class CompactPlayerRow extends StatelessWidget {
       ),
     );
     final style = Theme.of(context).textTheme.bodySmall;
-    final timeText = Flexible(
-      child: Text(
-        time,
-        key: const Key('player_time'),
-        semanticsLabel: timeSemantics,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: style,
-      ),
-    );
     return LayoutBuilder(
       builder: (context, constraints) {
+        // The shape depends only on the width and the text size, never on the
+        // time shown or the state of the read: a change of shape rebuilds the
+        // slider, and a drag under the finger would be lost. The time gets the
+        // width of the widest one it can show, so the track never resizes.
         final painter = TextPainter(
-          text: TextSpan(text: time, style: style),
+          text: TextSpan(
+            text: strings.playerTimeDisplay(widestTime, widestTime),
+            style: style,
+          ),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
           maxLines: 1,
         )..layout();
-        final needed =
-            48.0 * (buttons.length + trailing.length) +
-            minSlider +
-            painter.width +
-            4;
+        final timeWidth = painter.width.ceilToDouble() + 4;
+        final timeHeight = painter.height.ceilToDouble();
         painter.dispose();
-        if (constraints.maxWidth >= needed) {
+        final timeText = SizedBox(
+          width: timeWidth,
+          height: timeHeight,
+          child: Text(
+            time,
+            key: const Key('player_time'),
+            semanticsLabel: timeSemantics,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.fade,
+            textAlign: TextAlign.end,
+            style: style,
+          ),
+        );
+        final oneLine =
+            constraints.maxWidth >=
+            48.0 * (buttons.length + reservedTrailing) +
+                minTrack +
+                trackInsets +
+                timeWidth;
+        if (oneLine) {
           return Row(
             key: const Key('compact_player'),
-            children: [...buttons, slider, timeText.child, ...trailing],
+            children: [...buttons, slider, timeText, ...trailing],
           );
         }
-        // Too narrow for one row at this text size: the position takes a
-        // second line, and every control keeps its place and its 48 dp.
+        // A phone: the position takes a second line, and every control keeps
+        // its place and its 48 dp. With very large text the time takes a
+        // third line, so the track keeps its usable width.
+        final timeBeside =
+            constraints.maxWidth >= minTrack + trackInsets + timeWidth + 8;
         return Column(
           key: const Key('compact_player'),
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Row(children: [...buttons, const Spacer(), ...trailing]),
-            Row(children: [slider, timeText]),
+            if (timeBeside)
+              Row(children: [slider, timeText, const SizedBox(width: 8)])
+            else ...[
+              Row(children: [slider]),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: SizedBox(
+                  height: timeHeight,
+                  child: Text(
+                    time,
+                    key: const Key('player_time'),
+                    semanticsLabel: timeSemantics,
+                    style: style,
+                  ),
+                ),
+              ),
+            ],
           ],
         );
       },
@@ -372,18 +415,45 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     await audio.seek(position);
     if (_closing || identical(_failedAudio, audio)) return;
     _position = position;
-    _ended = false;
+    // A drag to the very end leaves the read ended, as playing to the end
+    // does: the next Play starts again from 0:00.
+    final total = _totalDuration;
+    _ended = total > Duration.zero && position >= total;
   }
 
-  /// Back or forward by [delta], held to the read: past the end goes to the end
-  /// and pauses there, before the start goes to 0:00.
-  Future<void> _skip(Duration delta) async {
+  /// Where pending skips will land. Quick taps add up: each one moves from
+  /// where the last one will land, not from where playback has got to yet.
+  Duration? _skipTo;
+
+  /// Back or forward by [delta], held to the read: past the end goes to the
+  /// end and pauses there, before the start goes to 0:00.
+  void _queueSkip(Duration delta) {
+    if (_closing || _cleanupFailed) return;
+    if (_operation != null && _skipTo == null) return;
     final total = _totalDuration;
     if (total <= Duration.zero) return;
-    final from = _ended ? total : _position;
+    final from = _skipTo ?? (_ended ? total : _position);
     var target = from + delta;
     if (target < Duration.zero) target = Duration.zero;
-    if (target >= total) {
+    if (target > total) target = total;
+    setState(() => _skipTo = target);
+    if (_operation == null) _run(_drainSkips);
+  }
+
+  Future<void> _drainSkips() async {
+    try {
+      while (_skipTo != null && !_closing) {
+        final target = _skipTo!;
+        await _moveTo(target);
+        if (_skipTo == target) _skipTo = null;
+      }
+    } finally {
+      _skipTo = null;
+    }
+  }
+
+  Future<void> _moveTo(Duration target) async {
+    if (target >= _totalDuration) {
       await _open();
       final audio = _audio;
       if (audio == null || _closing || identical(_failedAudio, audio)) return;
@@ -391,7 +461,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         _playing = false;
         await audio.pause();
       }
-      _position = total;
+      _position = _totalDuration;
       _ended = true;
       return;
     }
@@ -472,11 +542,17 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     final strings = appStrings(context);
     final enabled =
         widget.enabled && !_closing && !_cleanupFailed && _operation == null;
+    final canSkip =
+        widget.enabled &&
+        !_closing &&
+        !_cleanupFailed &&
+        (_operation == null || _skipTo != null);
     final maxMs = _totalDuration.inMilliseconds.toDouble();
-    final shownMs = (_dragMs ?? _position.inMilliseconds.toDouble()).clamp(
-      0.0,
-      maxMs,
-    );
+    final shownMs =
+        (_skipTo?.inMilliseconds.toDouble() ??
+                _dragMs ??
+                _position.inMilliseconds.toDouble())
+            .clamp(0.0, maxMs);
     final elapsed = _time(strings, Duration(milliseconds: shownMs.round()));
     final total = maxMs == 0
         ? strings.playerUnavailable
@@ -488,6 +564,10 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         : strings.playerPlay;
 
     final canMove = enabled && maxMs > 0;
+    // A slider disabled mid-drag never reports the drag's end: forget it, so
+    // the shown time follows playback again.
+    if (!canMove) _dragMs = null;
+    final canSkipNow = canSkip && maxMs > 0;
     return Column(
       key: const Key('completed_player'),
       mainAxisSize: MainAxisSize.min,
@@ -497,8 +577,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
           playing: _playing,
           playTooltip: playLabel,
           onPlay: enabled ? () => _run(_togglePlay) : null,
-          onBack: canMove ? () => _run(() => _skip(-playerSkip)) : null,
-          onForward: canMove ? () => _run(() => _skip(playerSkip)) : null,
+          onBack: canSkipNow ? () => _queueSkip(-playerSkip) : null,
+          onForward: canSkipNow ? () => _queueSkip(playerSkip) : null,
           position: shownMs,
           max: maxMs,
           positionLabel: strings.playerSeek,

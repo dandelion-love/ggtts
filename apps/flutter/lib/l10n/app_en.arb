@@ -914,6 +914,7 @@
   "playerExpand": "Show all reading controls",
   "playerUnsaved": "Not saved",
   "playerLivePosition": "Progress of the read being made",
+  "playerNothingPlaying": "No read is playing",
   "playerLiveProgress": "{done} of {total}",
   "@playerLiveProgress": {
     "placeholders": {

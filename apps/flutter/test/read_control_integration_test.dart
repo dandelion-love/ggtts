@@ -9,6 +9,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/pinned_voices.dart';
 import 'package:ggtts_app/epub_import.dart';
@@ -24,6 +26,7 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/queue_monitor.dart';
 
 import 'replay_player_fake.dart';
+import 'support/roboto.dart';
 
 class MemoryReaderSettings extends SettingsStore {
   MemoryReaderSettings(this.value) : super(File('unused'));
@@ -195,432 +198,6 @@ void main() {
       }
     },
   );
-
-  group('compact player (#1388)', () {
-    Finder inPlayer(Finder f) => find.descendant(
-      of: find.byKey(const Key('completed_player')),
-      matching: f,
-    );
-
-    Future<void> waitFound(Harness harness, Finder finder) async {
-      for (var i = 0; i < 300 && finder.evaluate().isEmpty; i++) {
-        await harness.tick();
-      }
-      expect(finder, findsOneWidget);
-    }
-
-    Future<void> waitUntil(
-      Harness harness,
-      bool Function() ready, [
-      Object? Function()? why,
-    ]) async {
-      for (var i = 0; i < 300 && !ready(); i++) {
-        await harness.tick();
-      }
-      expect(ready(), isTrue, reason: '${why?.call()}');
-    }
-
-    Future<void> finishRead(Harness harness, {int count = 1}) async {
-      await harness.waitFor('worker', count: count);
-      harness.worker!.send('done');
-      await waitFound(harness, find.byKey(const Key('completed_player')));
-      await waitUntil(
-        harness,
-        () =>
-            harness.tester
-                .widget<IconButton>(
-                  inPlayer(find.byKey(const Key('player_play'))),
-                )
-                .onPressed !=
-            null,
-      );
-    }
-
-    Future<void> tapKey(Harness harness, String key) async {
-      final finder = find.byKey(Key(key));
-      await harness.tester.ensureVisible(finder);
-      await harness.tester.tap(finder);
-      await harness.tester.pump();
-    }
-
-    Map<String, Object?> readerUi(Harness harness) {
-      final file = harness.readerUiFile;
-      return file.existsSync()
-          ? (jsonDecode(file.readAsStringSync()) as Map).cast()
-          : {};
-    }
-
-    testWidgets(
-      'AC1/AC5: the play area collapses to one row and expands again; the '
-      'choice is kept, and the unsaved read stays reachable',
-      (tester) async {
-        final audio = _PlayerAudio();
-        final harness = await Harness.start(
-          tester,
-          realPending: true,
-          completedAudio: () => audio,
-        );
-        try {
-          await harness.speak();
-          await finishRead(harness);
-          await harness.waitSpeakReady();
-          expect(find.byKey(const Key('collapsed_play_area')), findsNothing);
-
-          await tapKey(harness, 'player_collapse');
-          expect(find.byKey(const Key('collapsed_play_area')), findsOneWidget);
-          expect(find.byKey(const Key('activity_controls')), findsNothing);
-          expect(
-            find.descendant(
-              of: find.byKey(const Key('collapsed_play_area')),
-              matching: find.byKey(const Key('completed_player')),
-            ),
-            findsOneWidget,
-          );
-          // The unsaved read is visible, with Save read and Discard on the row.
-          expect(find.text('Not saved'), findsOneWidget);
-          expect(find.byTooltip('Discard read'), findsOneWidget);
-          await waitUntil(
-            harness,
-            () => readerUi(harness)['player_collapsed'] == true,
-          );
-
-          await tapKey(harness, 'collapsed_save');
-          final library = SavedReads(harness.root);
-          for (var i = 0; i < 300; i++) {
-            if ((await tester.runAsync(library.list))!.isNotEmpty) break;
-            await harness.tick();
-          }
-          expect((await tester.runAsync(library.list))!, hasLength(1));
-          await waitUntil(
-            harness,
-            () => find.text('Not saved').evaluate().isEmpty,
-          );
-
-          // A new read keeps the one-row play area. With the saved read's
-          // player in the row, Speak is in focus mode or behind expand.
-          await tester.enterText(
-            find.byKey(const Key('text')),
-            'Another line.',
-          );
-          await tester.pump();
-          await tapKey(harness, 'enter_focus');
-          final focusSpeak = find.byKey(const Key('focus_speak'));
-          await waitUntil(
-            harness,
-            () => tester.widget<FilledButton>(focusSpeak).onPressed != null,
-          );
-          await tester.tap(focusSpeak);
-          await tester.pump();
-          await finishRead(harness, count: 2);
-          await tapKey(harness, 'leave_focus');
-          expect(find.byKey(const Key('collapsed_play_area')), findsOneWidget);
-
-          await tapKey(harness, 'player_expand');
-          expect(find.byKey(const Key('collapsed_play_area')), findsNothing);
-          expect(find.byKey(const Key('activity_controls')), findsOneWidget);
-          await harness.waitSpeakReady();
-          await waitUntil(
-            harness,
-            () => readerUi(harness)['player_collapsed'] == false,
-          );
-        } finally {
-          await harness.close();
-        }
-      },
-    );
-
-    testWidgets('AC1: the reader starts collapsed when that was the choice', (
-      tester,
-    ) async {
-      final dir = Directory.systemTemp.createTempSync('ggtts-ui-');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final store = SettingsStore(File('${dir.path}/reader-ui.json'));
-      await tester.runAsync(
-        () => store.save({'display_language': 'en', 'player_collapsed': true}),
-      );
-      final harness = await Harness.start(tester, readerUi: () async => store);
-      try {
-        await waitFound(harness, find.byKey(const Key('collapsed_play_area')));
-        // Idle and collapsed, the row's play button speaks.
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('collapsed_play_area')),
-            matching: find.byTooltip('Speak'),
-          ),
-          findsOneWidget,
-        );
-        await tapKey(harness, 'player_expand');
-        for (var i = 0; i < 20; i++) {
-          await harness.tick();
-        }
-        final saved = await tester.runAsync(store.load);
-        // The display language is kept beside the choice.
-        expect(saved, {'display_language': 'en', 'player_collapsed': false});
-      } finally {
-        await harness.close();
-      }
-    });
-
-    testWidgets(
-      'AC2/AC4: the same player, with skips and a position, in the collapsed '
-      'row and in focus mode; moving between them never stops or moves '
-      'playback',
-      (tester) async {
-        final audio = _PlayerAudio();
-        final harness = await Harness.start(
-          tester,
-          realPending: true,
-          completedAudio: () => audio,
-        );
-        try {
-          await harness.speak();
-          await finishRead(harness);
-          await harness.waitSpeakReady();
-          await tester.ensureVisible(
-            inPlayer(find.byTooltip('Play completed read')),
-          );
-          await tester.tap(inPlayer(find.byTooltip('Play completed read')));
-          await waitUntil(harness, () => audio.calls.contains('resume'));
-          audio.positionEvents.add(const Duration(seconds: 2));
-          await tester.pump();
-
-          var expected = const Duration(seconds: 2);
-          Future<void> checkPlace(String place) async {
-            expect(
-              inPlayer(find.byTooltip('Pause completed read')),
-              findsOneWidget,
-              reason: '$place: still playing',
-            );
-            expect(
-              inPlayer(
-                find.text(
-                  '0:${expected.inSeconds.toString().padLeft(2, '0')} / 1:00',
-                ),
-              ),
-              findsOneWidget,
-              reason: '$place: same position',
-            );
-            for (final key in [
-              'player_back',
-              'player_play',
-              'player_forward',
-              'player_position',
-              'player_time',
-            ]) {
-              expect(
-                inPlayer(find.byKey(Key(key))),
-                findsOneWidget,
-                reason: place,
-              );
-            }
-            expect(audio.calls.where((c) => c == 'pause'), isEmpty);
-            expect(audio.calls.where((c) => c == 'dispose'), isEmpty);
-            expect(
-              audio.calls.whereType<String>().where(
-                (c) => !const {'resume', 'pause', 'dispose'}.contains(c),
-              ),
-              hasLength(1),
-              reason: '$place: opened once',
-            );
-            // Forward 10 s works here, and playback goes on.
-            await tester.tap(inPlayer(find.byKey(const Key('player_forward'))));
-            expected += const Duration(seconds: 10);
-            await waitUntil(
-              harness,
-              () => audio.calls.last == expected,
-              () => '$place: ${audio.calls}',
-            );
-            await waitUntil(
-              harness,
-              () =>
-                  tester
-                      .widget<IconButton>(
-                        inPlayer(find.byKey(const Key('player_forward'))),
-                      )
-                      .onPressed !=
-                  null,
-            );
-          }
-
-          await tapKey(harness, 'player_collapse');
-          await checkPlace('collapsed');
-          await tapKey(harness, 'player_expand');
-          await checkPlace('expanded');
-          await tapKey(harness, 'enter_focus');
-          expect(find.byKey(const Key('focus_mode')), findsOneWidget);
-          await checkPlace('focus mode');
-          await tapKey(harness, 'leave_focus');
-          expect(find.byKey(const Key('focus_mode')), findsNothing);
-          await tapKey(harness, 'player_collapse');
-          expect(
-            inPlayer(find.byTooltip('Pause completed read')),
-            findsOneWidget,
-          );
-          expect(audio.calls.where((c) => c == 'pause'), isEmpty);
-          await tapKey(harness, 'player_expand');
-        } finally {
-          await harness.close();
-        }
-      },
-    );
-
-    testWidgets(
-      'AC6: a read still being made shows play and pause, stop and progress '
-      'in the row, with skips and the position disabled rather than missing',
-      (tester) async {
-        final harness = await Harness.start(tester);
-        try {
-          await harness.waitSpeakReady();
-          await tapKey(harness, 'player_collapse');
-          final row = find.byKey(const Key('collapsed_play_area'));
-          await tester.tap(
-            find.descendant(of: row, matching: find.byTooltip('Speak')),
-          );
-          await tester.pump();
-          await harness.waitFor('worker');
-          harness.worker!.send('audio');
-          IconButton button(String key) => tester.widget<IconButton>(
-            find.descendant(of: row, matching: find.byKey(Key(key))),
-          );
-          await waitUntil(
-            harness,
-            () => button('player_play').onPressed != null,
-          );
-          expect(button('player_back').onPressed, isNull);
-          expect(button('player_forward').onPressed, isNull);
-          expect(
-            tester
-                .widget<Slider>(
-                  find.descendant(
-                    of: row,
-                    matching: find.byKey(const Key('player_position')),
-                  ),
-                )
-                .onChanged,
-            isNull,
-          );
-          expect(button('player_stop').onPressed, isNotNull);
-          expect(
-            find.descendant(of: row, matching: find.byTooltip('Pause')),
-            findsOneWidget,
-          );
-          await tester.tap(
-            find.descendant(
-              of: row,
-              matching: find.byKey(const Key('player_play')),
-            ),
-          );
-          await tester.pump();
-          await harness.waitFor('pause');
-          await waitFound(
-            harness,
-            find.descendant(of: row, matching: find.byTooltip('Resume')),
-          );
-          await tester.tap(
-            find.descendant(
-              of: row,
-              matching: find.byKey(const Key('player_stop')),
-            ),
-          );
-          await tester.pump();
-          await harness.waitFor('stop');
-          harness.worker!.send('stopped');
-          await harness.waitFor('close');
-          await tapKey(harness, 'player_expand');
-          await harness.waitSpeakReady();
-        } finally {
-          await harness.close();
-        }
-      },
-    );
-
-    for (final (name, size) in [
-      ('a narrow phone', const Size(360, 780)),
-      ('an unfolded screen', const Size(674, 841)),
-    ]) {
-      for (final scale in [1.0, 1.3]) {
-        testWidgets(
-          'AC7/AC8: on $name at text scale $scale the collapsed row fits, its '
-          'buttons are 48 dp and labelled, and the text keeps the page',
-          (tester) async {
-            final audio = _PlayerAudio();
-            final harness = await Harness.start(
-              tester,
-              realPending: true,
-              completedAudio: () => audio,
-              viewSize: size,
-              textScale: scale,
-            );
-            try {
-              await harness.speak();
-              await finishRead(harness);
-              await tapKey(harness, 'player_collapse');
-              await tester.pump();
-              expect(tester.takeException(), isNull);
-              final row = find.byKey(const Key('collapsed_play_area'));
-              final buttons = find.descendant(
-                of: row,
-                matching: find.byType(IconButton),
-              );
-              expect(buttons, findsAtLeastNWidgets(4));
-              for (final element in buttons.evaluate()) {
-                final box = element.renderObject! as RenderBox;
-                expect(box.size.width, greaterThanOrEqualTo(48));
-                expect(box.size.height, greaterThanOrEqualTo(48));
-              }
-              final handle = tester.ensureSemantics();
-              // Icon buttons are announced by their tooltip, the position by
-              // its label.
-              for (final (key, tooltip) in [
-                ('player_back', 'Back 10 seconds'),
-                ('player_play', 'Play completed read'),
-                ('player_forward', 'Forward 10 seconds'),
-                ('player_expand', 'Show all reading controls'),
-              ]) {
-                expect(
-                  tester
-                      .getSemantics(
-                        find.descendant(
-                          of: row,
-                          matching: find.byKey(Key(key)),
-                        ),
-                      )
-                      .tooltip,
-                  tooltip,
-                );
-              }
-              expect(
-                find.descendant(
-                  of: row,
-                  matching: find.bySemanticsLabel(
-                    RegExp('Seek completed read'),
-                  ),
-                ),
-                findsWidgets,
-              );
-              handle.dispose();
-              if (scale == 1.0) {
-                final page = tester.getSize(find.byType(Scaffold).first).height;
-                final text = tester
-                    .getSize(find.byKey(const Key('reader_content')))
-                    .height;
-                expect(
-                  text / page,
-                  greaterThanOrEqualTo(.7),
-                  reason:
-                      'page $page, text $text, row ${tester.getSize(row)}, '
-                      'player ${tester.getSize(find.byKey(const Key('compact_player')))}',
-                );
-              }
-              await tapKey(harness, 'player_expand');
-            } finally {
-              await harness.close();
-            }
-          },
-        );
-      }
-    }
-  });
 
   testWidgets(
     'a saved read keeps its description; Speak replays it only while it '
@@ -3017,6 +2594,653 @@ void main() {
       },
     );
   }
+
+  // Last in the file: it loads Roboto, which stays loaded for any test after.
+  group('compact player (#1388)', () {
+    // Real text metrics, as on a phone: the shape of the row depends on them.
+    setUpAll(loadRoboto);
+
+    Finder inPlayer(Finder f) => find.descendant(
+      of: find.byKey(const Key('completed_player')),
+      matching: f,
+    );
+    final collapsed = find.byKey(const Key('collapsed_play_area'));
+    Finder inRow(Finder f) => find.descendant(of: collapsed, matching: f);
+
+    Future<void> waitFound(Harness harness, Finder finder) async {
+      for (var i = 0; i < 300 && finder.evaluate().isEmpty; i++) {
+        await harness.tick();
+      }
+      expect(finder, findsOneWidget);
+    }
+
+    Future<void> waitUntil(
+      Harness harness,
+      bool Function() ready, [
+      Object? Function()? why,
+    ]) async {
+      for (var i = 0; i < 300 && !ready(); i++) {
+        await harness.tick();
+      }
+      expect(ready(), isTrue, reason: '${why?.call()}');
+    }
+
+    Future<void> finishRead(Harness harness, {int count = 1}) async {
+      await harness.waitFor('worker', count: count);
+      harness.worker!.send('done');
+      await waitFound(harness, find.byKey(const Key('completed_player')));
+      await waitUntil(
+        harness,
+        () =>
+            harness.tester
+                .widget<IconButton>(
+                  inPlayer(find.byKey(const Key('player_play'))),
+                )
+                .onPressed !=
+            null,
+      );
+    }
+
+    Future<void> tapKey(Harness harness, String key) async {
+      final finder = find.byKey(Key(key));
+      await harness.tester.ensureVisible(finder);
+      await harness.tester.tap(finder);
+      await harness.tester.pump();
+    }
+
+    IconButton rowButton(WidgetTester tester, String key) =>
+        tester.widget<IconButton>(inRow(find.byKey(Key(key))));
+
+    /// The stored preferences; a save renaming over the file reads as empty,
+    /// and the caller's wait tries again.
+    Map<String, Object?> readerUi(Harness harness) {
+      try {
+        final file = harness.readerUiFile;
+        return file.existsSync()
+            ? (jsonDecode(file.readAsStringSync()) as Map).cast()
+            : {};
+      } on Object {
+        return {};
+      }
+    }
+
+    testWidgets(
+      'AC1/AC5: the play area collapses to one row and expands again; the '
+      'choice is kept, and the unsaved read is saved or discarded from the row',
+      (tester) async {
+        final audio = _PlayerAudio();
+        final harness = await Harness.start(
+          tester,
+          realPending: true,
+          completedAudio: () => audio,
+        );
+        try {
+          await harness.speak();
+          await finishRead(harness);
+          await harness.waitSpeakReady();
+          expect(collapsed, findsNothing);
+
+          await tapKey(harness, 'player_collapse');
+          expect(collapsed, findsOneWidget);
+          expect(find.byKey(const Key('activity_controls')), findsNothing);
+          expect(
+            inRow(find.byKey(const Key('completed_player'))),
+            findsOneWidget,
+          );
+          // The unsaved read is visible: Save read, badged as not saved, and
+          // Discard read are in the row.
+          expect(
+            inRow(find.byKey(const Key('collapsed_unsaved'))),
+            findsOneWidget,
+          );
+          expect(inRow(find.bySemanticsLabel('Not saved')), findsOneWidget);
+          expect(inRow(find.byTooltip('Save read')), findsOneWidget);
+          expect(inRow(find.byTooltip('Discard read')), findsOneWidget);
+          await waitUntil(
+            harness,
+            () => readerUi(harness)['player_collapsed'] == true,
+          );
+
+          await tapKey(harness, 'collapsed_save');
+          final library = SavedReads(harness.root);
+          for (var i = 0; i < 300; i++) {
+            if ((await tester.runAsync(library.list))!.isNotEmpty) break;
+            await harness.tick();
+          }
+          expect((await tester.runAsync(library.list))!, hasLength(1));
+          await waitUntil(
+            harness,
+            () => find.byKey(const Key('collapsed_unsaved')).evaluate().isEmpty,
+          );
+
+          // A new read keeps the one-row play area. With the saved read's
+          // player in the row, Speak is in focus mode or behind expand.
+          await tester.enterText(
+            find.byKey(const Key('text')),
+            'Another line.',
+          );
+          await tester.pump();
+          await tapKey(harness, 'enter_focus');
+          final focusSpeak = find.byKey(const Key('focus_speak'));
+          await waitUntil(
+            harness,
+            () => tester.widget<FilledButton>(focusSpeak).onPressed != null,
+          );
+          await tester.tap(focusSpeak);
+          await tester.pump();
+          await finishRead(harness, count: 2);
+          await tapKey(harness, 'leave_focus');
+          expect(collapsed, findsOneWidget);
+
+          // Discard on the row drops the new unsaved read and keeps the saved.
+          await waitFound(
+            harness,
+            inRow(find.byKey(const Key('collapsed_unsaved'))),
+          );
+          await waitUntil(
+            harness,
+            () => rowButton(tester, 'collapsed_discard').onPressed != null,
+          );
+          await tapKey(harness, 'collapsed_discard');
+          await waitUntil(
+            harness,
+            () => find.byKey(const Key('collapsed_unsaved')).evaluate().isEmpty,
+          );
+          expect((await tester.runAsync(library.list))!, hasLength(1));
+          expect((await tester.runAsync(library.completedPending))!, isEmpty);
+
+          await tapKey(harness, 'player_expand');
+          expect(collapsed, findsNothing);
+          expect(find.byKey(const Key('activity_controls')), findsOneWidget);
+          await harness.waitSpeakReady();
+          await waitUntil(
+            harness,
+            () => readerUi(harness)['player_collapsed'] == false,
+          );
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets('AC1: the reader starts collapsed when that was the choice', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('ggtts-ui-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final store = SettingsStore(File('${dir.path}/reader-ui.json'));
+      await tester.runAsync(
+        () => store.save({'display_language': 'en', 'player_collapsed': true}),
+      );
+      final harness = await Harness.start(tester, readerUi: () async => store);
+      try {
+        await waitFound(harness, collapsed);
+        // Idle and collapsed, the row's play button speaks, and the position
+        // says nothing is playing.
+        expect(inRow(find.byTooltip('Speak')), findsOneWidget);
+        expect(
+          tester
+              .getSemantics(inRow(find.byKey(const Key('player_position'))))
+              .label,
+          contains('No read is playing'),
+        );
+        await tapKey(harness, 'player_expand');
+        Map<String, Object?>? saved;
+        for (var i = 0; i < 300; i++) {
+          await harness.tick();
+          saved = await tester.runAsync(store.load);
+          if (saved?['player_collapsed'] == false) break;
+        }
+        // The display language is kept beside the choice.
+        expect(saved, {'display_language': 'en', 'player_collapsed': false});
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets(
+      'AC2/AC4: the same player, with skips and a position, in the collapsed '
+      'row and in focus mode; moving between them never stops or moves '
+      'playback',
+      (tester) async {
+        final audio = _PlayerAudio();
+        final harness = await Harness.start(
+          tester,
+          realPending: true,
+          completedAudio: () => audio,
+        );
+        try {
+          await harness.speak();
+          await finishRead(harness);
+          await harness.waitSpeakReady();
+          await tester.ensureVisible(
+            inPlayer(find.byTooltip('Play completed read')),
+          );
+          await tester.tap(inPlayer(find.byTooltip('Play completed read')));
+          await waitUntil(harness, () => audio.calls.contains('resume'));
+          audio.positionEvents.add(const Duration(seconds: 2));
+          await tester.pump();
+
+          var expected = const Duration(seconds: 2);
+          Future<void> checkPlace(String place) async {
+            expect(
+              inPlayer(find.byTooltip('Pause completed read')),
+              findsOneWidget,
+              reason: '$place: still playing',
+            );
+            expect(
+              inPlayer(
+                find.text(
+                  '0:${expected.inSeconds.toString().padLeft(2, '0')} / 1:00',
+                ),
+              ),
+              findsOneWidget,
+              reason: '$place: same position',
+            );
+            for (final key in [
+              'player_back',
+              'player_play',
+              'player_forward',
+              'player_position',
+              'player_time',
+            ]) {
+              expect(
+                inPlayer(find.byKey(Key(key))),
+                findsOneWidget,
+                reason: place,
+              );
+            }
+            expect(audio.calls.where((c) => c == 'pause'), isEmpty);
+            expect(audio.calls.where((c) => c == 'dispose'), isEmpty);
+            expect(
+              audio.calls.whereType<String>().where(
+                (c) => !const {'resume', 'pause', 'dispose'}.contains(c),
+              ),
+              hasLength(1),
+              reason: '$place: opened once',
+            );
+            // Forward 10 s works here, and playback goes on.
+            await tester.tap(inPlayer(find.byKey(const Key('player_forward'))));
+            expected += const Duration(seconds: 10);
+            await waitUntil(
+              harness,
+              () => audio.calls.last == expected,
+              () => '$place: ${audio.calls}',
+            );
+            await waitUntil(
+              harness,
+              () =>
+                  tester
+                      .widget<IconButton>(
+                        inPlayer(find.byKey(const Key('player_play'))),
+                      )
+                      .onPressed !=
+                  null,
+            );
+          }
+
+          await tapKey(harness, 'player_collapse');
+          await checkPlace('collapsed');
+          await tapKey(harness, 'player_expand');
+          await checkPlace('expanded');
+          await tapKey(harness, 'enter_focus');
+          expect(find.byKey(const Key('focus_mode')), findsOneWidget);
+          await checkPlace('focus mode');
+          await tapKey(harness, 'leave_focus');
+          expect(find.byKey(const Key('focus_mode')), findsNothing);
+          await tapKey(harness, 'player_collapse');
+          expect(
+            inPlayer(find.byTooltip('Pause completed read')),
+            findsOneWidget,
+          );
+          expect(audio.calls.where((c) => c == 'pause'), isEmpty);
+          await tapKey(harness, 'player_expand');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    testWidgets('AC5: an error stays visible under the collapsed row', (
+      tester,
+    ) async {
+      final harness = await Harness.start(tester);
+      try {
+        await harness.waitSpeakReady();
+        await tapKey(harness, 'player_collapse');
+        await tester.tap(inRow(find.byTooltip('Speak')));
+        await tester.pump();
+        await harness.waitFor('worker');
+        harness.worker!.send('unsupported');
+        await waitFound(
+          harness,
+          inRow(find.byKey(const Key('collapsed_error'))),
+        );
+        expect(
+          tester
+              .widget<Text>(inRow(find.byKey(const Key('collapsed_error'))))
+              .data,
+          isNotEmpty,
+        );
+        await tapKey(harness, 'player_expand');
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets(
+      'AC5: an export shows its progress and Stop on the collapsed row',
+      (tester) async {
+        final temp = Directory.systemTemp.createTempSync('ggtts-export-1388-');
+        final finished = Completer<void>();
+        var started = false;
+        final job = OfflineBookExport.forTesting(
+          () => 7,
+          (token) => finished.completeError(GgttsException(-5, 'stopped')),
+          (_) {},
+          (_, render, input, work, output, token) {
+            started = true;
+            return finished.future;
+          },
+        );
+        final harness = await Harness.start(
+          tester,
+          seedSalt: true,
+          offlineExportEnabled: true,
+          offlineBookPicker: () async =>
+              '${temp.path}${Platform.pathSeparator}book.epub',
+          offlineSavePicker: () async =>
+              '${temp.path}${Platform.pathSeparator}book.flac',
+          offlineExportFactory: () => job,
+        );
+        try {
+          await tapKey(harness, 'player_collapse');
+          await tester.ensureVisible(find.byKey(const Key('export_book')));
+          await tester.tap(find.byKey(const Key('export_book')));
+          await waitUntil(harness, () => started);
+          await waitFound(
+            harness,
+            inRow(find.byKey(const Key('collapsed_status'))),
+          );
+          await waitUntil(
+            harness,
+            () => rowButton(tester, 'player_stop').onPressed != null,
+          );
+          expect(rowButton(tester, 'player_stop').tooltip, 'Stop export');
+          await tapKey(harness, 'player_stop');
+          await harness.waitText(
+            'Export stopped. Progress is kept for resuming.',
+          );
+          await tapKey(harness, 'player_expand');
+        } finally {
+          await harness.close();
+          temp.deleteSync(recursive: true);
+        }
+      },
+    );
+
+    testWidgets(
+      'AC5: a model download shows its progress and Stop on the collapsed row',
+      (tester) async {
+        final dir = Directory.systemTemp.createTempSync('ggtts-ui-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final store = SettingsStore(File('${dir.path}/reader-ui.json'));
+        await tester.runAsync(() => store.save({'player_collapsed': true}));
+        var seen = false;
+        final harness = await Harness.start(
+          tester,
+          readerUi: () async => store,
+          downloadFirst: true,
+          whilePreparing: (harness) async {
+            await waitFound(
+              harness,
+              inRow(find.byKey(const Key('collapsed_status'))),
+            );
+            final stop = rowButton(tester, 'player_stop');
+            expect(stop.tooltip, 'Stop preparation');
+            expect(stop.onPressed, isNotNull);
+            seen = true;
+          },
+        );
+        try {
+          expect(seen, isTrue);
+          await waitUntil(
+            harness,
+            () =>
+                inRow(find.byKey(const Key('collapsed_status')))
+                    .evaluate()
+                    .isEmpty,
+          );
+          await tapKey(harness, 'player_expand');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    for (final locale in [null, DisplayLanguage.hongKong.locale]) {
+      for (final (name, size) in [
+        ('a narrow phone', const Size(360, 780)),
+        ('an unfolded screen', const Size(674, 841)),
+      ]) {
+        for (final scale in [1.0, 1.3]) {
+          final language = locale == null ? 'English' : 'Hong Kong Chinese';
+          testWidgets(
+            'AC6/AC7: a read being made in the collapsed row on $name at text '
+            'scale $scale in $language: Stop is always there, the row keeps '
+            'its shape, and progress counts past 128 pieces',
+            (tester) async {
+              final harness = await Harness.start(
+                tester,
+                viewSize: size,
+                textScale: scale,
+                locale: locale,
+              );
+              try {
+                await tapKey(harness, 'player_collapse');
+                await waitUntil(
+                  harness,
+                  () => rowButton(tester, 'player_play').onPressed != null,
+                );
+                final height = tester.getSize(collapsed).height;
+                await tester.tap(inRow(find.byKey(const Key('player_play'))));
+                await tester.pump();
+                // Before the worker is up, Stop is in place (if disabled).
+                expect(inRow(find.byKey(const Key('player_stop'))), findsOne);
+                expect(tester.getSize(collapsed).height, height);
+                await harness.waitFor('worker');
+                harness.worker!.send('audio');
+                harness.worker!.send({'readPlan': 340});
+                await waitUntil(
+                  harness,
+                  () => rowButton(tester, 'player_play').onPressed != null,
+                );
+                expect(rowButton(tester, 'player_back').onPressed, isNull);
+                expect(rowButton(tester, 'player_forward').onPressed, isNull);
+                expect(rowButton(tester, 'player_stop').onPressed, isNotNull);
+                expect(
+                  tester
+                      .widget<Slider>(
+                        inRow(find.byKey(const Key('player_position'))),
+                      )
+                      .onChanged,
+                  isNull,
+                );
+                final progress = locale == null ? ' of ' : ' / ';
+                var delivered = 0;
+                Future<void> deliver(int upTo) async {
+                  for (; delivered < upTo; delivered++) {
+                    harness.worker!.send({
+                      'pieceMetrics': [100, 1000],
+                    });
+                  }
+                  await waitFound(
+                    harness,
+                    inRow(find.text('$upTo${progress}340')),
+                  );
+                }
+
+                await deliver(9);
+                final atNine = tester.getSize(collapsed).height;
+                expect(atNine, height);
+                await deliver(10);
+                expect(tester.getSize(collapsed).height, atNine);
+                await deliver(130);
+                expect(
+                  tester
+                      .widget<Slider>(
+                        inRow(find.byKey(const Key('player_position'))),
+                      )
+                      .value,
+                  closeTo(130, .5),
+                );
+                expect(tester.takeException(), isNull);
+                for (final button in inRow(
+                  find.byType(IconButton),
+                ).evaluate()) {
+                  final box = button.renderObject! as RenderBox;
+                  expect(box.size.width, greaterThanOrEqualTo(48));
+                  expect(box.size.height, greaterThanOrEqualTo(48));
+                  expect((button.widget as IconButton).tooltip, isNotEmpty);
+                }
+                await tapKey(harness, 'player_stop');
+                await harness.waitFor('stop');
+                harness.worker!.send('stopped');
+                await harness.waitFor('close');
+                await tapKey(harness, 'player_expand');
+              } finally {
+                await harness.close();
+              }
+            },
+          );
+        }
+      }
+    }
+
+    testWidgets(
+      'AC6: with no plan, progress counts pieces and the bar stays empty',
+      (tester) async {
+        final harness = await Harness.start(tester);
+        try {
+          await harness.waitSpeakReady();
+          await tapKey(harness, 'player_collapse');
+          await tester.tap(inRow(find.byTooltip('Speak')));
+          await tester.pump();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          for (var i = 0; i < 3; i++) {
+            harness.worker!.send({
+              'pieceMetrics': [100, 1000],
+            });
+          }
+          await waitFound(harness, inRow(find.text('3 of ?')));
+          final slider = tester.widget<Slider>(
+            inRow(find.byKey(const Key('player_position'))),
+          );
+          expect(slider.value, 0);
+          await waitFound(harness, inRow(find.byTooltip('Pause')));
+          await tester.tap(inRow(find.byKey(const Key('player_play'))));
+          await tester.pump();
+          await harness.waitFor('pause');
+          await waitFound(harness, inRow(find.byTooltip('Resume')));
+          await tapKey(harness, 'player_stop');
+          await harness.waitFor('stop');
+          harness.worker!.send('stopped');
+          await harness.waitFor('close');
+          await tapKey(harness, 'player_expand');
+        } finally {
+          await harness.close();
+        }
+      },
+    );
+
+    for (final (name, size) in [
+      ('a narrow phone', const Size(360, 780)),
+      ('an unfolded screen', const Size(674, 841)),
+    ]) {
+      for (final scale in [1.0, 1.3]) {
+        testWidgets(
+          'AC7/AC8: on $name at text scale $scale the collapsed row fits, its '
+          'buttons are 48 dp and labelled, and the text block takes the room',
+          (tester) async {
+            // System bars, as on a phone.
+            tester.view.padding = const FakeViewPadding(top: 24, bottom: 48);
+            tester.view.viewPadding = const FakeViewPadding(
+              top: 24,
+              bottom: 48,
+            );
+            final audio = _PlayerAudio();
+            final harness = await Harness.start(
+              tester,
+              realPending: true,
+              completedAudio: () => audio,
+              viewSize: size,
+              textScale: scale,
+            );
+            try {
+              await harness.speak();
+              await finishRead(harness);
+              final expandedText = tester
+                  .getSize(find.byKey(const Key('text_block')))
+                  .height;
+              await tapKey(harness, 'player_collapse');
+              await tester.pump();
+              expect(tester.takeException(), isNull);
+              final buttons = inRow(find.byType(IconButton));
+              expect(buttons, findsAtLeastNWidgets(4));
+              for (final element in buttons.evaluate()) {
+                final box = element.renderObject! as RenderBox;
+                expect(box.size.width, greaterThanOrEqualTo(48));
+                expect(box.size.height, greaterThanOrEqualTo(48));
+              }
+              // A phone always gets two lines and an unfolded screen one.
+              final player = tester.getSize(
+                inRow(find.byKey(const Key('compact_player'))),
+              );
+              expect(
+                player.height,
+                size.width < 600 ? greaterThan(90) : lessThan(60),
+              );
+              final handle = tester.ensureSemantics();
+              // Icon buttons are announced by their tooltip, the position by
+              // its label.
+              for (final (key, tooltip) in [
+                ('player_back', 'Back 10 seconds'),
+                ('player_play', 'Play completed read'),
+                ('player_forward', 'Forward 10 seconds'),
+                ('player_expand', 'Show all reading controls'),
+              ]) {
+                expect(
+                  tester.getSemantics(inRow(find.byKey(Key(key)))).tooltip,
+                  tooltip,
+                );
+              }
+              expect(
+                inRow(find.bySemanticsLabel(RegExp('Seek completed read'))),
+                findsWidgets,
+              );
+              handle.dispose();
+              final text = tester
+                  .getSize(find.byKey(const Key('text_block')))
+                  .height;
+              expect(text, greaterThan(expandedText));
+              if (scale == 1.0) {
+                // The text block itself has at least 60% of the screen...
+                expect(text, greaterThanOrEqualTo(.6 * size.height));
+                // ...and at least 48 dp of the page shows outside it.
+                final top = tester.getRect(find.byType(AppBar)).bottom;
+                final bottom = tester.getRect(collapsed).top;
+                expect(bottom - top - text, greaterThanOrEqualTo(48));
+              }
+              await tapKey(harness, 'player_expand');
+            } finally {
+              await harness.close();
+            }
+          },
+        );
+      }
+    }
+  });
 }
 
 class CountingPinnedVoiceStore extends MemoryPinnedVoiceStore {
@@ -3039,6 +3263,9 @@ class Harness {
   final WidgetTester tester;
   final Directory root;
   late File readerUiFile;
+
+  /// Holds an online prepare until completed (see `whilePreparing`).
+  Completer<void>? prepareGate;
   final ReceivePort inbox;
   final StreamSubscription<dynamic> subscription;
   final List<Object?> events;
@@ -3085,6 +3312,8 @@ class Harness {
     bool steering = false,
     Future<bool> Function(String, String?)? prefetchSteering,
     bool downloadFirst = false,
+    Future<void> Function(Harness harness)? whilePreparing,
+    Locale? locale,
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
     Future<String?> Function()? offlineSavePicker,
@@ -3184,6 +3413,14 @@ class Harness {
     final scale = enlargedText ? 2.0 : textScale;
     await tester.pumpWidget(
       MaterialApp(
+        locale: locale,
+        localizationsDelegates: locale == null
+            ? null
+            : [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+        supportedLocales: DisplayLanguage.values.map((l) => l.locale),
         builder: scale != 1
             ? (context, child) => MediaQuery(
                 data: MediaQuery.of(context)
@@ -3214,60 +3451,66 @@ class Harness {
           offlineSavePicker: offlineSavePicker,
           offlineExportFactory: offlineExportFactory,
           offlineBookInspector: offlineBookInspector,
-          prepare: (doc) async =>
-              downloadFirst && (doc['load'] as Map)['offline'] == true
-              ? throw StateError(
-                  'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
-                )
-              : {
-                  'stream_evidence':
-                      follow || followGeneration || followHandoff,
-                  'schema':
-                      !legacySchema &&
-                          (frameCapable ||
-                              unsupportedSavedFrame ||
-                              steering ||
-                              seedSalt ||
-                              anchoring ||
-                              describing != null)
-                      ? <String, Object?>{
-                          'properties': {
-                            if (seedSalt)
-                              'load': {
-                                'properties': {'speaker': {}},
-                              },
-                            'render': {
-                              'properties': {
-                                if (seedSalt || anchoring) 'seed_salt': {},
-                                if (preview) 'max_read_s': {},
-                                if (describing != null) 'instruction': {},
-                                if (frameCapable || unsupportedSavedFrame)
-                                  'stream_unit': {},
-                                if (steering) ...{
-                                  'steer': {},
-                                  'steer_scale': {},
-                                  'steer_layers': {},
+          // An online prepare waits for `prepareGate` when a test holds it.
+          prepare: (doc) async => (
+            (doc['load'] as Map)['offline'] == true
+                ? null
+                : await (harness.prepareGate?.future.then((_) => 0) ??
+                      Future.value(0)),
+            downloadFirst && (doc['load'] as Map)['offline'] == true
+                ? throw StateError(
+                    'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
+                  )
+                : {
+                    'stream_evidence':
+                        follow || followGeneration || followHandoff,
+                    'schema':
+                        !legacySchema &&
+                            (frameCapable ||
+                                unsupportedSavedFrame ||
+                                steering ||
+                                seedSalt ||
+                                anchoring ||
+                                describing != null)
+                        ? <String, Object?>{
+                            'properties': {
+                              if (seedSalt)
+                                'load': {
+                                  'properties': {'speaker': {}},
+                                },
+                              'render': {
+                                'properties': {
+                                  if (seedSalt || anchoring) 'seed_salt': {},
+                                  if (preview) 'max_read_s': {},
+                                  if (describing != null) 'instruction': {},
+                                  if (frameCapable || unsupportedSavedFrame)
+                                    'stream_unit': {},
+                                  if (steering) ...{
+                                    'steer': {},
+                                    'steer_scale': {},
+                                    'steer_layers': {},
+                                  },
                                 },
                               },
                             },
-                          },
-                        }
-                      : <String, Object?>{},
-                  'capabilities': <String, Object?>{
-                    'cancellable': cancellable,
-                    if (steering) 'steering': true,
-                    if (anchoring) 'chunk_reference': true,
-                    if (describing != null) 'instruction': describing,
-                    if (describing == false)
-                      'no_instruction_why':
-                          'the fixture engine takes no voice description',
-                    if (seedSalt)
-                      'speaker_names': ['hk_voice_343', 'hk_voice_777'],
-                    'stream_units': frameCapable
-                        ? ['chunk', 'frame']
-                        : ['chunk'],
+                          }
+                        : <String, Object?>{},
+                    'capabilities': <String, Object?>{
+                      'cancellable': cancellable,
+                      if (steering) 'steering': true,
+                      if (anchoring) 'chunk_reference': true,
+                      if (describing != null) 'instruction': describing,
+                      if (describing == false)
+                        'no_instruction_why':
+                            'the fixture engine takes no voice description',
+                      if (seedSalt)
+                        'speaker_names': ['hk_voice_343', 'hk_voice_777'],
+                      'stream_units': frameCapable
+                          ? ['chunk', 'frame']
+                          : ['chunk'],
+                    },
                   },
-                },
+          ).$2,
           loadSettings: choiceStore.load,
           openSettingsStore: () async => choiceStore,
           readDirectory: () async {
@@ -3320,9 +3563,18 @@ class Harness {
     );
     if (downloadFirst) {
       await harness.waitText('Download missing model files');
+      if (whilePreparing != null) harness.prepareGate = Completer<void>();
       await tester.tap(find.text('Download missing model files'));
+      if (whilePreparing != null) {
+        await whilePreparing(harness);
+        harness.prepareGate!.complete();
+      }
     }
-    await harness.waitText('Model ready.');
+    await harness.waitText(
+      locale == null
+          ? 'Model ready.'
+          : lookupAppLocalizations(locale).readerReady,
+    );
     return harness;
   }
 
@@ -3473,6 +3725,11 @@ void Function(Map<String, Object?>) makeFakeRender(SendPort eventPort) {
     });
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});
     commands.listen((dynamic command) {
+      // A map is a worker message the test composed: forward it as it is.
+      if (command is Map) {
+        parent.send(command);
+        return;
+      }
       switch (command) {
         case 'start_follow':
           parent.send({

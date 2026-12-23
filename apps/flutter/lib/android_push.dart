@@ -31,12 +31,14 @@ int androidWriteOutcome(
 }
 
 /// Hands [length] samples to an Android output, from the sample [write] is
-/// given, waiting while the output is full or paused (#1407).
+/// given, waiting while the output is full or paused (#1407). Each write's
+/// result goes through [androidWriteOutcome], so a write refused by a pause
+/// counts as nothing accepted (#1415).
 ///
 /// Only time spent playing while the output accepts nothing counts toward
 /// [stallAfter]. A pause, however long, does not: the listener resumes when
-/// they choose. [write] returns the samples accepted, 0 for none, or a
-/// negative code, which is returned as it is.
+/// they choose. [write] returns the output's own result: the samples
+/// accepted, 0 for none, or a negative code.
 ///
 /// Returns 0 once every sample is accepted, -5 when the output is stopped, or
 /// -3 when it has failed. An interruption is reported by [state] throwing.
@@ -44,6 +46,7 @@ int pushUntilAccepted({
   required int length,
   required int Function() state,
   required int Function(int offset) write,
+  required String Function() interruption,
   Duration Function()? now,
   void Function(Duration) wait = sleep,
   Duration stallAfter = const Duration(seconds: 30),
@@ -66,7 +69,10 @@ int pushUntilAccepted({
     if (readTime() - lastProgress > stallAfter) {
       throw StateError('Android audio output stalled.');
     }
-    final written = write(offset);
+    final written = androidWriteOutcome(
+      write(offset),
+      interruption: interruption,
+    );
     if (written < 0) return written;
     if (written == 0) {
       wait(tick);

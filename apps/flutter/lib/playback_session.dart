@@ -82,10 +82,6 @@ abstract interface class FlushablePlayback {
   int flush();
 }
 
-/// Handing a read's output to a new producer, for a move (#1396). Pushes are
-/// admitted one at a time, so once [takeProducer] returns no push from an
-/// earlier producer lands, and a flush after it leaves only the new
-/// producer's audio to follow.
 /// An output another isolate can stop, as Stop does: a feeder that fails
 /// after a move stops the output so the read learns of it at once (#1397).
 abstract interface class StoppablePlayback {
@@ -93,6 +89,10 @@ abstract interface class StoppablePlayback {
   int stop();
 }
 
+/// Handing a read's output to a new producer, for a move (#1396). Pushes are
+/// admitted one at a time, so once [takeProducer] returns no push from an
+/// earlier producer lands, and a flush after it leaves only the new
+/// producer's audio to follow.
 abstract interface class ProducerHandover {
   bool get supportsHandover;
 
@@ -466,8 +466,9 @@ class PlaybackSession
         } finally {
           buffer.release();
         }
-        return androidWriteOutcome(written, interruption: _interruption);
+        return written;
       },
+      interruption: _interruption,
     );
   }
 }

@@ -147,6 +147,9 @@ abstract interface class LiveFeedFile {
 
   /// Up to [count] samples from [from], in whole frames on file.
   Int16List read(int from, int count);
+
+  /// Samples per second, once the writer has written its header; else 0.
+  int get rate;
   void close();
 }
 
@@ -155,6 +158,8 @@ class _ReaderFile implements LiveFeedFile {
   final GrowingFlacReader _reader;
   @override
   Int16List read(int from, int count) => _reader.read(from, count);
+  @override
+  int get rate => _reader.rate ?? 0;
   @override
   void close() => _reader.close();
 }
@@ -500,6 +505,15 @@ void liveFeederEntry(Map<String, Object?> start) {
       ? EndWatch(limit: Duration(milliseconds: start['stallMs'] as int))
       : EndWatch();
   final clock = Stopwatch()..start();
+  // How often the stall watch asks for the played position while the read
+  // is being made; a short test limit is checked more often.
+  final stallCheckEvery = watch.limit < const Duration(seconds: 3)
+      ? watch.limit ~/ 3
+      : const Duration(seconds: 1);
+  var nextStallCheck = Duration.zero;
+  // Less than this much queued, with everything made pushed, is a track
+  // waiting to start, not a stall (milliseconds).
+  const startFill = 500;
 
   void finish(Map<String, Object?> reply) {
     // Moves stay possible until here, so the worker's drain sees no flush.
@@ -569,12 +583,26 @@ void liveFeederEntry(Map<String, Object?> start) {
     }
     // After a move, while the read is still being made, an output that
     // plays nothing for the limit is stalled (#1397): the read is told at
-    // once, rather than when generation ends. An output with nothing left
-    // to play is waiting for audio, not stalled.
+    // once, rather than when generation ends. Waiting for audio is not a
+    // stall: an output with nothing left to play, or one holding less than
+    // [startFill] with everything made so far pushed. After a flush an
+    // Android track does not start until its start threshold is queued, so
+    // a move to the newest audio may play nothing until the next piece.
+    // Checked about once a second, not on every pump: asking for the played
+    // position just as the route changes can throw.
     if (feeder.active) {
+      if (clock.elapsed < nextStallCheck) {
+        retry = Timer(const Duration(milliseconds: 30), pump);
+        return;
+      }
+      nextStallCheck = clock.elapsed + stallCheckEvery;
       try {
         final output = feeder.output;
-        if (output.drained()) {
+        final rate = feeder.file.rate > 0 ? feeder.file.rate : 24000;
+        final caughtUp =
+            feeder.position >= feeder.generated &&
+            output.pushed() - output.progress() < rate * startFill ~/ 1000;
+        if (output.drained() || caughtUp) {
           watch.reset();
         } else if (watch.stalled(
           output.state(),

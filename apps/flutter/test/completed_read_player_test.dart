@@ -629,6 +629,9 @@ void main() {
           tester,
           () => audio.calls.where((c) => c == 'resume').length == 2,
         );
+        // A leftover drag would run once that resume is done.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
         expect(seeks(), isEmpty);
         await tester.pumpWidget(const SizedBox());
       });

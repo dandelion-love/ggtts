@@ -3694,6 +3694,13 @@ void main() {
       }
 
       bool on(String key) => rowButton(tester, key).onPressed != null;
+      String shown() {
+        final slider = tester.widget<Slider>(
+          inRow(find.byKey(const Key('player_position'))),
+        );
+        return '${slider.value} of ${slider.secondaryTrackValue}';
+      }
+
       try {
         await tapKey(harness, 'player_collapse');
         await waitUntil(harness, () => on('player_play'));
@@ -3704,10 +3711,14 @@ void main() {
         }
         expect(on('player_forward'), isTrue, reason: 'never turned on');
         expect(output.get(slotPlayed), greaterThan(0));
+        final shownAtOn = shown();
         for (var i = 0; i < 10; i++) {
           await poll();
         }
         expect(on('player_forward'), isTrue, reason: 'went off again');
+        // The controls keep asking where playback is: the thumb and the
+        // ready track move.
+        expect(shown(), isNot(shownAtOn), reason: 'the slider froze');
         final producer = output.get(slotProducer);
         await tapKey(harness, 'player_forward');
         for (var i = 0; i < 60 && output.get(slotProducer) == producer; i++) {
@@ -3718,8 +3729,8 @@ void main() {
           greaterThan(producer),
           reason: 'Forward never moved the read',
         );
-        // The read plays to its end, and the controls go off with it.
         bool ended() => rowButton(tester, 'player_play').tooltip == 'Speak';
+        // The read plays to its end, and the controls go off with it.
         for (var i = 0; i < 400 && !ended(); i++) {
           await poll();
         }

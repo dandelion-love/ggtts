@@ -232,6 +232,13 @@ void main() {
           expect(read.output.heardSamples(), [
             for (var k = 0; k < 12 * _pieceSamples; k++) expected(k),
           ]);
+          // The page hears that the feeder has finished, before the read's
+          // outcome, so its controls go off with it (#1397).
+          final closed = read.messages.indexWhere(
+            (m) => m['liveFeederClosed'] == true,
+          );
+          expect(closed, isNonNegative, reason: 'no liveFeederClosed');
+          expect(closed, lessThan(read.messages.indexOf(read.outcome!)));
         } finally {
           await read.close();
         }

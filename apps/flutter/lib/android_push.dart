@@ -1,5 +1,35 @@
 import 'dart:io';
 
+import 'pcm_queue.dart' show producerReplaced;
+
+/// What one Android write's result means to [pushUntilAccepted] (#1415).
+///
+/// - 0 or more: that many samples accepted.
+/// - -2, paused: nothing accepted. A pause that lands between the state check
+///   and the write is not a failure; the push waits and goes on after the
+///   resume. It must be 0, not -2, or the samples would be sent again.
+/// - -5, stopped, and [producerReplaced]: returned as they are.
+/// - -3, interrupted: throws with [interruption]'s cause.
+/// - Anything else: throws "Android audio write failed.".
+int androidWriteOutcome(
+  int written, {
+  required String Function() interruption,
+}) {
+  if (written >= 0) return written;
+  switch (written) {
+    case -2:
+      return 0;
+    case -5:
+      return -5;
+    case producerReplaced:
+      return producerReplaced;
+    case -3:
+      throw StateError(interruption());
+    default:
+      throw StateError('Android audio write failed.');
+  }
+}
+
 /// Hands [length] samples to an Android output, from the sample [write] is
 /// given, waiting while the output is full or paused (#1407).
 ///

@@ -466,11 +466,7 @@ class PlaybackSession
         } finally {
           buffer.release();
         }
-        if (written == -5) return -5;
-        if (written == producerReplaced) return producerReplaced;
-        if (written == -3) throw StateError(_interruption());
-        if (written < 0) throw StateError('Android audio write failed.');
-        return written;
+        return androidWriteOutcome(written, interruption: _interruption);
       },
     );
   }

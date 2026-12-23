@@ -19,7 +19,7 @@ VoxCPM2 and VoxCPM 1.5 now redraw a chunk that comes out silent, up to twice at 
 
 The VoxCPM judge now also finds a chunk that is quiet from end to end. It used to measure loudness against the chunk's own loudest moment, so such a chunk counted as speech throughout, and a long one counted as a runaway. A chunk is now also silent when it has under 0.01 s a character louder than -60 dBFS, before the read is levelled (`silence_floor` in the profile; other engines have none). A chunk kept silent no longer sets the voice anchor; the next spoken chunk does. A trace recorded before this change still replays.
 
-A VoxCPM book begun with an earlier build renders again from the start when resumed, unless it is resumed with `--redraw 0`: its chunks carry no record of being judged.
+A book begun with an earlier build renders again from the start when resumed, whatever `--redraw` says: a book's render identity includes the ggtts build, so a book resumes only on the build that began it.
 
 A chunk whose kept draw is still silent is now reported as not spoken. A chunk heard as it is generated, such as the first under `render.stream_unit` `frame`, is drawn only once. `ggtts-render` warns with the chunk's index, and its duration report gains `not_spoken` per chunk. A book's render report lists `not_spoken` chunks with their text for each chapter. The C book render does not return them yet.
 

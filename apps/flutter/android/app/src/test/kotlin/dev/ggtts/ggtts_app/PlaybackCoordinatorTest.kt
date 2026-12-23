@@ -21,6 +21,8 @@ class PlaybackCoordinatorTest {
         var writeLimit = Int.MAX_VALUE
         var failWrite = false
         var probe: RecoveryProbe? = null
+        var resetOnFlush = false
+        var failFlush = false
         override fun play() {}
         override fun pause() {}
         override fun write(samples: FloatArray, offset: Int, count: Int): Int {
@@ -35,8 +37,39 @@ class PlaybackCoordinatorTest {
             ?: longArrayOf(revision, if (presentationOk) 1 else 0, if (ready) 1 else 0)
         override fun recoveryRoute() = probe?.routeId
         override fun recoveryProbe() = probe
-        override fun flush() {}
+        override fun flush() { check(!failFlush); if (resetOnFlush) position = 0 }
         override fun release() { released++ }
+    }
+
+    @Test fun flushKeepsTheStateAndCountsOnlyWhatPlayed() {
+        val sink = Sink().also { it.resetOnFlush = true }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(-1L, c.flush(id)) // not initialized
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 3
+        assertEquals(3L, c.flush(id))
+        assertEquals(1, c.status(id)) // still playing
+        assertEquals(3L, c.head(id))
+        assertEquals(3L, c.submitted(id))
+        assertEquals(2, c.push(id, FloatArray(2)))
+        sink.position = 1 // the track counts from the flush
+        assertEquals(4L, c.head(id))
+        assertEquals(5L, c.submitted(id))
+        assertEquals(0, c.pause(id))
+        sink.position = 2
+        assertEquals(5L, c.flush(id))
+        assertEquals(2, c.status(id)) // still paused
+        assertEquals(-2, c.push(id, FloatArray(1)))
+        assertEquals(0, c.resume(id))
+        assertEquals(1, c.push(id, FloatArray(1)))
+        assertEquals(6L, c.submitted(id))
+        sink.failFlush = true
+        assertEquals(-1L, c.flush(id))
+        assertEquals(-2, c.status(id)) // a failed flush fails the session, as a failed write does
+        assertEquals(-1, c.release(id))
+        assertEquals(-1L, c.flush(id))
     }
     @Test fun cleanStopIsDistinctFromFailureAndStaleSessions() {
         val focus = Focus()

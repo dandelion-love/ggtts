@@ -69,6 +69,17 @@ abstract interface class BufferedReadPlayback {
   int endInput();
 }
 
+/// Dropping what is queued, for a move inside a read still being made.
+abstract interface class FlushablePlayback {
+  bool get supportsFlush;
+
+  /// Drops every queued sample and keeps the output open, paused or playing
+  /// as it was. Returns the samples played so far, where the next push plays
+  /// from (Android: presented by the track; desktop: handed to the device), or
+  /// a negative value on failure.
+  int flush();
+}
+
 /// Optional, passive diagnostics from the controlled Android output.
 abstract interface class PlaybackOutputTimingSource {
   bool get supportsOutputTiming;
@@ -158,7 +169,8 @@ class PlaybackSession
         PlaybackRecoverySource,
         PlaybackHandoffSource,
         PlaybackOutputTimingSource,
-        BufferedReadPlayback {
+        BufferedReadPlayback,
+        FlushablePlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -284,6 +296,12 @@ class PlaybackSession
   /// Packed atomic software callback counters; null for unsupported output.
   @override
   List<int>? bufferDiagnostics() => _native?.bufferDiagnostics();
+
+  @override
+  bool get supportsFlush => _native?.supportsFlush ?? true;
+
+  @override
+  int flush() => _native?.flush() ?? _call('flush', '(J)J', [id]);
 
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);

@@ -73,6 +73,10 @@ class EndWatch {
     }
     return now - _since! >= limit;
   }
+
+  /// Starts the limit again: the output had nothing left to play, so not
+  /// moving was waiting, not a stall.
+  void reset() => _last = null;
 }
 
 /// A [ReadPlayback] that can hand its output to a feeder, or null.
@@ -554,6 +558,30 @@ void liveFeederEntry(Map<String, Object?> start) {
           clock.elapsed,
         )) {
           finish({'taken': feeder.active, 'stalled': true});
+          return;
+        }
+      } catch (error) {
+        fail(error);
+        return;
+      }
+      retry = Timer(const Duration(milliseconds: 30), pump);
+      return;
+    }
+    // After a move, while the read is still being made, an output that
+    // plays nothing for the limit is stalled (#1397): the read is told at
+    // once, rather than when generation ends. An output with nothing left
+    // to play is waiting for audio, not stalled.
+    if (feeder.active) {
+      try {
+        final output = feeder.output;
+        if (output.drained()) {
+          watch.reset();
+        } else if (watch.stalled(
+          output.state(),
+          output.progress(),
+          clock.elapsed,
+        )) {
+          fail(StateError('Audio output stalled.'));
           return;
         }
       } catch (error) {

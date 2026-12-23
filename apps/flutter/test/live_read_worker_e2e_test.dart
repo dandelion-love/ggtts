@@ -566,6 +566,47 @@ void main() {
         }
       });
 
+      test('AC5: an output that stalls after a move while text is still '
+          'being generated ends the read within the limit, not when '
+          'generation ends', () async {
+        final read = await start(pieces: 80, pieceMs: 40, stallMs: 300);
+        try {
+          await movedAndGenerating(read);
+          // Playing, but nothing more is taken.
+          read.output.set(_speed, 0);
+          final at = read.clock.elapsed;
+          final outcome = await read.end();
+          expect(
+            outcome['error'],
+            contains('Audio output stalled.'),
+            reason: '$outcome',
+          );
+          endsWithin(read, at, const Duration(seconds: 2));
+          expect(read.output.get(_generated), lessThan(80));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('after a move, generation slower than playback is waiting, not '
+          'a stall', () async {
+        // Each 0.1 s piece takes 0.5 s to make, so the output runs dry for
+        // 0.4 s between pieces, longer than the 0.3 s stall limit.
+        final read = await start(pieces: 6, pieceMs: 500, stallMs: 300);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 2,
+            what: '2 pieces',
+          );
+          expect(await read.move(0), isNotNull);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome.containsKey('notice'), isFalse);
+        } finally {
+          await read.close();
+        }
+      });
+
       test(
         'a read with a move that plays to its end carries no notice',
         () async {

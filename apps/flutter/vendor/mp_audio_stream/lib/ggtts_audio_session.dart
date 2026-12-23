@@ -18,6 +18,8 @@ typedef _DiagnosticsC = Int64 Function(Uint64, Pointer<Uint32>, Uint64);
 typedef _DiagnosticsD = int Function(int, Pointer<Uint32>, int);
 typedef _PushC = Int64 Function(Uint64, Pointer<Float>, Int64);
 typedef _PushD = int Function(int, Pointer<Float>, int);
+typedef _PushAsC = Int64 Function(Uint64, Int64, Pointer<Float>, Int64);
+typedef _PushAsD = int Function(int, int, Pointer<Float>, int);
 
 /// One reservation for one read. Release even after stop-before-init.
 /// Device transitions may block; invoke away from the UI isolate.
@@ -40,6 +42,8 @@ class AudioSession {
         _bufferDiagnostics = _optionalDiagnostics(lib),
         _handoff = _optionalHandoff(lib),
         _flush = _optionalOp(lib, 'ma_stream_session_flush'),
+        _takeProducer = _optionalOp(lib, 'ma_stream_session_take_producer'),
+        _pushAs = _optionalPushAs(lib),
         _handoffSupported = _optionalHandoffSupported(lib);
 
   static _BufferedInitD? _optionalBufferedInit(DynamicLibrary lib) {
@@ -64,6 +68,14 @@ class AudioSession {
     try {
       return lib.lookupFunction<_DiagnosticsC, _DiagnosticsD>(
           'ma_stream_session_buffer_diagnostics_v2');
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static _PushAsD? _optionalPushAs(DynamicLibrary lib) {
+    try {
+      return lib.lookupFunction<_PushAsC, _PushAsD>('ma_stream_session_push_as');
     } on ArgumentError {
       return null;
     }
@@ -121,6 +133,8 @@ class AudioSession {
   final _InitD _init;
   final _OpD _pause, _resume, _stop, _release, _empty, _state, _queued;
   final _OpD? _handoff, _flush;
+  final _OpD? _takeProducer;
+  final _PushAsD? _pushAs;
   final _SupportedD? _handoffSupported;
   final _PushD _push;
   final _BufferedInitD? _initBuffered;
@@ -220,13 +234,35 @@ class AudioSession {
     return _flush(id);
   }
 
+  /// False for older libraries, and where a move cannot flush.
+  bool get supportsHandover =>
+      _takeProducer != null && _pushAs != null && supportsFlush;
+
+  /// Hands the output to a new producer and returns its number, or -1. From
+  /// then on [push] and earlier producers get -10.
+  int takeProducer() {
+    if (_takeProducer == null) {
+      throw UnsupportedError('Audio handover is unavailable.');
+    }
+    return _takeProducer(id);
+  }
+
   /// -1 invalid, 0 reserved, 1 running, 2 paused, 3 stopped.
   int state() => _state(id);
-  int push(Float32List samples) {
+  int push(Float32List samples) => _write(samples, (ptr) => _push(id, ptr, samples.length));
+
+  /// As [push], from [producer]; -10 once a later producer has taken over.
+  int pushAs(int producer, Float32List samples) {
+    final push = _pushAs;
+    if (push == null) throw UnsupportedError('Audio handover is unavailable.');
+    return _write(samples, (ptr) => push(id, producer, ptr, samples.length));
+  }
+
+  int _write(Float32List samples, int Function(Pointer<Float>) write) {
     final ptr = calloc<Float>(samples.length);
     try {
       ptr.asTypedList(samples.length).setAll(0, samples);
-      return _push(id, ptr, samples.length);
+      return write(ptr);
     } finally {
       calloc.free(ptr);
     }

@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:jni/jni.dart';
 import 'package:mp_audio_stream/ggtts_audio_session.dart';
 
+import 'android_push.dart';
 import 'output_timing.dart';
+import 'pcm_queue.dart';
 
 /// Android uses controlled AudioTrack playback to observe the presentation
 /// head. A build can opt out if the platform output is unavailable.
@@ -78,6 +80,23 @@ abstract interface class FlushablePlayback {
   /// from (Android: presented by the track; desktop: handed to the device), or
   /// a negative value on failure.
   int flush();
+}
+
+/// Handing a read's output to a new producer, for a move (#1396). Pushes are
+/// admitted one at a time, so once [takeProducer] returns no push from an
+/// earlier producer lands, and a flush after it leaves only the new
+/// producer's audio to follow.
+abstract interface class ProducerHandover {
+  bool get supportsHandover;
+
+  /// The new producer's number, or a negative value. From then on [push] and
+  /// every earlier producer get [producerReplaced].
+  int takeProducer();
+
+  /// Writes what fits from [producer] and returns the samples accepted (0
+  /// when the output is full), or -2 paused, -3 stopped or failed, or
+  /// [producerReplaced]. Never waits, so a move never queues behind it.
+  int pushAs(int producer, Float32List samples);
 }
 
 /// Optional, passive diagnostics from the controlled Android output.
@@ -170,7 +189,8 @@ class PlaybackSession
         PlaybackHandoffSource,
         PlaybackOutputTimingSource,
         BufferedReadPlayback,
-        FlushablePlayback {
+        FlushablePlayback,
+        ProducerHandover {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -303,6 +323,29 @@ class PlaybackSession
   @override
   int flush() => _native?.flush() ?? _call('flush', '(J)J', [id]);
 
+  @override
+  bool get supportsHandover => _native?.supportsHandover ?? true;
+
+  @override
+  int takeProducer() =>
+      _native?.takeProducer() ?? _call('takeProducer', '(J)J', [id]);
+
+  @override
+  int pushAs(int producer, Float32List samples) {
+    if (_native != null) {
+      // Desktop writes all or nothing: 0 is all, -1 is a full ring.
+      final result = _native.pushAs(producer, samples);
+      return result == 0 ? samples.length : (result == -1 ? 0 : result);
+    }
+    final buffer = JFloatArray.of(samples);
+    try {
+      final written = _callInt('pushAs', '(JJ[F)I', [id, producer, buffer]);
+      return written == -5 ? -3 : written;
+    } finally {
+      buffer.release();
+    }
+  }
+
   int pause() => _native?.pause() ?? _callInt('pause', '(J)I', [id]);
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);
@@ -403,36 +446,23 @@ class PlaybackSession
       // Only the Android coordinator proves the origin of -5.
       return result == -5 ? -3 : result;
     }
-    final deadline = Stopwatch()..start();
-    var offset = 0;
-    while (offset < samples.length) {
-      if (deadline.elapsed > const Duration(seconds: 30)) {
-        throw StateError('Android audio output stalled.');
-      }
-      final status = state();
-      if (status == 3) return -5;
-      if (status < 0) return -3;
-      if (status == 2) {
-        sleep(const Duration(milliseconds: 10));
-        continue;
-      }
-      final buffer = JFloatArray.of(samples.sublist(offset));
-      int written;
-      try {
-        written = _callInt('push', '(J[F)I', [id, buffer]);
-      } finally {
-        buffer.release();
-      }
-      if (written == -5) return -5;
-      if (written == -3) throw StateError(_interruption());
-      if (written < 0) throw StateError('Android audio write failed.');
-      if (written == 0) {
-        sleep(const Duration(milliseconds: 10));
-        continue;
-      }
-      offset += written;
-      deadline.reset();
-    }
-    return 0;
+    return pushUntilAccepted(
+      length: samples.length,
+      state: state,
+      write: (offset) {
+        final buffer = JFloatArray.of(samples.sublist(offset));
+        int written;
+        try {
+          written = _callInt('push', '(J[F)I', [id, buffer]);
+        } finally {
+          buffer.release();
+        }
+        if (written == -5) return -5;
+        if (written == producerReplaced) return producerReplaced;
+        if (written == -3) throw StateError(_interruption());
+        if (written < 0) throw StateError('Android audio write failed.');
+        return written;
+      },
+    );
   }
 }

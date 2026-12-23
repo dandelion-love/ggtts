@@ -4,6 +4,13 @@ import 'dart:typed_data';
 /// A session was stopped while a callback was delivering audio.
 class ReadStopped implements Exception {}
 
+/// A move took the output from the read (#1396): the read stops pushing, and
+/// the feeder plays from the file.
+class OutputTaken implements Exception {}
+
+/// What a push returns once a later producer has taken the output (#1396).
+const producerReplaced = -10;
+
 /// Write bounded PCM pieces, applying backpressure when the output buffer is full.
 class PcmQueue {
   PcmQueue(
@@ -37,6 +44,7 @@ class PcmQueue {
           break;
         }
         if (result == -3) throw ReadStopped();
+        if (result == producerReplaced) throw OutputTaken();
         // A paused session retains samples; do not consume the full-buffer
         // retry budget while waiting for resume or stop.
         if (result != -2 && ++attempts >= maxRetries) {

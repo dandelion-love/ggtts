@@ -24,6 +24,7 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/flac.dart';
+import 'package:ggtts_app/live_read_feeder.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 
 import 'clip_fixtures.dart';
@@ -114,8 +115,19 @@ bool selected(String name) {
       (offlineEpub.isEmpty || offlineOutput.isEmpty)) {
     return false;
   }
-  // The live-read profile takes about half an hour: run only when named.
-  if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);
+  // The live-read profile takes about half an hour, and the move and
+  // screenshot flows check one change each: run only when named.
+  if (const {
+    'live-benchmark',
+    'live-move',
+    'compact-player-shots',
+    'plain-read-save',
+    'live-stop-at-end',
+    'live-leave-app',
+    'pause-while-generating',
+  }.contains(name)) {
+    return onlyFlows.split(',').contains(name);
+  }
   return onlyFlows.isEmpty || onlyFlows.split(',').contains(name);
 }
 
@@ -633,6 +645,25 @@ Future<void> waitForCoolDown(String name) async {
   }
   await go.delete();
   if (await wait.exists()) await wait.delete();
+}
+
+/// Asks the host to take the app out of the foreground for [seconds] (Home,
+/// then back): writes ui-flows/leave-app.txt and waits for
+/// ui-flows/left-app.txt. Home neither sleeps nor locks the phone.
+Future<void> leaveAppFor(int seconds) async {
+  final dir = await reportDir();
+  final away = File('${dir.path}/leave-app.txt');
+  final back = File('${dir.path}/left-app.txt');
+  if (await back.exists()) await back.delete();
+  await away.writeAsString('$seconds', flush: true);
+  final until = DateTime.now().add(Duration(seconds: seconds + 60));
+  while (!await back.exists()) {
+    if (DateTime.now().isAfter(until)) {
+      throw StateError('no return from the host after leaving the app');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  await back.delete();
 }
 
 /// Runs [body] as one recorded flow: the entry is written whatever happens,
@@ -1655,6 +1686,410 @@ void main() {
       d.record.notes.add('back on ${model.id}: "$clipVoice" chosen again');
     });
   }, timeout: const Duration(minutes: 60));
+
+  // Moves inside a live read (#1396): back, a move while paused, many moves
+  // while playing, forward to the newest frame, and into the last 50 ms once
+  // generation has ended. The read must still end on its own.
+  flow('live-move', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
+    final moves = <Map<String, Object?>>[];
+    LiveMove? last;
+    final clock = Stopwatch()..start();
+    Future<LiveMove?> move(String what, int target) async {
+      final moved = await d.tester.runAsync(() => page.moveLiveRead(target));
+      final before = moved == null
+          ? null
+          : last == null
+          ? moved.outputFrames
+          : last!.sample + (moved.outputFrames - last!.outputFrames);
+      moves.add({
+        'what': what,
+        'at_s': clock.elapsedMilliseconds / 1000,
+        'target': target,
+        'before': before,
+        'after': moved?.sample,
+        'output_frames': moved?.outputFrames,
+        'generated': moved?.generated,
+        'generation_ended': moved?.generationEnded,
+      });
+      if (moved != null) last = moved;
+      return moved;
+    }
+
+    Future<void> wait(int ms) => d.tester.runAsync(
+      () => Future<void>.delayed(Duration(milliseconds: ms)),
+    );
+    Future<void> togglePause(String tooltip) async {
+      var control = find.byTooltip(tooltip);
+      if (!d.shown(control)) control = find.text(tooltip);
+      if (!d.shown(control)) {
+        throw StateError('No "$tooltip" control during the read');
+      }
+      await d.tap(control.first);
+    }
+
+    const rate = 24000;
+    const block = 4096;
+    var flushes = 0;
+    Map<String, Object?>? read;
+    try {
+      read = await d.speak(
+        'live move',
+        whilePlaying: () async {
+          await wait(3000);
+          if (await move('back to 1 s', rate) == null) {
+            throw StateError('The live read refused its first move');
+          }
+          flushes++;
+          await wait(1500);
+          await togglePause('Pause');
+          await wait(1000);
+          if (await move('while paused, to 2 s', 2 * rate) == null) {
+            throw StateError('A move while paused was refused');
+          }
+          flushes++;
+          await wait(1000);
+          await togglePause('Resume');
+          await wait(2000);
+          for (var i = 0; i < 20; i++) {
+            if (await move('repeat ${i + 1}', last!.sample + rate ~/ 4) !=
+                null) {
+              flushes++;
+            }
+            await wait(300);
+          }
+          // Forward past the newest frame while generation runs: it must
+          // land on a whole frame, at or before what was generated.
+          final forward = await move('forward past the newest frame', 1 << 40);
+          if (forward == null) throw StateError('The forward move was refused');
+          flushes++;
+          if (!forward.generationEnded &&
+              (forward.sample % block != 0 ||
+                  forward.sample > forward.generated)) {
+            throw StateError(
+              'Forward landed at ${forward.sample}, not the newest whole '
+              'frame of ${forward.generated} generated',
+            );
+          }
+          // Then back a little, and keep playing (moving each 3 s to where it
+          // plays) until generation ends.
+          var now = await move(
+            'back 5 s',
+            forward.sample - 5 * rate < 0 ? 0 : forward.sample - 5 * rate,
+          );
+          flushes++;
+          final waitEnd = Stopwatch()..start();
+          while (now == null || !now.generationEnded) {
+            if (waitEnd.elapsed > const Duration(minutes: 5)) {
+              throw StateError('Generation did not end within 5 minutes');
+            }
+            await wait(3000);
+            now = await move(
+              'following, waiting for the end',
+              (last?.sample ?? 0) + 3 * rate,
+            );
+            flushes++;
+          }
+          final end = now.generated;
+          final tail = await move('into the last 50 ms', end - rate ~/ 20);
+          if (tail == null) throw StateError('The move to the end was refused');
+          flushes++;
+        },
+      );
+    } finally {
+      d.record.notes.add('live-move flushes while playing: $flushes');
+      d.record.notes.add('live-move moves: ${jsonEncode(moves)}');
+      if (read != null) {
+        d.record.notes.add(
+          'live-move read ended: ${read['ended']} after '
+          '${clock.elapsedMilliseconds / 1000} s',
+        );
+      }
+    }
+    d.mustComplete(read);
+  });
+
+  // A read with no move plays to its end and is saved (#1396).
+  flow('plain-read-save', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final read = await d.speak('plain read', limit: const Duration(minutes: 8));
+    d.mustComplete(read);
+    await d.tap(find.text('Save read'));
+    await d.waitAny(
+      [find.text('Read saved.')],
+      const Duration(seconds: 30),
+      what: 'the plain read to be saved',
+    );
+    d.record.notes.add('plain read: completed and saved');
+  });
+
+  // Moves the live read to where it plays, every 3 s, until generation has
+  // ended; returns the last move.
+  Future<LiveMove> followToGenerationEnd(
+    Driver d,
+    LiveReadMoves page,
+    List<Map<String, Object?>> moves,
+  ) async {
+    LiveMove? now;
+    var at = 0;
+    final waitEnd = Stopwatch()..start();
+    while (now == null || !now.generationEnded) {
+      if (waitEnd.elapsed > const Duration(minutes: 5)) {
+        throw StateError('Generation did not end within 5 minutes');
+      }
+      await d.tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 3)),
+      );
+      final moved = await d.tester.runAsync(
+        () => page.moveLiveRead(at + 3 * 24000),
+      );
+      if (moved != null) {
+        now = moved;
+        at = moved.sample;
+      }
+      moves.add({
+        'target': at,
+        'after': moved?.sample,
+        'ended': moved?.generationEnded,
+      });
+    }
+    return now;
+  }
+
+  Future<void> tapControl(Driver d, String tooltip) async {
+    var control = find.byTooltip(tooltip);
+    if (!d.shown(control)) control = find.text(tooltip);
+    if (!d.shown(control)) {
+      throw StateError('No "$tooltip" control during the read');
+    }
+    await d.tap(control.first);
+  }
+
+  // Stop in the last seconds of a read that has had moves ends it as
+  // stopped, not failed (#1396).
+  flow('live-stop-at-end', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
+    final moves = <Map<String, Object?>>[];
+    Map<String, Object?>? read;
+    try {
+      read = await d.speak(
+        'stop at the end',
+        whilePlaying: () async {
+          final end = await followToGenerationEnd(d, page, moves);
+          final tail = await d.tester.runAsync(
+            () => page.moveLiveRead(end.generated - 3 * 24000),
+          );
+          if (tail == null) throw StateError('The move to the end was refused');
+          moves.add({
+            'target': end.generated - 3 * 24000,
+            'after': tail.sample,
+          });
+          await d.tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 1)),
+          );
+          await tapControl(d, 'Stop');
+        },
+      );
+    } finally {
+      d.record.notes.add('stop at the end moves: ${jsonEncode(moves)}');
+      if (read != null) {
+        d.record.notes.add(
+          'stop at the end: ${read['ended']}: ${read['status']} '
+          '${read['error'] ?? ''}',
+        );
+      }
+    }
+    if (read['ended'] != 'stopped') {
+      throw StateError(
+        'Stop in the last audio ended the read ${read['ended']}: '
+        '${read['status']} ${read['error'] ?? ''}',
+      );
+    }
+  });
+
+  // Leaving the app (Home, then back) after a move: the read ends within its
+  // limit, completed, stopped, or with the app's "left the screen" notice,
+  // and never hangs or fails otherwise (#1396). How soon it ends depends on
+  // the engine's next piece, which the engine log times.
+  flow('live-leave-app', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
+    final clock = Stopwatch()..start();
+    Map<String, Object?>? read;
+    double? returned;
+    try {
+      read = await d.speak(
+        'leave the app after a move',
+        limit: const Duration(minutes: 6),
+        whilePlaying: () async {
+          await d.tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 3)),
+          );
+          final moved = await d.tester.runAsync(() => page.moveLiveRead(24000));
+          if (moved == null) throw StateError('The move was refused');
+          await d.tester.runAsync(() => leaveAppFor(8));
+          returned = clock.elapsedMilliseconds / 1000;
+        },
+      );
+    } finally {
+      if (read != null) {
+        d.record.notes.add(
+          'leave the app: back at $returned s; read ${read['ended']} at '
+          '${clock.elapsedMilliseconds / 1000} s: ${read['status']} '
+          '${read['error'] ?? ''}',
+        );
+      }
+    }
+    final leftScreen = '${read['error']}'.contains('left the screen');
+    if (read['ended'] == 'failed' && !leftScreen) {
+      throw StateError(
+        'Leaving the app failed the read: ${read['status']} ${read['error']}',
+      );
+    }
+  }, timeout: const Duration(minutes: 10));
+
+  // A pause of 60 s while the read still generates, then a resume: the read
+  // completes.
+  flow('pause-while-generating', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    Map<String, Object?>? read;
+    try {
+      read = await d.speak(
+        'pause 60 s while generating',
+        limit: const Duration(minutes: 8),
+        whilePlaying: () async {
+          await d.tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 2)),
+          );
+          await tapControl(d, 'Pause');
+          await d.tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 60)),
+          );
+          await tapControl(d, 'Resume');
+        },
+      );
+    } finally {
+      if (read != null) {
+        d.record.notes.add(
+          'pause 60 s: ${read['ended']}: ${read['status']} '
+          '${read['error'] ?? ''}',
+        );
+      }
+    }
+    d.mustComplete(read);
+  }, timeout: const Duration(minutes: 12));
+
+  // Screenshots of the collapsed play area for the compact player's layout
+  // criterion: the unfolded screen as it is and a 360 dp view of it, each at
+  // text scales 1.0 and 1.3, idle and during a read. The view size and text
+  // scale are the test binding's, so no phone setting changes. Records the
+  // smallest row button and the text block's share of the view.
+  flow('compact-player-shots', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final view = d.tester.view;
+    final dispatcher = d.tester.platformDispatcher;
+    final fullSize = view.physicalSize;
+    if (!d.shown(find.byKey(const Key('player_expand')))) {
+      final collapse = find.byKey(const Key('player_collapse'));
+      if (!d.shown(collapse)) {
+        throw StateError('No collapse control on the play area');
+      }
+      await d.tap(collapse);
+      await d.waitAny(
+        [find.byKey(const Key('player_expand'))],
+        const Duration(seconds: 10),
+        what: 'the collapsed row',
+      );
+    }
+    Future<void> closeKeyboard() async {
+      FocusManager.instance.primaryFocus?.unfocus();
+      final wait = Stopwatch()..start();
+      while (view.viewInsets.bottom > 0 &&
+          wait.elapsed < const Duration(seconds: 5)) {
+        await d.pump(200);
+      }
+      await d.pump(300);
+    }
+
+    Future<void> shoot(String name) async {
+      await d.pump(500);
+      final overflow = d.tester.takeException();
+      final logical = view.physicalSize / view.devicePixelRatio;
+      final buttons = find.descendant(
+        of: find.byKey(const Key('compact_player')),
+        matching: find.byType(IconButton),
+      );
+      var smallest = double.infinity;
+      for (final e in buttons.evaluate()) {
+        final size = (e.renderObject as RenderBox).size;
+        smallest = [
+          smallest,
+          size.width,
+          size.height,
+        ].reduce((a, b) => a < b ? a : b);
+      }
+      final field = find.byType(TextField);
+      final textShare = d.shown(field)
+          ? d.tester.getSize(field.first).height / logical.height
+          : null;
+      d.record.screenshots.add(await d.screenshot(name));
+      d.record.notes.add(
+        'shot $name: view ${logical.width.round()}x${logical.height.round()} dp, '
+        'smallest row button ${smallest.isFinite ? smallest.toStringAsFixed(1) : 'none'} dp, '
+        'text block ${textShare == null ? 'not shown' : '${(textShare * 100).toStringAsFixed(1)}%'} of the view, '
+        'overflow ${overflow ?? 'none'}',
+      );
+    }
+
+    Future<void> sizes(String phase) async {
+      for (final narrow in [false, true]) {
+        view.physicalSize = narrow
+            ? Size(360 * view.devicePixelRatio, fullSize.height)
+            : fullSize;
+        for (final scale in [1.0, 1.3]) {
+          dispatcher.textScaleFactorTestValue = scale;
+          await shoot(
+            'compact-$phase-${narrow ? '360dp' : 'unfolded'}-x$scale',
+          );
+        }
+      }
+      view.resetPhysicalSize();
+      dispatcher.clearTextScaleFactorTestValue();
+      await d.pump();
+    }
+
+    try {
+      await closeKeyboard();
+      await sizes('idle');
+      // Speak is on the full play area: expand, start, then collapse.
+      await d.tap(find.byKey(const Key('player_expand')));
+      final read = await d.speak(
+        'compact shots',
+        whilePlaying: () async {
+          await d.tap(find.byKey(const Key('player_collapse')));
+          await closeKeyboard();
+          await sizes('reading');
+          // The end of a read is read off the full play area.
+          await d.tap(find.byKey(const Key('player_expand')));
+        },
+      );
+      d.mustComplete(read);
+    } finally {
+      view.resetPhysicalSize();
+      dispatcher.clearTextScaleFactorTestValue();
+      await d.pump();
+      final expand = find.byKey(const Key('player_expand'));
+      if (d.shown(expand)) await d.tap(expand);
+    }
+  });
 
   flow('stop-and-speak-again', (d) async {
     await d.ready();

@@ -1,0 +1,484 @@
+// The read worker, the feeder isolate and the output together (#1396). The
+// worker runs in its own isolate with a slow fake engine; the output's state
+// lives in native memory, which the worker, the feeder isolate and this test
+// all reach by address, as the real native output is reached by session id.
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/main.dart' show renderWithSession;
+import 'package:ggtts_app/pcm_queue.dart' show producerReplaced;
+import 'package:ggtts_app/playback_session.dart';
+import 'package:ggtts_app/shared_engine_session.dart';
+
+const _rate = 24000;
+const _pieceSamples = 2400;
+const _capacity = 9600;
+const _ring = 1 << 16;
+const _heardMax = 1 << 19;
+const _header = 16;
+
+// Header slots.
+const _producer = 0, _state = 1, _tail = 2, _head = 3, _flushTo = 4;
+const _played = 5, _heard = 6, _interrupted = 7, _generated = 8;
+// 1: Android-like, with presentation tracking. Frames per 10 ms tick.
+const _android = 9, _speed = 10;
+
+/// The sample value the fake engine generates at stream sample [k], as int16.
+int expected(int k) => (k * 7919) % 20001 - 10000;
+
+/// An output with all-or-nothing pushes, a bounded queue, a flush that
+/// drops it, and a producer number for moves. Desktop-like by default;
+/// Android-like with [_android] set: presentation tracking, whose counts read
+/// -1 once the session is stopped. An interruption makes [state] throw, as
+/// Android's does.
+class SharedOutput
+    implements
+        ReadPlayback,
+        ProducerHandover,
+        FlushablePlayback,
+        PlaybackHandoffSource {
+  SharedOutput(int address)
+    : _h = Pointer<Int64>.fromAddress(address),
+      _q = Pointer<Float>.fromAddress(address + _header * 8),
+      _out = Pointer<Float>.fromAddress(address + _header * 8 + _ring * 4);
+
+  static int allocate({required bool android, required int speed}) {
+    final bytes = _header * 8 + (_ring + _heardMax) * 4;
+    final p = calloc<Uint8>(bytes);
+    final h = p.cast<Int64>();
+    h[_state] = 1;
+    h[_android] = android ? 1 : 0;
+    h[_speed] = speed;
+    return p.address;
+  }
+
+  static void free(int address) =>
+      calloc.free(Pointer<Uint8>.fromAddress(address));
+
+  final Pointer<Int64> _h;
+  final Pointer<Float> _q, _out;
+
+  int get _queued => _h[_tail] - math.max(_h[_head], _h[_flushTo]);
+  bool get _down => _h[_interrupted] == 1;
+
+  void _append(Float32List samples, int n) {
+    final tail = _h[_tail];
+    for (var i = 0; i < n; i++) {
+      _q[(tail + i) % _ring] = samples[i];
+    }
+    _h[_tail] = tail + n;
+  }
+
+  @override
+  int state() {
+    if (_down) throw StateError('Android audio was interrupted (test).');
+    return _h[_state];
+  }
+
+  @override
+  int push(Float32List samples) {
+    if (_down || _h[_state] == 3) return -3;
+    if (_h[_producer] != 0) return producerReplaced;
+    if (_h[_state] == 2) return -2;
+    if (_queued + samples.length > _capacity) return -1;
+    _append(samples, samples.length);
+    return 0;
+  }
+
+  @override
+  int pushAs(int producer, Float32List samples) {
+    if (producer != _h[_producer]) return producerReplaced;
+    if (_down || _h[_state] == 3) return -3;
+    if (_h[_state] == 2) return -2;
+    final n = math.min(samples.length, _capacity - _queued);
+    _append(samples, n);
+    return n;
+  }
+
+  @override
+  int takeProducer() {
+    if (_down || _h[_state] == 3) return -1;
+    return _h[_producer] = _h[_producer] + 1;
+  }
+
+  @override
+  int flush() {
+    if (_down || _h[_state] == 3) return -1;
+    _h[_flushTo] = _h[_tail];
+    return _h[_played];
+  }
+
+  @override
+  bool get supportsHandover => true;
+  @override
+  bool get supportsFlush => true;
+  @override
+  bool get supportsHandoff => true;
+  @override
+  int handedOffFrames() => _h[_played];
+  @override
+  bool get usesPresentationTracking => _h[_android] == 1;
+  @override
+  int init({required int sampleRate}) => 0;
+  @override
+  int release() => 0;
+  @override
+  int queuedFrames() => _queued;
+
+  // A flush drops the queued frames from the count, as on Android.
+  @override
+  int submitted() {
+    if (usesPresentationTracking) state();
+    if (usesPresentationTracking && _h[_state] == 3) return -1;
+    return _h[_played] + _queued;
+  }
+
+  @override
+  int head() {
+    if (usesPresentationTracking) state();
+    if (usesPresentationTracking && _h[_state] == 3) return -1;
+    return _h[_played];
+  }
+
+  // The test's side: the device playing.
+  void play(int frames) {
+    if (_down || _h[_state] != 1) return;
+    final from = math.max(_h[_head], _h[_flushTo]);
+    final n = math.min(frames, _h[_tail] - from);
+    final heard = _h[_heard];
+    for (var i = 0; i < n && heard + i < _heardMax; i++) {
+      _out[heard + i] = _q[(from + i) % _ring];
+    }
+    _h[_head] = from + n;
+    _h[_played] = _h[_played] + n;
+    _h[_heard] = heard + n;
+  }
+
+  List<int> heardSamples() => [
+    for (var i = 0; i < _h[_heard]; i++) (_out[i] * 32767).round(),
+  ];
+
+  void set(int slot, int value) => _h[slot] = value;
+  int get(int slot) => _h[slot];
+}
+
+class _SlowApi implements SharedModelApi {
+  _SlowApi(this.address, this.pieces, this.pieceMs);
+  final int address, pieces, pieceMs;
+  @override
+  int load(
+    Map<String, Object?> document,
+    void Function(String) notice,
+    int? token, {
+    required bool withProgress,
+  }) => 1;
+  @override
+  Map<String, Object?> schema() => {};
+  @override
+  Map<String, Object?> capabilities(int handle) => {};
+  @override
+  void free(int handle) {}
+  @override
+  void render(
+    int handle,
+    String text,
+    Map<String, Object?> options,
+    bool Function(Pcm) onPiece,
+    int? token,
+  ) {
+    final output = SharedOutput(address);
+    for (var i = 0; i < pieces; i++) {
+      sleep(Duration(milliseconds: pieceMs));
+      final samples = Float32List(_pieceSamples);
+      for (var j = 0; j < _pieceSamples; j++) {
+        samples[j] = expected(i * _pieceSamples + j) / 32767;
+      }
+      output.set(_generated, i + 1);
+      if (!onPiece(Pcm(samples, _rate))) return;
+    }
+  }
+}
+
+ReadPlayback Function(int) _attach(int address) =>
+    (_) => SharedOutput(address);
+
+@pragma('vm:entry-point')
+Future<void> _worker(Map<String, Object?> args) async {
+  final address = args['output'] as int;
+  final port = args['port'] as SendPort;
+  final session = SharedEngineSession(
+    _SlowApi(address, args['pieces'] as int, args['pieceMs'] as int),
+  );
+  try {
+    await renderWithSession(
+      {
+        'port': port,
+        'audio': 0,
+        'library': args['library'],
+        'text': 'A read long enough to move in.',
+        'load': {'load': {}},
+        'render': <String, Object?>{},
+        'options': <String, Object?>{},
+        'cancellable': false,
+      },
+      session,
+      attachAudio: _attach(address),
+    );
+  } catch (error) {
+    port.send({'error': '$error'});
+  } finally {
+    await session.close();
+  }
+}
+
+/// One read in a worker isolate, with the device playing [playPerTick]
+/// frames every 10 ms.
+class _Read {
+  _Read._(this.output, this.address, this._root, this._events);
+  final SharedOutput output;
+  final int address;
+  final Directory _root;
+  final ReceivePort _events;
+  final messages = <Map>[];
+  final _arrived = StreamController<void>.broadcast();
+  Timer? _device;
+  SendPort? feeder;
+  final clock = Stopwatch();
+
+  static Future<_Read> start({
+    required int pieces,
+    required int pieceMs,
+    required bool android,
+    int playPerTick = 480,
+  }) async {
+    final root = await Directory.systemTemp.createTemp('ggtts-e2e-');
+    final address = SharedOutput.allocate(android: android, speed: playPerTick);
+    final events = ReceivePort();
+    final read = _Read._(SharedOutput(address), address, root, events);
+    events.listen((message) {
+      if (message is Map) {
+        read.messages.add(message);
+        if (message['liveFeeder'] case final SendPort port) read.feeder = port;
+      }
+      read._arrived.add(null);
+    });
+    read.clock.start();
+    await Isolate.spawn(_worker, {
+      'output': address,
+      'port': events.sendPort,
+      'library': root.path,
+      'pieces': pieces,
+      'pieceMs': pieceMs,
+    }, onError: events.sendPort);
+    read._device = Timer.periodic(
+      const Duration(milliseconds: 10),
+      (_) => read.output.play(read.output.get(_speed)),
+    );
+    return read;
+  }
+
+  Map? get outcome => messages
+      .where(
+        (m) =>
+            m.containsKey('done') ||
+            m.containsKey('stopped') ||
+            m.containsKey('error'),
+      )
+      .firstOrNull;
+
+  Future<void> until(
+    bool Function() condition, {
+    Duration limit = const Duration(seconds: 20),
+    String what = 'a condition',
+  }) async {
+    final deadline = DateTime.now().add(limit);
+    while (!condition()) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('Waiting for $what; messages: $messages');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
+  Future<Map> end() async {
+    await until(() => outcome != null, what: 'the end of the read');
+    return outcome!;
+  }
+
+  Future<Map?> move(int sample) async {
+    await until(() => feeder != null, what: 'the feeder');
+    final reply = ReceivePort();
+    try {
+      feeder!.send({'move': sample, 'reply': reply.sendPort});
+      final answer = await reply.first.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => null,
+      );
+      return answer is Map && answer['sample'] is int ? answer : null;
+    } finally {
+      reply.close();
+    }
+  }
+
+  Future<void> close() async {
+    _device?.cancel();
+    await _arrived.close();
+    _events.close();
+    // Give the isolates a moment to let go of the memory and the files.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    SharedOutput.free(address);
+    await _root.delete(recursive: true);
+  }
+}
+
+void main() {
+  for (final android in [false, true]) {
+    final path = android ? 'Android' : 'desktop';
+    Future<_Read> start({
+      required int pieces,
+      required int pieceMs,
+      int playPerTick = 480,
+    }) => _Read.start(
+      pieces: pieces,
+      pieceMs: pieceMs,
+      android: android,
+      playPerTick: playPerTick,
+    );
+    Future<void> generationEnded(_Read read) => read.until(
+      () => read.messages.any((m) => m['generationEnded'] == true),
+      what: 'the end of generation',
+    );
+
+    group(path, () {
+      test('with no move, every sample plays once, in order, and the read '
+          'is saved', () async {
+        final read = await start(pieces: 12, pieceMs: 5);
+        try {
+          expect(await read.end(), containsPair('done', true));
+          expect(read.output.heardSamples(), [
+            for (var k = 0; k < 12 * _pieceSamples; k++) expected(k),
+          ]);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('a move during generation plays on from there, and the read is '
+          'saved', () async {
+        final read = await start(pieces: 30, pieceMs: 20);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 6,
+            what: '6 pieces',
+          );
+          final moved = await read.move(2000);
+          expect(moved?['sample'], 2000);
+          final heardBefore = read.output.get(_heard);
+          expect(await read.end(), containsPair('done', true));
+          expect(read.output.heardSamples().sublist(heardBefore), [
+            for (var k = 2000; k < 30 * _pieceSamples; k++) expected(k),
+          ]);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('Stop during the last audio ends the read as stopped', () async {
+        // The device plays slowly, so audio is still queued after generation.
+        final read = await start(pieces: 8, pieceMs: 2, playPerTick: 24);
+        try {
+          await generationEnded(read);
+          expect(read.output.queuedFrames(), greaterThan(0));
+          read.output.set(_state, 3);
+          final outcome = await read.end();
+          expect(outcome, containsPair('stopped', true), reason: '$outcome');
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('an interruption after a move ends the read at once, not after '
+          'the rest is generated', () async {
+        final read = await start(pieces: 80, pieceMs: 40);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 5,
+            what: '5 pieces',
+          );
+          expect(await read.move(0), isNotNull);
+          // Once the read has pushed after the move and been refused.
+          final taken = read.output.get(_generated) + 3;
+          await read.until(
+            () => read.output.get(_generated) >= taken,
+            what: 'three more pieces',
+          );
+          read.output.set(_interrupted, 1);
+          final at = read.clock.elapsed;
+          final outcome = await read.end();
+          expect(outcome.containsKey('done'), isFalse, reason: '$outcome');
+          expect(
+            read.clock.elapsed - at,
+            lessThan(const Duration(seconds: 1)),
+            reason:
+                'the read ended '
+                '${(read.clock.elapsed - at).inMilliseconds} ms after the '
+                'interruption',
+          );
+          expect(read.output.get(_generated), lessThan(80));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('paused, a move to the end and a move back both play, and the '
+          'read is saved after the resume', () async {
+        final read = await start(pieces: 10, pieceMs: 2, playPerTick: 48);
+        try {
+          await generationEnded(read);
+          read.output.set(_state, 2);
+          const total = 10 * _pieceSamples;
+          final end = await read.move(1 << 40);
+          expect(end?['sample'], total);
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          expect(read.outcome, isNull, reason: 'paused, the read waits');
+          final back = await read.move(1000);
+          expect(back?['sample'], 1000, reason: 'the move back is answered');
+          final heardBefore = read.output.get(_heard);
+          read.output.set(_state, 1);
+          expect(await read.end(), containsPair('done', true));
+          expect(read.output.heardSamples().sublist(heardBefore), [
+            for (var k = 1000; k < total; k++) expected(k),
+          ]);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test(
+        'a move to the end before any sound played saves the read',
+        () async {
+          // Three pieces fit the output's queue, so generation ends unheard.
+          final read = await start(pieces: 3, pieceMs: 2, playPerTick: 0);
+          try {
+            await generationEnded(read);
+            expect(read.output.get(_heard), 0);
+            final end = await read.move(1 << 40);
+            expect(end?['sample'], 3 * _pieceSamples);
+            read.output.set(_speed, 480);
+            final outcome = await read.end();
+            expect(outcome, containsPair('done', true), reason: '$outcome');
+          } finally {
+            await read.close();
+          }
+        },
+      );
+    });
+  }
+}

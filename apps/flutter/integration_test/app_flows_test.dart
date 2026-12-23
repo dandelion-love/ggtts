@@ -2530,8 +2530,9 @@ void main() {
         );
       }
     },
-    // EPUB follow-along on Android needs shared adaptive playback, which is
-    // off by default; opt in so this flow still checks the highlighting.
+    // Android follows the text with default settings too (live-controls
+    // checks that); this flow reads with shared adaptive playback, so the
+    // highlighting is checked on that path as well.
     settings: Platform.isAndroid
         ? (s) {
             final output = Map<String, Object?>.from(

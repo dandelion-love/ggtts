@@ -50,7 +50,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Choose a published model | — | [Choose a published model](setup.feature#L4) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L426) — Injected catalog and settings. | — |
-| Grant a folder and download | — | [Grant a folder and download](setup.feature#L10) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1199) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | — |
+| Grant a folder and download | — | [Grant a folder and download](setup.feature#L10) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1200) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | — |
 | Verify published files | — | [Verify published files](setup.feature#L16) | [Flutter](../../apps/flutter/test/android_shared_model_storage_test.dart#L151) — Mock channel. Real-provider revocation and recovery were not observed here. | — |
 | Supply matching local files | — | [Supply matching local files](setup.feature#L22) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L795) — Injected Android picker. Desktop path selection is documented separately. | — |
 | Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L28) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L337) — Widget checks selection, not reference recording or inference. | — |

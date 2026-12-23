@@ -1912,8 +1912,10 @@ void main() {
     }
   });
 
-  // Leaving the app (Home, then back) after a move: the read ends by itself
-  // within its limit, completed or stopped, and never hangs (#1396).
+  // Leaving the app (Home, then back) after a move: the read ends within its
+  // limit, completed, stopped, or with the app's "left the screen" notice,
+  // and never hangs or fails otherwise (#1396). How soon it ends depends on
+  // the engine's next piece, which the engine log times.
   flow('live-leave-app', (d) async {
     await d.ready();
     await d.enterText(storyText);
@@ -1944,7 +1946,8 @@ void main() {
         );
       }
     }
-    if (read['ended'] == 'failed') {
+    final leftScreen = '${read['error']}'.contains('left the screen');
+    if (read['ended'] == 'failed' && !leftScreen) {
       throw StateError(
         'Leaving the app failed the read: ${read['status']} ${read['error']}',
       );

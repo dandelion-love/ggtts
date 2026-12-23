@@ -364,4 +364,127 @@ void main() {
       expect(await library.upgradeAudioLayout(), 0);
     });
   });
+
+  group('GrowingFlacReader (#1396)', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('ggtts-grow-'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    Int16List ramp(int n, [int start = 0]) => Int16List.fromList([
+      for (var i = 0; i < n; i++) (start + i) * 7 % 65536 - 32768,
+    ]);
+
+    test('reads a growing file up to its last whole frame, never past it', () {
+      final file = File('${dir.path}/read.flac');
+      final writer = FlacWriter(file);
+      final reader = GrowingFlacReader(file);
+      try {
+        expect(reader.available, 0);
+        final all = ramp(3 * 4096 + 1000);
+        writer.appendPcm16(Int16List.sublistView(all, 0, 4000), 24000);
+        expect(reader.rate, 24000);
+        expect(reader.available, 0, reason: 'no whole frame yet');
+        writer.appendPcm16(
+          Int16List.sublistView(all, 4000, 3 * 4096 + 1000),
+          24000,
+        );
+        expect(reader.available, 3 * 4096);
+        expect(reader.finished, isFalse);
+        expect(
+          reader.read(0, 1 << 20),
+          Int16List.sublistView(all, 0, 3 * 4096),
+        );
+        expect(reader.read(4090, 20), Int16List.sublistView(all, 4090, 4110));
+        expect(
+          reader.read(3 * 4096, 10),
+          isEmpty,
+          reason: 'still in the writer',
+        );
+        writer.finish();
+        expect(reader.available, all.length);
+        expect(reader.finished, isTrue);
+        expect(
+          reader.read(3 * 4096 - 5, 1 << 20),
+          Int16List.sublistView(all, 3 * 4096 - 5),
+        );
+      } finally {
+        reader.close();
+        writer.close();
+      }
+    });
+
+    test(
+      'a file cut in the middle of a frame reads up to the frame before',
+      () {
+        final whole = File('${dir.path}/whole.flac');
+        final writer = FlacWriter(whole);
+        final all = ramp(5 * 4096);
+        writer.appendPcm16(all, 16000);
+        writer.close();
+        final bytes = whole.readAsBytesSync();
+        final frame = 8201;
+        for (final cut in [
+          42 + 2 * frame + 1,
+          42 + 2 * frame + 4000,
+          42 + 3 * frame - 1,
+        ]) {
+          final file = File('${dir.path}/cut$cut.flac')
+            ..writeAsBytesSync(bytes.sublist(0, cut));
+          final reader = GrowingFlacReader(file);
+          try {
+            expect(reader.available, 2 * 4096, reason: 'cut at $cut');
+            expect(
+              reader.read(0, 1 << 20),
+              Int16List.sublistView(all, 0, 2 * 4096),
+            );
+          } finally {
+            reader.close();
+          }
+        }
+      },
+    );
+
+    test('a frame whose bytes are not the writer\'s is refused', () {
+      final file = File('${dir.path}/bad.flac');
+      final writer = FlacWriter(file);
+      writer.appendPcm16(ramp(2 * 4096), 16000);
+      writer.close();
+      final bytes = file.readAsBytesSync();
+      bytes[42 + 8201 + 100] ^= 1;
+      file.writeAsBytesSync(bytes);
+      final reader = GrowingFlacReader(file);
+      try {
+        expect(reader.read(0, 4096), hasLength(4096));
+        expect(() => reader.read(4096, 1), throwsFormatException);
+      } finally {
+        reader.close();
+      }
+    });
+
+    test('frame offsets hold past the one- and two-byte frame numbers', () {
+      final file = File('${dir.path}/long.flac');
+      final writer = FlacWriter(file);
+      final reader = GrowingFlacReader(file);
+      try {
+        const frames = 2060; // numbers 0x80 and 0x800 need 2 and 3 bytes
+        for (var f = 0; f < frames; f++) {
+          writer.appendPcm16(ramp(4096, f * 4096), 24000);
+        }
+        expect(reader.available, frames * 4096);
+        for (final f in [0, 127, 128, 2047, 2048, frames - 1]) {
+          expect(
+            reader.read(f * 4096, 3),
+            ramp(3, f * 4096),
+            reason: 'frame $f',
+          );
+        }
+        writer.finish();
+        expect(reader.available, frames * 4096);
+        expect(reader.finished, isTrue);
+      } finally {
+        reader.close();
+        writer.close();
+      }
+    });
+  });
 }

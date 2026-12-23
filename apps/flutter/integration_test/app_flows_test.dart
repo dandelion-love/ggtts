@@ -120,6 +120,7 @@ bool selected(String name) {
   if (const {
     'live-benchmark',
     'live-move',
+    'live-controls',
     'compact-player-shots',
     'plain-read-save',
     'live-stop-at-end',
@@ -1809,6 +1810,110 @@ void main() {
       }
     }
     d.mustComplete(read);
+  });
+
+  // The live read's own Back, Forward and slider (#1397), pressed and dragged
+  // as a listener would, with the time shown checked after each. The
+  // highlighted sentence is not checked here: an Android build follows the
+  // text only with experimental playback, so a default build shows none.
+  flow('live-controls', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final row = find.byKey(const Key('compact_player'));
+    Finder inRow(String key) =>
+        find.descendant(of: row, matching: find.byKey(Key(key)));
+    bool on(String key) =>
+        d.shown(inRow(key)) &&
+        d.tester.widget<IconButton>(inRow(key)).onPressed != null;
+    String time() => d.shown(inRow('player_time'))
+        ? d.tester.widget<Text>(inRow('player_time')).data ?? ''
+        : '';
+    // The time reads "shown / ready", each m:ss.
+    final clockPattern = RegExp(r'^(\d+):(\d\d) / (\d+):(\d\d)$');
+    (int, int)? clock() {
+      final m = clockPattern.firstMatch(time().trim());
+      if (m == null) return null;
+      return (
+        int.parse(m[1]!) * 60 + int.parse(m[2]!),
+        int.parse(m[3]!) * 60 + int.parse(m[4]!),
+      );
+    }
+
+    final steps = <String>[];
+    Future<void> until(
+      bool Function() ok,
+      String what, {
+      int seconds = 20,
+    }) async {
+      final wait = Stopwatch()..start();
+      while (!ok()) {
+        if (wait.elapsed > Duration(seconds: seconds)) {
+          throw StateError('$what: not within $seconds s (time ${time()})');
+        }
+        await d.pump(200);
+      }
+    }
+
+    try {
+      final read = await d.speak(
+        'live controls',
+        whilePlaying: () async {
+          await d.tap(find.byKey(const Key('player_collapse')));
+          await until(
+            () => on('player_forward') && clock() != null,
+            'Back and Forward turning on during the read',
+            seconds: 30,
+          );
+          steps.add('on: ${time()}');
+          await until(() => clock()!.$1 >= 12, '12 s played', seconds: 60);
+          // Back 10 s.
+          final (before, _) = clock()!;
+          await d.tap(inRow('player_back'));
+          await until(
+            () => clock()!.$1 <= before - 8,
+            'Back moving the time shown back about 10 s',
+          );
+          steps.add('back from ${before}s: ${time()}');
+          // Forward 10 s, or to the newest audio.
+          final (from, ready) = clock()!;
+          final want = from + 10 < ready ? from + 8 : ready - 1;
+          await d.tap(inRow('player_forward'));
+          await until(
+            () => clock()!.$1 >= want,
+            'Forward moving the time shown on',
+          );
+          steps.add('forward from ${from}s: ${time()}');
+          // A real drag on the slider, from three quarters to a quarter of
+          // its width, released where the thumb shows.
+          final slider = inRow('player_position');
+          final box = d.tester.getRect(slider);
+          final gesture = await d.tester.startGesture(
+            Offset(box.left + box.width * 0.75, box.center.dy),
+          );
+          await d.pump(100);
+          for (var i = 1; i <= 10; i++) {
+            await gesture.moveTo(
+              Offset(box.left + box.width * (0.75 - 0.05 * i), box.center.dy),
+            );
+            await d.pump(50);
+          }
+          final held = clock()!.$1;
+          await gesture.up();
+          await d.pump(300);
+          await until(
+            () => (clock()!.$1 - held).abs() <= 2,
+            'the drag landing where its thumb showed (${held}s)',
+          );
+          steps.add('drag released at ${held}s: ${time()}');
+          await d.tap(find.byKey(const Key('player_expand')));
+        },
+      );
+      d.mustComplete(read);
+    } finally {
+      d.record.notes.add('live-controls: ${steps.join('; ')}');
+      final expand = find.byKey(const Key('player_expand'));
+      if (d.shown(expand)) await d.tap(expand);
+    }
   });
 
   // A read with no move plays to its end and is saved (#1396).

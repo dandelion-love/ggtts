@@ -27,7 +27,10 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/android_book_export.dart';
 import 'package:ggtts_app/queue_monitor.dart';
 
+import 'package:ggtts_app/shared_engine_session.dart';
+
 import 'replay_player_fake.dart';
+import 'support/live_output.dart';
 import 'support/roboto.dart';
 
 class MemoryReaderSettings extends SettingsStore {
@@ -3448,6 +3451,9 @@ void main() {
           await tester.pump();
           await harness.waitFor('worker');
           harness.worker!.send('audio');
+          // First audio handed over, as a real read does: the page's read
+          // ticker stops here, and the controls must not stop with it.
+          harness.worker!.send({'audioHandedOff': true, 'rate': rate});
           harness.worker!.send({'readPlan': 10});
           for (var i = 0; i < 4; i++) {
             harness.worker!.send({
@@ -3509,6 +3515,13 @@ void main() {
               inRow(find.byKey(const Key('player_position'))),
             ),
           );
+          // The time says where playback is in the ready part, spoken too.
+          expect(
+            find.bySemanticsLabel(
+              strings.playerLiveTimeSemantics('0:01', '0:15'),
+            ),
+            findsOneWidget,
+          );
           semanticsHandle.dispose();
           expect(
             said.join(' | '),
@@ -3539,10 +3552,25 @@ void main() {
             await tester.pump();
           }
           expect(feeder.moves.length, before);
+          // Pieces arrive while the finger is held still: the slider's end
+          // holds, so the release lands where the thumb shows.
+          final held = slider().value;
+          final heldMax = slider().max;
+          feeder.limit = at(17);
+          for (var i = 0; i < 2; i++) {
+            harness.worker!.send({
+              'pieceMetrics': [100, 1000],
+            });
+          }
+          await poll();
+          await poll();
+          expect(slider().max, heldMax);
+          expect(slider().value, held);
           await gesture.up();
           await until(() => feeder.moves.length == before + 1);
           await poll();
           expect(feeder.moves.length, before + 1);
+          expect(feeder.moves.last, closeTo(held, 1));
           // A refused move returns the thumb to where playback is.
           feeder.refuse = true;
           final playing = feeder.sample;
@@ -3559,6 +3587,10 @@ void main() {
           expect(slider().max, at(19));
           await tapKey(harness, 'player_stop');
           await harness.waitFor('stop');
+          // Stop turns the controls off at once.
+          await tester.pump();
+          expect(rowButton(tester, 'player_forward').onPressed, isNull);
+          expect(rowButton(tester, 'player_back').onPressed, isNull);
           harness.worker!.send('stopped');
           await harness.waitFor('close');
           await tapKey(harness, 'player_expand');
@@ -3568,6 +3600,69 @@ void main() {
         }
       });
     }
+
+    testWidgets('#1397: with the real read worker, the controls turn on and '
+        'stay on after first audio is handed over, and Forward moves the '
+        'read', (tester) async {
+      final address = SharedOutput.allocate(android: false, speed: 0);
+      final output = SharedOutput(address)..set(slotStarted, 1);
+      final harness = await Harness.start(
+        tester,
+        renderEntry: realLiveRender(address, pieces: 60, pieceMs: 40),
+        // The stand-in engine cannot be cancelled.
+        cancellable: false,
+      );
+      // Real time for the worker and feeder isolates, the device playing
+      // 40 ms of audio, then the page's own timers.
+      Future<void> poll() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        output.play(960);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      bool on(String key) => rowButton(tester, key).onPressed != null;
+      try {
+        await tapKey(harness, 'player_collapse');
+        await waitUntil(harness, () => on('player_play'));
+        await tester.tap(inRow(find.byKey(const Key('player_play'))));
+        await tester.pump();
+        for (var i = 0; i < 150 && !on('player_forward'); i++) {
+          await poll();
+        }
+        expect(on('player_forward'), isTrue, reason: 'never turned on');
+        expect(output.get(slotPlayed), greaterThan(0));
+        for (var i = 0; i < 10; i++) {
+          await poll();
+        }
+        expect(on('player_forward'), isTrue, reason: 'went off again');
+        final producer = output.get(slotProducer);
+        await tapKey(harness, 'player_forward');
+        for (var i = 0; i < 60 && output.get(slotProducer) == producer; i++) {
+          await poll();
+        }
+        expect(
+          output.get(slotProducer),
+          greaterThan(producer),
+          reason: 'Forward never moved the read',
+        );
+        // The read plays to its end, and the controls go off with it.
+        bool ended() => rowButton(tester, 'player_play').tooltip == 'Speak';
+        for (var i = 0; i < 400 && !ended(); i++) {
+          await poll();
+        }
+        expect(ended(), isTrue, reason: 'the read did not end');
+        expect(on('player_forward'), isFalse);
+        await tester.pumpWidget(const SizedBox());
+        // The unsaved read's player lets go of its file once unmounted.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 2)),
+        );
+      } finally {
+        await harness.close();
+      }
+    });
 
     testWidgets(
       'AC6: with no plan, progress counts pieces and the bar stays empty',
@@ -3875,6 +3970,9 @@ class Harness {
     bool holdStop = false,
     bool cancellable = true,
     bool realPending = false,
+
+    /// The read worker the page starts, in place of the stand-in.
+    void Function(Map<String, Object?>)? renderEntry,
     bool replayTesting = false,
     Future<void> Function(String)? replayPlay,
     Stream<void>? replayEnds,
@@ -3966,13 +4064,15 @@ class Harness {
       holdPause,
       holdStop,
     );
-    final fakeRender = realPending
-        ? makePendingRender(
-            eventPort,
-            replayTesting: replayTesting,
-            anchoring: anchoring,
-          )
-        : makeFakeRender(eventPort);
+    final fakeRender =
+        renderEntry ??
+        (realPending
+            ? makePendingRender(
+                eventPort,
+                replayTesting: replayTesting,
+                anchoring: anchoring,
+              )
+            : makeFakeRender(eventPort));
     final choiceStore = MemoryReaderSettings(
       // A pin needs a model to belong to; a replay key needs model files
       // that exist, so a read that replays names none.
@@ -4657,3 +4757,22 @@ class _FakeLiveFeeder {
   int sample = 0, limit = 0, outputFrames = 0;
   bool ended = false, refuse = false;
 }
+
+/// A read worker that runs the app's own read code against the shared
+/// stand-in output at [address] and a slow engine (#1397).
+void Function(Map<String, Object?>) realLiveRender(
+  int address, {
+  required int pieces,
+  required int pieceMs,
+}) => (request) async {
+  final session = SharedEngineSession(SlowApi(address, pieces, pieceMs));
+  try {
+    await renderWithSession(
+      request,
+      session,
+      attachAudio: attachShared(address),
+    );
+  } finally {
+    await session.close();
+  }
+};

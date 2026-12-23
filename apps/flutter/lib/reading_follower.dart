@@ -67,6 +67,7 @@ class ReadingFollower {
     required int end,
     required int rate,
   }) {
+    _dropOldestPlayed();
     final added = _index.add(
       chunk: chunk,
       text: text,
@@ -170,6 +171,20 @@ class ReadingFollower {
     if (!valid) return false;
     _suspended = false;
     return true;
+  }
+
+  /// A read that keeps what it has played (to show it after a move back)
+  /// still drops its oldest played chunk when the index is full, rather
+  /// than lose the highlight for good (#1397).
+  void _dropOldestPlayed() {
+    if (!_keepPresented || _index.retained < _index.maxRetained) return;
+    final oldest = _index.oldestEnd;
+    if (oldest == null) return;
+    final move = _move;
+    final playing = move == null
+        ? _head
+        : move.sample + math.max(0, _head - move.outputFrames);
+    if (oldest <= playing) _index.discardBefore(oldest);
   }
 
   void _discardPresented() {

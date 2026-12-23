@@ -1095,6 +1095,8 @@ Future<void> renderWithSession(
       var feederPlayedAll = false;
       if (feeder != null && audioReady) {
         final ended = await feeder!.end();
+        // The page's controls go off: a move now has nothing to move.
+        port.send({'liveFeederClosed': true});
         feederPlayedAll = ended.taken;
         if (ended.taken && (ended.stalled || ended.failure != null)) {
           // Every sample is on file; only playback stopped short. Keep the
@@ -2283,16 +2285,28 @@ class _ReadPageState extends State<ReadPage>
   /// The live read's back, forward and drag (#1397), with its feeder.
   LiveSeek? _liveSeek;
 
+  /// Asks the live read's feeder where playback is, for its controls. Its
+  /// own timer: the page's read ticker stops at first audio (#1397).
+  Timer? _liveSeekTimer;
+
   void _setLiveFeeder(SendPort? feeder) {
     _liveFeeder = feeder;
     // A read that can move keeps the text of what it has played, so a move
     // back can show it (#1397 AC3).
     if (feeder != null) _follower?.keepPresented();
+    _liveSeekTimer?.cancel();
+    _liveSeekTimer = null;
     _liveSeek?.dispose();
-    _liveSeek = feeder == null
-        ? null
-        : (LiveSeek(where: _whereLiveRead, move: moveLiveRead)
-            ..addListener(() => _readTick.value++));
+    _liveSeek = null;
+    if (feeder == null) return;
+    final seek = LiveSeek(where: _whereLiveRead, move: moveLiveRead)
+      ..addListener(() => _readTick.value++);
+    _liveSeek = seek;
+    _liveSeekTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => seek.poll(),
+    );
+    unawaited(seek.poll());
   }
 
   /// Where the live read plays, as its feeder reports it; null if it cannot
@@ -5258,7 +5272,6 @@ class _ReadPageState extends State<ReadPage>
         ? null
         : Timer.periodic(const Duration(milliseconds: 250), (_) {
             _readTick.value++;
-            _liveSeek?.poll();
           });
   }
 
@@ -6573,6 +6586,12 @@ class _ReadPageState extends State<ReadPage>
                 );
               }
             }
+            continue;
+          }
+          // The feeder has finished: nothing can move the read any more.
+          if (message['liveFeederClosed'] == true) {
+            _setLiveFeeder(null);
+            if (mounted) setState(() {});
             continue;
           }
           if (message['liveFeeder'] case final SendPort feeder) {
@@ -8172,6 +8191,8 @@ class _ReadPageState extends State<ReadPage>
       }),
     );
     _readTicker?.cancel();
+    // Before [_readTick]: a move that returns now notifies it.
+    _setLiveFeeder(null);
     _readTick.dispose();
     _text.dispose();
     _steering.dispose();

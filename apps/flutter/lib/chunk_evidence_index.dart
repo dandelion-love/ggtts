@@ -94,6 +94,10 @@ class ChunkEvidenceIndex {
     return frame < found.speechEnd ? found : null;
   }
 
+  /// The end of the oldest retained chunk; null if none is retained.
+  int? get oldestEnd =>
+      _valid && _first < _chunks.length ? _chunks[_first].end : null;
+
   /// Forget only ranges the caller has independently confirmed as presented.
   /// Backwards or future positions invalidate the mapping.
   void discardBefore(int frame) {

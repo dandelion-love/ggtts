@@ -3,279 +3,29 @@
 // lives in native memory, which the worker, the feeder isolate and this test
 // all reach by address, as the real native output is reached by session id.
 import 'dart:async';
-import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:math' as math;
-import 'dart:typed_data';
 
-import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/main.dart'
     show readEndedShortNotice, renderWithSession;
-import 'package:ggtts_app/pcm_queue.dart' show producerReplaced;
-import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
 
-const _rate = 24000;
-const _pieceSamples = 2400;
-const _capacity = 9600;
-const _ring = 1 << 16;
-const _heardMax = 1 << 19;
-const _header = 16;
+import 'support/live_output.dart';
 
-// Header slots.
-const _producer = 0, _state = 1, _tail = 2, _head = 3, _flushTo = 4;
-const _played = 5, _heard = 6, _interrupted = 7, _generated = 8;
-// 1: Android-like, with presentation tracking. Frames per 10 ms tick.
-const _android = 9, _speed = 10;
-// 1: the feeder's pushes throw, as a failed feeder output would. 2: the
-// feeder's own view of the output throws, before any move.
-const _failFeeder = 11;
-// Outputs attached so far: the worker's first, then the feeder's.
-const _attaches = 12;
-// Samples a track needs queued before it starts after a flush, as an
-// Android track needs its start threshold; and whether it has started.
-const _minFill = 13, _started = 14;
-// Samples the output's queue holds; 0 for [_capacity].
-const _room = 15;
-
-/// The sample value the fake engine generates at stream sample [k], as int16.
-int expected(int k) => (k * 7919) % 20001 - 10000;
-
-/// An output with all-or-nothing pushes, a bounded queue, a flush that
-/// drops it, and a producer number for moves. Desktop-like by default;
-/// Android-like with [_android] set: presentation tracking, whose counts read
-/// -1 once the session is stopped. An interruption makes [state] throw, as
-/// Android's does.
-class SharedOutput
-    implements
-        ReadPlayback,
-        ProducerHandover,
-        FlushablePlayback,
-        PlaybackHandoffSource,
-        StoppablePlayback,
-        StartThresholdPlayback {
-  SharedOutput(int address)
-    : _h = Pointer<Int64>.fromAddress(address),
-      _q = Pointer<Float>.fromAddress(address + _header * 8),
-      _out = Pointer<Float>.fromAddress(address + _header * 8 + _ring * 4);
-
-  static int allocate({required bool android, required int speed}) {
-    final bytes = _header * 8 + (_ring + _heardMax) * 4;
-    final p = calloc<Uint8>(bytes);
-    final h = p.cast<Int64>();
-    h[_state] = 1;
-    h[_android] = android ? 1 : 0;
-    h[_speed] = speed;
-    return p.address;
-  }
-
-  static void free(int address) =>
-      calloc.free(Pointer<Uint8>.fromAddress(address));
-
-  final Pointer<Int64> _h;
-  final Pointer<Float> _q, _out;
-
-  int get _queued => _h[_tail] - math.max(_h[_head], _h[_flushTo]);
-  bool get _down => _h[_interrupted] == 1;
-  int get _roomFor => _h[_room] > 0 ? _h[_room] : _capacity;
-
-  void _append(Float32List samples, int n) {
-    final tail = _h[_tail];
-    for (var i = 0; i < n; i++) {
-      _q[(tail + i) % _ring] = samples[i];
-    }
-    _h[_tail] = tail + n;
-  }
-
-  @override
-  int state() {
-    if (_down) throw StateError('Android audio was interrupted (test).');
-    return _h[_state];
-  }
-
-  @override
-  int push(Float32List samples) {
-    if (_down || _h[_state] == 3) return -3;
-    if (_h[_producer] != 0) return producerReplaced;
-    if (_h[_state] == 2) return -2;
-    if (_queued + samples.length > _roomFor) return -1;
-    _append(samples, samples.length);
-    return 0;
-  }
-
-  @override
-  int pushAs(int producer, Float32List samples) {
-    if (_h[_failFeeder] == 1) throw StateError('Feeder output failed (test).');
-    if (producer != _h[_producer]) return producerReplaced;
-    if (_down || _h[_state] == 3) return -3;
-    if (_h[_state] == 2) return -2;
-    final n = math.min(samples.length, _roomFor - _queued);
-    _append(samples, n);
-    return n;
-  }
-
-  @override
-  int stop() {
-    if (_down) return -1;
-    _h[_state] = 3;
-    return 0;
-  }
-
-  @override
-  int takeProducer() {
-    if (_down || _h[_state] == 3) return -1;
-    return _h[_producer] = _h[_producer] + 1;
-  }
-
-  @override
-  int flush() {
-    if (_down || _h[_state] == 3) return -1;
-    _h[_started] = 0;
-    _h[_flushTo] = _h[_tail];
-    return _h[_played];
-  }
-
-  @override
-  bool get supportsHandover => true;
-  @override
-  bool get supportsFlush => true;
-  @override
-  bool get supportsHandoff => true;
-  @override
-  int handedOffFrames() => _h[_played];
-  @override
-  bool get usesPresentationTracking => _h[_android] == 1;
-  @override
-  int init({required int sampleRate}) => 0;
-  @override
-  int release() => 0;
-  @override
-  int queuedFrames() => _queued;
-  @override
-  int startFrames() => _h[_minFill];
-
-  // A flush drops the queued frames from the count, as on Android.
-  @override
-  int submitted() {
-    if (usesPresentationTracking) state();
-    if (usesPresentationTracking && _h[_state] == 3) return -1;
-    return _h[_played] + _queued;
-  }
-
-  @override
-  int head() {
-    if (usesPresentationTracking) state();
-    if (usesPresentationTracking && _h[_state] == 3) return -1;
-    return _h[_played];
-  }
-
-  // The test's side: the device playing.
-  void play(int frames) {
-    if (_down || _h[_state] != 1) return;
-    if (_h[_started] == 0) {
-      if (_queued < _h[_minFill]) return;
-      _h[_started] = 1;
-    }
-    final from = math.max(_h[_head], _h[_flushTo]);
-    final n = math.min(frames, _h[_tail] - from);
-    final heard = _h[_heard];
-    for (var i = 0; i < n && heard + i < _heardMax; i++) {
-      _out[heard + i] = _q[(from + i) % _ring];
-    }
-    _h[_head] = from + n;
-    _h[_played] = _h[_played] + n;
-    _h[_heard] = heard + n;
-  }
-
-  List<int> heardSamples() => [
-    for (var i = 0; i < _h[_heard]; i++) (_out[i] * 32767).round(),
-  ];
-
-  void set(int slot, int value) => _h[slot] = value;
-  int get(int slot) => _h[slot];
-}
-
-/// The feeder's view of the shared output; with [_failFeeder] at 2 it
-/// throws, though the read's own view works.
-class _FeederSide extends SharedOutput {
-  _FeederSide(super.address);
-  void _check() {
-    if (get(_failFeeder) == 2) {
-      throw StateError('Feeder output failed (test).');
-    }
-  }
-
-  @override
-  int queuedFrames() {
-    _check();
-    return super.queuedFrames();
-  }
-
-  @override
-  int head() {
-    _check();
-    return super.head();
-  }
-}
-
-class _SlowApi implements SharedModelApi {
-  _SlowApi(
-    this.address,
-    this.pieces,
-    this.pieceMs, {
-    this.gapAfter,
-    this.gapMs = 0,
-    this.tailMs = 0,
-  });
-  final int address, pieces, pieceMs, gapMs, tailMs;
-
-  /// After this many pieces, the next one takes [gapMs] more.
-  final int? gapAfter;
-  @override
-  int load(
-    Map<String, Object?> document,
-    void Function(String) notice,
-    int? token, {
-    required bool withProgress,
-  }) => 1;
-  @override
-  Map<String, Object?> schema() => {};
-  @override
-  Map<String, Object?> capabilities(int handle) => {};
-  @override
-  void free(int handle) {}
-  @override
-  void render(
-    int handle,
-    String text,
-    Map<String, Object?> options,
-    bool Function(Pcm) onPiece,
-    int? token,
-  ) {
-    final output = SharedOutput(address);
-    for (var i = 0; i < pieces; i++) {
-      sleep(Duration(milliseconds: pieceMs + (i == gapAfter ? gapMs : 0)));
-      final samples = Float32List(_pieceSamples);
-      for (var j = 0; j < _pieceSamples; j++) {
-        samples[j] = expected(i * _pieceSamples + j) / 32767;
-      }
-      output.set(_generated, i + 1);
-      if (!onPiece(Pcm(samples, _rate))) return;
-    }
-    // The engine finishing after its last piece.
-    sleep(Duration(milliseconds: tailMs));
-  }
-}
-
-ReadPlayback Function(int) _attach(int address) => (_) {
-  final shared = SharedOutput(address);
-  final attached = shared.get(_attaches);
-  shared.set(_attaches, attached + 1);
-  return attached == 0 ? shared : _FeederSide(address);
-};
+// The stand-ins live in support/live_output.dart; the names this file uses.
+const _pieceSamples = livePieceSamples;
+const _state = slotState;
+const _heard = slotHeard;
+const _interrupted = slotInterrupted;
+const _generated = slotGenerated;
+const _speed = slotSpeed;
+const _failFeeder = slotFailFeeder;
+const _minFill = slotMinFill;
+const _started = slotStarted;
+const _room = slotRoom;
+typedef _SlowApi = SlowApi;
+final _attach = attachShared;
 
 @pragma('vm:entry-point')
 Future<void> _worker(Map<String, Object?> args) async {

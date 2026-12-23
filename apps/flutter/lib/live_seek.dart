@@ -69,6 +69,9 @@ class LiveSeek extends ChangeNotifier {
 
   LiveWhere? _at;
   int? _drag, _skipTo;
+  // The slider's end when a drag began: it holds still under the finger
+  // until release, though pieces keep arriving.
+  int? _dragEnd;
   bool _moving = false, _polling = false, _closed = false;
   // Bumped by each move, so a position asked for before it cannot pull the
   // thumb back to where playback was.
@@ -93,6 +96,8 @@ class LiveSeek extends ChangeNotifier {
   /// the read's planned length estimated from the pieces made so far, and
   /// the ready end where no length is planned.
   int get end {
+    final held = _dragEnd;
+    if (held != null) return held;
     final at = _at;
     if (at == null) return 0;
     if (at.ended) return at.limit;
@@ -143,6 +148,7 @@ class LiveSeek extends ChangeNotifier {
   /// A drag in progress: moves the thumb only.
   void seeking(int sample) {
     if (!ready) return;
+    _dragEnd ??= end;
     _drag = sample;
     notifyListeners();
   }
@@ -151,6 +157,7 @@ class LiveSeek extends ChangeNotifier {
   /// whole frame, where the feeder clamps it.
   void seek(int sample) {
     _drag = null;
+    _dragEnd = null;
     if (!ready) {
       notifyListeners();
       return;
@@ -196,6 +203,7 @@ class LiveSeek extends ChangeNotifier {
     _closed = true;
     _skipTo = null;
     _drag = null;
+    _dragEnd = null;
   }
 
   @override

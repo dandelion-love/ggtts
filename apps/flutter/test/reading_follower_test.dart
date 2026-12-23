@@ -312,6 +312,48 @@ void main() {
       expect(shown(follower), 'Three');
     });
 
+    test('a second move counts from the second move, not the first', () {
+      final follower = three();
+      follower.observe(head: 25, submitted: 30, rate: 10);
+      follower.moveTo(sample: 2, outputFrames: 25);
+      follower.observe(head: 28, submitted: 40, rate: 10);
+      expect(shown(follower), 'One');
+      // Forward to stream sample 21, which the output plays from frame 30.
+      follower.moveTo(sample: 21, outputFrames: 30);
+      expect(shown(follower), 'Three');
+      // A head between the two moves is stale now.
+      follower.observe(head: 29, submitted: 40, rate: 10);
+      expect(follower.valid, isTrue);
+      expect(shown(follower), 'Three');
+      follower.observe(head: 33, submitted: 40, rate: 10);
+      expect(shown(follower), 'Three', reason: 'stream sample 23');
+    });
+
+    test('a long read that keeps what it played drops its oldest played '
+        'chunks when full, and keeps following', () {
+      final words = [for (var i = 0; i < 12; i++) 'w$i'];
+      final follower = ReadingFollower(words.join(' '), maxRetained: 4)
+        ..keepPresented();
+      for (final (i, word) in words.indexed) {
+        expect(
+          follower.add(
+            chunk: i,
+            text: word,
+            start: i * 10,
+            speechEnd: i * 10 + 8,
+            end: i * 10 + 10,
+            rate: 10,
+          ),
+          isTrue,
+          reason: 'chunk $i',
+        );
+        follower.observe(head: i * 10 + 5, submitted: i * 10 + 10, rate: 10);
+        final range = follower.current!;
+        expect(words.join(' ').substring(range.start, range.end), word);
+      }
+      expect(follower.valid, isTrue);
+    });
+
     test('a generation-following reader ignores moves', () {
       final follower = ReadingFollower('One Two', followGeneration: true);
       follower.add(

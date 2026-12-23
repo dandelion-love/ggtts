@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.media.AudioTrack
 import android.os.Build
+import android.util.Log
 
 /**
  * AudioTrack adapter for Flutter playback.
@@ -36,6 +37,9 @@ internal class AndroidPcmSink(
             track.release()
             error("AudioTrack initialization failed")
         }
+        // One line per read: what a move after a flush must queue before the
+        // track plays again (#1397), on every build.
+        Log.i("ggtts-audio", "track rate=$rate buffer=${track.bufferSizeInFrames} start=${startFrames()}")
         routeListener = AudioRouting.OnRoutingChangedListener {
             val previous = routeBaseline.routeId()
             val current = track.routedDevice?.id

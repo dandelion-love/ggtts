@@ -370,6 +370,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   }
 
   void _resetAfterFailure() {
+    // A waiting drag or skip belongs to the playback that failed.
+    _seekTo = null;
+    _skipTo = null;
     _playing = false;
     _ended = false;
     _position = Duration.zero;
@@ -428,7 +431,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     final audio = _audio;
     if (audio == null || _closing || identical(_failedAudio, audio)) return;
     if (_playing) {
-      _playing = false;
+      // Shown now: Resume appears as the pause is asked for.
+      if (mounted) setState(() => _playing = false);
       await audio.pause();
       return;
     }
@@ -548,6 +552,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   Future<void> _interrupt() async {
     _closing = true;
+    // A waiting drag or skip must not move the next Play.
+    _seekTo = null;
+    _skipTo = null;
     try {
       await _operation;
       // Close the metadata file before the caller moves or deletes the stage.

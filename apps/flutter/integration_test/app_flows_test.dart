@@ -1912,10 +1912,10 @@ void main() {
     }
   });
 
-  // Leaving the app (Home, then back) after a move: the read ends within its
-  // limit, completed, stopped, or with the app's "left the screen" notice,
-  // and never hangs or fails otherwise (#1396). How soon it ends depends on
-  // the engine's next piece, which the engine log times.
+  // Leaving the app (Home, then back) after a move: the read ends early,
+  // stopped or with the app's "left the screen" notice, never completed and
+  // never otherwise failed (#1396, #1397). How soon it ends depends on the
+  // engine's next piece, which the engine log times.
   flow('live-leave-app', (d) async {
     await d.ready();
     await d.enterText(storyText);
@@ -1946,10 +1946,16 @@ void main() {
         );
       }
     }
+    // Leaving the screen interrupts the output, so the read must end early:
+    // stopped, or with the app's left-the-screen notice. A read that
+    // completed played on, or generated the rest for nobody. The host also
+    // checks the engine made fewer pieces than planned (#1397).
     final leftScreen = '${read['error']}'.contains('left the screen');
-    if (read['ended'] == 'failed' && !leftScreen) {
+    if (read['ended'] == 'completed' ||
+        (read['ended'] == 'failed' && !leftScreen)) {
       throw StateError(
-        'Leaving the app failed the read: ${read['status']} ${read['error']}',
+        'Leaving the app ended the read ${read['ended']}: ${read['status']} '
+        '${read['error'] ?? ''}',
       );
     }
   }, timeout: const Duration(minutes: 10));

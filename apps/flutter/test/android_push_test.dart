@@ -27,6 +27,7 @@ class FakeAndroidOutput {
     length: length,
     state: state,
     write: write ?? (offset) => this.write(offset, length),
+    interruption: () => 'interrupted',
     now: () => now,
     wait: (d) {
       now += d;
@@ -136,6 +137,25 @@ void main() {
     expect(output.now, lessThan(const Duration(minutes: 2, milliseconds: 20)));
   });
 
+  test('the push maps each write code from the output (#1415)', () {
+    expect(
+      () => FakeAndroidOutput((_) => 1).push(10, write: (_) => -3),
+      throwsA(
+        isA<StateError>().having((e) => e.message, 'message', 'interrupted'),
+      ),
+    );
+    expect(
+      () => FakeAndroidOutput((_) => 1).push(10, write: (_) => -7),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'Android audio write failed.',
+        ),
+      ),
+    );
+  });
+
   test('a failed output and a write code are returned as they are', () {
     expect(FakeAndroidOutput((_) => -1).push(10), -3);
     expect(FakeAndroidOutput((_) => 1).push(10, write: (_) => -5), -5);
@@ -163,7 +183,8 @@ void main() {
       var refused = 0;
       final result = output.push(
         1000,
-        write: (offset) => androidWriteOutcome(() {
+        // The output's own answers: pushUntilAccepted maps them.
+        write: (offset) {
           if (output.now >= pausedAt &&
               output.now < pausedAt + const Duration(milliseconds: 10)) {
             refused++;
@@ -171,7 +192,7 @@ void main() {
           }
           if (output.now < pausedAt) return 0; // full until the pause
           return output.write(offset, 1000);
-        }(), interruption: () => 'interrupted'),
+        },
       );
       expect(refused, 1);
       expect(result, 0);
@@ -222,6 +243,7 @@ void main() {
             if (++writes > 300) fail('the stall limit never fired');
             return 0;
           },
+          interruption: () => 'interrupted',
           stallAfter: const Duration(milliseconds: 100),
         ),
         throwsStateError,

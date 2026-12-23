@@ -12,7 +12,8 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/ggtts.dart';
-import 'package:ggtts_app/main.dart' show renderWithSession;
+import 'package:ggtts_app/main.dart'
+    show readEndedShortNotice, renderWithSession;
 import 'package:ggtts_app/pcm_queue.dart' show producerReplaced;
 import 'package:ggtts_app/playback_session.dart';
 import 'package:ggtts_app/shared_engine_session.dart';
@@ -29,6 +30,14 @@ const _producer = 0, _state = 1, _tail = 2, _head = 3, _flushTo = 4;
 const _played = 5, _heard = 6, _interrupted = 7, _generated = 8;
 // 1: Android-like, with presentation tracking. Frames per 10 ms tick.
 const _android = 9, _speed = 10;
+// 1: the feeder's pushes throw, as a failed feeder output would. 2: the
+// feeder's own view of the output throws, before any move.
+const _failFeeder = 11;
+// Outputs attached so far: the worker's first, then the feeder's.
+const _attaches = 12;
+// Samples a track needs queued before it starts after a flush, as an
+// Android track needs its start threshold; and whether it has started.
+const _minFill = 13, _started = 14;
 
 /// The sample value the fake engine generates at stream sample [k], as int16.
 int expected(int k) => (k * 7919) % 20001 - 10000;
@@ -43,7 +52,8 @@ class SharedOutput
         ReadPlayback,
         ProducerHandover,
         FlushablePlayback,
-        PlaybackHandoffSource {
+        PlaybackHandoffSource,
+        StoppablePlayback {
   SharedOutput(int address)
     : _h = Pointer<Int64>.fromAddress(address),
       _q = Pointer<Float>.fromAddress(address + _header * 8),
@@ -94,12 +104,20 @@ class SharedOutput
 
   @override
   int pushAs(int producer, Float32List samples) {
+    if (_h[_failFeeder] == 1) throw StateError('Feeder output failed (test).');
     if (producer != _h[_producer]) return producerReplaced;
     if (_down || _h[_state] == 3) return -3;
     if (_h[_state] == 2) return -2;
     final n = math.min(samples.length, _capacity - _queued);
     _append(samples, n);
     return n;
+  }
+
+  @override
+  int stop() {
+    if (_down) return -1;
+    _h[_state] = 3;
+    return 0;
   }
 
   @override
@@ -111,6 +129,7 @@ class SharedOutput
   @override
   int flush() {
     if (_down || _h[_state] == 3) return -1;
+    _h[_started] = 0;
     _h[_flushTo] = _h[_tail];
     return _h[_played];
   }
@@ -150,6 +169,10 @@ class SharedOutput
   // The test's side: the device playing.
   void play(int frames) {
     if (_down || _h[_state] != 1) return;
+    if (_h[_started] == 0) {
+      if (_queued < _h[_minFill]) return;
+      _h[_started] = 1;
+    }
     final from = math.max(_h[_head], _h[_flushTo]);
     final n = math.min(frames, _h[_tail] - from);
     final heard = _h[_heard];
@@ -169,9 +192,42 @@ class SharedOutput
   int get(int slot) => _h[slot];
 }
 
+/// The feeder's view of the shared output; with [_failFeeder] at 2 it
+/// throws, though the read's own view works.
+class _FeederSide extends SharedOutput {
+  _FeederSide(super.address);
+  void _check() {
+    if (get(_failFeeder) == 2) {
+      throw StateError('Feeder output failed (test).');
+    }
+  }
+
+  @override
+  int queuedFrames() {
+    _check();
+    return super.queuedFrames();
+  }
+
+  @override
+  int head() {
+    _check();
+    return super.head();
+  }
+}
+
 class _SlowApi implements SharedModelApi {
-  _SlowApi(this.address, this.pieces, this.pieceMs);
-  final int address, pieces, pieceMs;
+  _SlowApi(
+    this.address,
+    this.pieces,
+    this.pieceMs, {
+    this.gapAfter,
+    this.gapMs = 0,
+    this.tailMs = 0,
+  });
+  final int address, pieces, pieceMs, gapMs, tailMs;
+
+  /// After this many pieces, the next one takes [gapMs] more.
+  final int? gapAfter;
   @override
   int load(
     Map<String, Object?> document,
@@ -195,7 +251,7 @@ class _SlowApi implements SharedModelApi {
   ) {
     final output = SharedOutput(address);
     for (var i = 0; i < pieces; i++) {
-      sleep(Duration(milliseconds: pieceMs));
+      sleep(Duration(milliseconds: pieceMs + (i == gapAfter ? gapMs : 0)));
       final samples = Float32List(_pieceSamples);
       for (var j = 0; j < _pieceSamples; j++) {
         samples[j] = expected(i * _pieceSamples + j) / 32767;
@@ -203,18 +259,31 @@ class _SlowApi implements SharedModelApi {
       output.set(_generated, i + 1);
       if (!onPiece(Pcm(samples, _rate))) return;
     }
+    // The engine finishing after its last piece.
+    sleep(Duration(milliseconds: tailMs));
   }
 }
 
-ReadPlayback Function(int) _attach(int address) =>
-    (_) => SharedOutput(address);
+ReadPlayback Function(int) _attach(int address) => (_) {
+  final shared = SharedOutput(address);
+  final attached = shared.get(_attaches);
+  shared.set(_attaches, attached + 1);
+  return attached == 0 ? shared : _FeederSide(address);
+};
 
 @pragma('vm:entry-point')
 Future<void> _worker(Map<String, Object?> args) async {
   final address = args['output'] as int;
   final port = args['port'] as SendPort;
   final session = SharedEngineSession(
-    _SlowApi(address, args['pieces'] as int, args['pieceMs'] as int),
+    _SlowApi(
+      address,
+      args['pieces'] as int,
+      args['pieceMs'] as int,
+      gapAfter: args['gapAfter'] as int?,
+      gapMs: args['gapMs'] as int? ?? 0,
+      tailMs: args['tailMs'] as int? ?? 0,
+    ),
   );
   try {
     await renderWithSession(
@@ -227,6 +296,7 @@ Future<void> _worker(Map<String, Object?> args) async {
         'render': <String, Object?>{},
         'options': <String, Object?>{},
         'cancellable': false,
+        'feederStallMs': ?args['stallMs'],
       },
       session,
       attachAudio: _attach(address),
@@ -241,11 +311,12 @@ Future<void> _worker(Map<String, Object?> args) async {
 /// One read in a worker isolate, with the device playing [playPerTick]
 /// frames every 10 ms.
 class _Read {
-  _Read._(this.output, this.address, this._root, this._events);
+  _Read._(this.output, this.address, this._root, this._events, this._exit);
   final SharedOutput output;
   final int address;
   final Directory _root;
   final ReceivePort _events;
+  final ReceivePort _exit;
   final messages = <Map>[];
   final _arrived = StreamController<void>.broadcast();
   Timer? _device;
@@ -257,11 +328,20 @@ class _Read {
     required int pieceMs,
     required bool android,
     int playPerTick = 480,
+    int? stallMs,
+    int? gapAfter,
+    int gapMs = 0,
+    int tailMs = 0,
+    int minFill = 0,
   }) async {
     final root = await Directory.systemTemp.createTemp('ggtts-e2e-');
     final address = SharedOutput.allocate(android: android, speed: playPerTick);
     final events = ReceivePort();
-    final read = _Read._(SharedOutput(address), address, root, events);
+    final exit = ReceivePort();
+    final read = _Read._(SharedOutput(address), address, root, events, exit);
+    read.output.set(_minFill, minFill);
+    // The read's first output starts as soon as it has audio.
+    read.output.set(_started, 1);
     events.listen((message) {
       if (message is Map) {
         read.messages.add(message);
@@ -270,13 +350,22 @@ class _Read {
       read._arrived.add(null);
     });
     read.clock.start();
-    await Isolate.spawn(_worker, {
-      'output': address,
-      'port': events.sendPort,
-      'library': root.path,
-      'pieces': pieces,
-      'pieceMs': pieceMs,
-    }, onError: events.sendPort);
+    await Isolate.spawn(
+      _worker,
+      {
+        'output': address,
+        'port': events.sendPort,
+        'library': root.path,
+        'pieces': pieces,
+        'pieceMs': pieceMs,
+        'stallMs': ?stallMs,
+        'gapAfter': ?gapAfter,
+        'gapMs': gapMs,
+        'tailMs': tailMs,
+      },
+      onError: events.sendPort,
+      onExit: exit.sendPort,
+    );
     read._device = Timer.periodic(
       const Duration(milliseconds: 10),
       (_) => read.output.play(read.output.get(_speed)),
@@ -329,11 +418,19 @@ class _Read {
 
   Future<void> close() async {
     _device?.cancel();
+    // A read still running (a failed test) is stopped, and its memory is
+    // freed only once the worker has exited, so one failure cannot crash
+    // the isolates of the next test and hide its messages.
+    output.set(_state, 3);
+    final exited = await _exit.first
+        .then((_) => true)
+        .timeout(const Duration(seconds: 20), onTimeout: () => false);
     await _arrived.close();
     _events.close();
-    // Give the isolates a moment to let go of the memory and the files.
+    _exit.close();
+    // The worker kills its feeder on the way out; let it go.
     await Future<void>.delayed(const Duration(milliseconds: 200));
-    SharedOutput.free(address);
+    if (exited) SharedOutput.free(address);
     await _root.delete(recursive: true);
   }
 }
@@ -345,11 +442,21 @@ void main() {
       required int pieces,
       required int pieceMs,
       int playPerTick = 480,
+      int? stallMs,
+      int? gapAfter,
+      int gapMs = 0,
+      int tailMs = 0,
+      int minFill = 0,
     }) => _Read.start(
       pieces: pieces,
       pieceMs: pieceMs,
       android: android,
       playPerTick: playPerTick,
+      stallMs: stallMs,
+      gapAfter: gapAfter,
+      gapMs: gapMs,
+      tailMs: tailMs,
+      minFill: minFill,
     );
     Future<void> generationEnded(_Read read) => read.until(
       () => read.messages.any((m) => m['generationEnded'] == true),
@@ -436,6 +543,310 @@ void main() {
           await read.close();
         }
       });
+
+      Future<void> movedAndGenerating(_Read read) async {
+        await read.until(
+          () => read.output.get(_generated) >= 5,
+          what: '5 pieces',
+        );
+        expect(await read.move(0), isNotNull);
+        // Once the read has pushed after the move and been refused.
+        final taken = read.output.get(_generated) + 3;
+        await read.until(
+          () => read.output.get(_generated) >= taken,
+          what: 'three more pieces',
+        );
+      }
+
+      void endsWithin(_Read read, Duration at, Duration limit) => expect(
+        read.clock.elapsed - at,
+        lessThan(limit),
+        reason:
+            'the read ended ${(read.clock.elapsed - at).inMilliseconds} ms '
+            'after',
+      );
+
+      test('AC7: Stop after a move, while generating, ends the read as '
+          'stopped within 1 s', () async {
+        final read = await start(pieces: 80, pieceMs: 40);
+        try {
+          await movedAndGenerating(read);
+          read.output.set(_state, 3);
+          final at = read.clock.elapsed;
+          final outcome = await read.end();
+          expect(outcome, containsPair('stopped', true), reason: '$outcome');
+          endsWithin(read, at, const Duration(seconds: 1));
+          expect(read.output.get(_generated), lessThan(80));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('AC6: a feeder that fails after a move, while generating, ends '
+          'the read at once with its reason', () async {
+        final read = await start(pieces: 80, pieceMs: 40);
+        try {
+          await movedAndGenerating(read);
+          read.output.set(_failFeeder, 1);
+          final at = read.clock.elapsed;
+          final outcome = await read.end();
+          expect(
+            outcome['error'],
+            contains('Feeder output failed (test).'),
+            reason: '$outcome',
+          );
+          endsWithin(read, at, const Duration(seconds: 1));
+          expect(read.output.get(_generated), lessThan(80));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('AC6: a feeder that fails after a move, once generation has '
+          'ended, keeps the read with a notice', () async {
+        // The device plays slowly, so the feeder still has audio to push.
+        final read = await start(pieces: 8, pieceMs: 2, playPerTick: 24);
+        try {
+          await generationEnded(read);
+          expect(await read.move(0), isNotNull);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          read.output.set(_failFeeder, 1);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome['notice'], readEndedShortNotice);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('AC5: an output that stalls after a move keeps the read with a '
+          'notice, not as finished', () async {
+        final read = await start(
+          pieces: 8,
+          pieceMs: 2,
+          playPerTick: 48,
+          stallMs: 300,
+        );
+        try {
+          await generationEnded(read);
+          expect(await read.move(0), isNotNull);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          // Playing, but nothing more is taken.
+          read.output.set(_speed, 0);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome['notice'], readEndedShortNotice);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('AC5: an output that stalls after a move while text is still '
+          'being generated ends the read within the limit, not when '
+          'generation ends', () async {
+        final read = await start(pieces: 80, pieceMs: 40, stallMs: 300);
+        try {
+          await movedAndGenerating(read);
+          // Playing, but nothing more is taken.
+          read.output.set(_speed, 0);
+          final at = read.clock.elapsed;
+          final outcome = await read.end();
+          expect(
+            outcome['error'],
+            contains('Audio output stalled.'),
+            reason: '$outcome',
+          );
+          endsWithin(read, at, const Duration(seconds: 2));
+          expect(read.output.get(_generated), lessThan(80));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('after a move, generation slower than playback is waiting, not '
+          'a stall', () async {
+        // Each 0.1 s piece takes 0.5 s to make, so the output runs dry for
+        // 0.4 s between pieces, longer than the 0.3 s stall limit.
+        final read = await start(pieces: 6, pieceMs: 500, stallMs: 300);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 2,
+            what: '2 pieces',
+          );
+          expect(await read.move(0), isNotNull);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome.containsKey('notice'), isFalse);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('a feeder that fails right after a move ends the read with its '
+          'reason, not as stopped', () async {
+        // Long pieces: the read's own next push is far off when the feeder
+        // stops the output.
+        final read = await start(pieces: 40, pieceMs: 600);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 2,
+            what: '2 pieces',
+          );
+          read.output.set(_failFeeder, 1);
+          expect(await read.move(0), isNotNull);
+          final at = read.clock.elapsed;
+          final outcome = await read.end();
+          expect(
+            outcome['error'],
+            contains('Feeder output failed (test).'),
+            reason: '$outcome',
+          );
+          endsWithin(read, at, const Duration(milliseconds: 1500));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('an output that sticks right after a move ends the read with '
+          'its reason, not as stopped', () async {
+        final read = await start(pieces: 40, pieceMs: 600, stallMs: 300);
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 8,
+            what: '8 pieces',
+          );
+          read.output.set(_speed, 0);
+          expect(await read.move(0), isNotNull);
+          final outcome = await read.end();
+          expect(
+            outcome['error'],
+            contains('Audio output stalled.'),
+            reason: '$outcome',
+          );
+          expect(read.output.get(_generated), lessThan(40));
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('a feeder that fails after the last piece, before the engine '
+          'returns, does not end the read as stopped', () async {
+        final read = await start(
+          pieces: 6,
+          pieceMs: 20,
+          playPerTick: 24,
+          tailMs: 1500,
+        );
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 6,
+            what: 'the last piece',
+          );
+          read.output.set(_failFeeder, 1);
+          expect(await read.move(0), isNotNull);
+          final outcome = await read.end();
+          expect(outcome.containsKey('stopped'), isFalse, reason: '$outcome');
+          expect(
+            outcome['error'] ?? outcome['notice'],
+            anyOf(
+              contains('Feeder output failed (test).'),
+              readEndedShortNotice,
+            ),
+            reason: '$outcome',
+          );
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('Stop in the final wait after a move ends the read as stopped, '
+          'not finished', () async {
+        final read = await start(pieces: 8, pieceMs: 2, playPerTick: 24);
+        try {
+          await generationEnded(read);
+          expect(await read.move(0), isNotNull);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          read.output.set(_state, 3);
+          final outcome = await read.end();
+          expect(outcome, containsPair('stopped', true), reason: '$outcome');
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('a feeder that fails before any move leaves the read alone: it '
+          'plays to the end and is saved', () async {
+        final read = await start(pieces: 12, pieceMs: 5);
+        try {
+          read.output.set(_failFeeder, 2);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome.containsKey('notice'), isFalse);
+          // The feeder never stopped the read's output.
+          expect(read.output.get(_state), 1);
+          expect(read.output.heardSamples(), [
+            for (var k = 0; k < 12 * _pieceSamples; k++) expected(k),
+          ]);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('a move to the newest audio, on a track that starts only once '
+          'enough is queued, waits for the next piece: not a stall', () async {
+        // After a flush the track holds 4,800 samples (0.2 s) before it
+        // starts, as an Android track waits for its start threshold. The
+        // move lands on a whole frame on file and leaves less than that
+        // queued. The next piece takes 0.8 s, longer than the 0.3 s stall
+        // limit.
+        final read = await start(
+          pieces: 6,
+          pieceMs: 20,
+          stallMs: 300,
+          gapAfter: 3,
+          gapMs: 800,
+          minFill: 4800,
+        );
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 3,
+            what: '3 pieces',
+          );
+          final moved = await read.move(3 * _pieceSamples - 1000);
+          expect(moved, isNotNull);
+          await read.until(
+            () => read.output.queuedFrames() > 0,
+            what: 'the feeder pushing from the move',
+          );
+          expect(
+            read.output.queuedFrames(),
+            lessThan(4800),
+            reason: 'the move leaves less than the start threshold queued',
+          );
+          expect(read.output.get(_started), 0);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome.containsKey('notice'), isFalse);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test(
+        'a read with a move that plays to its end carries no notice',
+        () async {
+          final read = await start(pieces: 8, pieceMs: 2, playPerTick: 480);
+          try {
+            await generationEnded(read);
+            expect(await read.move(0), isNotNull);
+            final outcome = await read.end();
+            expect(outcome, containsPair('done', true), reason: '$outcome');
+            expect(outcome.containsKey('notice'), isFalse);
+          } finally {
+            await read.close();
+          }
+        },
+      );
 
       test('paused, a move to the end and a move back both play, and the '
           'read is saved after the resume', () async {

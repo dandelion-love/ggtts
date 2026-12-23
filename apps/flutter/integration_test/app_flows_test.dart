@@ -120,6 +120,8 @@ bool selected(String name) {
   if (const {
     'live-benchmark',
     'live-move',
+    'live-move-end',
+    'live-controls',
     'compact-player-shots',
     'plain-read-save',
     'live-stop-at-end',
@@ -1811,6 +1813,261 @@ void main() {
     d.mustComplete(read);
   });
 
+  // Once generation has ended, a move to the exact end with nothing left to
+  // play, then in a second read a move with 300 samples left (#1397 AC9).
+  // An Android track waits for its start threshold after a move, so the end
+  // is padded with silence; each read must complete with its audio kept.
+  flow('live-move-end', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
+    const rate = 24000;
+    Future<void> wait(int ms) => d.tester.runAsync(
+      () => Future<void>.delayed(Duration(milliseconds: ms)),
+    );
+    final notes = <String>[];
+    try {
+      for (final left in [0, 300]) {
+        LiveMove? last;
+        final read = await d.speak(
+          'live move end $left',
+          whilePlaying: () async {
+            // Follow where it plays, a move every 3 s, until generation ends.
+            final waitEnd = Stopwatch()..start();
+            while (last == null || !last!.generationEnded) {
+              if (waitEnd.elapsed > const Duration(minutes: 5)) {
+                throw StateError('Generation did not end within 5 minutes');
+              }
+              await wait(3000);
+              final now = await d.tester.runAsync(
+                () => page.moveLiveRead((last?.sample ?? 0) + 3 * rate),
+              );
+              if (now != null) last = now;
+            }
+            final end = last!.generated;
+            final moved = await d.tester.runAsync(
+              () => page.moveLiveRead(end - left),
+            );
+            if (moved == null) {
+              throw StateError('The move to $left before the end was refused');
+            }
+            notes.add(
+              '$left left: moved to ${moved.sample} of $end, output frame '
+              '${moved.outputFrames}',
+            );
+          },
+        );
+        notes.add('$left left: ${read['ended']}, ${read['status']}');
+        d.mustComplete(read);
+        if ('${read['status']}'.contains('stopped before the end')) {
+          throw StateError('The read lost its end: ${read['status']}');
+        }
+        await d.discard();
+      }
+    } finally {
+      d.record.notes.add('live-move-end: ${notes.join('; ')}');
+    }
+  });
+
+  // The live read's own Back, Forward and slider (#1397), pressed and dragged
+  // as a listener would, with the time shown checked after each. Then a book
+  // chapter with default settings (chunk mode, no adaptive buffer), where the
+  // highlighted sentence must go back with Back and on with Forward.
+  flow('live-controls', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final row = find.byKey(const Key('compact_player'));
+    Finder inRow(String key) =>
+        find.descendant(of: row, matching: find.byKey(Key(key)));
+    bool on(String key) =>
+        d.shown(inRow(key)) &&
+        d.tester.widget<IconButton>(inRow(key)).onPressed != null;
+    String time() => d.shown(inRow('player_time'))
+        ? d.tester.widget<Text>(inRow('player_time')).data ?? ''
+        : '';
+    // The time reads "shown / ready", each m:ss.
+    final clockPattern = RegExp(r'^(\d+):(\d\d) / (\d+):(\d\d)$');
+    (int, int)? clock() {
+      final m = clockPattern.firstMatch(time().trim());
+      if (m == null) return null;
+      return (
+        int.parse(m[1]!) * 60 + int.parse(m[2]!),
+        int.parse(m[3]!) * 60 + int.parse(m[4]!),
+      );
+    }
+
+    final steps = <String>[];
+    Future<void> until(
+      bool Function() ok,
+      String what, {
+      int seconds = 20,
+    }) async {
+      final wait = Stopwatch()..start();
+      while (!ok()) {
+        if (wait.elapsed > Duration(seconds: seconds)) {
+          throw StateError('$what: not within $seconds s (time ${time()})');
+        }
+        await d.pump(200);
+      }
+    }
+
+    try {
+      final read = await d.speak(
+        'live controls',
+        whilePlaying: () async {
+          await d.tap(find.byKey(const Key('player_collapse')));
+          await until(
+            () => on('player_forward') && clock() != null,
+            'Back and Forward turning on during the read',
+            seconds: 30,
+          );
+          steps.add('on: ${time()}');
+          await until(() => clock()!.$1 >= 12, '12 s played', seconds: 60);
+          // Back 10 s.
+          final (before, _) = clock()!;
+          await d.tap(inRow('player_back'));
+          await until(
+            () => clock()!.$1 <= before - 8,
+            'Back moving the time shown back about 10 s',
+          );
+          steps.add('back from ${before}s: ${time()}');
+          // Forward 10 s, once 10 s is ready ahead. It must land within
+          // about 2 s of the target in 3 s, which playback alone cannot.
+          await until(
+            () => clock()!.$2 >= clock()!.$1 + 12,
+            '10 s ready ahead of the time shown',
+            seconds: 60,
+          );
+          final (from, _) = clock()!;
+          final want = from + 10;
+          await d.tap(inRow('player_forward'));
+          await until(
+            () => (clock()!.$1 - want).abs() <= 2,
+            'Forward moving the time shown to about ${want}s',
+            seconds: 3,
+          );
+          steps.add('forward from ${from}s: ${time()}');
+          // A real drag on the slider, from three quarters of its width to
+          // near its start, released where the thumb shows: well back from
+          // where it plays, which is past 12 s.
+          final slider = inRow('player_position');
+          final box = d.tester.getRect(slider);
+          final dragFrom = clock()!.$1;
+          final gesture = await d.tester.startGesture(
+            Offset(box.left + box.width * 0.75, box.center.dy),
+          );
+          await d.pump(100);
+          for (var i = 1; i <= 10; i++) {
+            await gesture.moveTo(
+              Offset(box.left + box.width * (0.75 - 0.07 * i), box.center.dy),
+            );
+            await d.pump(50);
+          }
+          final held = clock()!.$1;
+          await gesture.up();
+          // The drag goes far enough that playback could not get there by
+          // itself, and lands where its thumb showed within 3 s.
+          if ((held - dragFrom).abs() < 5) {
+            throw StateError(
+              'The drag went to ${held}s, under 5 s from ${dragFrom}s',
+            );
+          }
+          await until(
+            () => (clock()!.$1 - held).abs() <= 2,
+            'the drag landing where its thumb showed (${held}s)',
+            seconds: 3,
+          );
+          steps.add('drag released at ${held}s: ${time()}');
+          await d.tap(find.byKey(const Key('player_expand')));
+        },
+      );
+      d.mustComplete(read);
+
+      // The book part: the runner pushes the two-chapter story EPUB and
+      // answers the picker.
+      await d.tap(find.byTooltip('Open EPUB'));
+      await d.waitAny(
+        [find.byKey(const Key('chapter'))],
+        const Duration(minutes: 2),
+        what: 'the opened book',
+      );
+      final active = find.byKey(const Key('active_spoken_text'));
+      String? sentence() {
+        if (!d.shown(active)) return null;
+        final span = d.tester.widget<SelectableText>(active.first).textSpan;
+        final parts = span?.children;
+        if (parts == null || parts.length < 2) return null;
+        return (parts[1] as TextSpan).text;
+      }
+
+      // The sentences in the order the highlight reached them.
+      final heard = <String>[];
+      void note() {
+        final now = sentence();
+        if (now != null && now.trim().isNotEmpty && !heard.contains(now)) {
+          heard.add(now);
+        }
+      }
+
+      Future<void> following(bool Function() ok, String what) async {
+        final wait = Stopwatch()..start();
+        while (!ok()) {
+          if (wait.elapsed > const Duration(seconds: 20)) {
+            throw StateError(
+              '$what: not within 20 s (time ${time()}, highlight '
+              '"${sentence()}", heard ${heard.length} sentences)',
+            );
+          }
+          note();
+          await d.pump(200);
+        }
+      }
+
+      final book = await d.speak(
+        'live controls book',
+        whilePlaying: () async {
+          await d.tap(find.byKey(const Key('player_collapse')));
+          await following(
+            () => sentence() != null && on('player_back') && clock() != null,
+            'the highlight and Back during the chapter',
+          );
+          steps.add('book on: ${time()} "${sentence()}"');
+          await following(
+            () => clock()!.$1 >= 12 && heard.length >= 3,
+            '12 s and three sentences played',
+          );
+          final at = heard.indexOf(sentence()!);
+          await d.tap(inRow('player_back'));
+          await following(() {
+            final now = sentence();
+            return now != null &&
+                heard.contains(now) &&
+                heard.indexOf(now) < at;
+          }, 'Back moving the highlight to an earlier sentence');
+          final back = heard.indexOf(sentence()!);
+          steps.add('book back: ${time()} sentence ${at + 1} -> ${back + 1}');
+          await d.tap(inRow('player_forward'));
+          await following(() {
+            final now = sentence();
+            return now != null &&
+                heard.indexOf(now) != back &&
+                (heard.indexOf(now) > back || !heard.contains(now));
+          }, 'Forward moving the highlight on');
+          steps.add('book forward: ${time()} "${sentence()}"');
+          await d.tap(find.byKey(const Key('player_expand')));
+          await d.tap(find.text('Stop'));
+        },
+      );
+      if (book['ended'] != 'stopped') {
+        throw StateError('The chapter read ended ${book['ended']}');
+      }
+    } finally {
+      d.record.notes.add('live-controls: ${steps.join('; ')}');
+      final expand = find.byKey(const Key('player_expand'));
+      if (d.shown(expand)) await d.tap(expand);
+    }
+  });
+
   // A read with no move plays to its end and is saved (#1396).
   flow('plain-read-save', (d) async {
     await d.ready();
@@ -2346,8 +2603,9 @@ void main() {
         );
       }
     },
-    // EPUB follow-along on Android needs shared adaptive playback, which is
-    // off by default; opt in so this flow still checks the highlighting.
+    // Android follows the text with default settings too (live-controls
+    // checks that); this flow reads with shared adaptive playback, so the
+    // highlighting is checked on that path as well.
     settings: Platform.isAndroid
         ? (s) {
             final output = Map<String, Object?>.from(

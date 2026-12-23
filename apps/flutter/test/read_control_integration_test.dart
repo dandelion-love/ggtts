@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'dart:developer' show Timeline;
 import 'dart:typed_data';
 
+import 'package:flutter/rendering.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
@@ -26,7 +27,10 @@ import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/android_book_export.dart';
 import 'package:ggtts_app/queue_monitor.dart';
 
+import 'package:ggtts_app/shared_engine_session.dart';
+
 import 'replay_player_fake.dart';
+import 'support/live_output.dart';
 import 'support/roboto.dart';
 
 class MemoryReaderSettings extends SettingsStore {
@@ -1404,6 +1408,41 @@ void main() {
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
     } finally {
+      await harness.close();
+    }
+  });
+  testWidgets('#1397 AC3: after a move back in a live read, the highlight '
+      'follows the new position', (tester) async {
+    final harness = await Harness.start(tester, book: true, follow: true);
+    final feeder = _FakeLiveFeeder(10)..limit = 10;
+    try {
+      await harness.openContinuousBook();
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('start_follow');
+      harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+      await harness.waitFor('followMonitor');
+      // Playing the second chunk (stream samples 5 to 8).
+      harness.followMonitor!.send(7);
+      await harness.waitText('2 / 2 · Two');
+      // Back to stream sample 1, which the output plays from its frame 7.
+      feeder.outputFrames = 7;
+      final page = tester.state(find.byType(ReadPage)) as LiveReadMoves;
+      final moved = (await tester.runAsync(() => page.moveLiveRead(1)))!;
+      expect(moved.sample, 1);
+      await harness.waitText('1 / 2 · One');
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      // Playing on from there, still in the first chunk.
+      harness.followMonitor!.send(9);
+      for (var i = 0; i < 10; i++) {
+        await harness.tick();
+      }
+      expect(find.text('1 / 2 · One'), findsOneWidget);
+      expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      feeder.port.close();
       await harness.close();
     }
   });
@@ -3340,6 +3379,513 @@ void main() {
       }
     }
 
+    for (final locale in [null, DisplayLanguage.hongKong.locale]) {
+      final language = locale == null ? 'English' : 'Hong Kong Chinese';
+      final english = locale == null;
+      testWidgets('#1397: in $language, the page shows a live read kept with '
+          'a notice, and a live playback failure, in their own words', (
+        tester,
+      ) async {
+        final harness = await Harness.start(
+          tester,
+          locale: locale,
+          realPending: true,
+        );
+        // The status line is on the full reader, under its Speak button.
+        final speak = find.widgetWithText(
+          FilledButton,
+          english ? 'Speak' : '朗讀',
+        );
+        Future<void> read(int count) async {
+          await waitUntil(
+            harness,
+            () =>
+                speak.evaluate().isNotEmpty &&
+                tester.widget<FilledButton>(speak).onPressed != null,
+          );
+          await tester.ensureVisible(speak);
+          await tester.tap(speak);
+          await tester.pump();
+          await harness.waitFor('worker', count: count);
+        }
+
+        try {
+          await read(1);
+          harness.worker!.send('kept-notice');
+          await harness.waitText(
+            english
+                ? 'Playback stopped before the end. The read is ready to save.'
+                : '播放在朗讀完結前停止。朗讀已可儲存。',
+          );
+          await read(2);
+          harness.worker!.send('live-failed');
+          await harness.waitText(
+            english
+                ? 'Playback stopped working, so the read ended. Start it again.'
+                : '播放出現問題，朗讀已結束。請重新開始朗讀。',
+          );
+          // The read's cleanup finishes before the page closes.
+          await waitUntil(
+            harness,
+            () => tester.widget<FilledButton>(speak).onPressed != null,
+          );
+        } finally {
+          await harness.close();
+        }
+      });
+
+      testWidgets('#1397 AC1, AC2, AC4: during a live read in $language, back, '
+          'forward and dragging move within the part made, and the slider '
+          'shows and names the ready range', (tester) async {
+        const rate = 24000;
+        int at(num s) => (s * rate).round();
+        final feeder = _FakeLiveFeeder(rate);
+        final harness = await Harness.start(tester, locale: locale);
+        try {
+          await tapKey(harness, 'player_collapse');
+          await waitUntil(
+            harness,
+            () => rowButton(tester, 'player_play').onPressed != null,
+          );
+          await tester.tap(inRow(find.byKey(const Key('player_play'))));
+          await tester.pump();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          // First audio handed over, as a real read does: the page's read
+          // ticker stops here, and the controls must not stop with it.
+          harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+          harness.worker!.send({'readPlan': 10});
+          for (var i = 0; i < 4; i++) {
+            harness.worker!.send({
+              'pieceMetrics': [100, 1000],
+            });
+          }
+          // Before the feeder is up the controls stay off, as before #1397.
+          await waitUntil(
+            harness,
+            () => rowButton(tester, 'player_play').onPressed != null,
+          );
+          expect(rowButton(tester, 'player_forward').onPressed, isNull);
+          feeder
+            ..sample = at(1)
+            ..limit = at(15);
+          harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+          Slider slider() => tester.widget<Slider>(
+            inRow(find.byKey(const Key('player_position'))),
+          );
+          Future<void> poll() async {
+            await tester.pump(const Duration(milliseconds: 300));
+            await harness.tick();
+            await harness.tick();
+          }
+
+          Future<void> until(bool Function() ready) async {
+            for (var i = 0; i < 60 && !ready(); i++) {
+              await poll();
+            }
+            expect(ready(), isTrue);
+          }
+
+          await until(
+            () => rowButton(tester, 'player_forward').onPressed != null,
+          );
+          // AC2: the ready part is the secondary track; the rest of the
+          // planned length (4 of 10 pieces made) is not ready.
+          expect(slider().secondaryTrackValue, at(15));
+          expect(slider().max, closeTo(at(15) * 10 / 4, 1));
+          expect(slider().value, at(1));
+          // AC4: the label names the control and the value the ready range.
+          final strings = await AppLocalizations.delegate.load(
+            locale ?? const Locale('en'),
+          );
+          final semanticsHandle = tester.ensureSemantics();
+          await tester.pump();
+          final said = <String>[];
+          void visit(SemanticsNode node) {
+            final data = node.getSemanticsData();
+            said.add('${data.label} ${data.value}');
+            node.visitChildren((child) {
+              visit(child);
+              return true;
+            });
+          }
+
+          visit(
+            tester.getSemantics(
+              inRow(find.byKey(const Key('player_position'))),
+            ),
+          );
+          // The time says where playback is in the ready part, spoken too.
+          expect(
+            find.bySemanticsLabel(
+              strings.playerLiveTimeSemantics('0:01', '0:15'),
+            ),
+            findsOneWidget,
+          );
+          semanticsHandle.dispose();
+          expect(
+            said.join(' | '),
+            allOf(
+              contains(strings.playerLiveSeek),
+              contains(strings.playerLiveSeekValue('0:01', '0:15')),
+            ),
+          );
+          // AC1: forward 10 s; a second forward stops at the ready end.
+          await tapKey(harness, 'player_forward');
+          await until(() => feeder.moves.isNotEmpty);
+          expect(feeder.moves.last, at(11));
+          await tapKey(harness, 'player_forward');
+          await until(() => feeder.moves.length == 2);
+          expect(feeder.moves.last, at(15));
+          await tapKey(harness, 'player_back');
+          await until(() => feeder.moves.length == 3);
+          expect(feeder.moves.last, at(5));
+          await tapKey(harness, 'player_back');
+          await until(() => feeder.moves.length == 4);
+          expect(feeder.moves.last, 0, reason: 'back stops at 0:00');
+          // A drag is one move, on release.
+          final before = feeder.moves.length;
+          final track = inRow(find.byKey(const Key('player_position')));
+          final gesture = await tester.startGesture(tester.getCenter(track));
+          for (var i = 0; i < 6; i++) {
+            await gesture.moveBy(const Offset(4, 0));
+            await tester.pump();
+          }
+          expect(feeder.moves.length, before);
+          // Pieces arrive while the finger is held still: the slider's end
+          // holds, so the release lands where the thumb shows.
+          final held = slider().value;
+          final heldMax = slider().max;
+          feeder.limit = at(17);
+          for (var i = 0; i < 2; i++) {
+            harness.worker!.send({
+              'pieceMetrics': [100, 1000],
+            });
+          }
+          await poll();
+          await poll();
+          expect(slider().max, heldMax);
+          expect(slider().value, held);
+          await gesture.up();
+          await until(() => feeder.moves.length == before + 1);
+          await poll();
+          expect(feeder.moves.length, before + 1);
+          expect(feeder.moves.last, closeTo(held, 1));
+          // A refused move returns the thumb to where playback is.
+          feeder.refuse = true;
+          final playing = feeder.sample;
+          await tapKey(harness, 'player_forward');
+          await until(() => feeder.moves.length == before + 2);
+          await poll();
+          expect(slider().value, playing);
+          // AC2: the ready track grows, and reaches the end once generation
+          // has ended.
+          feeder
+            ..limit = at(19)
+            ..ended = true;
+          await until(() => slider().secondaryTrackValue == at(19));
+          expect(slider().max, at(19));
+          await tapKey(harness, 'player_stop');
+          await harness.waitFor('stop');
+          // Stop turns the controls off at once.
+          await tester.pump();
+          expect(rowButton(tester, 'player_forward').onPressed, isNull);
+          expect(rowButton(tester, 'player_back').onPressed, isNull);
+          harness.worker!.send('stopped');
+          await harness.waitFor('close');
+          await tapKey(harness, 'player_expand');
+        } finally {
+          feeder.port.close();
+          await harness.close();
+        }
+      });
+    }
+
+    testWidgets('#1397: a drag still held when the read ends sends no move, '
+        'and the controls go off', (tester) async {
+      const rate = 24000;
+      int at(num s) => (s * rate).round();
+      final feeder = _FakeLiveFeeder(rate);
+      final harness = await Harness.start(tester);
+      try {
+        await tapKey(harness, 'player_collapse');
+        await waitUntil(
+          harness,
+          () => rowButton(tester, 'player_play').onPressed != null,
+        );
+        await tester.tap(inRow(find.byKey(const Key('player_play'))));
+        await tester.pump();
+        await harness.waitFor('worker');
+        harness.worker!.send('audio');
+        harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+        harness.worker!.send({'readPlan': 4});
+        for (var i = 0; i < 4; i++) {
+          harness.worker!.send({
+            'pieceMetrics': [100, 1000],
+          });
+        }
+        feeder
+          ..sample = at(1)
+          ..limit = at(15);
+        harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+        Future<void> poll() async {
+          await tester.pump(const Duration(milliseconds: 300));
+          await harness.tick();
+          await harness.tick();
+        }
+
+        for (
+          var i = 0;
+          i < 60 && rowButton(tester, 'player_forward').onPressed == null;
+          i++
+        ) {
+          await poll();
+        }
+        expect(rowButton(tester, 'player_forward').onPressed, isNotNull);
+        final track = inRow(find.byKey(const Key('player_position')));
+        final gesture = await tester.startGesture(tester.getCenter(track));
+        for (var i = 0; i < 6; i++) {
+          await gesture.moveBy(const Offset(4, 0));
+          await tester.pump();
+        }
+        Slider slider() => tester.widget<Slider>(track);
+        final dragged = slider().value;
+        expect(dragged, isNot(at(1)), reason: 'the drag did not move');
+        // Generation ends and the feeder finishes while the finger is down.
+        feeder
+          ..limit = at(19)
+          ..ended = true;
+        await poll();
+        feeder.port.close();
+        harness.worker!.send({'liveFeederClosed': true});
+        await poll();
+        expect(rowButton(tester, 'player_forward').onPressed, isNull);
+        expect(rowButton(tester, 'player_back').onPressed, isNull);
+        await gesture.up();
+        await poll();
+        await poll();
+        expect(feeder.moves, isEmpty, reason: 'the release sent a move');
+        // The slider shows the read, not where the finger let go.
+        expect(slider().value, isNot(dragged));
+        expect(slider().onChanged, isNull);
+        expect(tester.takeException(), isNull);
+        await tapKey(harness, 'player_expand');
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+      } finally {
+        feeder.port.close();
+        await harness.close();
+      }
+    });
+
+    for (final change in ['turn', 'expand']) {
+      testWidgets(
+        '#1397: a drag held while the phone '
+        '${change == 'turn' ? 'turns, keeps going and moves once' : 'expands the play area, leaves the slider on playback and moves nothing'}',
+        (tester) async {
+          const rate = 24000;
+          final feeder = _FakeLiveFeeder(rate)
+            ..sample = rate
+            ..limit = 15 * rate;
+          final harness = await Harness.start(
+            tester,
+            viewSize: const Size(1100, 800),
+          );
+          try {
+            await harness.speak();
+            await harness.waitFor('worker');
+            harness.worker!.send('audio');
+            harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+            harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+            await tapKey(harness, 'player_collapse');
+            Future<void> poll() async {
+              await tester.pump(const Duration(milliseconds: 300));
+              await harness.tick();
+            }
+
+            for (
+              var i = 0;
+              i < 60 && rowButton(tester, 'player_forward').onPressed == null;
+              i++
+            ) {
+              await poll();
+            }
+            expect(rowButton(tester, 'player_forward').onPressed, isNotNull);
+            final track = inRow(find.byKey(const Key('player_position')));
+            Slider slider() => tester.widget<Slider>(track);
+            final gesture = await tester.startGesture(tester.getCenter(track));
+            for (var i = 0; i < 6; i++) {
+              await gesture.moveBy(const Offset(10, 0));
+              await tester.pump();
+            }
+            final dragged = slider().value;
+            expect(dragged, greaterThan(rate * 2.0), reason: 'no drag');
+            if (change == 'turn') {
+              final wide = tester
+                  .getSize(find.byKey(const Key('compact_player')))
+                  .height;
+              tester.view.physicalSize = const Size(360, 800);
+              await tester.pump();
+              expect(
+                tester.getSize(find.byKey(const Key('compact_player'))).height,
+                greaterThan(wide),
+                reason: 'the row did not change shape',
+              );
+              await gesture.moveBy(const Offset(-4, 0));
+              await tester.pump();
+              expect(slider().value, isNot(feeder.sample.toDouble()));
+              await gesture.up();
+              await poll();
+              await poll();
+              expect(feeder.moves, hasLength(1), reason: 'the drag was lost');
+            } else {
+              await tapKey(harness, 'player_expand');
+              await tapKey(harness, 'player_collapse');
+              await poll();
+              await poll();
+              expect(slider().value, feeder.sample.toDouble());
+              await gesture.up();
+              await poll();
+              expect(feeder.moves, isEmpty);
+            }
+            expect(tester.takeException(), isNull);
+            await tapKey(harness, 'player_expand');
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } finally {
+            feeder.port.close();
+            await harness.close();
+          }
+        },
+      );
+    }
+
+    for (final stop in [false, true]) {
+      testWidgets('#1397: a read that ${stop ? 'is stopped' : 'ends'} with a '
+          'position question open ${stop ? 'stops cleanly' : 'keeps its '
+                    'player and Save'}', (tester) async {
+        const rate = 24000;
+        final feeder = _FakeLiveFeeder(rate)
+          ..sample = rate
+          ..limit = 15 * rate;
+        final harness = await Harness.start(tester);
+        try {
+          await harness.speak();
+          await harness.waitFor('worker');
+          harness.worker!.send('audio');
+          harness.worker!.send({'audioHandedOff': true, 'rate': rate});
+          harness.worker!.send({'liveFeeder': feeder.port.sendPort});
+          await tapKey(harness, 'player_collapse');
+          for (
+            var i = 0;
+            i < 60 && rowButton(tester, 'player_forward').onPressed == null;
+            i++
+          ) {
+            await tester.pump(const Duration(milliseconds: 300));
+            await harness.tick();
+          }
+          expect(rowButton(tester, 'player_forward').onPressed, isNotNull);
+          // The next question goes unanswered and is still open when the
+          // feeder finishes.
+          feeder.silent = true;
+          await tester.pump(const Duration(milliseconds: 300));
+          await harness.tick();
+          harness.worker!.send({'liveFeederClosed': true});
+          await harness.tick();
+          await harness.tick();
+          expect(tester.takeException(), isNull);
+          await tapKey(harness, 'player_expand');
+          if (stop) {
+            harness.worker!.send('stopped');
+            await harness.waitText('Read stopped.');
+          } else {
+            harness.worker!.send('done');
+            await harness.waitSpeakReady();
+            await harness.waitText('Save read');
+          }
+          expect(find.textContaining('could not be completed'), findsNothing);
+          expect(tester.takeException(), isNull);
+        } finally {
+          feeder.port.close();
+          await harness.close();
+        }
+      });
+    }
+
+    testWidgets('#1397: with the real read worker, the controls turn on and '
+        'stay on after first audio is handed over, and Forward moves the '
+        'read', (tester) async {
+      final address = SharedOutput.allocate(android: false, speed: 0);
+      final output = SharedOutput(address)..set(slotStarted, 1);
+      final harness = await Harness.start(
+        tester,
+        renderEntry: realLiveRender(address, pieces: 60, pieceMs: 40),
+        // The stand-in engine cannot be cancelled.
+        cancellable: false,
+      );
+      // Real time for the worker and feeder isolates, the device playing
+      // 40 ms of audio, then the page's own timers.
+      Future<void> poll() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        output.play(960);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      bool on(String key) => rowButton(tester, key).onPressed != null;
+      String shown() {
+        final slider = tester.widget<Slider>(
+          inRow(find.byKey(const Key('player_position'))),
+        );
+        return '${slider.value} of ${slider.secondaryTrackValue}';
+      }
+
+      try {
+        await tapKey(harness, 'player_collapse');
+        await waitUntil(harness, () => on('player_play'));
+        await tester.tap(inRow(find.byKey(const Key('player_play'))));
+        await tester.pump();
+        for (var i = 0; i < 150 && !on('player_forward'); i++) {
+          await poll();
+        }
+        expect(on('player_forward'), isTrue, reason: 'never turned on');
+        expect(output.get(slotPlayed), greaterThan(0));
+        final shownAtOn = shown();
+        for (var i = 0; i < 10; i++) {
+          await poll();
+        }
+        expect(on('player_forward'), isTrue, reason: 'went off again');
+        // The controls keep asking where playback is: the thumb and the
+        // ready track move.
+        expect(shown(), isNot(shownAtOn), reason: 'the slider froze');
+        final producer = output.get(slotProducer);
+        await tapKey(harness, 'player_forward');
+        for (var i = 0; i < 60 && output.get(slotProducer) == producer; i++) {
+          await poll();
+        }
+        expect(
+          output.get(slotProducer),
+          greaterThan(producer),
+          reason: 'Forward never moved the read',
+        );
+        bool ended() => rowButton(tester, 'player_play').tooltip == 'Speak';
+        // The read plays to its end, and the controls go off with it.
+        for (var i = 0; i < 400 && !ended(); i++) {
+          await poll();
+        }
+        expect(ended(), isTrue, reason: 'the read did not end');
+        expect(on('player_forward'), isFalse);
+        await tester.pumpWidget(const SizedBox());
+        // The unsaved read's player lets go of its file once unmounted.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 2)),
+        );
+      } finally {
+        await harness.close();
+      }
+    });
+
     testWidgets(
       'AC6: with no plan, progress counts pieces and the bar stays empty',
       (tester) async {
@@ -3646,6 +4192,9 @@ class Harness {
     bool holdStop = false,
     bool cancellable = true,
     bool realPending = false,
+
+    /// The read worker the page starts, in place of the stand-in.
+    void Function(Map<String, Object?>)? renderEntry,
     bool replayTesting = false,
     Future<void> Function(String)? replayPlay,
     Stream<void>? replayEnds,
@@ -3737,13 +4286,15 @@ class Harness {
       holdPause,
       holdStop,
     );
-    final fakeRender = realPending
-        ? makePendingRender(
-            eventPort,
-            replayTesting: replayTesting,
-            anchoring: anchoring,
-          )
-        : makeFakeRender(eventPort);
+    final fakeRender =
+        renderEntry ??
+        (realPending
+            ? makePendingRender(
+                eventPort,
+                replayTesting: replayTesting,
+                anchoring: anchoring,
+              )
+            : makeFakeRender(eventPort));
     final choiceStore = MemoryReaderSettings(
       // A pin needs a model to belong to; a replay key needs model files
       // that exist, so a read that replays names none.
@@ -4334,6 +4885,22 @@ void Function(Map<String, Object?>) makePendingRender(
         pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
         if (replayTesting) parent.send({'adaptiveSafe': true});
         parent.send({'done': true, 'token': pending.finish()});
+      } else if (command == 'kept-notice') {
+        // Playback stopped short after a move; the read is kept (#1397).
+        final pending = await SavedReads(
+          Directory(request['library'] as String),
+        ).begin(text: request['text'] as String, options: {});
+        pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        parent.send({
+          'done': true,
+          'token': pending.finish(),
+          'notice': readEndedShortNotice,
+        });
+      } else if (command == 'live-failed') {
+        // As the worker reports a feeder failure after a move (#1397).
+        parent.send({
+          'error': '${const LivePlaybackFailed('Audio output stalled.')}',
+        });
       } else if (command == 'unsupported') {
         parent.send({'error': 'planted failure'});
       } else if (command is String && command.startsWith('interrupt:')) {
@@ -4374,3 +4941,65 @@ class _PlayerAudio implements CompletedReadAudio {
   @override
   Future<void> dispose() async => calls.add('dispose');
 }
+
+/// The feeder isolate's side of a live read (#1397): answers where playback
+/// is, and takes moves, clamped to what is ready.
+class _FakeLiveFeeder {
+  _FakeLiveFeeder(this.rate) {
+    port.listen((message) {
+      if (message is! Map) return;
+      if (message['where'] case final SendPort reply) {
+        if (silent) return;
+        reply.send({
+          'sample': sample,
+          'limit': limit,
+          'ended': ended,
+          'rate': rate,
+        });
+      } else if (message['move'] case final int target) {
+        final reply = message['reply'] as SendPort;
+        moves.add(target);
+        if (refuse) {
+          reply.send({'refused': true});
+          return;
+        }
+        sample = target.clamp(0, limit);
+        reply.send({
+          'sample': sample,
+          'outputFrames': outputFrames,
+          'ended': ended,
+          'generated': limit,
+        });
+      }
+    });
+  }
+
+  final int rate;
+  final port = ReceivePort();
+  final moves = <int>[];
+  int sample = 0, limit = 0, outputFrames = 0;
+  bool ended = false, refuse = false;
+
+  /// Leaves position questions unanswered, so one is open when the read
+  /// ends.
+  bool silent = false;
+}
+
+/// A read worker that runs the app's own read code against the shared
+/// stand-in output at [address] and a slow engine (#1397).
+void Function(Map<String, Object?>) realLiveRender(
+  int address, {
+  required int pieces,
+  required int pieceMs,
+}) => (request) async {
+  final session = SharedEngineSession(SlowApi(address, pieces, pieceMs));
+  try {
+    await renderWithSession(
+      request,
+      session,
+      attachAudio: attachShared(address),
+    );
+  } finally {
+    await session.close();
+  }
+};

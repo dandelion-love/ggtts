@@ -48,8 +48,16 @@ abstract interface class LiveFeedOutput {
   /// frames taken from the queue on desktop.
   int progress();
 
+  /// [progress] as the read last checked it, without asking the device:
+  /// negative if unknown. Only for answering where playback is (#1397).
+  int lastProgress();
+
   /// Stops the output, as Stop does. 0 on success, negative if it cannot.
   int stop();
+
+  /// See [StartThresholdPlayback.startFrames]: frames the output needs after
+  /// a flush before it plays; 0 at once, negative if unknown.
+  int startFrames();
 }
 
 /// How a feeder's wait for the end of a read ended.
@@ -119,6 +127,14 @@ class _PlaybackFeedOutput implements LiveFeedOutput {
       : (_audio as PlaybackHandoffSource).handedOffFrames();
 
   @override
+  int lastProgress() {
+    if (!_audio.usesPresentationTracking) return progress();
+    return _audio is LastHeadPlayback
+        ? (_audio as LastHeadPlayback).lastHead()
+        : -1;
+  }
+
+  @override
   bool drained() {
     final current = state();
     if (current == 3 || current < 0) return true;
@@ -130,6 +146,11 @@ class _PlaybackFeedOutput implements LiveFeedOutput {
   @override
   int stop() =>
       _audio is StoppablePlayback ? (_audio as StoppablePlayback).stop() : -1;
+
+  @override
+  int startFrames() => _audio is StartThresholdPlayback
+      ? (_audio as StartThresholdPlayback).startFrames()
+      : -1;
 
   @override
   int takeProducer() => _handover.takeProducer();
@@ -221,7 +242,7 @@ class LiveReadFeeder {
   // [_generated]. Under one frame once each piece is taken in.
   final _tail = <int>[];
   int _tailStart = 0, _generated = 0;
-  bool _ended = false, _stopped = false;
+  bool _ended = false, _stopped = false, _padded = false;
   int? _producer;
   LiveMove? _base;
   int _at = 0;
@@ -295,6 +316,7 @@ class LiveReadFeeder {
       }
     }
     _at = target.clamp(0, limit);
+    _padded = false;
     return _base = LiveMove(_at, played);
   }
 
@@ -307,11 +329,64 @@ class LiveReadFeeder {
       output.drained() &&
       output.state() != 2;
 
+  /// The stream sample the listener hears now: from the last move, or from
+  /// the start while the read still pushes its own audio, in order; null if
+  /// unknown. It uses the position the read last checked, so asking cannot
+  /// end the read. The silence padding the end after a move is not part of
+  /// the read, so the answer stops at the last sample made.
+  int? hearing() {
+    final played = output.lastProgress();
+    if (played < 0) return null;
+    final at = listening(played) ?? played;
+    return math.min(at, _generated);
+  }
+
   /// The stream sample the listener reaches at [outputFrames], once moved.
   int? listening(int outputFrames) {
     final base = _base;
     if (base == null) return null;
     return base.sample + math.max(0, outputFrames - base.outputFrames);
+  }
+
+  /// Whether the output may only be waiting to start (#1397 AC10): after a
+  /// move, everything made so far is pushed and less than the output's start
+  /// threshold is queued. An output that has not started then plays nothing
+  /// until the next piece, which is not a stall. [unknown] stands in for a
+  /// threshold the output cannot report.
+  bool waitingToStart({required int unknown}) {
+    if (!active || _at < _generated) return false;
+    var start = output.startFrames();
+    if (start < 0) start = unknown;
+    return output.pushed() - output.progress() < start;
+  }
+
+  // Once the read has ended and everything is pushed, an output holding
+  // less than its start threshold, and not started since the move, would
+  // never start: silence pads it up to the threshold, so the last moments
+  // play (#1397 AC9). Returns null once
+  // padded or when no pad is needed.
+  FeedState? _padEnd(int producer) {
+    if (_padded) return null;
+    final start = output.startFrames();
+    final played = output.progress();
+    final queued = output.pushed() - played;
+    final base = _base;
+    // A track that has played since the move has started: no pad.
+    final started = base != null && played > base.outputFrames;
+    if (start <= 0 || started || queued < 0 || queued >= start) {
+      _padded = true;
+      return null;
+    }
+    // In pieces the output accepts: it refuses more than [maxChunk] at once.
+    final result = output.pushAs(
+      producer,
+      Float32List(math.min(maxChunk, start - queued)),
+    );
+    if (result > 0) return _padEnd(producer);
+    if (result == 0) return FeedState.full;
+    if (result == -2) return FeedState.paused;
+    _stopped = true;
+    return FeedState.done;
   }
 
   /// Pushes what is ready until the output is full, paused or caught up.
@@ -321,7 +396,8 @@ class LiveReadFeeder {
     while (true) {
       if (_stopped) return FeedState.done;
       if (_at >= _generated) {
-        return _ended ? FeedState.done : FeedState.waiting;
+        if (!_ended) return FeedState.waiting;
+        return _padEnd(producer) ?? FeedState.done;
       }
       final Int16List samples;
       if (_at >= _tailStart) {
@@ -511,9 +587,9 @@ void liveFeederEntry(Map<String, Object?> start) {
       ? watch.limit ~/ 3
       : const Duration(seconds: 1);
   var nextStallCheck = Duration.zero;
-  // Less than this much queued, with everything made pushed, is a track
-  // waiting to start, not a stall (milliseconds).
-  const startFill = 500;
+  // The start threshold assumed for an output that cannot report its own
+  // (milliseconds).
+  const unknownStartMs = 1000;
 
   void finish(Map<String, Object?> reply) {
     // Moves stay possible until here, so the worker's drain sees no flush.
@@ -584,8 +660,8 @@ void liveFeederEntry(Map<String, Object?> start) {
     // After a move, while the read is still being made, an output that
     // plays nothing for the limit is stalled (#1397): the read is told at
     // once, rather than when generation ends. Waiting for audio is not a
-    // stall: an output with nothing left to play, or one holding less than
-    // [startFill] with everything made so far pushed. After a flush an
+    // stall: an output with nothing left to play, or one that may still be
+    // waiting to start ([LiveReadFeeder.waitingToStart]). After a flush an
     // Android track does not start until its start threshold is queued, so
     // a move to the newest audio may play nothing until the next piece.
     // Checked about once a second, not on every pump: asking for the played
@@ -599,10 +675,8 @@ void liveFeederEntry(Map<String, Object?> start) {
       try {
         final output = feeder.output;
         final rate = feeder.file.rate > 0 ? feeder.file.rate : 24000;
-        final caughtUp =
-            feeder.position >= feeder.generated &&
-            output.pushed() - output.progress() < rate * startFill ~/ 1000;
-        if (output.drained() || caughtUp) {
+        if (output.drained() ||
+            feeder.waitingToStart(unknown: rate * unknownStartMs ~/ 1000)) {
           watch.reset();
         } else if (watch.stalled(
           output.state(),
@@ -648,6 +722,20 @@ void liveFeederEntry(Map<String, Object?> start) {
               },
       );
       pump();
+    } else if (message['where'] case final SendPort reply) {
+      // Where playback is, for the live read's controls (#1397).
+      try {
+        final sample = feeder.hearing();
+        if (sample == null) throw StateError('position unknown');
+        reply.send({
+          'sample': sample,
+          'limit': feeder.limit,
+          'ended': feeder.ended,
+          'rate': feeder.file.rate,
+        });
+      } catch (_) {
+        reply.send({'refused': true});
+      }
     } else if (message['end'] == true) {
       ending = true;
       feeder.end();

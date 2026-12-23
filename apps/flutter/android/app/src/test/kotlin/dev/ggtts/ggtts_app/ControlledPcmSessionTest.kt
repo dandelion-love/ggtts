@@ -122,6 +122,16 @@ class ControlledPcmSessionTest {
         s.stop(id)
     }
 
+    @Test fun startFramesComeFromTheSinkAndOnlyForTheOpenSession() {
+        val bridge = ControlledPcmSession({ object : ControlledPcmSink by Fake() {
+            override fun startFrames() = 3840
+        } }, pumpThread = false)
+        val id = bridge.open(24000)
+        assertEquals(3840L, bridge.startFrames(id))
+        assertThrows(IllegalStateException::class.java) { bridge.startFrames(id + 1) }
+        assertEquals(0L, ControlledPcmSession({ Fake() }, pumpThread = false).let { it.startFrames(it.open(24000)) })
+    }
+
     @Test fun failedFlushClosesTheSessionOnce() {
         val track = Track()
         val s = ControlledPcmSession({ track }, pumpThread = false)

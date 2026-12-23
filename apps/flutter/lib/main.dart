@@ -76,6 +76,7 @@ import 'benchmark.dart';
 import 'live_benchmark.dart';
 import 'live_benchmark_view.dart';
 import 'live_read_feeder.dart';
+import 'live_seek.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
@@ -533,35 +534,48 @@ Future<void> renderWithSession(
     }
   }
 
-  // Set when every sample is on file but playback stopped short of the end
-  // after a move: the read is kept, with this notice (#1397).
+  // See [readEndedShortNotice].
   String? endNotice;
-  // After a move the feeder stops the output when it fails or the output
-  // sticks; the read then ends with the feeder's reason, not as a Stop
-  // (#1397). Any stop asks: the worker may see the output stopped before its
-  // own push is refused, such as right after a move or after the last piece.
-  Future<void> Function() feederFailureIsTheOutcome(
-    Future<void> Function() read,
-  ) => () async {
-    try {
-      await read();
-    } on Exception catch (error) {
-      final stopped =
-          error is ReadStopped ||
-          error is ResidentStopped ||
-          (error is GgttsException && error.code == -5);
-      if (stopped && feeder != null) {
-        final failure = await feeder!.failureAfterMove(
-          wait: const Duration(milliseconds: 200),
-        );
-        if (failure != null) throw LivePlaybackFailed(failure);
-      }
-      rethrow;
-    }
-  };
+  // A stop's cause is the outcome, when it has one (#1397). After a move the
+  // feeder stops the output when it fails or the output sticks; the read then
+  // ends with the feeder's reason, not as a Stop. Any stop asks: the worker
+  // may see the output stopped before its own push is refused, such as right
+  // after a move or after the last piece. Then the output itself is asked: a
+  // call or another app's audio leaves Android's output interrupted, and its
+  // state names the cause (AC11).
+  Future<void> Function() stopCauseIsTheOutcome(Future<void> Function() read) =>
+      () async {
+        try {
+          await read();
+        } on Exception catch (error) {
+          final stopped =
+              error is ReadStopped ||
+              error is ResidentStopped ||
+              (error is GgttsException && error.code == -5);
+          if (stopped && feeder != null) {
+            final failure = await feeder!.failureAfterMove(
+              wait: const Duration(milliseconds: 200),
+            );
+            if (failure != null) throw LivePlaybackFailed(failure);
+          }
+          // The engine's cancel is the user's Stop, which wins over an
+          // interruption it meets (#1342); only a stop the output made
+          // itself asks it for a cause.
+          if (stopped && audioAttached && error is! GgttsException) {
+            Object? cause;
+            try {
+              audio.state();
+            } catch (interruption) {
+              cause = interruption;
+            }
+            if (cause != null) throw cause;
+          }
+          rethrow;
+        }
+      };
 
   await runReadOutcome(
-    generate: feederFailureIsTheOutcome(() async {
+    generate: stopCauseIsTheOutcome(() async {
       if (!silent) {
         final fixedPrebuffer =
             request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
@@ -1081,6 +1095,8 @@ Future<void> renderWithSession(
       var feederPlayedAll = false;
       if (feeder != null && audioReady) {
         final ended = await feeder!.end();
+        // The page's controls go off: a move now has nothing to move.
+        port.send({'liveFeederClosed': true});
         feederPlayedAll = ended.taken;
         if (ended.taken && (ended.stalled || ended.failure != null)) {
           // Every sample is on file; only playback stopped short. Keep the
@@ -1228,6 +1244,8 @@ String completedReadStatus({
     ? 'Render complete'
     : notice ?? 'Ready to save';
 
+/// Every sample is on file but playback stopped short of the end after a
+/// move: the read is kept, with this notice (#1397).
 const readEndedShortNotice =
     'Playback stopped before the end. The read is ready to save.';
 
@@ -2224,6 +2242,8 @@ class _ReadPageState extends State<ReadPage>
   }
 
   void _setPlayerCollapsed(bool collapsed) {
+    // Expanding removes the row, and with it the slider a finger may hold.
+    if (!collapsed) _liveSeek?.cancelDrag();
     setState(() => _playerCollapsed = collapsed);
     // A failed save leaves the choice for this session only.
     _readerUi!
@@ -2264,6 +2284,68 @@ class _ReadPageState extends State<ReadPage>
   /// The live read's feeder (#1396), while the read can move.
   SendPort? _liveFeeder;
 
+  /// The live read's back, forward and drag (#1397), with its feeder.
+  LiveSeek? _liveSeek;
+
+  /// Asks the live read's feeder where playback is, for its controls. Its
+  /// own timer: the page's read ticker stops at first audio (#1397).
+  Timer? _liveSeekTimer;
+  // The live row's slider, kept across a change of shape (a turn or an
+  // unfold), so a drag in progress survives it.
+  final _liveSliderKey = GlobalKey();
+  // Replies the live controls are waiting for from the feeder.
+  final _liveAsks = <ReceivePort>{};
+
+  void _setLiveFeeder(SendPort? feeder) {
+    _liveFeeder = feeder;
+    // A read that can move keeps the text of what it has played, so a move
+    // back can show it (#1397 AC3).
+    if (feeder != null) _follower?.keepPresented();
+    _liveSeekTimer?.cancel();
+    _liveSeekTimer = null;
+    _liveSeek?.dispose();
+    _liveSeek = null;
+    // A question the old feeder will never answer ends now, not at its
+    // timeout.
+    // Closing a reply removes it from the set, so walk a copy.
+    for (final waiting in _liveAsks.toList()) {
+      waiting.close();
+    }
+    _liveAsks.clear();
+    if (feeder == null) return;
+    final seek = LiveSeek(where: _whereLiveRead, move: moveLiveRead)
+      ..addListener(() => _readTick.value++);
+    _liveSeek = seek;
+    _liveSeekTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => seek.poll(),
+    );
+    unawaited(seek.poll());
+  }
+
+  /// Where the live read plays, as its feeder reports it; null if it cannot
+  /// say.
+  Future<LiveWhere?> _whereLiveRead() async {
+    final feeder = _liveFeeder;
+    if (feeder == null) return null;
+    final reply = ReceivePort();
+    _liveAsks.add(reply);
+    try {
+      feeder.send({'where': reply.sendPort});
+      return LiveWhere.fromReply(
+        await reply.first.timeout(const Duration(seconds: 2)),
+      );
+    } on TimeoutException {
+      return null;
+    } on StateError {
+      // The feeder went away while asked.
+      return null;
+    } finally {
+      _liveAsks.remove(reply);
+      reply.close();
+    }
+  }
+
   /// Moves the live read to stream sample [sample]: forward no further than
   /// the newest whole frame on file. The reply is where it plays from, or
   /// null if this read cannot move. Its controls are #1397's.
@@ -2272,19 +2354,31 @@ class _ReadPageState extends State<ReadPage>
     final feeder = _liveFeeder;
     if (feeder == null) return null;
     final reply = ReceivePort();
+    _liveAsks.add(reply);
     try {
       feeder.send({'move': sample, 'reply': reply.sendPort});
       final answer = await reply.first.timeout(const Duration(seconds: 5));
       if (answer is! Map || answer['sample'] is! int) return null;
-      return LiveMove(
+      final moved = LiveMove(
         answer['sample'] as int,
         answer['outputFrames'] as int,
         generationEnded: answer['ended'] == true,
         generated: answer['generated'] as int? ?? 0,
       );
+      // The highlight follows the move (#1397 AC3).
+      final follower = _follower;
+      if (follower != null && identical(_liveFeeder, feeder)) {
+        follower.moveTo(sample: moved.sample, outputFrames: moved.outputFrames);
+        final book = _importedBook;
+        if (book != null && mounted) _updateFollowing(book, follower);
+      }
+      return moved;
     } on TimeoutException {
       return null;
+    } on StateError {
+      return null;
     } finally {
+      _liveAsks.remove(reply);
       reply.close();
     }
   }
@@ -2964,7 +3058,21 @@ class _ReadPageState extends State<ReadPage>
         } else if (live) {
           stopTooltip = strings.readerStopUnsupported;
         }
+        // Back, forward and drag move within the part already made (#1397).
+        final seek = _liveSeek;
+        final moving =
+            making &&
+            seek != null &&
+            seek.ready &&
+            !_gate.stopRequested &&
+            !_gate.terminal;
+        if (moving) seek.plan(done, total);
+        String clock(num sample) => playerClock(
+          strings,
+          Duration(microseconds: (sample * 1000000 / seek!.rate).round()),
+        );
         return CompactPlayerRow(
+          sliderKey: _liveSliderKey,
           playing: (pausable && !_paused) || _replayActive,
           playTooltip: _replayActive
               ? strings.readerPause
@@ -2976,17 +3084,47 @@ class _ReadPageState extends State<ReadPage>
               : canPause
               ? _togglePause
               : null,
-          onBack: null,
-          onForward: null,
+          onBack: moving ? seek.back : null,
+          onForward: moving ? seek.forward : null,
           // With no total the bar stays empty rather than full.
-          position: making && total != null ? done.toDouble() : 0,
-          max: making ? total?.toDouble() ?? 0 : 0,
-          positionLabel: making
+          position: moving
+              ? seek.shown.toDouble()
+              : making && total != null
+              ? done.toDouble()
+              : 0,
+          max: moving
+              ? seek.end.toDouble()
+              : making
+              ? total?.toDouble() ?? 0
+              : 0,
+          ready: moving ? seek.readyEnd.toDouble() : null,
+          onSeeking: moving ? (value) => seek.seeking(value.round()) : null,
+          onSeek: moving ? (value) => seek.seek(value.round()) : null,
+          positionLabel: moving
+              ? strings.playerLiveSeek
+              : making
               ? strings.playerLivePosition
               : strings.playerNothingPlaying,
-          time: making
+          positionText: moving
+              ? (value) => strings.playerLiveSeekValue(
+                  clock(value),
+                  clock(seek.readyEnd),
+                )
+              : null,
+          time: moving
+              ? strings.playerTimeDisplay(
+                  clock(seek.shown),
+                  clock(seek.readyEnd),
+                )
+              : making
               ? strings.playerLiveProgress(done, total?.toString() ?? '?')
               : '',
+          timeSemantics: moving
+              ? strings.playerLiveTimeSemantics(
+                  clock(seek.shown),
+                  clock(seek.readyEnd),
+                )
+              : null,
           trailing: [
             if (!narrow) ...unsaved,
             IconButton(
@@ -6474,8 +6612,14 @@ class _ReadPageState extends State<ReadPage>
             }
             continue;
           }
+          // The feeder has finished: nothing can move the read any more.
+          if (message['liveFeederClosed'] == true) {
+            _setLiveFeeder(null);
+            if (mounted) setState(() {});
+            continue;
+          }
           if (message['liveFeeder'] case final SendPort feeder) {
-            _liveFeeder = feeder;
+            _setLiveFeeder(feeder);
             continue;
           }
           if (message['generationEnded'] == true) {
@@ -6718,7 +6862,7 @@ class _ReadPageState extends State<ReadPage>
         );
         if (mounted) setState(() => _status = 'Finishing read...');
       } finally {
-        _liveFeeder = null;
+        _setLiveFeeder(null);
         _gate.finish();
         if (queueMonitor != null) {
           monitorShutdownSafe = await stopQueueMonitor() && monitorShutdownSafe;
@@ -8071,6 +8215,8 @@ class _ReadPageState extends State<ReadPage>
       }),
     );
     _readTicker?.cancel();
+    // Before [_readTick]: a move that returns now notifies it.
+    _setLiveFeeder(null);
     _readTick.dispose();
     _text.dispose();
     _steering.dispose();

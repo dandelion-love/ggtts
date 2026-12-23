@@ -922,6 +922,29 @@
   "playerExpand": "Show all reading controls",
   "playerUnsaved": "Not saved",
   "playerLivePosition": "Progress of the read being made",
+  "playerLiveSeek": "Move within the read being made",
+  "playerLiveSeekValue": "{elapsed}, ready to {ready}",
+  "@playerLiveSeekValue": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      }
+    }
+  },
+  "playerLiveTimeSemantics": "Elapsed {elapsed}, ready to {ready}",
+  "@playerLiveTimeSemantics": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      }
+    }
+  },
   "playerNothingPlaying": "No read is playing",
   "playerLiveProgress": "{done} of {total}",
   "@playerLiveProgress": {

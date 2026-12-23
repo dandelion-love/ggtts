@@ -36,6 +36,12 @@ class FakeOutput implements LiveFeedOutput {
   /// The read's own push, as the worker makes it.
   int push(Float32List samples) => pushAs(0, samples) < 0 ? -10 : 0;
 
+  int start = 0;
+  @override
+  int startFrames() => start;
+
+  /// The most one push takes; more fails the output, as on Android.
+  int maxWrite = 1 << 30;
   @override
   int stop() {
     stopped = true;
@@ -76,11 +82,20 @@ class FakeOutput implements LiveFeedOutput {
   bool drained() => stopped || queue.isEmpty;
 
   @override
-  int progress() => played;
+  int progress() {
+    progressReads++;
+    return played;
+  }
+
+  /// Fresh position reads, which on Android ask the device.
+  int progressReads = 0;
+  @override
+  int lastProgress() => played;
 
   @override
   int pushAs(int from, Float32List samples) {
     if (stopped) return -3;
+    if (samples.length > maxWrite) throw StateError('write over $maxWrite');
     if (from != producer) return producerReplaced;
     if (paused) return -2;
     final n = (capacity - queue.length).clamp(0, samples.length);
@@ -136,6 +151,113 @@ void main() {
       expect(output.push(piece(0, 4)), 0);
     },
   );
+
+  group('#1397: an output that starts only once enough is queued', () {
+    test('AC9: at the end of a finished read, silence pads a short tail up '
+        'to the start threshold, once', () {
+      output.start = 3000;
+      generate(8192);
+      feeder.end();
+      feeder.move(8192 - 1000);
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(3000));
+      expect(output.queue.take(1000), [
+        for (var i = 8192 - 1000; i < 8192; i++) heard(i),
+      ]);
+      expect(output.queue.skip(1000), everyElement(0.0));
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(3000), reason: 'padded once');
+    });
+
+    test('a threshold larger than one write is padded in pieces the output '
+        'takes', () {
+      output
+        ..start = 24000
+        ..maxWrite = 2048;
+      generate(8192);
+      feeder.end();
+      feeder.move(8192);
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(24000));
+      expect(output.queue, everyElement(0.0));
+    });
+
+    test('a second move to the end is padded again', () {
+      output.start = 3000;
+      generate(8192);
+      feeder.end();
+      feeder.move(8192 - 1000);
+      expect(feeder.pump(), FeedState.done);
+      output.play(3000);
+      feeder.move(8192 - 500);
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(3000));
+      expect(output.queue.take(500), [
+        for (var i = 8192 - 500; i < 8192; i++) heard(i),
+      ]);
+    });
+
+    test('where playback is: counted from the move, never past the last '
+        'sample made, and without asking the device', () {
+      generate(4 * 4096);
+      output.played = 100; // the read's own audio, before a move
+      expect(feeder.hearing(), 100, reason: 'before a move');
+      feeder.move(5000);
+      feeder.pump();
+      output.play(300);
+      final reads = output.progressReads;
+      expect(feeder.hearing(), 5300);
+      expect(output.progressReads, reads, reason: 'asked the device');
+      // During the silence that pads the end, the read is at its end.
+      output.start = 3000;
+      feeder.end();
+      feeder.move(generated - 1000);
+      feeder.pump();
+      output.play(2500);
+      expect(feeder.hearing(), generated);
+    });
+
+    test('the ready end is in whole frames until the read ends', () {
+      generate(3 * 4096 + 1500);
+      expect(feeder.limit, 3 * 4096);
+      feeder.end();
+      expect(feeder.limit, generated);
+    });
+
+    test('an output that has played since the move gets no pad', () {
+      output.start = 3000;
+      generate(8192);
+      feeder.move(0);
+      feeder.pump();
+      output.play(8192 - 1000);
+      feeder.end();
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(1000));
+    });
+
+    test('a threshold of 0 needs no pad', () {
+      generate(8192);
+      feeder.end();
+      feeder.move(8192 - 1000);
+      feeder.pump();
+      expect(output.queue, hasLength(1000));
+    });
+
+    test('AC10: caught up with less than the threshold queued is waiting to '
+        'start, whatever the threshold', () {
+      generate(4 * 4096);
+      expect(feeder.waitingToStart(unknown: 0), isFalse, reason: 'no move');
+      feeder.move(0);
+      feeder.pump();
+      output.start = 24000; // a 1 s buffer
+      expect(feeder.waitingToStart(unknown: 0), isTrue);
+      output.start = 4 * 4096; // exactly what is queued: it starts
+      expect(feeder.waitingToStart(unknown: 0), isFalse);
+      output.start = -1;
+      expect(feeder.waitingToStart(unknown: 24000), isTrue);
+      expect(feeder.waitingToStart(unknown: 100), isFalse);
+    });
+  });
 
   group('AC2: a move plays from any sample in whole frames', () {
     test(

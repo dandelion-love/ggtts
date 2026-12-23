@@ -99,6 +99,8 @@ FLOWS = [
 OPT_IN_FLOWS = [
     "live-benchmark",
     "live-move",
+    "live-controls",
+    "live-move-end",
     "compact-player-shots",
     "plain-read-save",
     "live-stop-at-end",
@@ -112,6 +114,8 @@ FUNCTIONAL_FLOWS = {
     "every-engine",
     "clip-import",
     "live-move",
+    "live-controls",
+    "live-move-end",
     "compact-player-shots",
     "plain-read-save",
     "live-stop-at-end",

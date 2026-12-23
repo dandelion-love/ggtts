@@ -69,6 +69,13 @@ class _FileAudio implements CompletedReadAudio {
 /// How far one skip moves.
 const playerSkip = Duration(seconds: 10);
 
+/// A player time, as m:ss.
+String playerClock(AppLocalizations strings, Duration value) =>
+    strings.playerTime(
+      value.inMinutes,
+      (value.inSeconds % 60).toString().padLeft(2, '0'),
+    );
+
 /// The one compact player row (#1388): back 10 s, play or pause, forward 10 s,
 /// a position slider and the time, then [trailing]. The completed-read player
 /// draws it, in the reader's play area and in focus mode, and the reader draws
@@ -92,6 +99,7 @@ class CompactPlayerRow extends StatelessWidget {
     this.onSeek,
     this.trailing = const [],
     this.sliderKey,
+    this.ready,
   });
 
   final bool playing;
@@ -107,6 +115,10 @@ class CompactPlayerRow extends StatelessWidget {
   final String Function(double value)? positionText;
   final ValueChanged<double>? onSeeking;
   final ValueChanged<double>? onSeek;
+
+  /// Where a read still being made is ready to: drawn as the slider's
+  /// secondary track (#1397). Null for a completed read.
+  final double? ready;
   final String time;
   final String? timeSemantics;
   final List<Widget> trailing;
@@ -159,6 +171,7 @@ class CompactPlayerRow extends StatelessWidget {
           key: const Key('player_position'),
           value: position.clamp(0.0, top),
           max: top,
+          secondaryTrackValue: ready?.clamp(0.0, top),
           semanticFormatterCallback: positionText,
           onChanged: onSeeking,
           onChangeEnd: onSeek,
@@ -357,6 +370,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   }
 
   void _resetAfterFailure() {
+    // A waiting drag or skip belongs to the playback that failed.
+    _seekTo = null;
+    _skipTo = null;
     _playing = false;
     _ended = false;
     _position = Duration.zero;
@@ -379,6 +395,16 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       if (!identical(_operation, tracked)) return;
       _operation = null;
       if (mounted && !_closing) setState(() {});
+      // A skip or drag released while another operation ran (a pause, say)
+      // waited for it, and goes now.
+      if (!mounted || _closing || _cleanupFailed) return;
+      final seekTo = _seekTo;
+      if (seekTo != null) {
+        _seekTo = null;
+        _run(() => _seek(seekTo.at, atEnd: seekTo.atEnd));
+      } else if (_skipTo != null) {
+        _run(_drainSkips);
+      }
     });
     _operation = tracked;
   }
@@ -405,7 +431,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     final audio = _audio;
     if (audio == null || _closing || identical(_failedAudio, audio)) return;
     if (_playing) {
-      _playing = false;
+      // Shown now: Resume appears as the pause is asked for.
+      if (mounted) setState(() => _playing = false);
       await audio.pause();
       return;
     }
@@ -434,17 +461,39 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   /// Back or forward by [delta], held to the read: past the end goes to the
   /// end and pauses there, before the start goes to 0:00.
+  /// While another operation runs, such as a pause just tapped, a skip
+  /// waits for it rather than being dropped: the controls stay live.
   void _queueSkip(Duration delta) {
     if (_closing || _cleanupFailed) return;
-    if (_operation != null && _skipTo == null) return;
     final total = _totalDuration;
     if (total <= Duration.zero) return;
-    final from = _skipTo ?? (_ended ? total : _position);
+    final from = _skipTo ?? _seekTo?.at ?? (_ended ? total : _position);
     var target = from + delta;
     if (target < Duration.zero) target = Duration.zero;
     if (target > total) target = total;
-    setState(() => _skipTo = target);
+    setState(() {
+      _seekTo = null;
+      _skipTo = target;
+    });
     if (_operation == null) _run(_drainSkips);
+  }
+
+  /// A drag released while another operation ran: it plays from here once
+  /// that operation ends (#1397).
+  ({Duration at, bool atEnd})? _seekTo;
+
+  void _queueSeek(Duration at, {required bool atEnd}) {
+    if (_closing || _cleanupFailed) return;
+    if (_operation == null) {
+      _run(() => _seek(at, atEnd: atEnd));
+      return;
+    }
+    if (_skipTo != null) {
+      // Skips are draining: the drag replaces where they land.
+      setState(() => _skipTo = at);
+      return;
+    }
+    setState(() => _seekTo = (at: at, atEnd: atEnd));
   }
 
   Future<void> _drainSkips() async {
@@ -503,6 +552,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   Future<void> _interrupt() async {
     _closing = true;
+    // A waiting drag or skip must not move the next Play.
+    _seekTo = null;
+    _skipTo = null;
     try {
       await _operation;
       // Close the metadata file before the caller moves or deletes the stage.
@@ -539,24 +591,20 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     super.dispose();
   }
 
-  String _time(AppLocalizations strings, Duration value) => strings.playerTime(
-    value.inMinutes,
-    (value.inSeconds % 60).toString().padLeft(2, '0'),
-  );
+  String _time(AppLocalizations strings, Duration value) =>
+      playerClock(strings, value);
 
   @override
   Widget build(BuildContext context) {
     final strings = appStrings(context);
     final enabled =
         widget.enabled && !_closing && !_cleanupFailed && _operation == null;
-    final canSkip =
-        widget.enabled &&
-        !_closing &&
-        !_cleanupFailed &&
-        (_operation == null || _skipTo != null);
+    // Skips and drags stay live during an operation and wait for it.
+    final canSkip = widget.enabled && !_closing && !_cleanupFailed;
     final maxMs = _totalDuration.inMilliseconds.toDouble();
     final shownMs =
         (_skipTo?.inMilliseconds.toDouble() ??
+                _seekTo?.at.inMilliseconds.toDouble() ??
                 _dragMs ??
                 _position.inMilliseconds.toDouble())
             .clamp(0.0, maxMs);
@@ -570,7 +618,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         ? strings.playerResume
         : strings.playerPlay;
 
-    final canMove = enabled && maxMs > 0;
+    final canMove = canSkip && maxMs > 0;
     // A slider disabled mid-drag never reports the drag's end: forget it, so
     // the shown time follows playback again.
     if (!canMove) _dragMs = null;
@@ -599,12 +647,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
                   _dragMs = null;
                   // A release at the slider's end is the end, even where the
                   // player's own length is a little longer than the header's.
-                  final atEnd = value >= maxMs;
-                  _run(
-                    () => _seek(
-                      Duration(milliseconds: value.round()),
-                      atEnd: atEnd,
-                    ),
+                  _queueSeek(
+                    Duration(milliseconds: value.round()),
+                    atEnd: value >= maxMs,
                   );
                 }
               : null,

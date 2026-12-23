@@ -16,7 +16,7 @@ class TestAudio implements CompletedReadAudio {
   final positionEvents = StreamController<Duration>.broadcast(sync: true);
   final completionEvents = StreamController<void>.broadcast(sync: true);
   final calls = <Object>[];
-  Completer<void>? resumeGate;
+  Completer<void>? resumeGate, pauseGate, seekGate;
   bool refuseDispose = false;
   Duration length = const Duration(seconds: 10);
 
@@ -38,10 +38,16 @@ class TestAudio implements CompletedReadAudio {
   }
 
   @override
-  Future<void> pause() async => calls.add('pause');
+  Future<void> pause() async {
+    calls.add('pause');
+    await pauseGate?.future;
+  }
 
   @override
-  Future<void> seek(Duration position) async => calls.add(position);
+  Future<void> seek(Duration position) async {
+    calls.add(position);
+    await seekGate?.future;
+  }
 
   @override
   Future<void> dispose() async {
@@ -414,6 +420,241 @@ void main() {
       expect(second.calls, [file.path, 'resume']);
       await tester.pumpWidget(const SizedBox());
       await pumpUntil(tester, () => second.calls.last == 'dispose');
+    });
+  });
+
+  for (final skip in [false, true]) {
+    testWidgets(
+      'a ${skip ? 'skip' : 'drag'} straight after Pause, while the pause is '
+      'still finishing, is kept and lands once it ends',
+      (tester) async {
+        final audio = TestAudio()..pauseGate = Completer<void>();
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: CompletedReadPlayer(
+                  path: file.path,
+                  enabled: true,
+                  createAudio: () => audio,
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.byTooltip('Play completed read'));
+          await pumpUntil(tester, () => audio.calls.contains('resume'));
+          audio.positionEvents.add(const Duration(seconds: 1));
+          await tester.pump();
+          await tester.tap(find.byTooltip('Pause completed read'));
+          await pumpUntil(tester, () => audio.calls.contains('pause'));
+          // The pause has not returned; the button already says Resume.
+          expect(find.byTooltip('Resume completed read'), findsOneWidget);
+          final slider = tester.widget<Slider>(find.byType(Slider));
+          if (skip) {
+            final forward = find.byTooltip('Forward 10 seconds');
+            expect(
+              tester
+                  .widget<IconButton>(
+                    find.ancestor(
+                      of: forward,
+                      matching: find.byType(IconButton),
+                    ),
+                  )
+                  .onPressed,
+              isNotNull,
+            );
+            await tester.tap(forward);
+          } else {
+            expect(slider.onChanged, isNotNull);
+            slider.onChanged!(6000);
+            slider.onChangeEnd!(6000);
+          }
+          await tester.pump();
+          final target = skip
+              ? const Duration(seconds: 10)
+              : const Duration(seconds: 6);
+          expect(audio.calls, isNot(contains(target)));
+          audio.pauseGate!.complete();
+          await pumpUntil(
+            tester,
+            () => skip
+                ? find.text('0:10 / 0:10').evaluate().isNotEmpty
+                : audio.calls.contains(target),
+          );
+          expect(find.byTooltip('Pause completed read'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        });
+      },
+    );
+  }
+
+  group('#1397: drags and skips that wait for an operation', () {
+    late TestAudio audio;
+    late GlobalKey<CompletedReadPlayerState> key;
+
+    /// Playing at 0:01 of a 30 s read, then Pause, held unfinished.
+    Future<void> pausedAndHeld(WidgetTester tester) async {
+      audio = TestAudio()
+        ..length = const Duration(seconds: 30)
+        ..pauseGate = Completer<void>();
+      key = GlobalKey<CompletedReadPlayerState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              key: key,
+              path: file.path,
+              enabled: true,
+              createAudio: () => audio,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('resume'));
+      audio.positionEvents.add(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Pause completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('pause'));
+    }
+
+    void drag(WidgetTester tester, double ms) {
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(ms);
+      slider.onChangeEnd!(ms);
+    }
+
+    List<Duration> seeks() => audio.calls.whereType<Duration>().toList();
+
+    testWidgets('of two drags in a row, the second lands', (tester) async {
+      await tester.runAsync(() async {
+        await pausedAndHeld(tester);
+        drag(tester, 6000);
+        await tester.pump();
+        drag(tester, 9000);
+        await tester.pump();
+        audio.pauseGate!.complete();
+        await pumpUntil(tester, () => seeks().isNotEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await tester.pump();
+        expect(seeks(), [const Duration(seconds: 9)]);
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('a skip after a waiting drag goes from where the drag '
+        'lands', (tester) async {
+      await tester.runAsync(() async {
+        await pausedAndHeld(tester);
+        drag(tester, 6000);
+        await tester.pump();
+        await tester.tap(find.byTooltip('Forward 10 seconds'));
+        await tester.pump();
+        audio.pauseGate!.complete();
+        await pumpUntil(tester, () => seeks().isNotEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await tester.pump();
+        expect(seeks(), [const Duration(seconds: 16)]);
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('a drag while skips are landing replaces where they land', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await pausedAndHeld(tester);
+        audio.pauseGate!.complete();
+        await pumpUntil(
+          tester,
+          () => find.byTooltip('Resume completed read').evaluate().isNotEmpty,
+        );
+        audio.seekGate = Completer<void>();
+        await tester.tap(find.byTooltip('Forward 10 seconds'));
+        await pumpUntil(tester, () => seeks().isNotEmpty);
+        // The skip's seek is under way; a drag released now must not be
+        // lost.
+        drag(tester, 3000);
+        await tester.pump();
+        audio.seekGate!.complete();
+        audio.seekGate = null;
+        await pumpUntil(
+          tester,
+          () => seeks().contains(const Duration(seconds: 3)),
+        );
+        expect(seeks().last, const Duration(seconds: 3));
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('a drag to the very end that waits still ends the read, so '
+        'Play starts again from 0:00', (tester) async {
+      await tester.runAsync(() async {
+        await pausedAndHeld(tester);
+        drag(tester, 30000);
+        await tester.pump();
+        audio.pauseGate!.complete();
+        await pumpUntil(
+          tester,
+          () => seeks().contains(const Duration(seconds: 30)),
+        );
+        await pumpUntil(
+          tester,
+          () => find.byTooltip('Play completed read').evaluate().isNotEmpty,
+        );
+        final before = audio.calls.length;
+        await tester.tap(find.byTooltip('Play completed read'));
+        await pumpUntil(
+          tester,
+          () => audio.calls.skip(before).contains('resume'),
+        );
+        expect(audio.calls.skip(before), [Duration.zero, 'resume']);
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('interrupt() drops a waiting drag, so the next Play does '
+        'not jump to it', (tester) async {
+      await tester.runAsync(() async {
+        await pausedAndHeld(tester);
+        drag(tester, 6000);
+        await tester.pump();
+        final interrupted = key.currentState!.interrupt();
+        audio.pauseGate!.complete();
+        await interrupted;
+        await tester.pump();
+        expect(seeks(), isEmpty);
+        await tester.tap(find.byTooltip('Play completed read'));
+        await pumpUntil(
+          tester,
+          () => audio.calls.where((c) => c == 'resume').length == 2,
+        );
+        // A leftover drag would run once that resume is done.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+        expect(seeks(), isEmpty);
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('a pause that fails drops a waiting drag', (tester) async {
+      await tester.runAsync(() async {
+        await pausedAndHeld(tester);
+        drag(tester, 6000);
+        await tester.pump();
+        audio.pauseGate!.completeError(StateError('planted pause failure'));
+        await pumpUntil(
+          tester,
+          () => find
+              .text('Completed audio could not play.')
+              .evaluate()
+              .isNotEmpty,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await tester.pump();
+        expect(seeks(), isEmpty);
+        await tester.pumpWidget(const SizedBox());
+      });
     });
   });
 

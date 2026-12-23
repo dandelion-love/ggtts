@@ -23,6 +23,8 @@ class PlaybackCoordinatorTest {
         var probe: RecoveryProbe? = null
         var resetOnFlush = false
         var failFlush = false
+        var start = 0
+        override fun startFrames() = start
         override fun play() {}
         override fun pause() {}
         override fun write(samples: FloatArray, offset: Int, count: Int): Int {
@@ -70,6 +72,29 @@ class PlaybackCoordinatorTest {
         assertEquals(-2, c.status(id)) // a failed flush fails the session, as a failed write does
         assertEquals(-1, c.release(id))
         assertEquals(-1L, c.flush(id))
+    }
+    @Test fun theStartThresholdAndTheLastHeadReachTheCaller() {
+        val sink = Sink().also { it.start = 2420 }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(-1L, c.startFrames(id)) // not initialized
+        assertEquals(-1L, c.lastHead(id))
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(2420L, c.startFrames(id))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 4
+        assertEquals(4L, c.head(id))
+        // The last head is what the read last checked: the track is not asked.
+        sink.position = 7
+        assertEquals(4L, c.lastHead(id))
+        // So a device that has just changed cannot end the read through it.
+        sink.headHook = { throw IllegalStateException("route changed") }
+        assertEquals(4L, c.lastHead(id))
+        assertEquals(1, c.status(id))
+        // A fresh check fails the read, as before.
+        assertEquals(-1L, c.head(id))
+        assertTrue(c.status(id) < 0)
+        assertEquals(-1L, c.lastHead(id))
     }
     @Test fun aTakenProducerRefusesTheReadsOwnWrites() {
         val sink = Sink().also { it.resetOnFlush = true }

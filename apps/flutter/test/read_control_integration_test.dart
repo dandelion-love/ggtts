@@ -3484,6 +3484,8 @@ void main() {
     /// After a failed export and a cleared error, nothing says it exports.
     Future<void> expectNoExportingLine(Harness harness) async {
       await waitFound(harness, find.textContaining('the disk is full'));
+      // The error does not sit under an "Exporting" heading.
+      expect(find.textContaining('Exporting audiobook'), findsNothing);
       // Opening a book clears the error, and the status stays as it was.
       await harness.tester.ensureVisible(find.byTooltip('Open EPUB'));
       await harness.tester.tap(find.byTooltip('Open EPUB'));
@@ -3496,6 +3498,10 @@ void main() {
       }
       expect(find.textContaining('Exporting audiobook'), findsNothing);
       expect(inRow(find.byKey(const Key('collapsed_status'))), findsNothing);
+      // Nor does the full play area.
+      await tapKey(harness, 'player_expand');
+      await harness.tick();
+      expect(find.textContaining('Exporting audiobook'), findsNothing);
     }
 
     testWidgets(
@@ -3581,6 +3587,10 @@ void main() {
             findsNothing,
           );
           expect(tester.getSize(collapsed).height, idle);
+          // Nor does the full play area show the prompt.
+          await tapKey(harness, 'player_expand');
+          await harness.tick();
+          expect(find.textContaining('Choose an EPUB to export'), findsNothing);
         } finally {
           await harness.close();
         }

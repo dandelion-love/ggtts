@@ -4595,11 +4595,11 @@ class _ReadPageState extends State<ReadPage>
   /// into a folder picked with the system picker.
   Future<void> _exportAndroidBook() async {
     const picker = MethodChannel('ggtts/epub_picker');
+    final before = _statusLine;
     setState(() {
       _busy = true;
       _error = null;
       _status = 'Choose an EPUB to export.';
-      // A prompt, not an outcome: a cancelled picker leaves no line (#1402).
       _workStatus = false;
     });
     String? handle;
@@ -4634,9 +4634,14 @@ class _ReadPageState extends State<ReadPage>
           // The snapshot is in the app's cache; it goes with it.
         }
       }
-      if (mounted && chosen == null) setState(() => _busy = false);
+      if (mounted && chosen == null) {
+        setState(() {
+          _busy = false;
+          _restoreStatusLine(before);
+        });
+      }
     }
-    if (chosen != null && mounted) await _runAndroidExport(chosen);
+    if (chosen != null && mounted) await _runAndroidExport(chosen, before);
   }
 
   /// Continue export (#1351): the export not yet published, with the book,
@@ -4644,14 +4649,30 @@ class _ReadPageState extends State<ReadPage>
   Future<void> _continueAndroidExport() async {
     final pending = _pendingExport;
     if (_busy || pending == null) return;
+    final before = _statusLine;
     setState(() {
       _busy = true;
       _error = null;
     });
-    await _runAndroidExport(pending);
+    await _runAndroidExport(pending, before);
   }
 
-  Future<void> _runAndroidExport(PendingBookExport export) async {
+  /// The status line and whether it is a work outcome, as one value.
+  (String, bool) get _statusLine => (_status, _workStatus);
+
+  /// Puts back the status from before an export's picker opened (#1402): a
+  /// cancel leaves no prompt, and a failure leaves no "Exporting" line, in
+  /// the full play area, on the collapsed row, or as the error's heading.
+  void _restoreStatusLine((String, bool) line) {
+    _status = line.$1;
+    _workStatus = line.$2;
+  }
+
+  /// [before] is the status to put back if the export fails.
+  Future<void> _runAndroidExport(
+    PendingBookExport export,
+    (String, bool) before,
+  ) async {
     final strings = appStrings(context);
     var pausedByLimit = false;
     try {
@@ -4742,9 +4763,7 @@ class _ReadPageState extends State<ReadPage>
             _status = 'Export stopped. Progress is kept for resuming.';
           } else {
             _error = error.toString();
-            // The error is the outcome; once it is cleared, the status still
-            // says "Exporting", so no line may show it (#1402).
-            _workStatus = false;
+            _restoreStatusLine(before);
           }
         });
       }
@@ -4763,11 +4782,12 @@ class _ReadPageState extends State<ReadPage>
     if (Platform.isAndroid && widget.offlineBookPicker == null) {
       return _exportAndroidBook();
     }
+    final before = _statusLine;
+    var started = false;
     setState(() {
       _busy = true;
       _error = null;
       _status = 'Choose an EPUB to export.';
-      // A prompt, not an outcome: a cancelled picker leaves no line (#1402).
       _workStatus = false;
     });
     try {
@@ -4813,6 +4833,7 @@ class _ReadPageState extends State<ReadPage>
       await _resident.invalidate();
       if (!mounted) return;
       final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+      started = true;
       setState(() {
         _offlineExport = job;
         _workStatus = true;
@@ -4836,9 +4857,7 @@ class _ReadPageState extends State<ReadPage>
             _status = 'Export stopped. Progress is kept for resuming.';
           } else {
             _error = error.toString();
-            // The error is the outcome; once it is cleared, the status still
-            // says "Exporting", so no line may show it (#1402).
-            _workStatus = false;
+            _restoreStatusLine(before);
           }
         });
       }
@@ -4847,6 +4866,8 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           _offlineExport = null;
           _busy = false;
+          // A cancelled picker, or a failure before the export began.
+          if (!started) _restoreStatusLine(before);
         });
       }
     }

@@ -67,7 +67,14 @@ class ControlledDevice : public GgttsAudioControl::Backend {
 public:
     bool start() override { return _ctx && ma_device_start(&_ctx->device) == MA_SUCCESS; }
     bool stop() override { return _ctx && ma_device_stop(&_ctx->device) == MA_SUCCESS; }
-    void clear() override { if (_ctx && _ctx->rb_initialized) ma_pcm_rb_reset(&_ctx->rb); }
+    void clear() override {
+        if (!_ctx || !_ctx->rb_initialized) return;
+        ma_pcm_rb_reset(&_ctx->rb);
+        // Nothing from before the clear may sound after it: no fade tail of
+        // the dropped audio, and the next samples fade in from silence.
+        memset(_ctx->last, 0, sizeof(_ctx->last));
+        _ctx->gain = 0.0f;
+    }
     void destroy() override {
         if (_ctx && device_initialized) {
             ma_device_uninit(&_ctx->device);
@@ -518,6 +525,19 @@ int64_t ma_stream_session_software_empty(uint64_t id) {
 
 int64_t ma_stream_session_queued_frames(uint64_t id) {
     return lifecycle.invokeSession(id, [&] { return control.queuedFrames(); });
+}
+
+// Drops the queued samples and returns the source frames handed to the device
+// so far, the position the listener reaches; the next push plays next. The
+// session stays paused or running. -1 if invalid, or where the handoff count
+// is not kept (it is the position this returns).
+int64_t ma_stream_session_flush(uint64_t id) {
+    return lifecycle.invokeSession(id, [&] {
+        if (!track_handoff || !control.flush()) return int64_t(-1);
+        const uint64_t value = handed_off_frames.load(std::memory_order_relaxed);
+        return value > uint64_t((std::numeric_limits<int64_t>::max)())
+            ? int64_t(-1) : static_cast<int64_t>(value);
+    });
 }
 
 int64_t ma_stream_session_handed_off_frames(uint64_t id) {

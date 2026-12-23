@@ -1931,19 +1931,27 @@ void main() {
             'Back moving the time shown back about 10 s',
           );
           steps.add('back from ${before}s: ${time()}');
-          // Forward 10 s, or to the newest audio.
-          final (from, ready) = clock()!;
-          final want = from + 10 < ready ? from + 8 : ready - 1;
+          // Forward 10 s, once 10 s is ready ahead. It must land within
+          // about 2 s of the target in 3 s, which playback alone cannot.
+          await until(
+            () => clock()!.$2 >= clock()!.$1 + 12,
+            '10 s ready ahead of the time shown',
+            seconds: 60,
+          );
+          final (from, _) = clock()!;
+          final want = from + 10;
           await d.tap(inRow('player_forward'));
           await until(
-            () => clock()!.$1 >= want,
-            'Forward moving the time shown on',
+            () => (clock()!.$1 - want).abs() <= 2,
+            'Forward moving the time shown to about ${want}s',
+            seconds: 3,
           );
           steps.add('forward from ${from}s: ${time()}');
           // A real drag on the slider, from three quarters to a quarter of
           // its width, released where the thumb shows.
           final slider = inRow('player_position');
           final box = d.tester.getRect(slider);
+          final dragFrom = clock()!.$1;
           final gesture = await d.tester.startGesture(
             Offset(box.left + box.width * 0.75, box.center.dy),
           );
@@ -1956,10 +1964,17 @@ void main() {
           }
           final held = clock()!.$1;
           await gesture.up();
-          await d.pump(300);
+          // The drag goes far enough that playback could not get there by
+          // itself, and lands where its thumb showed within 3 s.
+          if ((held - dragFrom).abs() < 5) {
+            throw StateError(
+              'The drag went to ${held}s, under 5 s from ${dragFrom}s',
+            );
+          }
           await until(
             () => (clock()!.$1 - held).abs() <= 2,
             'the drag landing where its thumb showed (${held}s)',
+            seconds: 3,
           );
           steps.add('drag released at ${held}s: ${time()}');
           await d.tap(find.byKey(const Key('player_expand')));

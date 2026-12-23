@@ -24,6 +24,7 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/flac.dart';
+import 'package:ggtts_app/live_read_feeder.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 
 import 'clip_fixtures.dart';
@@ -1655,6 +1656,96 @@ void main() {
       d.record.notes.add('back on ${model.id}: "$clipVoice" chosen again');
     });
   }, timeout: const Duration(minutes: 60));
+
+  // Moves inside a live read (#1396): back, a move while paused, many moves
+  // while playing, forward to the newest frame, and into the last 50 ms once
+  // generation has ended. The read must still end on its own.
+  flow('live-move', (d) async {
+    await d.ready();
+    await d.enterText(storyText);
+    final page = d.tester.state(find.byType(ReadPage)) as LiveReadMoves;
+    final moves = <Map<String, Object?>>[];
+    LiveMove? last;
+    Future<LiveMove?> move(String what, int target) async {
+      final moved = await d.tester.runAsync(() => page.moveLiveRead(target));
+      final before = moved == null
+          ? null
+          : last == null
+          ? moved.outputFrames
+          : last!.sample + (moved.outputFrames - last!.outputFrames);
+      moves.add({
+        'what': what,
+        'target': target,
+        'before': before,
+        'after': moved?.sample,
+        'output_frames': moved?.outputFrames,
+        'generation_ended': moved?.generationEnded,
+      });
+      if (moved != null) last = moved;
+      return moved;
+    }
+
+    Future<void> wait(int ms) => d.tester.runAsync(
+      () => Future<void>.delayed(Duration(milliseconds: ms)),
+    );
+    Future<void> togglePause(String tooltip) async {
+      var control = find.byTooltip(tooltip);
+      if (!d.shown(control)) control = find.text(tooltip);
+      if (!d.shown(control)) {
+        throw StateError('No "$tooltip" control during the read');
+      }
+      await d.tap(control.first);
+    }
+
+    const rate = 24000;
+    var flushes = 0;
+    final read = await d.speak(
+      'live move',
+      whilePlaying: () async {
+        await wait(3000);
+        if (await move('back to 1 s', rate) == null) {
+          throw StateError('The live read refused its first move');
+        }
+        flushes++;
+        await wait(1500);
+        await togglePause('Pause');
+        await wait(1000);
+        if (await move('while paused, to 2 s', 2 * rate) == null) {
+          throw StateError('A move while paused was refused');
+        }
+        flushes++;
+        await wait(1000);
+        await togglePause('Resume');
+        await wait(2000);
+        for (var i = 0; i < 20; i++) {
+          final from = last!.sample;
+          if (await move('repeat ${i + 1}', from + rate ~/ 4) != null) {
+            flushes++;
+          }
+          await wait(300);
+        }
+        var forward = await move('forward to the newest frame', 1 << 40);
+        flushes++;
+        final clock = Stopwatch()..start();
+        while (forward == null || !forward.generationEnded) {
+          if (clock.elapsed > const Duration(minutes: 5)) {
+            throw StateError('Generation did not end within 5 minutes');
+          }
+          await wait(3000);
+          forward = await move('forward, waiting for the end', 1 << 40);
+          flushes++;
+        }
+        final end = forward.sample;
+        final tail = await move('into the last 50 ms', end - rate ~/ 20);
+        if (tail == null) throw StateError('The move to the end was refused');
+        flushes++;
+      },
+    );
+    d.record.notes.add('live-move flushes while playing: $flushes');
+    d.record.notes.add('live-move moves: ${jsonEncode(moves)}');
+    d.record.notes.add('live-move read ended: ${read['ended']}');
+    d.mustComplete(read);
+  });
 
   flow('stop-and-speak-again', (d) async {
     await d.ready();

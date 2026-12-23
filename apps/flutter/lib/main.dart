@@ -1906,6 +1906,12 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
 
 /// Read-only test observation of the saved player's completed handoff.
 @visibleForTesting
+/// Moves inside a live read (#1396); the reader's controls are #1397's.
+abstract interface class LiveReadMoves {
+  /// Moves the live read to stream sample [sample]; null if it cannot move.
+  Future<LiveMove?> moveLiveRead(int sample);
+}
+
 abstract interface class ReplayHandoffObservation {
   int get readIdForTesting;
   (int, Duration)? get replayHandoffForTesting;
@@ -1929,7 +1935,7 @@ abstract interface class ReplayHandoffObservation {
 }
 
 class _ReadPageState extends State<ReadPage>
-    implements ReplayHandoffObservation {
+    implements ReplayHandoffObservation, LiveReadMoves {
   @override
   int get readIdForTesting => _queueReadId;
   @override
@@ -2167,7 +2173,7 @@ class _ReadPageState extends State<ReadPage>
   /// Moves the live read to stream sample [sample]: forward no further than
   /// the newest whole frame on file. The reply is where it plays from, or
   /// null if this read cannot move. Its controls are #1397's.
-  @visibleForTesting
+  @override
   Future<LiveMove?> moveLiveRead(int sample) async {
     final feeder = _liveFeeder;
     if (feeder == null) return null;
@@ -2176,7 +2182,11 @@ class _ReadPageState extends State<ReadPage>
       feeder.send({'move': sample, 'reply': reply.sendPort});
       final answer = await reply.first.timeout(const Duration(seconds: 5));
       if (answer is! Map || answer['sample'] is! int) return null;
-      return LiveMove(answer['sample'] as int, answer['outputFrames'] as int);
+      return LiveMove(
+        answer['sample'] as int,
+        answer['outputFrames'] as int,
+        generationEnded: answer['ended'] == true,
+      );
     } on TimeoutException {
       return null;
     } finally {

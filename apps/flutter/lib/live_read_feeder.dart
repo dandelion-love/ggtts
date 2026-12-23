@@ -166,7 +166,14 @@ enum FeedState {
 
 /// Where a move put the listener.
 class LiveMove {
-  const LiveMove(this.sample, this.outputFrames);
+  const LiveMove(
+    this.sample,
+    this.outputFrames, {
+    this.generationEnded = false,
+  });
+
+  /// Whether generation had ended at the move, so forward reached the end.
+  final bool generationEnded;
 
   /// The stream sample the output plays next.
   final int sample;
@@ -201,6 +208,9 @@ class LiveReadFeeder {
 
   /// The unwritten samples held; never more than one frame (AC5).
   int get heldSamples => _tail.length;
+
+  /// Whether generation has ended.
+  bool get ended => _ended;
 
   /// Whether a move has taken the output from the read.
   bool get active => _producer != null;
@@ -492,7 +502,11 @@ void liveFeederEntry(Map<String, Object?> start) {
       reply?.send(
         moved == null
             ? {'refused': true}
-            : {'sample': moved.sample, 'outputFrames': moved.outputFrames},
+            : {
+                'sample': moved.sample,
+                'outputFrames': moved.outputFrames,
+                'ended': feeder.ended,
+              },
       );
       pump();
     } else if (message['end'] == true) {

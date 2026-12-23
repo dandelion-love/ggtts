@@ -22,6 +22,8 @@ internal interface ControlledPcmSink {
     fun recoveryProbe(): RecoveryProbe? = null
     fun flush()
     fun release()
+    /** Frames the output must hold after a flush before it starts playing; 0 if it plays at once (#1397). */
+    fun startFrames(): Int = 0
 }
 
 /** Frames the software queue holds before a write is refused: 20 s of mono PCM, at most 960,000 samples (3.84 MB).
@@ -264,6 +266,9 @@ internal class ControlledPcmSession(
             played
         } catch (e: Throwable) { invalidate(); throw e }
     }
+
+    /** Frames the sink must hold after a flush before it starts (#1397). */
+    @Synchronized fun startFrames(session: Long): Long = requireSession(session).startFrames().toLong()
 
     /** A stop discards remaining audio, queued or written; it never confirms presentation. */
     @Synchronized fun stop(session: Long) {

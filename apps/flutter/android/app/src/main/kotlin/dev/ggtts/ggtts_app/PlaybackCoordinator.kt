@@ -116,6 +116,12 @@ internal class PlaybackCoordinator(
         } catch (error: Throwable) { trace("flush failed: ${error.javaClass.simpleName}"); failed = true; -1 }
     }
 
+    /** Frames the output must hold after a flush before it starts, or -1 (#1397). */
+    @Synchronized fun startFrames(session: Long): Long {
+        if (!valid(session)) return -1
+        return runCatching { bridge!!.startFrames(inner) }.getOrDefault(-1)
+    }
+
     /** Hands the output to a new producer for a move (#1396) and returns its number, or -1. Writes are admitted under
      *  this same lock, so once it returns no write from an earlier producer can land: a [flush] after it drops all of
      *  theirs. */

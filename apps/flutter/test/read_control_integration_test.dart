@@ -3343,6 +3343,59 @@ void main() {
 
     for (final locale in [null, DisplayLanguage.hongKong.locale]) {
       final language = locale == null ? 'English' : 'Hong Kong Chinese';
+      final english = locale == null;
+      testWidgets('#1397: in $language, the page shows a live read kept with '
+          'a notice, and a live playback failure, in their own words', (
+        tester,
+      ) async {
+        final harness = await Harness.start(
+          tester,
+          locale: locale,
+          realPending: true,
+        );
+        // The status line is on the full reader, under its Speak button.
+        final speak = find.widgetWithText(
+          FilledButton,
+          english ? 'Speak' : '朗讀',
+        );
+        Future<void> read(int count) async {
+          await waitUntil(
+            harness,
+            () =>
+                speak.evaluate().isNotEmpty &&
+                tester.widget<FilledButton>(speak).onPressed != null,
+          );
+          await tester.ensureVisible(speak);
+          await tester.tap(speak);
+          await tester.pump();
+          await harness.waitFor('worker', count: count);
+        }
+
+        try {
+          await read(1);
+          harness.worker!.send('kept-notice');
+          await harness.waitText(
+            english
+                ? 'Playback stopped before the end. The read is ready to save.'
+                : '播放在朗讀完結前停止。朗讀已可儲存。',
+          );
+          await read(2);
+          harness.worker!.send('live-failed');
+          await harness.waitText(
+            english
+                ? 'Playback stopped working, so the read ended. Start it again.'
+                : '播放出現問題，朗讀已結束。請重新開始朗讀。',
+          );
+          // The read's cleanup finishes before the page closes.
+          await waitUntil(
+            harness,
+            () => tester.widget<FilledButton>(speak).onPressed != null,
+          );
+        } finally {
+          await harness.close();
+        }
+      });
+
       testWidgets('#1397 AC1, AC2, AC4: during a live read in $language, back, '
           'forward and dragging move within the part made, and the slider '
           'shows and names the ready range', (tester) async {
@@ -4475,6 +4528,22 @@ void Function(Map<String, Object?>) makePendingRender(
         pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
         if (replayTesting) parent.send({'adaptiveSafe': true});
         parent.send({'done': true, 'token': pending.finish()});
+      } else if (command == 'kept-notice') {
+        // Playback stopped short after a move; the read is kept (#1397).
+        final pending = await SavedReads(
+          Directory(request['library'] as String),
+        ).begin(text: request['text'] as String, options: {});
+        pending.append(Pcm(Float32List.fromList([0.1, -0.1]), 24000));
+        parent.send({
+          'done': true,
+          'token': pending.finish(),
+          'notice': readEndedShortNotice,
+        });
+      } else if (command == 'live-failed') {
+        // As the worker reports a feeder failure after a move (#1397).
+        parent.send({
+          'error': '${const LivePlaybackFailed('Audio output stalled.')}',
+        });
       } else if (command == 'unsupported') {
         parent.send({'error': 'planted failure'});
       } else if (command is String && command.startsWith('interrupt:')) {

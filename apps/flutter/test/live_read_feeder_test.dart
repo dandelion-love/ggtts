@@ -36,6 +36,9 @@ class FakeOutput implements LiveFeedOutput {
   /// The read's own push, as the worker makes it.
   int push(Float32List samples) => pushAs(0, samples) < 0 ? -10 : 0;
 
+  int start = 0;
+  @override
+  int startFrames() => start;
   @override
   int stop() {
     stopped = true;
@@ -136,6 +139,58 @@ void main() {
       expect(output.push(piece(0, 4)), 0);
     },
   );
+
+  group('#1397: an output that starts only once enough is queued', () {
+    test('AC9: at the end of a finished read, silence pads a short tail up '
+        'to the start threshold, once', () {
+      output.start = 3000;
+      generate(8192);
+      feeder.end();
+      feeder.move(8192 - 1000);
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(3000));
+      expect(output.queue.take(1000), [
+        for (var i = 8192 - 1000; i < 8192; i++) heard(i),
+      ]);
+      expect(output.queue.skip(1000), everyElement(0.0));
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(3000), reason: 'padded once');
+    });
+
+    test('an output that has played since the move gets no pad', () {
+      output.start = 3000;
+      generate(8192);
+      feeder.move(0);
+      feeder.pump();
+      output.play(8192 - 1000);
+      feeder.end();
+      expect(feeder.pump(), FeedState.done);
+      expect(output.queue, hasLength(1000));
+    });
+
+    test('a threshold of 0 needs no pad', () {
+      generate(8192);
+      feeder.end();
+      feeder.move(8192 - 1000);
+      feeder.pump();
+      expect(output.queue, hasLength(1000));
+    });
+
+    test('AC10: caught up with less than the threshold queued is waiting to '
+        'start, whatever the threshold', () {
+      generate(4 * 4096);
+      expect(feeder.waitingToStart(unknown: 0), isFalse, reason: 'no move');
+      feeder.move(0);
+      feeder.pump();
+      output.start = 24000; // a 1 s buffer
+      expect(feeder.waitingToStart(unknown: 0), isTrue);
+      output.start = 4 * 4096; // exactly what is queued: it starts
+      expect(feeder.waitingToStart(unknown: 0), isFalse);
+      output.start = -1;
+      expect(feeder.waitingToStart(unknown: 24000), isTrue);
+      expect(feeder.waitingToStart(unknown: 100), isFalse);
+    });
+  });
 
   group('AC2: a move plays from any sample in whole frames', () {
     test(

@@ -38,6 +38,8 @@ const _attaches = 12;
 // Samples a track needs queued before it starts after a flush, as an
 // Android track needs its start threshold; and whether it has started.
 const _minFill = 13, _started = 14;
+// Samples the output's queue holds; 0 for [_capacity].
+const _room = 15;
 
 /// The sample value the fake engine generates at stream sample [k], as int16.
 int expected(int k) => (k * 7919) % 20001 - 10000;
@@ -53,7 +55,8 @@ class SharedOutput
         ProducerHandover,
         FlushablePlayback,
         PlaybackHandoffSource,
-        StoppablePlayback {
+        StoppablePlayback,
+        StartThresholdPlayback {
   SharedOutput(int address)
     : _h = Pointer<Int64>.fromAddress(address),
       _q = Pointer<Float>.fromAddress(address + _header * 8),
@@ -77,6 +80,7 @@ class SharedOutput
 
   int get _queued => _h[_tail] - math.max(_h[_head], _h[_flushTo]);
   bool get _down => _h[_interrupted] == 1;
+  int get _roomFor => _h[_room] > 0 ? _h[_room] : _capacity;
 
   void _append(Float32List samples, int n) {
     final tail = _h[_tail];
@@ -97,7 +101,7 @@ class SharedOutput
     if (_down || _h[_state] == 3) return -3;
     if (_h[_producer] != 0) return producerReplaced;
     if (_h[_state] == 2) return -2;
-    if (_queued + samples.length > _capacity) return -1;
+    if (_queued + samples.length > _roomFor) return -1;
     _append(samples, samples.length);
     return 0;
   }
@@ -108,7 +112,7 @@ class SharedOutput
     if (producer != _h[_producer]) return producerReplaced;
     if (_down || _h[_state] == 3) return -3;
     if (_h[_state] == 2) return -2;
-    final n = math.min(samples.length, _capacity - _queued);
+    final n = math.min(samples.length, _roomFor - _queued);
     _append(samples, n);
     return n;
   }
@@ -150,6 +154,8 @@ class SharedOutput
   int release() => 0;
   @override
   int queuedFrames() => _queued;
+  @override
+  int startFrames() => _h[_minFill];
 
   // A flush drops the queued frames from the count, as on Android.
   @override
@@ -333,6 +339,7 @@ class _Read {
     int gapMs = 0,
     int tailMs = 0,
     int minFill = 0,
+    int room = 0,
   }) async {
     final root = await Directory.systemTemp.createTemp('ggtts-e2e-');
     final address = SharedOutput.allocate(android: android, speed: playPerTick);
@@ -340,6 +347,7 @@ class _Read {
     final exit = ReceivePort();
     final read = _Read._(SharedOutput(address), address, root, events, exit);
     read.output.set(_minFill, minFill);
+    read.output.set(_room, room);
     // The read's first output starts as soon as it has audio.
     read.output.set(_started, 1);
     events.listen((message) {
@@ -447,6 +455,7 @@ void main() {
       int gapMs = 0,
       int tailMs = 0,
       int minFill = 0,
+      int room = 0,
     }) => _Read.start(
       pieces: pieces,
       pieceMs: pieceMs,
@@ -457,6 +466,7 @@ void main() {
       gapMs: gapMs,
       tailMs: tailMs,
       minFill: minFill,
+      room: room,
     );
     Future<void> generationEnded(_Read read) => read.until(
       () => read.messages.any((m) => m['generationEnded'] == true),
@@ -827,6 +837,108 @@ void main() {
           final outcome = await read.end();
           expect(outcome, containsPair('done', true), reason: '$outcome');
           expect(outcome.containsKey('notice'), isFalse);
+        } finally {
+          await read.close();
+        }
+      });
+
+      for (final moved in [false, true])
+        test(
+          'AC11: an interruption after the last piece, before the engine '
+          'returns, ends the read with its cause${moved ? ', after a move' : ''}',
+          () async {
+            final read = await start(
+              pieces: 6,
+              pieceMs: 20,
+              playPerTick: 24,
+              tailMs: 1500,
+            );
+            try {
+              await read.until(
+                () => read.output.get(_generated) >= 6,
+                what: 'the last piece',
+              );
+              if (moved) expect(await read.move(0), isNotNull);
+              read.output.set(_interrupted, 1);
+              final outcome = await read.end();
+              expect(
+                outcome.containsKey('stopped'),
+                isFalse,
+                reason: '$outcome',
+              );
+              expect(
+                outcome['error'],
+                contains('Android audio was interrupted (test).'),
+                reason: '$outcome',
+              );
+            } finally {
+              await read.close();
+            }
+          },
+        );
+
+      test('AC10: with a 1 s start threshold, a move that leaves 0.7 s '
+          'queued waits for the next pieces: not a stall', () async {
+        // The track holds 24,000 samples (1 s) before it starts. A move to
+        // the start leaves 7 pieces (0.7 s) queued, and the next piece takes
+        // 0.8 s, longer than the 0.3 s stall limit.
+        final read = await start(
+          pieces: 12,
+          pieceMs: 20,
+          stallMs: 300,
+          gapAfter: 7,
+          gapMs: 800,
+          minFill: 24000,
+          room: 48000,
+        );
+        try {
+          await read.until(
+            () => read.output.get(_generated) >= 7,
+            what: '7 pieces',
+          );
+          expect(await read.move(0), isNotNull);
+          await read.until(
+            () => read.output.queuedFrames() >= 7 * _pieceSamples,
+            what: 'the feeder pushing from the move',
+          );
+          expect(read.output.get(_started), 0);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome.containsKey('notice'), isFalse);
+        } finally {
+          await read.close();
+        }
+      });
+
+      test('AC9: a move to the last moment of a finished read, on a track '
+          'that starts only once enough is queued, plays it and ends as '
+          'finished', () async {
+        final read = await start(
+          pieces: 8,
+          pieceMs: 2,
+          stallMs: 300,
+          minFill: 4800,
+        );
+        try {
+          await generationEnded(read);
+          await read.until(
+            () => read.output.queuedFrames() == 0,
+            what: 'the read playing out',
+          );
+          const total = 8 * _pieceSamples;
+          final heardBefore = read.output.get(_heard);
+          final at = read.clock.elapsed;
+          expect(await read.move(total - 1000), isNotNull);
+          final outcome = await read.end();
+          expect(outcome, containsPair('done', true), reason: '$outcome');
+          expect(outcome.containsKey('notice'), isFalse, reason: '$outcome');
+          endsWithin(read, at, const Duration(seconds: 2));
+          final after = read.output.heardSamples().sublist(heardBefore);
+          expect(after.sublist(0, 1000), [
+            for (var k = total - 1000; k < total; k++) expected(k),
+          ]);
+          // The rest is the silence that let the track start.
+          expect(after.sublist(1000), everyElement(0));
         } finally {
           await read.close();
         }

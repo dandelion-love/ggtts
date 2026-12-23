@@ -534,35 +534,45 @@ Future<void> renderWithSession(
     }
   }
 
-  // Set when every sample is on file but playback stopped short of the end
-  // after a move: the read is kept, with this notice (#1397).
+  // See [readEndedShortNotice].
   String? endNotice;
-  // After a move the feeder stops the output when it fails or the output
-  // sticks; the read then ends with the feeder's reason, not as a Stop
-  // (#1397). Any stop asks: the worker may see the output stopped before its
-  // own push is refused, such as right after a move or after the last piece.
-  Future<void> Function() feederFailureIsTheOutcome(
-    Future<void> Function() read,
-  ) => () async {
-    try {
-      await read();
-    } on Exception catch (error) {
-      final stopped =
-          error is ReadStopped ||
-          error is ResidentStopped ||
-          (error is GgttsException && error.code == -5);
-      if (stopped && feeder != null) {
-        final failure = await feeder!.failureAfterMove(
-          wait: const Duration(milliseconds: 200),
-        );
-        if (failure != null) throw LivePlaybackFailed(failure);
-      }
-      rethrow;
-    }
-  };
+  // A stop's cause is the outcome, when it has one (#1397). After a move the
+  // feeder stops the output when it fails or the output sticks; the read then
+  // ends with the feeder's reason, not as a Stop. Any stop asks: the worker
+  // may see the output stopped before its own push is refused, such as right
+  // after a move or after the last piece. Then the output itself is asked: a
+  // call or another app's audio leaves Android's output interrupted, and its
+  // state names the cause (AC11).
+  Future<void> Function() stopCauseIsTheOutcome(Future<void> Function() read) =>
+      () async {
+        try {
+          await read();
+        } on Exception catch (error) {
+          final stopped =
+              error is ReadStopped ||
+              error is ResidentStopped ||
+              (error is GgttsException && error.code == -5);
+          if (stopped && feeder != null) {
+            final failure = await feeder!.failureAfterMove(
+              wait: const Duration(milliseconds: 200),
+            );
+            if (failure != null) throw LivePlaybackFailed(failure);
+          }
+          if (stopped && audioAttached) {
+            Object? cause;
+            try {
+              audio.state();
+            } catch (interruption) {
+              cause = interruption;
+            }
+            if (cause != null) throw cause;
+          }
+          rethrow;
+        }
+      };
 
   await runReadOutcome(
-    generate: feederFailureIsTheOutcome(() async {
+    generate: stopCauseIsTheOutcome(() async {
       if (!silent) {
         final fixedPrebuffer =
             request['playbackPrebufferMs'] ?? request['trialPrebufferMs'] ?? 0;
@@ -1229,6 +1239,8 @@ String completedReadStatus({
     ? 'Render complete'
     : notice ?? 'Ready to save';
 
+/// Every sample is on file but playback stopped short of the end after a
+/// move: the read is kept, with this notice (#1397).
 const readEndedShortNotice =
     'Playback stopped before the end. The read is ready to save.';
 

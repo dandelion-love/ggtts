@@ -89,6 +89,14 @@ abstract interface class StoppablePlayback {
   int stop();
 }
 
+/// An output that stays silent after a flush until it holds enough audio, as
+/// an Android track waits for its start threshold (#1397).
+abstract interface class StartThresholdPlayback {
+  /// Frames needed before playback starts after a flush: 0 if it starts at
+  /// once, negative if unknown.
+  int startFrames();
+}
+
 /// Handing a read's output to a new producer, for a move (#1396). Pushes are
 /// admitted one at a time, so once [takeProducer] returns no push from an
 /// earlier producer lands, and a flush after it leaves only the new
@@ -198,7 +206,8 @@ class PlaybackSession
         BufferedReadPlayback,
         FlushablePlayback,
         ProducerHandover,
-        StoppablePlayback {
+        StoppablePlayback,
+        StartThresholdPlayback {
   PlaybackSession._(this.id, this._native);
   final int id;
   final AudioSession? _native;
@@ -358,6 +367,19 @@ class PlaybackSession
   int resume() => _native?.resume() ?? _callInt('resume', '(J)I', [id]);
   @override
   int stop() => _native?.stop() ?? _callInt('stop', '(J)I', [id]);
+
+  // Desktop plays whatever its ring holds; an Android track waits for its
+  // start threshold.
+  @override
+  int startFrames() {
+    if (_native != null) return 0;
+    try {
+      return _call('startFrames', '(J)J', [id]);
+    } catch (_) {
+      return -1;
+    }
+  }
+
   @override
   int release() => _native?.release() ?? _callInt('release', '(J)I', [id]);
   @override

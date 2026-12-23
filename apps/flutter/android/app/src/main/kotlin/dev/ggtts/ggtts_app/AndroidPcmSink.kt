@@ -7,6 +7,7 @@ import android.media.AudioTimestamp
 import android.os.Handler
 import android.os.Looper
 import android.media.AudioTrack
+import android.os.Build
 
 /**
  * AudioTrack adapter for Flutter playback.
@@ -44,6 +45,11 @@ internal class AndroidPcmSink(
         }
         track.addOnRoutingChangedListener(routeListener, Handler(Looper.getMainLooper()))
     }
+
+    /** After a flush the track stays silent until this much is written: its start threshold from Android 12,
+     *  before that its whole buffer (#1397). */
+    override fun startFrames(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) track.startThresholdInFrames else track.bufferSizeInFrames
 
     override fun play() { track.play() }
     override fun pause() { track.pause() }

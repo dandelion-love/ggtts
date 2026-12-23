@@ -1,7 +1,12 @@
-//! The VoxCPM profile's redraws and not-spoken flags are the same through every scheduler. One story, with a silent
-//! first draw (redrawn), a runaway first draw (kept), a chunk silent on every draw (kept and named) and a clean chunk,
-//! is rendered `sequential`, `overlapped`, `batched` (whole and carried decodes) and incrementally. Each gives the
-//! same kept draws, verdicts, samples and not-spoken chunks as `sequential`.
+//! The VoxCPM profile's redraws and not-spoken flags are the same through every scheduler. A story of four
+//! paragraphs carries four planted chunks: a silent first draw (redrawn), a runaway first draw (kept), a chunk silent
+//! on every draw (kept and named) and a clean chunk. The plan is rotated through all four orders, so each plant meets
+//! the first chunk, the last and a batch boundary. Each order is rendered `sequential`, `overlapped`, `batched` (whole
+//! and carried decodes), and incrementally both sequential and batched. Each gives the kept draws, verdicts and
+//! not-spoken chunks the plants call for, and the samples `sequential` gives.
+//!
+//! Not covered: a batched row whose draw stops early while the others run on. The latent fake stops every row at its
+//! own length, so no plant here makes one row of a pass end before the rest are judged.
 
 use ggtts_core::audio::Verdict;
 use ggtts_core::engine::Engine;
@@ -13,7 +18,6 @@ use ggtts_core::pipeline::{
     RenderOptions, StorySeeds,
 };
 use ggtts_core::planning::PlanningChoice;
-use ggtts_core::profile::Profile;
 use ggtts_core::trace::NullEvents;
 use ggtts_fake::latent::{LatentFake, Plant};
 
@@ -24,21 +28,41 @@ const PARAS: [&str; 4] = [
     "跟住就返屋企食飯。",
 ];
 
+/// The plants, and what each chunk must come out as: redraws, the first draw's verdict, the kept draw's verdict.
+const PLANTS: [&[Plant]; 4] = [
+    &[Plant::Silent, Plant::Clean],
+    &[Plant::Runaway, Plant::Clean],
+    &[Plant::Silent],
+    &[Plant::Clean],
+];
+type Outcome = (u32, Option<Verdict>, Option<Verdict>);
+const OUTCOMES: [Outcome; 4] = [
+    (1, Some(Verdict::Silent), None),
+    (0, Some(Verdict::Runaway), Some(Verdict::Runaway)),
+    (2, Some(Verdict::Silent), Some(Verdict::Silent)),
+    (0, None, None),
+];
+/// The plant that is silent on every draw.
+const NEVER_SPOKEN: usize = 2;
+
 fn story() -> Vec<String> {
     PARAS.iter().map(|s| s.to_string()).collect()
 }
 
-/// The VoxCPM profile with no batch balancing, so every scheduler plans one chunk a paragraph.
-fn profile() -> Profile {
-    VOXCPM_PROFILE
+/// Paragraph `i` of order `r` carries plant `(i + r) % 4`.
+fn plant_of(r: usize, i: usize) -> usize {
+    (i + r) % PLANTS.len()
 }
 
-fn engine(rows: usize) -> LatentFake {
-    LatentFake::new(rows).with_profile(profile()).planted(&[
-        (PARAS[0], &[Plant::Silent, Plant::Clean]),
-        (PARAS[1], &[Plant::Runaway, Plant::Clean]),
-        (PARAS[2], &[Plant::Silent]),
-    ])
+fn engine(r: usize, rows: usize) -> LatentFake {
+    let plants: Vec<(&str, &[Plant])> = (0..PARAS.len()).map(|i| (PARAS[i], PLANTS[plant_of(r, i)])).collect();
+    LatentFake::new(rows).with_profile(VOXCPM_PROFILE).planted(&plants)
+}
+
+fn expected(r: usize) -> (Vec<Outcome>, Vec<bool>) {
+    let outcomes = (0..PARAS.len()).map(|i| OUTCOMES[plant_of(r, i)]).collect();
+    let flags = (0..PARAS.len()).map(|i| plant_of(r, i) == NEVER_SPOKEN).collect();
+    (outcomes, flags)
 }
 
 fn render(e: &mut LatentFake, scheduler: &str, batch_decode: &str) -> Read {
@@ -56,12 +80,16 @@ fn render(e: &mut LatentFake, scheduler: &str, batch_decode: &str) -> Read {
     render_plan(e, &chunks, &seeds, &mut DurationJudge, &opts, obs, Output::Whole).unwrap()
 }
 
-/// What a scheduler must agree on, chunk by chunk: redraws, the first and final verdicts, and the samples.
-fn outcome(r: &Read) -> Vec<(u32, Option<Verdict>, Option<Verdict>)> {
+fn outcome(r: &Read) -> Vec<Outcome> {
     r.chunks
         .iter()
         .map(|c| (c.redraws, c.first_draw_defect, c.final_defect))
         .collect()
+}
+
+fn flags(r: &Read) -> Vec<bool> {
+    let named: Vec<usize> = r.not_spoken().map(|c| c.i).collect();
+    (0..r.chunks.len()).map(|i| named.contains(&i)).collect()
 }
 
 fn bits(s: &[f32]) -> Vec<u32> {
@@ -69,46 +97,33 @@ fn bits(s: &[f32]) -> Vec<u32> {
 }
 
 #[test]
-fn every_scheduler_redraws_and_names_the_same_chunks() {
-    let sequential = render(&mut engine(1), "sequential", "auto");
-    assert_eq!(
-        outcome(&sequential),
-        vec![
-            (1, Some(Verdict::Silent), None),
-            (0, Some(Verdict::Runaway), Some(Verdict::Runaway)),
-            (2, Some(Verdict::Silent), Some(Verdict::Silent)),
-            (0, None, None),
-        ],
-        "the plants land as planted"
-    );
-    assert_eq!(sequential.not_spoken().map(|c| c.i).collect::<Vec<_>>(), vec![2]);
-    for (scheduler, decode, rows) in [
-        ("overlapped", "auto", 1),
-        ("batched", "whole", 3),
-        ("batched", "carried", 3),
-    ] {
-        let mut e = engine(rows);
-        e.decoder.carried = decode == "carried";
-        let r = render(&mut e, scheduler, decode);
-        let what = format!("{scheduler} {decode}");
-        assert_eq!(outcome(&r), outcome(&sequential), "{what}");
-        assert_eq!(bits(&r.samples), bits(&sequential.samples), "{what}");
-        assert_eq!(r.not_spoken().map(|c| c.i).collect::<Vec<_>>(), vec![2], "{what}");
+fn every_scheduler_redraws_and_names_the_same_chunks_in_every_order() {
+    for r in 0..PLANTS.len() {
+        let (outcomes, named) = expected(r);
+        let sequential = render(&mut engine(r, 1), "sequential", "auto");
+        assert_eq!(outcome(&sequential), outcomes, "order {r}: the plants land as planted");
+        assert_eq!(flags(&sequential), named, "order {r}");
+        for (scheduler, decode, rows) in [
+            ("overlapped", "auto", 1),
+            ("batched", "whole", 3),
+            ("batched", "carried", 3),
+        ] {
+            let mut e = engine(r, rows);
+            e.decoder.carried = decode == "carried";
+            let read = render(&mut e, scheduler, decode);
+            let what = format!("order {r}, {scheduler} {decode}");
+            assert_eq!(outcome(&read), outcomes, "{what}");
+            assert_eq!(bits(&read.samples), bits(&sequential.samples), "{what}");
+            assert_eq!(flags(&read), named, "{what}");
+        }
     }
 }
 
-#[test]
-fn an_incremental_read_streams_and_flags_what_a_sequential_one_does() {
-    let mut reference = engine(1);
-    let plan = plan_story(reference.profile(), &story()).unwrap();
-    let opts = RenderOptions::for_profile(reference.profile());
-    let mut expected = Vec::new();
-    render_story_streamed(&mut reference, "redraws", &plan, &opts, &mut NullEvents, &mut |piece| {
-        expected.extend_from_slice(piece.samples);
-        Ok(())
-    })
-    .unwrap();
-    let mut e = engine(1);
+/// What a live read streams and flags: its PCM and each completion's not-spoken flag.
+fn incremental(r: usize, scheduler: &str, rows: usize) -> (Vec<f32>, Vec<bool>) {
+    let mut e = engine(r, rows);
+    let mut opts = RenderOptions::for_profile(e.profile());
+    opts.scheduler = scheduler.into();
     let (mut events, mut hooks) = (NullEvents, Hooks::new());
     let mut obs = Observers::new(&mut events, &mut hooks);
     let seeds = StorySeeds {
@@ -119,7 +134,7 @@ fn an_incremental_read_streams_and_flags_what_a_sequential_one_does() {
     render_incremental(
         &mut e,
         &story().join("\n"),
-        &profile(),
+        &VOXCPM_PROFILE,
         &seeds,
         &mut DurationJudge,
         &opts,
@@ -137,6 +152,27 @@ fn an_incremental_read_streams_and_flags_what_a_sequential_one_does() {
         },
     )
     .unwrap();
-    assert_eq!(flags, vec![false, false, true, false]);
-    assert_eq!(bits(&pcm), bits(&expected));
+    (pcm, flags)
+}
+
+#[test]
+fn an_incremental_read_streams_and_flags_what_a_sequential_one_does_in_every_order() {
+    for r in 0..PLANTS.len() {
+        let mut reference = engine(r, 1);
+        let plan = plan_story(reference.profile(), &story()).unwrap();
+        let opts = RenderOptions::for_profile(reference.profile());
+        let mut expected_pcm = Vec::new();
+        render_story_streamed(&mut reference, "redraws", &plan, &opts, &mut NullEvents, &mut |piece| {
+            expected_pcm.extend_from_slice(piece.samples);
+            Ok(())
+        })
+        .unwrap();
+        let (_, named) = expected(r);
+        for (scheduler, rows) in [("sequential", 1), ("batched", 3)] {
+            let (pcm, flags) = incremental(r, scheduler, rows);
+            let what = format!("order {r}, incremental {scheduler}");
+            assert_eq!(flags, named, "{what}");
+            assert_eq!(bits(&pcm), bits(&expected_pcm), "{what}");
+        }
+    }
 }

@@ -200,3 +200,71 @@ fn a_trace_recorded_before_the_silence_floor_replays() {
     assert_eq!(report.draws, 3);
     assert_eq!(report.mismatch, None);
 }
+
+/// A trace recorded before the silence floor, by a render whose text judge marked a quiet draw `lost-text`, keeps
+/// replaying: the floor would call the draw silent, the span judge passes it, and the recorded text verdict stands.
+#[test]
+fn a_pre_floor_trace_with_a_text_verdict_replays() {
+    use ggtts_core::audio::{judge_f32, Judgement, SilenceFloor};
+    use ggtts_core::hooks::Hooks;
+    use ggtts_core::pipeline::{render_plan, Judge, Observers, Output, StorySeeds};
+    use ggtts_core::profile::Profile;
+    /// The duration judge, with the first draw's text read as lost.
+    struct FirstLost(bool);
+    impl Judge for FirstLost {
+        fn judge(&mut self, profile: &Profile, samples: &[f32], sample_rate: u32, text: &str) -> Judgement {
+            let mut j = judge_f32(profile, samples, sample_rate, text);
+            if !self.0 {
+                self.0 = true;
+                j.verdict = Some(Verdict::LostText);
+            }
+            j
+        }
+    }
+    let draws: [&[f64]; 3] = [&[CLEAN], &[CLEAN], &[CLEAN]];
+    let with = |silence_floor| {
+        let script = TEXTS
+            .iter()
+            .zip(draws)
+            .map(|(t, d)| (t.to_string(), d.to_vec()))
+            .collect();
+        FakeEngine::with_profile(
+            Profile {
+                silence_floor,
+                ..VOXCPM_PROFILE
+            },
+            script,
+            HashMap::new(),
+        )
+    };
+    let mut before = with(None);
+    let opts = RenderOptions::for_profile(before.profile());
+    let mut w = JsonlEvents::new(Vec::new(), 1);
+    emit_header(&mut w, &Header::for_engine(&before, 1));
+    let mut hooks = Hooks::new();
+    let seeds = StorySeeds {
+        story_id: "redraw-on",
+        salt: &opts.seed_salt,
+    };
+    let read = render_plan(
+        &mut before,
+        &plan(),
+        &seeds,
+        &mut FirstLost(false),
+        &opts,
+        &mut Observers::new(&mut w, &mut hooks),
+        Output::Whole,
+    )
+    .unwrap();
+    assert_eq!(
+        read.chunks[0].final_defect,
+        Some(Verdict::LostText),
+        "the plant is kept"
+    );
+    let text = String::from_utf8(w.finish().unwrap()).unwrap();
+    assert!(text.contains("lost-text"));
+    let mut after = with(Some(SilenceFloor { dbfs: 0.0, spc: 0.01 }));
+    let report = replay(&mut after, &parse(&text).unwrap()).unwrap();
+    assert_eq!(report.draws, 3);
+    assert_eq!(report.mismatch, None);
+}

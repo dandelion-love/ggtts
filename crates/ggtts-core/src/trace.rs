@@ -903,8 +903,9 @@ impl crate::pipeline::Judge for RecordedReads {
         let mut j = crate::audio::judge_f32(profile, samples, sample_rate, text);
         let recorded = self.verdicts.get(self.next).cloned().flatten();
         self.next += 1;
-        // A trace recorded before the profile had its silence floor judged this draw by the span alone. Where only
-        // the floor makes it silent and the recording holds the span's verdict, replay keeps that verdict.
+        // A trace recorded before the profile had its silence floor judged this draw by the span alone (and perhaps a
+        // text judge after it). Where the floor makes it silent and the recording does not, replay judges it as it was
+        // judged then: by the span, with a recorded text verdict standing below.
         if profile.silence_floor.is_some()
             && j.verdict == Some(crate::audio::Verdict::Silent)
             && recorded.as_deref() != Some("silent")
@@ -913,10 +914,7 @@ impl crate::pipeline::Judge for RecordedReads {
                 silence_floor: None,
                 ..*profile
             };
-            let span = crate::audio::judge_f32(&span_only, samples, sample_rate, text);
-            if span.verdict.map(crate::audio::Verdict::as_str) == recorded.as_deref() {
-                j = span;
-            }
+            j = crate::audio::judge_f32(&span_only, samples, sample_rate, text);
         }
         if j.verdict.is_none() {
             j.verdict = match recorded.as_deref() {

@@ -1512,6 +1512,7 @@ class ReadPage extends StatefulWidget {
     this.offlineExportFactory,
     this.offlineBookInspector,
     this.bookExportNotice,
+    this.pendingExportForTesting,
     this.systemEngine,
     this.replayPlayerForTesting,
     this.openReaderUi,
@@ -1604,6 +1605,10 @@ class ReadPage extends StatefulWidget {
 
   /// The Android export's background notice (#1351); tests pass their own.
   final ModelDownloadNotice? bookExportNotice;
+
+  /// An Android export left to continue, as if found at start; it offers
+  /// Continue export on any platform, so a test can run the Android path.
+  final PendingBookExport? pendingExportForTesting;
 
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
@@ -3106,6 +3111,7 @@ class _ReadPageState extends State<ReadPage>
     _pollSharedText();
     _refreshPending();
     unawaited(_readKeptProfile());
+    _pendingExport = widget.pendingExportForTesting;
     if (Platform.isAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
@@ -3989,9 +3995,11 @@ class _ReadPageState extends State<ReadPage>
   Future<void> _prepare({bool offline = true}) async {
     if (!await _systemEngine.readStarted()) {
       if (mounted) {
-        setState(
-          () => _status = "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.",
-        );
+        setState(() {
+          _status = "Android's text-to-speech is reading with ggtts. Prepare the model when it ends.";
+          // A refused load is an outcome the collapsed play area shows (#1402).
+          _workStatus = true;
+        });
       }
       return;
     }
@@ -4591,6 +4599,8 @@ class _ReadPageState extends State<ReadPage>
       _busy = true;
       _error = null;
       _status = 'Choose an EPUB to export.';
+      // A prompt, not an outcome: a cancelled picker leaves no line (#1402).
+      _workStatus = false;
     });
     String? handle;
     PendingBookExport? chosen;
@@ -4732,6 +4742,9 @@ class _ReadPageState extends State<ReadPage>
             _status = 'Export stopped. Progress is kept for resuming.';
           } else {
             _error = error.toString();
+            // The error is the outcome; once it is cleared, the status still
+            // says "Exporting", so no line may show it (#1402).
+            _workStatus = false;
           }
         });
       }
@@ -4754,6 +4767,8 @@ class _ReadPageState extends State<ReadPage>
       _busy = true;
       _error = null;
       _status = 'Choose an EPUB to export.';
+      // A prompt, not an outcome: a cancelled picker leaves no line (#1402).
+      _workStatus = false;
     });
     try {
       final bookPath = widget.offlineBookPicker == null
@@ -4821,6 +4836,9 @@ class _ReadPageState extends State<ReadPage>
             _status = 'Export stopped. Progress is kept for resuming.';
           } else {
             _error = error.toString();
+            // The error is the outcome; once it is cleared, the status still
+            // says "Exporting", so no line may show it (#1402).
+            _workStatus = false;
           }
         });
       }
@@ -9096,7 +9114,9 @@ class _ReadPageState extends State<ReadPage>
                                       ),
                                     if (_pendingExport != null &&
                                         _offlineExport == null &&
-                                        Platform.isAndroid)
+                                        (Platform.isAndroid ||
+                                            widget.pendingExportForTesting !=
+                                                null))
                                       OutlinedButton.icon(
                                         key: const Key('continue_export'),
                                         onPressed:

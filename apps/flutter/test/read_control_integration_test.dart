@@ -4243,9 +4243,9 @@ class Harness {
     Size? viewSize,
     double textScale = 1,
 
-    /// What each prepare states, in place of the stand-in's: a `schema` and
-    /// `capabilities`.
-    Map<String, Object?> Function()? model,
+    /// What a prepare of a load document states, in place of the stand-in's:
+    /// a `schema` and `capabilities`.
+    Map<String, Object?> Function(Map<String, Object?> document)? model,
     Map<String, Object?>? savedSettings,
     List<PublishedModel>? catalog,
     bool collapseModelWhenReady = false,
@@ -4347,7 +4347,7 @@ class Harness {
               'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
             )
           : model != null
-          ? model()
+          ? model(doc)
           : {
               'stream_evidence': follow || followGeneration || followHandoff,
               'schema':

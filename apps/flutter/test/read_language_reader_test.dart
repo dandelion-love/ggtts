@@ -197,7 +197,7 @@ void main() {
           savedSettings: {
             'load': {'model': id},
           },
-          model: () =>
+          model: (_) =>
               _model(speaking(compared ? released : releasedUnchecked)),
         );
         try {
@@ -238,7 +238,7 @@ void main() {
           savedSettings: {
             'load': {'model': id},
           },
-          model: () => _model(speaksOne),
+          model: (_) => _model(speaksOne),
         );
         try {
           expect(find.byKey(_control), findsNothing, reason: id);
@@ -258,7 +258,7 @@ void main() {
     final harness = await Harness.start(
       tester,
       catalog: _releases,
-      model: () => _model(speaking(releasedUnchecked)),
+      model: (_) => _model(speaking(releasedUnchecked)),
     );
     try {
       final plain = await _read(harness);
@@ -292,7 +292,7 @@ void main() {
           'load': {'model': 'hk-cantonese-1.7b', 'language': 'en'},
           'render': {'read_language': 'ja'},
         },
-        model: () => _model(speaking(releasedUnchecked)),
+        model: (_) => _model(speaking(releasedUnchecked)),
       );
       try {
         // The load answers, and a saved language of a read is not one.
@@ -319,7 +319,7 @@ void main() {
       savedSettings: {
         'load': {'model': 'hk-cantonese-1.7b', 'language': 'auto'},
       },
-      model: () => _model(speaking(released)),
+      model: (_) => _model(speaking(released)),
     );
     try {
       expect(_shows('No language set'), findsOneWidget);
@@ -338,7 +338,7 @@ void main() {
     final harness = await Harness.start(
       tester,
       savedSettings: _own,
-      model: () => _model(speaking(threeChinese)),
+      model: (_) => _model(speaking(threeChinese)),
     );
     try {
       expect(_shows('Cantonese'), findsOneWidget);
@@ -394,7 +394,7 @@ void main() {
           catalog: _releases,
           savedSettings: settings,
           readerUi: () async => _MemoryUi({'read_language': choice}),
-          model: () => _model(speaking(model)),
+          model: (_) => _model(speaking(model)),
         );
         try {
           final words = language == DisplayLanguage.english ? english : chinese;
@@ -435,7 +435,7 @@ void main() {
           'load': {'model': 'hk-cantonese-kitten-tq1'},
         },
         readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-        model: () => _model(speaksOne),
+        model: (_) => _model(speaksOne),
       );
       try {
         final (words, anyway, cancel) = language == DisplayLanguage.english
@@ -477,7 +477,7 @@ void main() {
         'load': {'model': 'hk-cantonese-kitten-tq1'},
       },
       readerUi: () async => ui,
-      model: () => model,
+      model: (_) => model,
     );
     final anyway = find.byKey(const Key('language_read_anyway'));
     try {
@@ -523,7 +523,7 @@ void main() {
         tester,
         catalog: _releases,
         readerUi: () async => SettingsStore(file),
-        model: () => _model(speaking(released)),
+        model: (_) => _model(speaking(released)),
       );
       for (var i = 0; i < 100 && _field(tester).onChanged == null; i++) {
         await harness.tick();
@@ -553,6 +553,35 @@ void main() {
     }
   });
 
+  testWidgets('no load is asked for with the choice, so none reaches the voice '
+      "prepared for Android's text-to-speech", (tester) async {
+    final loads = <String>[];
+    final harness = await Harness.start(
+      tester,
+      catalog: _releases,
+      readerUi: () async => _MemoryUi({'read_language': 'ko'}),
+      model: (document) {
+        loads.add(jsonEncode(document));
+        return _model(speaking(released));
+      },
+    );
+    try {
+      await _settle(harness);
+      expect(_sent(await _read(harness)), 'ko');
+      await _changeSettings(harness, {
+        'load': {'model': 'hk-cantonese-0.6b'},
+      });
+      await harness.waitSpeakReady();
+      expect(_sent(await _read(harness)), 'ko');
+      expect(loads, hasLength(greaterThanOrEqualTo(2)));
+      for (final load in loads) {
+        expect(load, isNot(contains('language')));
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets(
     'a read asked for before the stored choice is known waits for it',
     (tester) async {
@@ -564,7 +593,7 @@ void main() {
           await gate.future;
           return _MemoryUi({'read_language': 'ko'});
         },
-        model: () => _model(speaking(released)),
+        model: (_) => _model(speaking(released)),
       );
       try {
         expect(_field(tester).onChanged, isNull);
@@ -592,7 +621,7 @@ void main() {
         tester,
         catalog: _releases,
         readerUi: readerUi,
-        model: () => _model(speaking(released)),
+        model: (_) => _model(speaking(released)),
       );
       try {
         expect(_shows('Cantonese'), findsOneWidget);
@@ -612,7 +641,7 @@ void main() {
       catalog: _releases,
       collapseModelWhenReady: true,
       readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: () => _model(speaking(released)),
+      model: (_) => _model(speaking(released)),
     );
     try {
       await _settle(harness);
@@ -651,7 +680,7 @@ void main() {
         'load': {'model': 'hk-cantonese-kitten-tq1'},
       },
       readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: () => _model(speaksOne),
+      model: (_) => _model(speaksOne),
     );
     const words =
         'This model cannot be told which language to read, so it may not read in Mandarin.';
@@ -693,7 +722,7 @@ void main() {
         tester,
         seedSalt: false,
         savedSettings: _own,
-        model: () => _model(
+        model: (_) => _model(
           speaking(withMandarin),
           optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
         ),
@@ -732,7 +761,7 @@ void main() {
     final harness = await Harness.start(
       tester,
       catalog: _releases,
-      model: () => _model(
+      model: (_) => _model(
         speaking(released),
         optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
       ),
@@ -752,7 +781,7 @@ void main() {
       tester,
       catalog: _releases,
       readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: () => _model(
+      model: (_) => _model(
         speaking(released),
         optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
       ),
@@ -781,7 +810,7 @@ void main() {
         // A replay key needs model files that exist, so this names none.
         savedSettings: const {},
         catalog: const [],
-        model: () => _model(speaking(withMandarin)),
+        model: (_) => _model(speaking(withMandarin)),
       );
       try {
         await harness.speak();
@@ -827,7 +856,7 @@ void main() {
             exports++;
             return _neverExports();
           },
-          model: () => _model(speaking(released)),
+          model: (_) => _model(speaking(released)),
         );
         try {
           final export = find.byKey(const Key('export_book'));
@@ -873,7 +902,7 @@ void main() {
         return null;
       },
       offlineExportFactory: _neverExports,
-      model: () => _model(speaksOne),
+      model: (_) => _model(speaksOne),
     );
     try {
       await _press(tester, find.byKey(const Key('export_book')));
@@ -892,7 +921,7 @@ void main() {
     final harness = await Harness.start(
       tester,
       catalog: _releases,
-      model: () => _model(speaking(released)),
+      model: (_) => _model(speaking(released)),
     );
     try {
       expect(_field(tester).onChanged, isNotNull);
@@ -915,7 +944,7 @@ void main() {
       catalog: _releases,
       // Speak would be refused.
       readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: () => _model(speaking(released)),
+      model: (_) => _model(speaking(released)),
     );
     try {
       await _settle(harness);
@@ -947,7 +976,7 @@ void main() {
           tester,
           catalog: _releases,
           savedSettings: _own,
-          model: () => _model(speaking(file)),
+          model: (_) => _model(speaking(file)),
         );
         try {
           expect(_shows('Chinese'), findsOneWidget);
@@ -980,7 +1009,7 @@ void main() {
         catalog: _releases,
         collapseModelWhenReady: folded,
         readerUi: () async => _MemoryUi({'read_language': choice}),
-        model: () => _model(speaking(file ?? released)),
+        model: (_) => _model(speaking(file ?? released)),
       );
       await _settle(harness);
       return harness;

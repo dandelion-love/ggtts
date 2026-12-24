@@ -2257,8 +2257,9 @@ class _ReadPageState extends State<ReadPage>
   bool _languageKnown = false;
   late Future<void> _readerUiLoad;
 
-  /// The model and choice for which the person chose Read anyway.
-  ({String? model, String choice})? _languageWaived;
+  /// The person chose Read anyway, with this model and for this choice: a
+  /// change of either ends it.
+  ({String? model})? _languageWaived;
 
   /// The last read or export that did not start for its language, while its
   /// message shows, and how to ask for it again.
@@ -2285,11 +2286,7 @@ class _ReadPageState extends State<ReadPage>
 
   /// [stop], unless the person chose to read with this model anyway.
   LanguageStop? _standing(LanguageStop? stop) =>
-      stop != null &&
-          stop.mayGoOn &&
-          _languageWaived == (model: _pinModel, choice: stop.code)
-      ? null
-      : stop;
+      stop != null && stop.mayGoOn && _languageWaived != null ? null : stop;
 
   /// Says why a read or an export did not start. What the language control can
   /// settle brings it on screen: the panel opens and focus mode ends.
@@ -2333,12 +2330,11 @@ class _ReadPageState extends State<ReadPage>
       : LanguageStopActions(
           key: _languageActions,
           onReadAnyway: () {
-            final refused = _languageRefusal!;
             setState(() {
               _error = null;
-              _languageWaived = (model: _pinModel, choice: refused.stop.code);
+              _languageWaived = (model: _pinModel);
             });
-            refused.again();
+            _languageRefusal!.again();
           },
           onCancel: () => setState(() => _error = null),
         );

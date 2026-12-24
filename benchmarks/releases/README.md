@@ -40,8 +40,8 @@ Each release's own notes say which it used. Releases before the scope was record
 | v1.0.13 | whole stage: device checks and speed | waived, none recorded | [benchmark-waiver.md](v1.0.13/benchmark-waiver.md) |
 | v1.0.14 | speed only | 12 of 12 passed on the Fold3 | [benchmark-waiver.md](v1.0.14/benchmark-waiver.md) |
 | v1.1.0 | speed only | 14 of 14 passed on the Fold3 | [benchmark-waiver.md](v1.1.0/benchmark-waiver.md) |
-| v1.1.1 | speed only | 14 of 14 passed on the Fold3 | [benchmark-waiver.md](v1.1.1/benchmark-waiver.md) |
-| v1.1.2 | whole stage: device checks and speed | waived, none recorded | [benchmark-waiver.md](v1.1.2/benchmark-waiver.md) |
+| v1.1.1 | speed only; the last gate, after the notes were added, waived the whole stage | 14 of 14 passed on the Fold3, on 74ef0bbd | [promotion](https://github.com/dandelion-love/ggtts/pull/1380), [benchmark-waiver.md](v1.1.1/benchmark-waiver.md) |
+| v1.1.2 | whole stage: device checks and speed | waived, no phone run | [rc-gate.json in the promotion](https://github.com/dandelion-love/ggtts/pull/1386), [benchmark-waiver.md](v1.1.2/benchmark-waiver.md) |
 
 ## Release timings
 

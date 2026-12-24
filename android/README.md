@@ -9,14 +9,16 @@ For development, the same release includes an arm64 AAR, a command-line archive 
 for the native Kotlin demo. The instructions below cover the library and demo unless they specify the Flutter reader.
 
 To run the command-line archive on a phone (arm64, API 24 or newer), unpack it on your computer and run this from the
-unpacked folder. Its README.txt has the same steps.
+unpacked folder. The `chmod` is for a push from Windows, which may not keep the permission to run; the archive's own
+README.txt leaves it out.
 
 ```sh
 adb push . /data/local/tmp/ggtts
-adb shell 'cd /data/local/tmp/ggtts && LD_LIBRARY_PATH=. ./ggtts-render --help'
+adb shell "cd /data/local/tmp/ggtts && chmod 755 ggtts-render && LD_LIBRARY_PATH=. ./ggtts-render --help"
 ```
 
-It carries no models. Push the files you want to use into the same folder and name them with `--model` and `--codec`.
+It carries no models. Push the files you want to use into the same folder and name them with `--model`, and with
+`--codec` or `--voice` where the engine needs them.
 
 Three Gradle modules:
 

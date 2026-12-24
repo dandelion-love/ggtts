@@ -203,7 +203,7 @@ impl StreamTiming {
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
 [--engine auto|qwen3-tts|kitten-tts-2|voxcpm|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] [--file ROLE=PATH]... \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt|yue|cmn] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] [--file ROLE=PATH]... \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
 [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--live-plan | --no-live-plan] [--pause-holds | --no-pause-holds] [--anchor | --no-anchor] [--anchor-clip FILE] [--anchor-out FILE] [--max-read-s S] [--max-gap-s S] [--max-first-audio-s S] [--rtf-tie F] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
@@ -577,6 +577,7 @@ fn resolve_models_with(
             .collect());
     };
     let given = ggtts_load::given_for(defaults, &by_role);
+    ggtts_load::check_language(defaults, &given, a.language.as_deref())?;
     // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
     // codec given as a path that is the release's takes it too.
     let litert = ggtts_load::default_codec_litert(
@@ -2927,6 +2928,40 @@ mod tests {
         assert_eq!(a.load.speaker, None);
         assert_eq!(files[0].source, ggtts_models::Source::Path);
         assert_eq!(files[1].source, ggtts_models::Source::Cache);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// #1391 AC3: with the default release, or a release by name, `cmn` is refused with its reason before the cache is
+    /// opened or anything is fetched. `yue` goes on to the files.
+    #[test]
+    fn a_release_refuses_mandarin_before_a_download() {
+        let log = LogSettings {
+            level: LogLevel::Error,
+            format: LogFormat::Text,
+        };
+        let resolve = |args: &[&str], cache: &dyn Fn() -> Result<ggtts_models::Cache, String>| {
+            let mut a = opts(args);
+            resolve_models_with(&mut a, "qwen3-tts", log, true, cache, &NoNetwork, &mut Vec::new())
+        };
+        for model in [&[][..], &["--model", "hk-cantonese-0.6b"]] {
+            let refused = resolve(&[&["--language", "cmn"][..], model].concat(), &|| {
+                panic!("the cache was opened")
+            });
+            let why = refused.unwrap_err();
+            assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
+            assert!(why.contains("has no Mandarin"), "{why}");
+        }
+        let (root, cache) = prepared_cache("language");
+        let files = resolve(&["--language", "yue"], &|| Ok(cache.clone())).unwrap();
+        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
+        // A talker given by path may speak Mandarin, whatever the release its codec comes from speaks: its own file is
+        // asked when it opens.
+        let files = resolve(&["--model", "my-talker.gguf", "--language", "cmn"], &|| {
+            Ok(cache.clone())
+        })
+        .unwrap();
+        assert_eq!(files[0].path, Path::new("my-talker.gguf"));
+        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
         let _ = std::fs::remove_dir_all(root);
     }
 

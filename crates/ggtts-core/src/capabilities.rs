@@ -380,7 +380,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         // contract with the front ends, and `load.codec_runtime` already says which decoder was loaded.
         carried_blocks: _,
     } = engine.capabilities();
-    serde_json::json!({
+    let mut statement = serde_json::json!({
         "format": STATEMENT_FORMAT,
         "cancellable": engine.supports_cancellation(),
         "family": family,
@@ -417,7 +417,14 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         // The backend the loaded engine runs on, the codec runtime that loaded included (`ggml-cpu+litert-gpu-fp16`),
         // so a front end can say which decoder an unnamed load.codec_runtime picked (#800).
         "backend": engine.info().backend,
-    })
+    });
+    // What `load.language` can name on the loaded model: `languages`, one entry a row; `languages_missing`, the values
+    // it refuses, each with the refusal's reason; `languages_unchecked`, the values it may answer once the file has been
+    // compared with a release; and `languages_defect`, what is wrong with a language table that is not used.
+    if let Some(keys) = statement.as_object_mut() {
+        keys.extend(engine.languages().json());
+    }
+    statement
 }
 
 fn exported(w: Wants) -> &'static str {

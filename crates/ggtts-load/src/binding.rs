@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, TryLockError};
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::Engine;
 use ggtts_core::hooks::Hooks;
+use ggtts_core::languages;
 use ggtts_core::options::{self, Options};
 use ggtts_core::pipeline::{
     render_plan, render_story, render_story_streamed, DurationJudge, Observers, Output, RenderError, RenderOptions,
@@ -133,17 +134,28 @@ fn engine_err(msg: impl Into<String>) -> Fail {
     (ERR_ENGINE, msg.into())
 }
 
-/// A Qwen3-TTS load failure, as [`engine_err`], except that a codec runtime that cannot run here (the LiteRT decoder's
-/// errors, `load.codec_runtime litert-gpu: ...`: no GPU accelerator, a library or decoder file missing or unusable) is
-/// a refusal of `load.codec_runtime` ([`key_err`]), so a front end can offer the ggml decoder instead (#758). Its
-/// message reads `load.codec_runtime: litert-gpu: ...`.
+/// A Qwen3-TTS load failure, as [`engine_err`], except for two refusals of one option ([`key_err`]):
+/// - a codec runtime that cannot run here (the LiteRT decoder's errors, `load.codec_runtime litert-gpu: ...`: no GPU
+///   accelerator, a library or decoder file missing or unusable) is `load.codec_runtime`'s, so a front end can offer
+///   the ggml decoder instead (#758). Its message reads `load.codec_runtime: litert-gpu: ...`.
+/// - a language the model does not have ([`ggtts_core::languages`]) is `load.language`'s.
 #[cfg_attr(not(feature = "ggml"), allow(dead_code))]
-fn codec_runtime_err(msg: String) -> Fail {
+fn qwen_load_err(msg: String) -> Fail {
     const KEY: &str = "load.codec_runtime";
+    if is_language_refusal(&msg) {
+        return key_err(languages::OPTION, msg);
+    }
     match msg.strip_prefix(KEY).and_then(|rest| rest.strip_prefix(' ')) {
         Some(rest) if rest.starts_with("litert-") => key_err(KEY, format!("{KEY}: {rest}")),
         _ => engine_err(msg),
     }
+}
+
+/// Whether `msg` is a refusal of `load.language` ([`ggtts_core::languages`]).
+#[cfg_attr(not(feature = "ggml"), allow(dead_code))]
+fn is_language_refusal(msg: &str) -> bool {
+    msg.strip_prefix(languages::OPTION)
+        .is_some_and(|rest| rest.starts_with(": "))
 }
 
 /// The message of a caught panic.
@@ -1474,6 +1486,17 @@ pub fn open(mut req: Request<'_>, wording: &Wording, notice: &mut dyn FnMut(&str
         p.clone()
             .ok_or_else(|| arg_err(format!("the {name} engine needs a {what}")))
     };
+    // A release's languages are in its catalogue entry, so one it does not have is refused before its files are
+    // fetched. A model given as a path is checked against its own table when it opens.
+    if let (Some(_), Some(defaults), None) = (
+        &req.models,
+        named.or_else(|| ggtts_models::defaults_for(name)),
+        &given_model,
+    ) {
+        defaults
+            .check_language(req.tuning.language.as_deref())
+            .map_err(|m| key_err(languages::OPTION, m))?;
+    }
     // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
     // release's (the Android app's descriptors) takes it too.
     let mut litert = None;
@@ -1612,6 +1635,7 @@ fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
                 max_audio_s: tuning.max_audio_s,
                 flow_steps: tuning.flow_steps,
                 flow_guidance: tuning.flow_guidance,
+                language: ggtts_fake::listed_language(tuning.language.as_deref()),
             };
             ggtts_fake::scripted_with(name, &settings).map(|e| Held::checked(e, None))
         }
@@ -1774,7 +1798,7 @@ fn load_real(
                 // one thread at a time.
                 .map(|e| unsafe { Held::assume_send(Box::new(e), instruction) })
                 // The library's unknown-speaker message names the CLI flag, which a binding caller does not have.
-                .map_err(|e| codec_runtime_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
+                .map_err(|e| qwen_load_err(e.0.replace(". Choose one with --speaker", wording.choose_speaker)))
         }
         "voxcpm" => {
             // Bindings use the model path as the sentinel for a bundled decoder.
@@ -1988,9 +2012,9 @@ mod tests {
     fn a_litert_load_failure_refuses_the_codec_runtime_by_its_key() {
         for runtime in ["litert-gpu", "litert-gpu-fp16", "litert-cpu"] {
             let engine_message = format!("load.codec_runtime {runtime}: LiteRT registered no GPU accelerator");
-            let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
-                Err(super::codec_runtime_err(engine_message.clone()))
-            }) else {
+            let Err(((code, msg), key)) =
+                super::guard_keyed(|| -> Result<(), super::Fail> { Err(super::qwen_load_err(engine_message.clone())) })
+            else {
                 panic!("refused")
             };
             assert_eq!(code, super::ERR_ARG, "{msg}");
@@ -2000,9 +2024,9 @@ mod tests {
                 format!("load.codec_runtime: {runtime}: LiteRT registered no GPU accelerator")
             );
         }
-        let Err(((code, msg), key)) = super::guard_keyed(|| -> Result<(), super::Fail> {
-            Err(super::codec_runtime_err("no speaker \"x\"".into()))
-        }) else {
+        let Err(((code, msg), key)) =
+            super::guard_keyed(|| -> Result<(), super::Fail> { Err(super::qwen_load_err("no speaker \"x\"".into())) })
+        else {
             panic!("refused")
         };
         assert_eq!((code, key), (super::ERR_ENGINE, None), "{msg}");

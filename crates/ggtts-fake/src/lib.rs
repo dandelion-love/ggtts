@@ -69,13 +69,23 @@ pub fn scripted_capped(
 }
 
 /// The engine settings of a load that a scripted engine honours, each unset when not given: the cap on a draw's
-/// length and the flow's solver steps and guidance scale.
+/// length, the flow's solver steps and guidance scale, and the language.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Settings {
     pub max_frames: Option<i32>,
     pub max_audio_s: Option<f64>,
     pub flow_steps: Option<i32>,
     pub flow_guidance: Option<f64>,
+    /// One of [`ggtts_core::options::LANGUAGES`].
+    pub language: Option<&'static str>,
+}
+
+/// `name` as the option's own list spells it, or none for a value the option does not have.
+pub fn listed_language(name: Option<&str>) -> Option<&'static str> {
+    ggtts_core::options::LANGUAGES
+        .iter()
+        .copied()
+        .find(|l| Some(*l) == name)
 }
 
 impl Settings {
@@ -86,6 +96,7 @@ impl Settings {
             max_audio_s: load.max_audio_s,
             flow_steps: load.flow_steps,
             flow_guidance: load.flow_guidance,
+            language: listed_language(load.language.as_deref()),
         }
     }
 }
@@ -105,7 +116,8 @@ pub fn scripted_with(name: &str, s: &Settings) -> Option<Box<dyn ggtts_core::eng
                     s.max_audio_s,
                     latent::FRAME_RATE,
                 ))
-                .flow(s.flow_steps, s.flow_guidance),
+                .flow(s.flow_steps, s.flow_guidance)
+                .language(s.language),
         )),
         _ => None,
     }

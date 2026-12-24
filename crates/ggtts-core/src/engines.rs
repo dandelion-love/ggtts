@@ -257,10 +257,11 @@ pub const FAKE_LATENT_FLOW: crate::capabilities::FlowRange = crate::capabilities
     default_guidance: 2.0,
 };
 
-/// The stand-in for an engine of continuous latents: it caps a draw's length, in frames or in seconds of audio.
+/// The stand-in for an engine of continuous latents: it caps a draw's length, in frames or in seconds of audio, and
+/// takes a language.
 fn fake_latent() -> Capabilities {
     Capabilities {
-        keys: vec!["length_cap"],
+        keys: vec!["language", "length_cap"],
         flow: Some(FAKE_LATENT_FLOW),
         ..Capabilities::none("fake-latent")
     }

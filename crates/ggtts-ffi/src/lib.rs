@@ -170,12 +170,38 @@ fn defaults() -> MutexGuard<'static, Option<HashMap<u64, Options>>> {
 /// steering URL with them.
 static LOAD_CACHE: Mutex<Option<HashMap<u64, binding::LoadCache>>> = Mutex::new(None);
 
-/// Model files and speaker retained from the actual load. Offline manifests
-/// need this identity to avoid resuming chunks from a different model.
+/// Model files, speaker and settings retained from the actual load. Offline manifests
+/// need this identity to avoid resuming chunks from a different model, or in another language.
 #[derive(Clone)]
 struct LoadedIdentity {
     files: Vec<ggtts_models::ModelFile>,
     speaker: Option<String>,
+    /// The load section, without the settings that change no audio ([`audio_settings`]).
+    load: ggtts_core::options::Load,
+}
+
+impl LoadedIdentity {
+    fn of(o: &Options, files: Vec<ggtts_models::ModelFile>, speaker: Option<String>) -> Self {
+        LoadedIdentity {
+            files,
+            speaker,
+            load: audio_settings(&o.load),
+        }
+    }
+}
+
+/// The settings of a load that decide its audio, for a book's manifest: the language, the sampler and the caps
+/// ([`ggtts_core::options::Load::sampling`]), each unset when not given. How many threads run the work is left out,
+/// because it changes no sample. So is the LiteRT decoder's path: the manifest names that file by its hash, and on
+/// Android the path is a descriptor, another one on every load.
+fn audio_settings(load: &ggtts_core::options::Load) -> ggtts_core::options::Load {
+    ggtts_core::options::Load {
+        subtalker_threads: None,
+        decoder_threads: None,
+        cpu_threadpool: None,
+        codec_litert: None,
+        ..load.clone()
+    }
 }
 static LOADED_IDENTITY: Mutex<Option<HashMap<u64, LoadedIdentity>>> = Mutex::new(None);
 fn loaded_identity() -> MutexGuard<'static, Option<HashMap<u64, LoadedIdentity>>> {
@@ -685,10 +711,7 @@ fn register(o: &Options, e: Held) -> u64 {
 }
 
 fn register_opened(o: &Options, opened: binding::Opened) -> u64 {
-    let identity = LoadedIdentity {
-        files: opened.files,
-        speaker: opened.speaker,
-    };
+    let identity = LoadedIdentity::of(o, opened.files, opened.speaker);
     let id = register(o, opened.held);
     loaded_identity().get_or_insert_with(HashMap::new).insert(id, identity);
     id
@@ -810,10 +833,7 @@ fn register_document(o: &Options, e: Held) -> u64 {
 }
 
 fn register_document_opened(o: &Options, opened: binding::Opened) -> u64 {
-    let identity = LoadedIdentity {
-        files: opened.files,
-        speaker: opened.speaker,
-    };
+    let identity = LoadedIdentity::of(o, opened.files, opened.speaker);
     let id = register_document(o, opened.held);
     loaded_identity().get_or_insert_with(HashMap::new).insert(id, identity);
     id
@@ -1698,6 +1718,9 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
                 ));
             }
             let source = ggtts_book::render::provenance(engine, &hashes, identity.speaker.as_deref());
+            // A render document holds no load settings, so the ones the engine was loaded with are recorded here: a book
+            // stopped in one language and continued in another renders again instead of mixing the two.
+            checked.load = identity.load.clone();
             let render_identity = ggtts_book::render::render_identity(&checked, engine.info());
             let settings = ggtts_book::render::BookRender {
                 include_skippable: false,
@@ -1827,7 +1850,9 @@ pub fn options_schema_text() -> String {
 /// installing it fetches on this build ([`ggtts_models::install_files`]): on Android with LiteRT, a Qwen3-TTS release
 /// also lists the codec's LiteRT export (role `codec_litert`, #818), which a load takes as `load.codec_litert`. It is
 /// marked `"optional": true` and left out of `size_bytes`: an install without it loads, decoding on ggml. A release
-/// whose load memory is measured states it as `memory_bytes`, beside `size_bytes`.
+/// whose load memory is measured states it as `memory_bytes`, beside `size_bytes`. Its languages are the four keys
+/// [`ggtts_capabilities`] states for a loaded engine (`languages`, `languages_missing`, `languages_unchecked`,
+/// `languages_defect`), so a front end can offer them before it installs anything.
 #[no_mangle]
 pub extern "C" fn ggtts_model_catalog() -> *const c_char {
     static CATALOG: OnceLock<CString> = OnceLock::new();
@@ -1877,6 +1902,10 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                     file
                 }).collect::<Vec<_>>(),
             });
+            // The languages a load of it states (`ggtts_capabilities`), here before anything is installed.
+            if let Some(m) = entry.as_object_mut() {
+                m.extend(r.listing().json());
+            }
             // The memory a load needs, where it is measured (`Release::memory`); the key is absent where it is not.
             if let Some(memory) = r.memory {
                 entry["memory_bytes"] = serde_json::json!(memory);
@@ -1887,8 +1916,11 @@ pub fn model_catalog_text(android_litert: bool) -> String {
     serde_json::json!({"format": "ggtts-model-catalog/1", "models": releases}).to_string()
 }
 
-/// The capability statement of the engine `handle` names (C-ABI version 5): what it supports, and the speakers its
-/// loaded model has, as JSON (`ggtts_core::capabilities::statement`, format `ggtts-capabilities/1`). `*json` gets a
+/// The capability statement of the engine `handle` names (C-ABI version 5): what it supports, and the speakers and
+/// languages its loaded model has, as JSON (`ggtts_core::capabilities::statement`, format `ggtts-capabilities/1`).
+/// `languages` lists what the model speaks, each with the `load.language` values that ask for it. `languages_missing`
+/// gives a reason for each value it refuses. `languages_unchecked` holds a value the model may have, checked when it is
+/// first asked for: offer it. `languages_defect` says why the file's own table was not used, or is null. `*json` gets a
 /// NUL-terminated string to free with [`ggtts_string_free`], and NULL on any error. A freed or unknown handle is
 /// [`GGTTS_ERR_HANDLE`]; an engine that is rendering is [`GGTTS_ERR_BUSY`].
 ///
@@ -2143,6 +2175,30 @@ pub fn last_error() -> String {
 #[cfg(test)]
 #[path = "../../ggtts-book/tests/common/mod.rs"]
 mod shared_book_fixtures;
+
+#[cfg(test)]
+mod loaded_identity_tests {
+    use super::*;
+
+    /// What a book records of a load is what decides its audio: the same book on more threads, or with the same decoder
+    /// file under another descriptor, is the same book.
+    #[test]
+    fn a_book_records_the_audio_settings_and_no_others() {
+        let recorded = |load: &str| {
+            let o = Options::from_json(&format!(r#"{{"load": {load}}}"#)).unwrap();
+            serde_json::Value::from(LoadedIdentity::of(&o, vec![], None).load.sampling())
+        };
+        let work = r#""subtalker_threads": 2, "decoder_threads": 3, "cpu_threadpool": "persistent",
+            "codec_litert": "/proc/self/fd/7""#;
+        assert_eq!(recorded(&format!("{{{work}}}")), serde_json::json!({}));
+        assert_eq!(
+            recorded(&format!(
+                r#"{{"language": "yue", "top_k": 20, "codec_runtime": "ggml", {work}}}"#
+            )),
+            serde_json::json!({"language": "yue", "top_k": 20, "codec_runtime": "ggml"})
+        );
+    }
+}
 
 #[cfg(test)]
 mod chunk_input_tests {

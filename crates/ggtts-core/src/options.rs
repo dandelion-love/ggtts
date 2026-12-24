@@ -165,8 +165,11 @@ impl Descriptor {
 
 const NONE: &[&str] = &[];
 
-/// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`).
-pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
+/// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`), then `yue`
+/// (Cantonese) and `cmn` (Mandarin), which a model answers only when it says it speaks them ([`crate::languages`]).
+pub const LANGUAGES: &[&str] = &[
+    "auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt", "yue", "cmn",
+];
 
 /// `load.profile`'s values (#830): `auto` picks one from the platform; each other names a device profile, whose files
 /// and settings `ggtts_models::profiles` holds and `ggtts_load::profile` applies.
@@ -538,8 +541,10 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--language"],
-        help: "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it \
-               (auto prompts with none); unset is zh.",
+        help: "Qwen3-TTS only: the language the talker is prompted with; auto prompts with none, and unset is zh, the \
+               Chinese the model was trained on. The model file's own table says which languages it has. yue \
+               (Cantonese) and cmn (Mandarin) are refused by a model that does not say it speaks them; a loaded \
+               model lists its languages.",
         needs: Some("language"),
         ..row("language", SL, L, Kind::Choice(LANGUAGES), "null")
     },
@@ -1143,7 +1148,7 @@ pub struct Load {
     /// The guidance scale of a flow-matching engine's solve; the model's own when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow_guidance: Option<f64>,
-    /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
+    /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh`, the Chinese the model was trained on, when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     /// The decoder's runtime ([`CODEC_RUNTIMES`]): Qwen3-TTS's codec decoder, VoxCPM's audio decoder.

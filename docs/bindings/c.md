@@ -228,7 +228,7 @@ the calling thread is `ggtts_last_error()`.
 | `ggtts_load_with(engine, model, codec, voice, threads, &settings, &handle)` | Load an engine and write its handle. Use this one. |
 | `ggtts_load(engine, model, codec, voice, threads, &handle)` | Version 1: `ggtts_load_with` with no settings. It never uses the default model, so it needs paths. |
 | `ggtts_abi_version()` | The ABI version of the library actually loaded. |
-| `ggtts_model_catalog()` | ABI 10: static UTF-8 JSON describing verified named releases available to this build; do not free it. Newer catalogs also include a `files` array per release with the resolver's pinned role, filename, URL, size, SHA-256 and licence, plus `default_speaker` when applicable. Check for these fields: earlier ABI 10 libraries omit them. Clients must verify downloads before use. No model load or network access is needed. |
+| `ggtts_model_catalog()` | ABI 10: static UTF-8 JSON describing verified named releases available to this build; do not free it. Newer catalogs also include a `files` array per release with the resolver's pinned role, filename, URL, size, SHA-256 and licence, plus `default_speaker` when applicable. Each release also lists its languages under the four keys `ggtts_capabilities` uses. Check for these fields: earlier ABI 10 libraries omit them. Clients must verify downloads before use. No model load or network access is needed. |
 | `ggtts_prefetch_steer(url, cache_dir, offline, &path)` | ABI 11: fetch or find a steering URL in the engine cache without loading a model. `cache_dir` may be NULL for the default cache; `offline` is 0 or 1. On success free `path` with `ggtts_string_free`. Network fetching is synchronous and not cancellable. |
 | `ggtts_render(handle, text, seed, &pcm, &len, &rate)` | Render the whole text. `pcm` gets `len` samples at `rate` Hz. |
 | `ggtts_render_stream(handle, text, seed, on_piece, user)` | Render, handing each piece to `on_piece` as soon as it is ready. |
@@ -581,7 +581,9 @@ Version 5 lets a binding read these from the library, so it ships no schema file
   ```
 
   `speaker_names` lists the loaded model's speakers, and is empty for an engine without them. A checkpoint that takes
-  no instruction says why in `no_instruction_why`. `full_head` is true for an engine that can compute its whole output
+  no instruction says why in `no_instruction_why`. `languages`, `languages_missing`, `languages_unchecked` and
+  `languages_defect` say what the loaded model speaks and why it lacks the rest
+  ([what each language value means](../options.md#what-each-language-value-means)). `full_head` is true for an engine that can compute its whole output
   head (Kitten-TTS 2, `load.kitten_full_head`), and `sampler` for one that takes the sampler settings, frame cap and
   language (Qwen3-TTS, `load.temperature` and the rest). `schedulers` lists the `render.scheduler` values the engine
   runs; a render document naming another is refused under that key. `chunk_reference` is true for an engine that can

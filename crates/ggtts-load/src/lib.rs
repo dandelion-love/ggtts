@@ -97,6 +97,7 @@ pub fn resolve(
     };
     // The path given for each of the release's files, by the file's role.
     let given = given_for(defaults, &by_role);
+    check_language(defaults, &given, req.language.as_deref())?;
     // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
     // release's takes it too.
     let litert = default_codec_litert(
@@ -148,6 +149,20 @@ pub fn given_for(defaults: &Defaults, by_role: &[(String, PathBuf)]) -> Vec<Opti
                 .map(|(_, path)| path.clone())
         })
         .collect()
+}
+
+/// Refuses a `load.language` the release `defaults` does not have, from its catalogue entry, before any of its files is
+/// fetched. `given` is [`given_for`]: a load that gives its own talker is checked against that file when it opens.
+pub fn check_language(defaults: &Defaults, given: &[Option<PathBuf>], asked: Option<&str>) -> Result<(), String> {
+    let own_talker = defaults
+        .files
+        .iter()
+        .zip(given)
+        .any(|(p, path)| p.role == "talker" && path.is_some());
+    if own_talker {
+        return Ok(());
+    }
+    defaults.check_language(asked)
 }
 
 /// Names each resolved file in `req`, under the option its role is given by in `row`: the talker a release
@@ -538,8 +553,9 @@ pub struct Tuning {
     pub flow_steps: Option<i32>,
     /// A flow engine's guidance scale (`load.flow_guidance`); unset is the model's own.
     pub flow_guidance: Option<f64>,
-    /// One of [`ggtts_core::options::LANGUAGES`].
-    pub language: Option<&'static str>,
+    /// `load.language` as given: one of [`ggtts_core::options::LANGUAGES`], or any name the talker file declares. The
+    /// options table refuses a value outside its list, and the engine one its file does not have.
+    pub language: Option<String>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
     pub codec_runtime: Option<String>,
     /// The codec decoder exported to LiteRT, for a LiteRT `codec_runtime`.
@@ -601,8 +617,7 @@ impl Tuning {
             .is_some_and(|p| p.auto_batches)
     }
 
-    /// The settings `load` gives. A language the table does not list is left unset here: the table refuses it when
-    /// the options are read.
+    /// The settings `load` gives.
     pub fn of(load: &ggtts_core::options::Load) -> Self {
         Tuning {
             temperature: load.temperature,
@@ -622,10 +637,7 @@ impl Tuning {
             max_audio_s: load.max_audio_s,
             flow_steps: load.flow_steps,
             flow_guidance: load.flow_guidance,
-            language: load
-                .language
-                .as_deref()
-                .and_then(|l| ggtts_core::options::LANGUAGES.iter().copied().find(|k| *k == l)),
+            language: load.language.clone(),
             codec_runtime: load.codec_runtime.clone(),
             codec_litert: load.codec_litert.clone(),
             file: load.file.clone(),
@@ -674,9 +686,16 @@ impl Tuning {
         if let Some(n) = ggtts_core::options::frame_cap(self.max_frames, self.max_audio_s, 12.5) {
             voice.max_frames = i32::try_from(n).unwrap_or(i32::MAX);
         }
-        if let Some(l) = self.language {
-            voice.language = l.to_string();
+        if let Some(l) = &self.language {
+            voice.language.clone_from(l);
         }
+        // What a released file speaks beyond its own table is in the catalogue, which the engine does not know.
+        voice.release = Some(ggtts_qwen3_tts::engine::ReleaseLookup {
+            identify: |path, cache_root, may_hash| {
+                ggtts_models::identify(path, ggtts_models::RELEASES, cache_root, may_hash)
+            },
+            cache_root: cache_root(self.cache_dir.as_deref()).ok(),
+        });
         if let Some(r) = &self.codec_runtime {
             voice.codec_runtime.clone_from(r);
         }

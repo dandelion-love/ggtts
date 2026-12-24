@@ -73,6 +73,14 @@ fn steering_prefetch_validates_inputs_and_reports_offline_misses() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// What a statement and a catalogue entry say of languages.
+const LANGUAGE_KEYS: [&str; 4] = [
+    "languages",
+    "languages_missing",
+    "languages_unchecked",
+    "languages_defect",
+];
+
 /// The statement an engine with `caps` and `speakers` must give, spelled out here rather than by the library's own
 /// function, so a field the library drops, renames or reshapes is red.
 fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
@@ -98,6 +106,11 @@ fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
         "stream_units": caps.stream_units,
         "codec_runtimes": caps.codec_runtimes,
         "backend": backend,
+        // An engine that takes no language. One that does replaces them.
+        "languages": [],
+        "languages_missing": [],
+        "languages_unchecked": [],
+        "languages_defect": serde_json::Value::Null,
     })
 }
 
@@ -158,6 +171,22 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
             release.name
         );
         assert_eq!(entry["voices"], release.speakers.len());
+        // The languages a load would state, before one: the Cantonese Qwen3-TTS releases have Cantonese and no Mandarin.
+        let codes = |key: &str| -> Vec<&str> {
+            let list = entry[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{}: {key}", release.name));
+            list.iter().map(|l| l["code"].as_str().unwrap()).collect()
+        };
+        let (spoken, missing) = (codes("languages"), codes("languages_missing"));
+        if release.engine == "qwen3-tts" {
+            assert_eq!((spoken.len(), spoken[0], &missing[..]), (10, "yue", &["cmn"][..]));
+            assert_eq!(entry["languages"][0]["asked_as"], json!(["yue", "zh"]));
+        } else {
+            assert!(spoken.is_empty() && missing.is_empty(), "{}", release.name);
+        }
+        assert!(codes("languages_unchecked").is_empty());
+        assert_eq!(entry.get("languages_defect"), Some(&Value::Null));
         assert_eq!(entry["default_speaker"].as_str(), release.default_speaker);
         assert_eq!(entry["default"], ggtts_models::is_picker_default(release));
         assert!(!entry["title"].as_str().unwrap().is_empty());
@@ -227,6 +256,43 @@ fn the_fake_engines_capabilities() {
     assert_eq!(last_error(), "");
     assert_eq!(key(), None);
     assert_eq!(ggtts_free(h), GGTTS_OK);
+}
+
+/// #1391: an engine that takes a language states each one it speaks: its code, its row, the file's names for it, every
+/// value that asks for it, and whether it is the default.
+#[test]
+fn an_engine_that_takes_a_language_states_the_ones_it_speaks() {
+    let (code, h) = load_doc(r#"{"load": {"engine": "fake-latent", "language": "yue"}}"#);
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    let statement = capabilities(h).1.unwrap();
+    let spoken = statement["languages"].as_array().unwrap();
+    assert_eq!(spoken.len(), 12);
+    for want in [
+        json!({"code": "zh", "id": 0, "names": ["chinese"], "asked_as": ["zh"], "default": true}),
+        json!({"code": "yue", "id": 10, "names": ["cantonese"], "asked_as": ["yue"], "default": false}),
+        json!({"code": "cmn", "id": 11, "names": ["mandarin"], "asked_as": ["cmn"], "default": false}),
+    ] {
+        assert!(spoken.contains(&want), "{want} in {statement}");
+    }
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+}
+
+/// #1391 AC3 through the C ABI: the released model refuses Mandarin under the option's key before it opens the cache or
+/// downloads, whether a load names it or takes the default.
+#[test]
+fn a_release_refuses_mandarin_before_resolving_or_downloading() {
+    let cache = std::env::temp_dir().join(format!("ggtts-ffi-mandarin-{}", std::process::id()));
+    for model in [json!(null), json!("hk-cantonese-1.7b"), json!("hk-cantonese-0.6b")] {
+        let mut doc = json!({"load": {"engine": "qwen3-tts", "language": "cmn", "cache_dir": cache}});
+        if !model.is_null() {
+            doc["load"]["model"] = model.clone();
+        }
+        let (code, h) = load_doc(&doc.to_string());
+        assert_eq!((code, h), (GGTTS_ERR_ARG, 0), "{model}: {}", last_error());
+        assert_eq!(key().as_deref(), Some("load.language"), "{model}");
+        assert!(last_error().contains("has no Mandarin"), "{model}: {}", last_error());
+        assert!(!cache.exists(), "{model}: refused before cache access");
+    }
 }
 
 /// AC4 (rejection): a freed, never-loaded or zero handle is GGTTS_ERR_HANDLE, and `*json` is NULL; a NULL `json` is
@@ -396,6 +462,22 @@ fn a_qwen3_tts_models_capabilities_and_speakers() {
     // The CPU talker with the decoder an unnamed load.codec_runtime picked (#800): ggml without a LiteRT file.
     let mut expected_statement = expected(&caps, &speakers, "ggml-cpu");
     expected_statement["cancellable"] = json!(true);
+    // Which languages it lists is the file's: every value of the option but `auto` is answered or explained once.
+    let mut told: Vec<&str> = ["languages_missing", "languages_unchecked"]
+        .iter()
+        .flat_map(|k| statement[k].as_array().unwrap())
+        .map(|m| m["code"].as_str().unwrap())
+        .collect();
+    for l in statement["languages"].as_array().unwrap() {
+        told.extend(l["asked_as"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()));
+    }
+    told.sort_unstable();
+    let mut values: Vec<&str> = ggtts_core::options::LANGUAGES[1..].to_vec();
+    values.sort_unstable();
+    assert_eq!(told, values, "{statement}");
+    for key in LANGUAGE_KEYS {
+        expected_statement[key] = statement[key].clone();
+    }
     assert_eq!(statement, expected_statement);
     println!("qwen3-tts statement: {statement}");
     assert_eq!(ggtts_free(h), GGTTS_OK);

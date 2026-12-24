@@ -1399,7 +1399,7 @@ jobs:
           flutter test --no-pub test/completed_read_player_test.dart test/reader_ui_preferences_test.dart test/flac_test.dart test/reader_start_test.dart test/completion_flags_test.dart
           flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart test/licence_page_test.dart
           flutter test --no-pub test/shared_model_install_test.dart test/android_shared_model_storage_test.dart test/shared_model_recovery_ui_test.dart
-          flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart
+          flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart test/replay_test.dart
           # Android output waits: a pause never counts as a stall, at a push or at the end of a read.
           flutter test --no-pub test/android_push_test.dart test/presentation_tracker_test.dart test/audio_drain_test.dart
           flutter test --no-pub test/read_control_integration_test.dart --plain-name EPUB

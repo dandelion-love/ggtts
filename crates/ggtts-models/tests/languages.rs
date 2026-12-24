@@ -3,18 +3,44 @@
 //! Small stand-in files and releases; nothing is fetched.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ggtts_core::languages::{Identity, ReleaseLanguages};
 use ggtts_models::{check_pinned, identify, Cache, PinCheck, Pinned, Release, KITTEN_CANTONESE, QWEN3_TTS, RELEASES};
 use sha2::{Digest, Sha256};
 
-const TALKER: &[u8] = b"GGUF a stand-in for a released talker";
+/// The bytes of a stand-in for a released talker, of a length no other test's stand-in has. A process remembers a file's
+/// hash by its device, inode, length and modified time. A test's deleted file leaves its inode to the next one, within
+/// one tick of the clock, so files of one length in two tests would be taken for one file. The lengths are two apart: a
+/// file one byte longer than a test's own is no other test's either.
+fn stand_in() -> Vec<u8> {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let mut bytes = b"GGUF a stand-in for a released talker".to_vec();
+    bytes.resize(bytes.len() + 2 * MADE.fetch_add(1, Ordering::Relaxed), b'.');
+    bytes
+}
 
-fn scratch(name: &str) -> PathBuf {
+/// A folder of the test's own, removed however the test ends.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let dir = std::env::temp_dir().join(format!("ggtts-models-languages-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Scratch(dir)
 }
 
 /// A release whose talker is `bytes`, and whose `chinese` row reads Cantonese.
@@ -41,9 +67,9 @@ fn release(name: &'static str, bytes: &[u8]) -> &'static Release {
     }))
 }
 
-/// [`TALKER`]'s length and first bytes, and another last byte.
-fn same_size() -> Vec<u8> {
-    let mut other = TALKER.to_vec();
+/// The length and the first bytes of `talker`, and another last byte.
+fn same_size(talker: &[u8]) -> Vec<u8> {
+    let mut other = talker.to_vec();
     *other.last_mut().unwrap() ^= 1;
     other
 }
@@ -59,10 +85,10 @@ fn model(id: &Identity) -> Option<&'static str> {
 /// not says it has not been checked, and after a check both know.
 #[test]
 fn a_released_file_is_known_by_its_content_and_read_once() {
-    let root = scratch("content");
-    let ours = release("ours", TALKER);
+    let (root, talker) = (scratch("content"), stand_in());
+    let ours = release("ours", &talker);
     let path = root.join("renamed.gguf");
-    std::fs::write(&path, TALKER).unwrap();
+    std::fs::write(&path, &talker).unwrap();
     let cache = root.join("cache");
     match identify(&path, &[ours], Some(&cache), false) {
         Identity::Unchecked(like) => assert_eq!(like.iter().map(|k| k.model).collect::<Vec<_>>(), ["ours"]),
@@ -72,59 +98,57 @@ fn a_released_file_is_known_by_its_content_and_read_once() {
     assert_eq!(model(&identify(&path, &[ours], Some(&cache), true)), Some("ours"));
     assert_eq!(std::fs::read_dir(cache.join("pinned-checks")).unwrap().count(), 1);
     assert_eq!(model(&identify(&path, &[ours], Some(&cache), false)), Some("ours"));
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// The same size and the same start with other content is no release, and neither is another size. With two releases of
 /// one size, the content says which.
 #[test]
 fn a_file_with_other_content_is_no_release() {
-    let root = scratch("other");
-    let (ours, twin) = (release("ours", TALKER), release("twin", &same_size()));
+    let (root, talker) = (scratch("other"), stand_in());
+    let other = same_size(&talker);
+    let (ours, twin) = (release("ours", &talker), release("twin", &other));
     let path = root.join("talker.gguf");
-    std::fs::write(&path, same_size()).unwrap();
+    std::fs::write(&path, &other).unwrap();
     assert_eq!(identify(&path, &[ours], None, true), Identity::Unknown);
     assert_eq!(model(&identify(&path, &[ours, twin], None, true)), Some("twin"));
     let longer = root.join("longer.gguf");
-    std::fs::write(&longer, [TALKER, b"x"].concat()).unwrap();
+    std::fs::write(&longer, [&talker[..], b"x"].concat()).unwrap();
     assert_eq!(identify(&longer, &[ours, twin], None, false), Identity::Unknown);
     assert_eq!(
         identify(&root.join("missing.gguf"), &[ours], None, true),
         Identity::Unknown
     );
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// A file in the model cache was verified when it arrived, so it is known without being read. The stand-in's bytes are
 /// not the release's: only the cache's own record can have answered.
 #[test]
 fn a_cached_file_is_known_without_being_read() {
-    let root = scratch("cached");
-    let ours = release("ours", TALKER);
-    let cache = Cache::new(root.clone());
+    let (root, talker) = (scratch("cached"), stand_in());
+    let ours = release("ours", &talker);
+    let cache = Cache::new(root.to_path_buf());
     let path = cache.path_for(&ours.files[0]);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, TALKER).unwrap();
+    std::fs::write(&path, &talker).unwrap();
     assert!(
         cache.check(&ours.files[0], &mut |_| {}).unwrap(),
         "verified, and recorded"
     );
     let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
-    std::fs::write(&path, same_size()).unwrap();
+    std::fs::write(&path, same_size(&talker)).unwrap();
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     file.set_modified(mtime).unwrap();
     assert_eq!(model(&identify(&path, &[ours], Some(&root), false)), Some("ours"));
     assert!(!root.join("pinned-checks").exists(), "nothing was read");
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// An earlier build recorded a yes or a no for each pin, and a file it could not open as a no. That record is not used.
 #[test]
 fn a_record_an_earlier_build_left_is_not_used() {
-    let root = scratch("earlier");
-    let ours = release("ours", TALKER);
+    let (root, talker) = (scratch("earlier"), stand_in());
+    let ours = release("ours", &talker);
     let path = root.join("talker.gguf");
-    std::fs::write(&path, TALKER).unwrap();
+    std::fs::write(&path, &talker).unwrap();
     let cache = root.join("cache");
     let records = cache.join("pinned-checks");
     // Where a record of this build goes, so the earlier one is planted over it as well as under its own name.
@@ -142,7 +166,6 @@ fn a_record_an_earlier_build_left_is_not_used() {
     assert!(ggtts_models::is_pinned_on_record(&path, &ours.files[0], Some(&cache)));
     let rewritten: serde_json::Value = serde_json::from_slice(&std::fs::read(&now).unwrap()).unwrap();
     assert_eq!(rewritten, mine, "the file was read again and recorded");
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// A file behind a descriptor may be one this process cannot open by path: Android gives a file of a picked folder so.
@@ -167,10 +190,10 @@ mod descriptor {
     /// The descriptor is read, not reopened, so the released file is known behind it.
     #[test]
     fn a_descriptor_whose_file_may_not_be_opened_is_read() {
-        let root = scratch("descriptor");
-        let ours = release("ours", TALKER);
+        let (root, talker) = (scratch("descriptor"), stand_in());
+        let ours = release("ours", &talker);
         let path = root.join("talker.gguf");
-        std::fs::write(&path, TALKER).unwrap();
+        std::fs::write(&path, &talker).unwrap();
         let held = std::fs::File::open(&path).unwrap();
         let _restore = Restore(path.clone());
         mode(&path, 0o000);
@@ -187,10 +210,10 @@ mod descriptor {
     /// record, so the file is known as soon as it can be read.
     #[test]
     fn an_unreadable_file_is_said_to_be_unreadable_and_not_remembered() {
-        let root = scratch("unreadable");
-        let ours = release("ours", TALKER);
+        let (root, talker) = (scratch("unreadable"), stand_in());
+        let ours = release("ours", &talker);
         let path = root.join("talker.gguf");
-        std::fs::write(&path, TALKER).unwrap();
+        std::fs::write(&path, &talker).unwrap();
         let cache = root.join("cache");
         let _restore = Restore(path.clone());
         mode(&path, 0o000);

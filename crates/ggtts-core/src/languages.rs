@@ -940,6 +940,32 @@ mod tests {
         assert_eq!(shown("\u{5ee3}\u{6771}\u{8a71}"), "\u{5ee3}\u{6771}\u{8a71}");
     }
 
+    /// What one entry alone does not show: two languages moved at once, one name in two spellings, a long name cut
+    /// between characters, and two names on one row.
+    #[test]
+    fn two_moved_languages_a_long_name_in_another_script_and_one_shared_row() {
+        let d = table(&[("chinese", 2050), ("english", 2055), ("english", 7), ("cmn", 9999)]);
+        assert!(refusal("zh", &d, &Identity::Unknown).contains("It puts \"chinese\" on row 2050"));
+        assert!(refusal("en", &d, &Identity::Unknown).contains("It puts \"english\" on row 2055"));
+        let twice = Declared::parse(
+            Field::Is(vec!["Klingon".into(), "klingon".into()]),
+            Field::Is(vec![5, 6]),
+            ROWS,
+        );
+        assert_eq!(
+            twice.defect(),
+            Some("\"Klingon\" and \"klingon\" name one language on two rows, 5 and 6")
+        );
+        let long = "\u{5ee3}\u{6771}\u{8a71}".repeat(14);
+        assert_eq!(
+            shown(&long),
+            format!("{}\u{5ee3}...", "\u{5ee3}\u{6771}\u{8a71}".repeat(13))
+        );
+        let one_row = table(&[("chinese", 2055), ("cantonese", 2055)]);
+        assert!(refusal("cmn", &one_row, &Identity::Unknown)
+            .ends_with("Use yue for Cantonese, or load a model whose file declares cmn."));
+    }
+
     /// Each defect is named, `yue` and `cmn` are refused with it, and the built-in rows go on working.
     #[test]
     fn a_malformed_table_is_ignored_as_a_whole() {

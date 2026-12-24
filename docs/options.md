@@ -214,8 +214,9 @@ end's handling of the two options is tested. The C ABI, Python (`options=`) and 
 
 `load.language` names a language, and the loaded model decides which row of its own table answers it. The file's table
 wins (`qwen3-tts.codec.language_names` and `language_ids`). A name the file lacks keeps the built-in row it has always
-had, unless the file gives that row to another language: then it is refused. `yue` (Cantonese) and `cmn` (Mandarin) have
-no built-in row.
+had. It is refused when the file gives that row to another language of this option. If the file gives the row to a name
+ggtts does not know, ggtts does not notice, and uses the row. `yue` (Cantonese) and `cmn` (Mandarin) have no built-in
+row.
 
 Most files name only `chinese`, and that does not say which Chinese the model speaks. So `yue` and `cmn` are answered
 only by a file that declares them, or by a release whose language ggtts knows. ggtts never answers one with another

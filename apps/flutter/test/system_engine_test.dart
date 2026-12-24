@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/android_shared_model_storage.dart';
 import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/read_options.dart';
 import 'package:ggtts_app/system_engine.dart';
 
 PublishedModelFile _pin(String role) => PublishedModelFile(
@@ -59,6 +60,21 @@ void main() {
     expect(voice.containsKey('output'), isFalse);
     expect(jsonEncode(voice), isNot(contains('/proc/')));
     expect((document['load'] as Map)['offline'], isTrue, reason: 'input kept');
+  });
+
+  test('the reading language never reaches the voice prepared for Android', () {
+    // #1391: the voice is the load document's, which has none of a read's.
+    final voice = systemEngineVoice(
+      composeLoadDocument({
+        'load': {'language': 'en'},
+        'render': {'read_language': 'cmn', 'scheduler': 'auto'},
+      }, null),
+      engine: 'qwen3-tts',
+      files: const [],
+    );
+    expect(voice['render'], {'scheduler': 'auto'});
+    expect(voice['load'], containsPair('language', 'en'));
+    expect(jsonEncode(voice), isNot(contains('read_language')));
   });
 
   test('a descriptor path in the input is dropped, not published', () {

@@ -61,7 +61,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Choose a package | — | [Choose a package](bindings.feature#L4) | [Source](../../README.md#L5) — Release inventory. Package availability alone does not establish runtime parity. | — |
+| Choose a package | — | [Choose a package](bindings.feature#L4) | [Source](../../README.md#L22) — Release inventory. Package availability alone does not establish runtime parity. | — |
 | Choose engine and model inputs | — | [Choose engine and model inputs](bindings.feature#L10) | [Rust](../../crates/ggtts-ffi/tests/c_abi.rs#L943) — C download policy. Python defaults to allowing downloads. | — |
 | Render and reuse a C handle | — | [Render and reuse a C handle](bindings.feature#L16) | [Rust](../../crates/ggtts-ffi/tests/c_abi.rs#L47) — Fake engine. No real-model performance or quality result. | — |
 | Render with Python | — | [Render with Python](bindings.feature#L22) | [Python](../../crates/ggtts-py/tests/test_doc_examples.py#L20) — Examples run with a fake engine. | — |

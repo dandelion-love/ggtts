@@ -285,8 +285,7 @@ Read the model's card before you use its voice; its licence is the model's, not 
   user before a 1.59 GB download.
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. The environment variable `GGTTS_CACHE_DIR`, or the `cache_dir` setting,
-  moves it. Each file is at `models/<sha256>/<file name>` under it. The README's
-  [default model files](../../README.md#default-model-files-what-ggtts-downloads-and-when) section lists the files,
+  moves it. Each file is at `models/<sha256>/<file name>` under it. The [model download guide](../model-downloads.md) lists the files,
   their hashes and how a download is checked.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
@@ -298,9 +297,8 @@ Read the model's card before you use its voice; its licence is the model's, not 
 ### Kitten-TTS 2
 
 Kitten-TTS 2 needs all three files: `model` (the LM GGUF), `codec` (the S3Gen GGUF) and `voice` (a reference voice
-made by `ggtts-kitten prepare`). It has no default model, and no ggtts-ready Kitten files are published: make them
-once with `ggtts-kitten-convert` and `ggtts-kitten`, which the release archives include, as
-[the Kitten README](../../crates/ggtts-kitten/README.md) shows. It takes no speaker and no instruction: either one is
+made by `ggtts-kitten prepare`). See [the Kitten README](../../crates/ggtts-kitten/README.md) for the published
+Cantonese GGUFs, conversion from source and the separate voice preparation step. It takes no speaker and no instruction: either one is
 `GGTTS_ERR_ARG`. Its licence is the model's: audio rendered with it must not be used to train other models.
 
 ```sh
@@ -320,8 +318,7 @@ driver, and it refuses `"cuda"` with `GGTTS_ERR_ENGINE` before reading any file.
 usable GPU refuses `"cuda"` with `GGTTS_ERR_ENGINE` while loading. Any other device name is `GGTTS_ERR_ARG`, and the
 fake engine takes `"cpu"` only. Kitten-TTS 2 takes the setting too, but its CUDA path through this library is not yet
 tested. Building it needs the CUDA toolkit, and running it needs the NVIDIA driver and the CUDA runtime and cuBLAS
-libraries it was built against. The README's [Building](../../README.md#building) section lists the GPUs the
-release's CUDA build supports.
+libraries it was built against. See [Building](../../README.md#building) for the source build options.
 
 ## Rendering
 

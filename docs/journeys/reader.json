@@ -8,6 +8,10 @@
       "label": "Choose how to listen",
       "story": "Enter text",
       "example": "choose",
+      "capture": {
+        "kind": "Simulation",
+        "path": "../images/reader.png"
+      },
       "test": [
         "apps/widgetbook/test/reader_catalog_test.dart",
         "Readable text enables both Speak and Render"

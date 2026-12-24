@@ -7,8 +7,9 @@ desktop JVM. [All bindings](README.md) compares it with C and Python.
 
 ## Get it
 
-**No Android package is published**: there is no Maven artifact, and the C library in the release archives does not
-export the JNI entry points. There are two ways to get it.
+Download the file ending in `-android-arm64.aar` from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
+It includes the Kotlin binding and native libraries for arm64-v8a. For a desktop JVM, build the JNI library from
+source. The desktop C archives omit the JNI entry points.
 
 **The AAR.** [`android/`](../../android/README.md) is a Gradle project. Its `ggtts` module packs `Ggtts.kt` and the
 arm64-v8a library into an AAR, and its `demo` module is a one-screen app that uses it.
@@ -61,7 +62,8 @@ examples on this page.
 
 * **Android:** arm64-v8a only. That is the one ABI the project builds and checks (ggml at its pin, NEON in the
   kernels); 32-bit ARM and x86 are not built. API level 24 is what the build targets.
-* **The CPU only.** ggtts has no GPU backend on Android, so the Kotlin binding has no device setting.
+* **Device selection.** The Android binding has no CUDA selector. Compatible builds can use
+  [LiteRT](../options.md) for decoder work.
 * **Storage and network**, for Qwen3-TTS's default model: 1.59 GB, downloaded once, only if you allow it (below).
 * **Desktop JVM:** a JDK, `kotlinc`, and the library built on that machine as above. CI runs it on Linux x86-64.
 
@@ -170,8 +172,7 @@ Read the model's card before you use its voice; its licence is the model's, not 
   download.
 * **The cache.** Pass `cacheDir`, for example `File(context.filesDir, "ggtts").path`. Null means the desktop
   default (`GGTTS_CACHE_DIR`, else the per-user cache directory), which an Android process does not have. Each file is
-  at `models/<sha256>/<file name>` under it. The README's
-  [default model files](../../README.md#default-model-files-what-ggtts-downloads-and-when) section lists the files and
+  at `models/<sha256>/<file name>` under it. The [model download guide](../model-downloads.md) lists the files and
   their hashes.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
@@ -180,9 +181,8 @@ Read the model's card before you use its voice; its licence is the model's, not 
 ### Kitten-TTS 2
 
 Kitten-TTS 2 needs `model` (the LM GGUF), `codec` (the S3Gen GGUF) and `voice` (a reference voice made by
-`ggtts-kitten prepare`). It has no default model, and no ggtts-ready Kitten files are published: make them once on a
-computer with `ggtts-kitten-convert` and `ggtts-kitten` from a release archive, as
-[the Kitten README](../../crates/ggtts-kitten/README.md) shows, then copy them to the device. It takes no speaker and
+`ggtts-kitten prepare`). See [the Kitten README](../../crates/ggtts-kitten/README.md) for the published
+Cantonese GGUFs, conversion from source and the separate voice preparation step. It takes no speaker and
 no instruction (`ERR_ARG`). Its licence is the model's: audio rendered with it must not be used to train other models.
 
 ## Rendering

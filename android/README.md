@@ -1,4 +1,12 @@
-# ggtts on Android: the library and the demo app
+# ggtts on Android
+
+For everyday reading or [Android system speech](#androids-text-to-speech-engine), install the **Flutter Android APK**
+from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
+[Set up the reader](../docs/journeys/setup.md) to download a model, reuse a folder or load local files.
+The reader can [open EPUBs](../docs/journeys/books.md) and [export audiobooks](../docs/journeys/export.md).
+
+For development, the same release includes an arm64 AAR, a command-line archive and a separate debug APK
+for the native Kotlin demo. The instructions below cover the library and demo unless they specify the Flutter reader.
 
 Three Gradle modules:
 
@@ -23,6 +31,8 @@ carries a weights file, by name (`.gguf`, `.safetensors`, `.bin`, `.pt`, `.onnx`
 with GGUF's magic bytes), and checks both refusals on planted APKs every time it runs.
 
 ## What the app is for
+
+These instructions apply to the **Kotlin demo** (`ggtts.demo`).
 
 **Reads text aloud in Cantonese or English, entirely on this phone.** You type or paste a passage and listen to it
 in a neural voice; nothing you type leaves the phone, because the app has no permission to use the internet. It is
@@ -147,13 +157,12 @@ speakers.
 
 * **Qwen3-TTS.** The default model's two files are
   [`qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf` and `qwen-tokenizer-12hz-q8_0.gguf`](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
-  (1.59 GB together; the 8-bit `qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf` also works and is checked too; the README's [default model files](../README.md#default-model-files-what-ggtts-downloads-and-when)
-  lists their sha256). Any Qwen3-TTS talker and codec that `ggtts-render` takes will do. The demo never downloads a
+  (1.59 GB together; the 8-bit `qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf` also works and is checked too; see [default model files](../docs/model-downloads.md) for the pinned hashes). Any Qwen3-TTS talker and codec that `ggtts-render` takes will do. The demo never downloads a
   model: with no model picked, the library looks for the default files in the app's cache, and says which file is
   missing and where it comes from.
-* **Kitten-TTS 2.** No ggtts-ready Kitten files are published. Make the three files once on a computer with
-  `ggtts-kitten-convert` and `ggtts-kitten prepare`, as [the Kitten README](../crates/ggtts-kitten/README.md) shows,
-  then copy them to the device. Its licence is the model's: audio rendered with it must not be used to train other
+* **Kitten-TTS 2.** Get the [Cantonese model and S3Gen decoder](https://huggingface.co/jmtl/hk-cantonese-cc0-kitten-tts-2-qat-GGUF)
+  and prepare a voice JSON, or [convert the files from source](../crates/ggtts-kitten/README.md#convert-prepare-render).
+  Copy all three files to the device. Its licence is the model's: audio rendered with it must not be used to train other
   models.
 
 Read each model's card before you use its voice; its licence is the model's, not this repository's.

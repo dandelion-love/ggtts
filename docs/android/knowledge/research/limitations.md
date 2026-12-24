@@ -7,7 +7,7 @@ status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-11-12T11:45:00-07:00 }
 stale_after: 2027-05-12T00:00:00-07:00
 sources:
-  - { id: record, resource: "https://github.com/dandelion-love/ggtts/blob/track/android/docs/android/on-device-2026-11-12.md", title: "On a phone, parity and a resource budget (2026-11-12)" }
+  - { id: record, resource: "https://github.com/dandelion-love/ggtts/blob/41a6285db46022b93d041a6ce2db42e6dcab34fb/docs/android/on-device-2026-11-12.md", title: "On a phone, parity and a resource budget (2026-11-12)" }
   - { id: voice-api, resource: "https://developer.android.com/reference/android/speech/tts/Voice", title: "android.speech.tts.Voice latency and quality levels" }
   - { id: voiceping, resource: "https://voiceping-landingpage-prod.pages.dev/en/blog/research-offline-tts-eval/", title: "VoicePing offline TTS evaluation (Galaxy S10)" }
   - { id: threads, resource: "/research/threads-on-the-phone.md", title: "Threads on the phone" }

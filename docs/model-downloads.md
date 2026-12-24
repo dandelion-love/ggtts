@@ -100,6 +100,7 @@ ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日
 | `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
 | `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.5 8-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf`, sha256 `4eb27e5a…9227041`, at commit `e6a82329…`) and the same codec | 2.33 GB | Apache-2.0 | no |
 | `hk-cantonese-0.6b` | qwen3-tts | the 0.6B v0.0.1 talker and the same codec | 1.26 GB | Apache-2.0 | no |
+| `hk-cantonese-kitten-tq1` | kitten-tts-2 | [Cantonese LM and S3Gen decoder](../crates/ggtts-kitten/README.md), plus a separately prepared voice JSON | 2.34 GB before voice | Stellon Labs Community License (LM), MIT (decoder) | no |
 | `voxcpm2-2b-q4k` | voxcpm | VoxCPM2 (2B), 4-bit, one file: `voxcpm2-q4_k.gguf` of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit `7a16c13b…`, sha256 `2cadf3a2…6eb4f15b` | 1.52 GB | Apache-2.0 | yes, for `--engine voxcpm` |
 | `voxcpm-1.5-0.8b-q4k` | voxcpm | VoxCPM 1.5 (0.8B), 4-bit, one file: `voxcpm1.5-q4_k.gguf` of the same repository and commit, sha256 `d3004553…a1804397` | 0.61 GB | Apache-2.0 | no |
 

@@ -28,9 +28,7 @@ engine and delegates to it (inside an `impl Engine` block) is not a render. A gr
 [#278](https://github.com/dandelion-love/ggtts/issues/278) and #279 it would have flagged `ggtts-render --text` and
 `ggtts-book`'s `render_chunk`; with them it flags `ggtts-kitten render` and `ggtts_core::trace::replay`.
 
-Why: until now each capability was added to each front end separately, so each front end carries a different subset.
-`ggtts-book` has no style instruction, no steering, no trace and no instruments; the bindings have no steering and no
-trace; and each binding grew its own positional parameters and struct versions for the ones it does have.
+The original front ends grew separate sets of options and positional parameters. See [the options guide](options.md) for current load and render settings.
 
 ## Capabilities and front ends
 
@@ -50,11 +48,12 @@ A **front end** is anything a person or a program renders through:
 |---|---|---|
 | `ggtts-render --story` | `crates/ggtts-cli` | `render_plan`, with its stream mode as the output |
 | `ggtts-render --text` | `crates/ggtts-cli` | `render_plan` on a one-chunk plan at `Given(seed)`, with no redraw, no trim and no level ([#278](https://github.com/dandelion-love/ggtts/issues/278)) |
-| `ggtts-book render` | `crates/ggtts-book` | the core `render_chunk` per chunk with the shared judge, redrawing a rejected chunk up to `--redraw` ([#305](https://github.com/dandelion-love/ggtts/issues/305)), its flags read by the shared options parser ([#279](https://github.com/dandelion-love/ggtts/issues/279)) |
+| [EPUB reads and export](book.md) | `crates/ggtts-book` | The book library calls the shared [`render_chunk`](../crates/ggtts-book/src/render.rs) for each chunk. The standalone book command has been retired. |
 | C ABI (`libggtts_ffi`, `ggtts.h`) | `crates/ggtts-ffi` | `render_story`, `render_story_streamed` |
 | Kotlin (`ggtts.Ggtts`, over JNI) | `android/ggtts`, `crates/ggtts-ffi/src/jni.rs` | the C ABI |
 | Python (`import ggtts`) | `crates/ggtts-py` | `render_story`, `render_story_streamed`, through the engine glue it shares with the C ABI (`ggtts_load::binding`, [#281](https://github.com/dandelion-love/ggtts/issues/281)) |
-| Android demo and system TTS engine | `android/demo`, on `track/android` | Kotlin |
+| Android demo | `android/demo` | Kotlin library |
+| Android system TTS | [Flutter APK](journeys/system.md) | [AppTtsService](../apps/flutter/android/app/src/main/kotlin/dev/ggtts/ggtts_app/AppTtsService.kt) |
 | `ggtts-kitten render` | `crates/ggtts-kitten`, shipped in the release archive | its own loop: one seed per line (`--seed` plus the line index), its own `--max-tokens`, Kitten only |
 
 `ggtts-kitten render` is an engine parity tool that happens to ship. It is listed so its exemption is checkable: the

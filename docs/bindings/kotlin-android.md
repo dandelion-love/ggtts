@@ -295,8 +295,10 @@ needs no new parameter. A document is a JSON string, the C library's options doc
 give, with its type, default and phase, from the library (the C library's `ggtts_options_schema`), so no schema file
 ships with the binding. `capabilities()` on an instance is what its engine supports, as JSON (`ggtts-capabilities/1`,
 the C library's `ggtts_capabilities`): `family`, `instruction` and `no_instruction_why`, `steering`, `speakers` and
-`speaker_names` (the model's speakers), `devices`, `hooks` and `step_events`. Read them to offer only what the engine
-takes, for example to show steering only when `steering` is true.
+`speaker_names` (the model's speakers), `languages` and the three keys beside it
+([what each language value means](../options.md#what-each-language-value-means)), `devices`, `hooks` and
+`step_events`. Read them to offer only what the engine takes, for example to show steering only when `steering` is
+true.
 
 A refused option throws `GgttsException` with `ERR_ARG`, and its `key` is the option's schema key, read from the
 library (`ggtts_last_error_key`) and never parsed from the message: `render.steer` for steering on an engine that has

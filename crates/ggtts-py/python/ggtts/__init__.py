@@ -188,7 +188,8 @@ class TTS:
     def capabilities(self) -> dict:
         """What the loaded engine supports, as the library states it (the C-ABI's ``ggtts_capabilities``, format
         ``ggtts-capabilities/1``): ``family``, ``instruction`` (and ``no_instruction_why``), ``steering``,
-        ``speakers`` and ``speaker_names`` (the model's speakers), ``devices``, ``hooks``, ``step_events``, and
+        ``speakers`` and ``speaker_names`` (the model's speakers), ``languages``, ``languages_missing``,
+        ``languages_unchecked`` and ``languages_defect`` (what the model speaks), ``devices``, ``hooks``, ``step_events``, and
         ``backend``, what the loaded engine runs on, the codec runtime an unnamed ``load.codec_runtime`` picked
         included (``ggml-cpu+litert-gpu-fp16``)."""
         return json.loads(self._engine.capabilities())

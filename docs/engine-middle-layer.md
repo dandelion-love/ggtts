@@ -248,7 +248,7 @@ Today 17 options sit behind one flag, and refusals test the engine's name. Inste
   | `sampler.temperature` | `load.temperature` | yes | no | yes: scales the flow's starting noise |
   | `sampler.subtalker` | the seven `load.subtalker_*` options | yes | no | no |
   | `flow` | **new** `load.flow_steps`, `load.flow_guidance` | no | no | yes |
-  | `language` | `load.language` | yes | no | no |
+  | `language` | `load.language`, `render.read_language` | yes | no | no |
   | `length_cap` | `load.max_frames`, and **new** `load.max_audio_s` | yes | no | yes |
   | `codec_runtime` | `load.codec_runtime`, `load.codec_litert` | yes | no | later |
 

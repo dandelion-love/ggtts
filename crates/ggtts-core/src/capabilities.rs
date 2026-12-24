@@ -418,7 +418,7 @@ pub fn statement(engine: &dyn crate::engine::Engine) -> serde_json::Value {
         // so a front end can say which decoder an unnamed load.codec_runtime picked (#800).
         "backend": engine.info().backend,
     });
-    // What `load.language` can name on the loaded model: `languages`, one entry a row; `languages_missing`, the values
+    // What `load.language` and `render.read_language` can name on the loaded model: `languages`, one entry a row; `languages_missing`, the values
     // it refuses, each with the refusal's reason; `languages_unchecked`, the values it may answer once the file has been
     // compared with a release; and `languages_defect`, what is wrong with a language table that is not used.
     if let Some(keys) = statement.as_object_mut() {

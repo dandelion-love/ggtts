@@ -188,7 +188,7 @@ from the engine registry:
 | `sampler.tokens` | `load.top_k`, `load.top_p`, `load.repetition_penalty` | yes | no | no | no | no |
 | `sampler.temperature` | `load.temperature` | yes | no | yes | no | no |
 | `sampler.subtalker` | the seven `load.subtalker_*` options | yes | no | no | no | no |
-| `language` | `load.language` | yes | no | no | no | yes |
+| `language` | `load.language`, `render.read_language` | yes | no | no | no | yes |
 | `length_cap` | `load.max_frames`, `load.max_audio_s` | yes | no | yes | no | yes |
 | `codec_runtime` | `load.codec_runtime`, `load.codec_litert` | yes | no | yes | no | no |
 | `decoder_threads` | `load.decoder_threads` | yes | no | yes | no | no |
@@ -212,11 +212,11 @@ end's handling of the two options is tested. The C ABI, Python (`options=`) and 
 
 ### What each language value means
 
-`load.language` names a language, and the loaded model decides which row of its own table answers it. The file's table
-wins (`qwen3-tts.codec.language_names` and `language_ids`). A name the file lacks keeps the built-in row it has always
-had. It is refused when the file gives that row to another language of this option. If the file gives the row to a name
-ggtts does not know, ggtts does not notice, and uses the row. `yue` (Cantonese) and `cmn` (Mandarin) have no built-in
-row.
+`load.language` names the language of every read, and `render.read_language` that of one read. Both take the same
+values, and the loaded model decides which row of its own table answers one. The file's table wins
+(`qwen3-tts.codec.language_names` and `language_ids`). A name the file lacks keeps the built-in row it has always had.
+It is refused when the file gives that row to another language of this option. If the file gives the row to a name ggtts
+does not know, ggtts does not notice, and uses the row. `yue` (Cantonese) and `cmn` (Mandarin) have no built-in row.
 
 Most files name only `chinese`, and that does not say which Chinese the model speaks. So `yue` and `cmn` are answered
 only by a file that declares them, or by a release whose language ggtts knows. ggtts never answers one with another
@@ -243,13 +243,13 @@ model's Chinese: it refuses, and the message says why and what to use instead.
   with no new version of ggtts.
 * On the three releases, `yue`, `zh` and an unset option ask for the same row and draw the same tokens.
 * A release is recognised by its content, not its name. A copy under another name counts, and a converted or
-  re-quantised copy does not. A file given as a path is read whole once, the first time `yue` is asked for, and the
+  re-quantised copy does not. A file given as a path is read whole once, the first time a load asks for `yue`, and the
   answer is remembered.
 * `auto` names no language to the model, which goes by the text alone.
 * The other languages are the ones the release's file declares. ggtts does not say how well a release speaks them.
 * A name with a region, such as `zh-HK`, is not a value of this option.
-* A file may declare a language that this option has no value for, such as a dialect. It cannot be asked for, so it is
-  neither in the keys below nor in the reader's list.
+* A file may also declare a language this option has no value for, such as a dialect. It cannot be asked for, and the
+  lists below and the reader's list leave it out.
 * `hk-cantonese-kitten-tq1`, `voxcpm2-2b-q4k` and `voxcpm-1.5-0.8b-q4k` take no language, so they refuse the option.
 
 A front end reads the same answers instead of repeating this table: the reader's **Reading language** list is made from
@@ -260,11 +260,11 @@ each release in the model catalogue carry four keys:
 |---|---|
 | `languages` | the languages the model speaks: `code`, `id` (its row), `names` (as the file spells them), `asked_as` (every value that asks for it) and `default` (true for the one an unset option means) |
 | `languages_missing` | the values it refuses, each with its reason (`why`) |
-| `languages_unchecked` | values the model may have. ggtts has not compared the file with the release of the same size yet, because that reads the whole file, and does it when the value is first asked for. Offer these: asking gives the language or the reason |
+| `languages_unchecked` | values the model may have. ggtts has not compared the file with the release of the same size yet, because that reads the whole file, and does it when `load.language` first asks for the value. Offer these: asking gives the language or the reason. `render.read_language` does not compare, so it refuses them |
 | `languages_defect` | why the file's table was not used, or null. A table that is malformed (its two lists differ in length, it has more names than the model has rows, a row is out of range, a name appears twice with two rows) is ignored as a whole, and the built-in rows answer. A language that the table puts on a row other than its built-in one is refused |
 
-A render with a refused language stops before the model's weights are read, and before a named or default release is
-downloaded.
+A render with a refused `load.language` stops before the model's weights are read, and before a named or default release
+is downloaded. A refused `render.read_language` stops that read before anything is drawn, and the model stays loaded.
 
 ### What a reference clip must come with
 
@@ -339,21 +339,20 @@ reads `GGTTS_KITTEN_FULL_HEAD=1` from the environment itself.
 
 ## RenderOptions and the record
 
-`Options::render_options(&profile)` fills the pipeline's `RenderOptions` from the render section: `redraw`,
-`seed_salt`, `edge_s`, `measure_timings` (also on when a timing report is asked for), `instruction`, `steer` and
-`scheduler`, with the profile's defaults where the section leaves them unset. With nothing set it is `RenderOptions::for_profile`. A
-steering file is read first, with `Options::read_steering`.
+`Options::render_options(&profile)` fills the pipeline's `RenderOptions` from the render section: `redraw`, `seed_salt`,
+`edge_s`, `measure_timings` (also on when a timing report is asked for), `instruction`, `steer`, `read_language` and
+`scheduler`, with the profile's defaults where the section leaves them unset. With nothing set it is
+`RenderOptions::for_profile`. A steering file is read first, with `Options::read_steering`.
 
 `options::record(&options, &engine_info)` is the provenance record: the engine, backend and parity; the instruction
 (when not empty) and the steering record (`sha256`, `layers`, `scale`), as `ggtts-render`'s trace header and reports
-write them; the seed keys given; the speaker given; `kitten_full_head` when it is on; `sampling`, the sampler settings,
-frame cap and language given (an object of the keys given, by their name in the load section); the device; the trace
-level (0 when untraced); `scheduler`, the scheduler that ran with its identity class
-(`{"name": "sequential", "identity": "exact"}`); and the
-environment values the engine ignored. `options::reported(&record)` is the part every `ggtts-render` report (timing,
-duration, each instrument's inputs) and its trace header carry (`options::REPORTED`: the instruction, the steering,
-`kitten_full_head` and `sampling`),
-so they are written from the record and cannot disagree with it.
+write them; the read's language when one is given (`read_language`); the seed keys given; the speaker given;
+`kitten_full_head` when it is on; `sampling`, the sampler settings, frame cap and language given (an object of the keys
+given, by their name in the load section); the device; the trace level (0 when untraced); `scheduler`, the scheduler
+that ran with its identity class (`{"name": "sequential", "identity": "exact"}`); and the environment values the engine
+ignored. `options::reported(&record)` is the part every `ggtts-render` report (timing, duration, each instrument's
+inputs) and its trace header carry (`options::REPORTED`: the instruction, the steering, the read's language,
+`kitten_full_head` and `sampling`), so they are written from the record and cannot disagree with it.
 
 ## Variants and their identity class
 
@@ -512,6 +511,18 @@ every scheduler; a cap that falls in the gap after a chunk ends the read in that
 voice through a loaded model: `load.max_audio_s` caps one chunk's draw instead, and changing it reloads the model. A
 capped read streams by chunk, so an explicit `render.stream_unit` of `frame` or `frame_all` is refused with it, and
 `auto` settles on `chunk`. `ggtts-book` refuses it: a book renders whole chapters.
+
+`render.read_language` ([#1391](https://github.com/dandelion-love/ggtts/issues/1391)): type enum, the values of
+`load.language`; phase render, flag `--read-language`, document key `render.read_language`. The language of one read,
+without loading the model again. [What each value means](#what-each-language-value-means) is the same as for
+`load.language`, and it wins over `load.language` for that read. Unset is the language the model was loaded with,
+whatever the read before it was in. A value the model does not have is refused under this key before anything is drawn,
+and the model stays loaded for the next read. A read never compares a file given by path with a release, because that
+reads the whole file. So such a file refuses `yue` for a read until it has been loaded once with `load.language` `yue`,
+and takes `zh`. It is recorded, when given, as `read_language` in the trace header and the reports, and a replay of the
+trace reads in it. Front ends: `ggtts-render` and every binding (C ABI, Kotlin, Python, and Dart through the C ABI)
+carry it, in the render document. A book refuses it, in `ggtts-book` and in the C ABI's book export: a book is read in
+one language, which is `load.language`.
 
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's

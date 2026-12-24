@@ -1063,6 +1063,128 @@ fn the_files_own_table_decides_the_row_on_the_tiny_model() {
             assert!(got == *want, "{language:?} {way}: not the file's row");
         }
     }
+    // One read takes the file's rows as a load does, from what the load kept: the file is gone.
+    let mut engine = Qwen3Tts::load(&copy, &codec, 4, language_voice(None, None)).unwrap();
+    std::fs::remove_file(&copy).unwrap();
+    for (language, want) in [(Some("cmn"), &mandarin), (None, &chinese), (Some("zh"), &chinese)] {
+        engine.read_in(language).unwrap();
+        for (way, got) in WAYS.iter().zip(draw_every_way(&mut engine, text)) {
+            assert!(got == *want, "a read in {language:?} {way}: not the file's row");
+        }
+    }
+}
+
+/// AC6: one loaded engine reads in one language and then in another. A read in `en` draws in each of the [`WAYS`] what an
+/// engine loaded in `en` draws, and one that gives none what the load's language draws, also after a refused one. On a
+/// Cantonese release `cmn` is refused by name of the model, and `yue` and `zh` are the load's own row.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn one_loaded_engine_reads_in_one_language_and_then_another_on_the_tiny_model() {
+    let (talker, codec) = (talker_path(), codec_path());
+    let load = |language| Qwen3Tts::load(&talker, &codec, 4, language_voice(language, cantonese_release())).unwrap();
+    let text = &texts()[0].1;
+    let (cantonese, english) = (
+        draw_every_way(&mut load(None), text),
+        draw_every_way(&mut load(Some("en")), text),
+    );
+    assert!(
+        cantonese.iter().zip(&english).all(|(a, b)| a != b),
+        "two languages, two draws"
+    );
+    for (own, native) in [(None, &cantonese), (Some("en"), &english)] {
+        let mut engine = load(own);
+        for (asked, want) in [
+            (Some("en"), &english),
+            (None, native),
+            (Some("yue"), &cantonese),
+            (Some("en"), &english),
+            (Some("zh"), &cantonese),
+            (None, native),
+        ] {
+            engine.read_in(asked).unwrap();
+            for (way, (got, want)) in WAYS.iter().zip(draw_every_way(&mut engine, text).iter().zip(want)) {
+                assert!(
+                    got == want,
+                    "loaded in {own:?}, a read in {asked:?} {way}: other tokens"
+                );
+            }
+        }
+        engine.read_in(Some("en")).unwrap();
+        let why = engine.read_in(Some("cmn")).unwrap_err();
+        assert_eq!(
+            why,
+            "cmn (Mandarin) refused: this model (a-cantonese-release) reads Chinese text in Cantonese and has no \
+             Mandarin. Use yue or zh for Cantonese, or load a model whose file declares cmn."
+        );
+        engine.read_in(None).unwrap();
+        assert!(draw_every_way(&mut engine, text) == *native, "after a refused language");
+    }
+}
+
+/// AC6: a read does not compare a file with a release. The catalogue is asked once, by the load, and a read's `yue` is
+/// refused with what to do; `zh` works.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn a_read_never_compares_the_file_with_a_release_on_the_tiny_model() {
+    use ggtts_core::languages::{Identity, Known};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let lookup = ggtts_qwen3_tts::engine::ReleaseLookup {
+        identify: |_, _, may_hash| {
+            assert!(!may_hash, "the file was read whole");
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Identity::Unchecked(vec![Known {
+                model: "a-cantonese-release",
+                reads: &[("yue", "chinese")],
+            }])
+        },
+        cache_root: None,
+    };
+    let (talker, codec) = (talker_path(), codec_path());
+    let mut engine = Qwen3Tts::load(&talker, &codec, 4, language_voice(None, Some(lookup))).unwrap();
+    let asked = ASKED.load(Ordering::Relaxed);
+    let text = &texts()[0].1;
+    let native = draw_every_way(&mut engine, text);
+    let why = engine.read_in(Some("yue")).unwrap_err();
+    assert!(
+        why.starts_with("yue (Cantonese) refused: this model file does not declare it, and ggtts has not compared"),
+        "{why}"
+    );
+    assert!(
+        why.contains("a load with load.language yue does. Use zh for the Chinese it was trained on"),
+        "{why}"
+    );
+    engine.read_in(Some("zh")).unwrap();
+    assert!(
+        draw_every_way(&mut engine, text) == native,
+        "zh is the row an unset load has"
+    );
+    assert_eq!(ASKED.load(Ordering::Relaxed), asked, "a read asked the catalogue");
+}
+
+/// AC6 through the pipeline: a story read in `en` on an engine loaded in none, then the same story with no language, are
+/// the reads of two engines loaded so, on every scheduler. A refused language draws nothing, and the next read works.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn a_storys_language_is_its_own_on_the_tiny_model() {
+    let (talker, codec) = (talker_path(), codec_path());
+    let load = |language| Qwen3Tts::load(&talker, &codec, 4, language_voice(language, cantonese_release())).unwrap();
+    let paragraphs: Vec<String> = texts().into_iter().take(3).map(|(_, t)| t).collect();
+    let (mut one, mut unset, mut english) = (load(None), load(None), load(Some("en")));
+    for scheduler in ["sequential", "overlapped", "batched"] {
+        let plain = format!(r#"{{"render": {{"scheduler": "{scheduler}"}}}}"#);
+        let in_english = format!(r#"{{"render": {{"scheduler": "{scheduler}", "read_language": "en"}}}}"#);
+        let want_plain = render_story_with(&mut unset, &paragraphs, &plain);
+        let want_english = render_story_with(&mut english, &paragraphs, &plain);
+        assert_ne!(want_plain.0, want_english.0, "{scheduler}: en drew the same tokens");
+        let read = render_story_with(&mut one, &paragraphs, &in_english);
+        assert_eq!(read.0, want_english.0, "{scheduler}: a read in en");
+        assert_eq!(read.2["read_language"], "en", "the record says so");
+        let read = render_story_with(&mut one, &paragraphs, &plain);
+        assert_eq!(read.0, want_plain.0, "{scheduler}: the read after it");
+        assert_eq!(read.2, want_plain.2, "and its record names no language");
+    }
 }
 
 // ── speculative codebooks (#594) ──

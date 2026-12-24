@@ -1661,6 +1661,13 @@ pub unsafe extern "C" fn ggtts_book_render_offline_cancellable(
             Some(base) => binding::layer_render(&base, doc)?,
             None => doc,
         };
+        // Given in this document or as a default in the load's.
+        if options.render.read_language.is_some() {
+            return Err(refused(Refusal {
+                key: "render.read_language".into(),
+                message: "a book is read in one language, fixed when its engine loads: give load.language".into(),
+            }));
+        }
         if let Some(cache) = load_cache().get_or_insert_with(HashMap::new).get(&handle) {
             cache.apply(&mut options);
         }

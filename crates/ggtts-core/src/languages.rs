@@ -1,5 +1,5 @@
-//! What a language name means on a loaded model: the names `load.language` takes, the model file's own table of
-//! names and rows, and the rule that picks one row or refuses.
+//! What a language name means on a loaded model: the names `load.language` and `render.read_language` take, the model
+//! file's own table of names and rows, and the rule that picks one row or refuses.
 //!
 //! A talker is told its language by a row of its codec embedding. The file may say which row speaks which language
 //! ([`NAMES_KEY`] and [`IDS_KEY`]), and that statement wins. A name the file lacks falls back to a built-in row for the
@@ -7,8 +7,9 @@
 //! answered by the file, or by what is known about a released file ([`Identity`]), and refused otherwise. A `chinese`
 //! row alone does not say which Chinese it speaks, so nothing here ever guesses.
 //!
-//! No engine type and no file is read here: [`Declared::parse`] takes the two lists, [`settle`] picks the row, and
-//! [`listing`] says what a loaded model speaks, and why it lacks the rest.
+//! No engine type and no file is read here: [`Declared::parse`] takes the two lists, [`settle`] picks the row a load
+//! prompts with, [`for_read`] the row one read does, and [`listing`] says what a loaded model speaks, and why it lacks
+//! the rest.
 
 use std::collections::HashMap;
 
@@ -19,7 +20,7 @@ pub const NAMES_KEY: &str = "qwen3-tts.codec.language_names";
 /// The GGUF key of the languages' rows, in the order of [`NAMES_KEY`]: a list of 32-bit integers.
 pub const IDS_KEY: &str = "qwen3-tts.codec.language_ids";
 
-/// The option every refusal here is about. An engine error for a refused language starts with it and a colon, so a
+/// The option a load's refusal is about. An engine error for a refused language starts with it and a colon, so a
 /// binding can name the option without reading the sentence.
 pub const OPTION: &str = "load.language";
 
@@ -324,6 +325,16 @@ fn stated(asked: &str, declared: &Declared, identity: &Identity) -> Option<i32> 
 /// caller may also give a long name, or any name the file declares). In order: the file's own table, what is known
 /// about the release, the built-in row.
 pub fn resolve(asked: &str, declared: &Declared, identity: &Identity) -> Result<i32, String> {
+    answer(asked, declared, identity).map_err(|why| match code_of(asked) {
+        // Whoever gave no language is told where this one came from.
+        Some(c) if c.code == DEFAULT => format!("{OPTION}: {why} With no language given, ggtts asks for zh."),
+        Some(_) => format!("{OPTION}: {why}"),
+        None => why,
+    })
+}
+
+/// [`resolve`], with a refusal that names no option.
+fn answer(asked: &str, declared: &Declared, identity: &Identity) -> Result<i32, String> {
     if asked == AUTO {
         return Ok(-1);
     }
@@ -333,14 +344,7 @@ pub fn resolve(asked: &str, declared: &Declared, identity: &Identity) -> Result<
     let Some(c) = code_of(asked) else {
         return Err(format!("unknown language: {asked}"));
     };
-    let refused = |why: String| {
-        // Whoever gave no language is told where this one came from.
-        let unset = match c.code {
-            DEFAULT => " With no language given, ggtts asks for zh.",
-            _ => "",
-        };
-        Err(format!("{OPTION}: {} ({}) refused: {why}{unset}", c.code, c.title))
-    };
+    let refused = |why: String| Err(format!("{} ({}) refused: {why}", c.code, c.title));
     match (declared, c.fixed) {
         (Declared::Malformed { defect, moved }, fixed) => match (fixed, entry_of(moved, c)) {
             (Some(row), None) => Ok(row),
@@ -504,6 +508,31 @@ pub fn settle(
     Ok((row, Languages { declared, identity }))
 }
 
+/// The row one read prompts with on a loaded model: the row of `asked` (`render.read_language`), or, for a read that
+/// gives none, `loaded`, the row the load chose ([`settle`]). `of` is what the load kept. It opens no file: a read must
+/// not wait for a whole model file to be compared with a release, so a name only that could answer is refused, saying
+/// how to have it compared. The refusal names no option, as the caller knows which one it took.
+pub fn for_read(asked: Option<&str>, loaded: i32, of: &Languages) -> Result<i32, String> {
+    let Some(asked) = asked else {
+        return Ok(loaded);
+    };
+    let Languages { declared, identity } = of;
+    answer(asked, declared, identity).map_err(|why| {
+        let (Some(c), Some(like)) = (code_of(asked), worth_checking(asked, declared, identity)) else {
+            return why;
+        };
+        format!(
+            "{0} ({1}) refused: this model file does not declare it, and ggtts has not compared the file with {2}, \
+             which has its size and reads Chinese text in Cantonese. A read never makes that comparison, and a load \
+             with {OPTION} {0} does. {3}",
+            c.code,
+            c.title,
+            models(like),
+            Instead::of(c, declared, identity).advice(c)
+        )
+    })
+}
+
 /// One row of a loaded model that `load.language` can name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Language {
@@ -597,7 +626,7 @@ pub fn listing(of: &Languages) -> Listing {
                     code: l,
                     why: format!(
                         "this model file does not declare {l}. It has the size of {like} and is checked against it \
-                         the first time {l} is asked for; the model catalogue lists that release's languages."
+                         the first time a load asks for {l}; the model catalogue lists that release's languages."
                     ),
                 });
             }
@@ -1107,6 +1136,92 @@ mod tests {
         assert_eq!(ask("yue", Declared::Nothing, Identity::Release(CANTONESE)).1, 0);
     }
 
+    fn kept(declared: &Declared, identity: &Identity) -> Languages {
+        Languages {
+            declared: declared.clone(),
+            identity: identity.clone(),
+        }
+    }
+
+    /// A read that gives a language is answered as a load that asks for it: the same row, or the same reason without the
+    /// name of the load's option. One that gives none is in the load's row, whatever that is and whatever the file says.
+    #[test]
+    fn a_read_is_answered_as_a_load_is() {
+        let tables = [
+            ten_and(&[]),
+            ten_and(&[("cmn", 2087), ("mandarin", 2087)]),
+            ten_and(&[("zh", 2055), ("cantonese", 2055), ("yue", 2055)]),
+            table(&[("chinese", 2069)]),
+            table(&[("cantonese", 2055), ("mandarin", 2087)]),
+            defect(&[("zh", 2087)]),
+            defect(&[("cmn", 4000)]),
+            Declared::Nothing,
+        ];
+        let identities = [
+            Identity::Unknown,
+            Identity::Release(CANTONESE),
+            Identity::Unchecked(vec![CANTONESE]),
+        ];
+        let mut unchecked = Vec::new();
+        for (declared, identity) in tables.iter().flat_map(|t| identities.iter().map(move |i| (t, i))) {
+            let of = kept(declared, identity);
+            for loaded in [2055, 2087, 7, -1] {
+                assert_eq!(for_read(None, loaded, &of), Ok(loaded));
+            }
+            for asked in LANGUAGES.iter().chain(&["Chinese", "yue-Hant-HK", "klingon"]) {
+                let read = for_read(Some(asked), 9, &of);
+                if worth_checking(asked, declared, identity).is_some() {
+                    assert!(read.is_err(), "{asked} was guessed");
+                    unchecked.push(*asked);
+                    continue;
+                }
+                let load = resolve(asked, declared, identity).map_err(|why| {
+                    let why = why.strip_prefix("load.language: ").unwrap_or(&why).to_string();
+                    why.replace(" With no language given, ggtts asks for zh.", "")
+                });
+                assert_eq!(read, load, "{asked} on {declared:?} {identity:?}");
+                assert!(!read.is_err_and(|why| why.contains("load.language")), "{asked}");
+            }
+        }
+        unchecked.dedup();
+        assert_eq!(unchecked, ["yue"], "the one value a comparison could answer");
+    }
+
+    /// The refusals a read gives, as a person sees them after the option's name.
+    #[test]
+    fn a_read_says_why_a_language_is_refused_and_what_to_do() {
+        let why = |asked: &str, declared: &Declared, identity: &Identity| {
+            for_read(Some(asked), 2055, &kept(declared, identity)).unwrap_err()
+        };
+        assert_eq!(
+            why("cmn", &ten_and(&[]), &Identity::Release(CANTONESE)),
+            "cmn (Mandarin) refused: this model (hk-test) reads Chinese text in Cantonese and has no Mandarin. Use yue \
+             or zh for Cantonese, or load a model whose file declares cmn."
+        );
+        // Not a word of a comparison that has not been made, and what makes it.
+        let unchecked = Identity::Unchecked(vec![CANTONESE]);
+        assert_eq!(
+            why("yue", &ten_and(&[]), &unchecked),
+            "yue (Cantonese) refused: this model file does not declare it, and ggtts has not compared the file with \
+             hk-test, which has its size and reads Chinese text in Cantonese. A read never makes that comparison, and a \
+             load with load.language yue does. Use zh for the Chinese it was trained on, or load a model whose file \
+             declares yue."
+        );
+        let of = kept(&ten_and(&[]), &unchecked);
+        assert_eq!(for_read(Some("zh"), 7, &of), Ok(2055));
+        assert_eq!(for_read(None, 7, &of), Ok(7));
+        // Once a load has compared the file, a read has its answer.
+        let of = kept(&ten_and(&[]), &Identity::Release(CANTONESE));
+        assert_eq!(for_read(Some("yue"), 2050, &of), Ok(2055));
+        // The file moved Chinese: a load that gave no language is told zh is the default, and a read asked for it.
+        let moved = why("zh", &defect(&[("zh", 2087)]), &Identity::Unknown);
+        assert!(
+            moved.ends_with("These still work: en, ru, ja, ko, de, fr, es, it, pt."),
+            "{moved}"
+        );
+        assert_eq!(why("klingon", &ten_and(&[]), &unchecked), "unknown language: klingon");
+    }
+
     fn list(declared: Declared, identity: Identity) -> Listing {
         listing(&Languages { declared, identity })
     }
@@ -1198,7 +1313,7 @@ mod tests {
             [Unanswered {
                 code: "yue",
                 why: "this model file does not declare yue. It has the size of hk-test and is checked against it the \
-                      first time yue is asked for; the model catalogue lists that release's languages."
+                      first time a load asks for yue; the model catalogue lists that release's languages."
                     .into()
             }]
         );

@@ -1035,6 +1035,29 @@
           ],
           "x-ggtts-phase": "render"
         },
+        "read_language": {
+          "description": "The language this read is prompted with, while the model stays loaded. It takes the values of load.language and wins over it for this read; unset is the language of the load. A language the model does not have is refused before anything is drawn. A read does not compare the model file with a release, as a load does, so yue on a file given by path may need load.language yue.",
+          "enum": [
+            "auto",
+            "en",
+            "ru",
+            "zh",
+            "ja",
+            "ko",
+            "de",
+            "fr",
+            "es",
+            "it",
+            "pt",
+            "yue",
+            "cmn"
+          ],
+          "x-ggtts-flags": [
+            "--read-language"
+          ],
+          "x-ggtts-needs": "language",
+          "x-ggtts-phase": "render"
+        },
         "redraw": {
           "description": "Redraws allowed for a chunk the judge rejects; unset is the engine profile's.",
           "maximum": 4294967295,

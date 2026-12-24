@@ -214,7 +214,8 @@ end's handling of the two options is tested. The C ABI, Python (`options=`) and 
 
 `load.language` names a language, and the loaded model decides which row of its own table answers it. The file's table
 wins (`qwen3-tts.codec.language_names` and `language_ids`). A name the file lacks keeps the built-in row it has always
-had, except `yue` (Cantonese) and `cmn` (Mandarin), which have none.
+had, unless the file gives that row to another language: then it is refused. `yue` (Cantonese) and `cmn` (Mandarin) have
+no built-in row.
 
 Most files name only `chinese`, and that does not say which Chinese the model speaks. So `yue` and `cmn` are answered
 only by a file that declares them, or by a release whose language ggtts knows. ggtts never answers one with another
@@ -256,7 +257,7 @@ each release in the model catalogue carry four keys:
 | `languages` | the languages the model speaks: `code`, `id` (its row), `names` (as the file spells them), `asked_as` (every value that asks for it) and `default` (true for the one an unset option means) |
 | `languages_missing` | the values it refuses, each with its reason (`why`) |
 | `languages_unchecked` | values the model may have. ggtts has not compared the file with the release of the same size yet, because that reads the whole file, and does it when the value is first asked for. Offer these: asking gives the language or the reason |
-| `languages_defect` | why the file's table was not used, or null. A table that is malformed (its two lists differ in length, a row is out of range, a name appears twice with two rows) is ignored as a whole, and the built-in rows answer |
+| `languages_defect` | why the file's table was not used, or null. A table that is malformed (its two lists differ in length, it has more names than the model has rows, a row is out of range, a name appears twice with two rows) is ignored as a whole, and the built-in rows answer. A language that the table puts on a row other than its built-in one is refused |
 
 A render with a refused language stops before the model's weights are read, and before a named or default release is
 downloaded.

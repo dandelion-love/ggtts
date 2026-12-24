@@ -10,6 +10,8 @@
 //! No engine type and no file is read here: [`Declared::parse`] takes the two lists, [`settle`] picks the row, and
 //! [`listing`] says what a loaded model speaks, and why it lacks the rest.
 
+use std::collections::HashMap;
+
 use crate::options::LANGUAGES;
 
 /// The GGUF key of the languages' names: a list of strings.
@@ -108,11 +110,11 @@ impl Entry {
 pub enum Declared {
     /// The file has no language table, or an empty one.
     Nothing,
-    /// The table cannot be trusted, and why. None of its pairs is used. `entries` holds them where the two lists have
-    /// one length, to see whether a built-in row disagrees with the file.
+    /// The table cannot be trusted, and why. None of its pairs is used. `moved` is what it says against the built-in
+    /// rows, where its two lists have one length: the first entry of each language it puts on another row.
     Malformed {
         defect: String,
-        entries: Vec<Entry>,
+        moved: Vec<Entry>,
     },
     Table(Vec<Entry>),
 }
@@ -122,7 +124,7 @@ impl Declared {
     pub fn parse(names: Field<String>, ids: Field<i32>, rows: i32) -> Declared {
         let malformed = |defect: String| Declared::Malformed {
             defect,
-            entries: Vec::new(),
+            moved: Vec::new(),
         };
         let (names, ids) = match (names, ids) {
             (Field::Absent, Field::Absent) => return Declared::Nothing,
@@ -148,7 +150,10 @@ impl Declared {
             .map(|(name, row)| Entry { name, row })
             .collect();
         match defect_in(&entries, rows) {
-            Some(defect) => Declared::Malformed { defect, entries },
+            Some(defect) => Declared::Malformed {
+                defect,
+                moved: moved_in(entries),
+            },
             None => Declared::Table(entries),
         }
     }
@@ -176,32 +181,81 @@ impl Declared {
     }
 }
 
-/// The first thing wrong with a table whose lists have one length. The same name twice on one row is harmless.
+/// The first thing wrong with a table whose lists have one length. The same name twice on one row is harmless. It runs
+/// on every load, so a list too long for the talker is refused by its length, and each name is looked at once.
 fn defect_in(entries: &[Entry], rows: i32) -> Option<String> {
-    for (i, e) in entries.iter().enumerate() {
+    // A header can give any number.
+    let rows = rows.max(0);
+    if entries.len() > rows as usize {
+        return Some(format!(
+            "it has {} names, and the talker has {rows} rows",
+            entries.len()
+        ));
+    }
+    let mut seen: HashMap<String, &Entry> = HashMap::new();
+    for e in entries {
         if e.name.trim().is_empty() {
             return Some(format!("the name for row {} is empty", e.row));
         }
         if !(0..rows).contains(&e.row) {
             return Some(format!(
                 "\"{}\" is row {}, and the talker has rows 0 to {}",
-                e.name,
+                shown(&e.name),
                 e.row,
                 rows - 1
             ));
         }
-        let same = |o: &&Entry| {
-            o.name.to_lowercase() == e.name.to_lowercase()
-                || o.code().zip(e.code()).is_some_and(|(a, b)| a.code == b.code)
-        };
-        if let Some(o) = entries[..i].iter().filter(same).find(|o| o.row != e.row) {
+        let language = e.code().map_or_else(|| e.name.to_lowercase(), |c| c.code.to_string());
+        let first = *seen.entry(language).or_insert(e);
+        if first.row != e.row {
             return Some(format!(
                 "\"{}\" and \"{}\" name one language on two rows, {} and {}",
-                o.name, e.name, o.row, e.row
+                shown(&first.name),
+                shown(&e.name),
+                first.row,
+                e.row
             ));
         }
     }
     None
+}
+
+/// The first entry of each language that is not on its built-in row.
+fn moved_in(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut moved: Vec<Entry> = Vec::new();
+    for e in entries {
+        let Some(c) = e.code() else { continue };
+        if c.fixed.is_some_and(|row| row != e.row) && entry_of(&moved, c).is_none() {
+            moved.push(e);
+        }
+    }
+    moved
+}
+
+fn entry_of<'a>(entries: &'a [Entry], c: &Code) -> Option<&'a Entry> {
+    entries.iter().find(|e| e.code().is_some_and(|o| o.code == c.code))
+}
+
+/// A file's name as a message shows it. A control character or a line break is written out, so it cannot act on a
+/// terminal or a log, and a long name is cut.
+fn shown(name: &str) -> String {
+    const CHARS: usize = 40;
+    let mut out: String = name.chars().take(CHARS).flat_map(char::escape_debug).collect();
+    if name.chars().nth(CHARS).is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
+/// A table's names as a message shows them: the first ones, and how many more there are.
+fn shown_names(entries: &[Entry]) -> String {
+    const NAMES: usize = 20;
+    let first: Vec<_> = entries.iter().take(NAMES).map(|e| shown(&e.name)).collect();
+    let mut out = first.join(", ");
+    if entries.len() > NAMES {
+        out.push_str(&format!(" and {} more", entries.len() - NAMES));
+    }
+    out
 }
 
 /// What is known about the languages of a released model: the table its file declares, and the languages its publisher
@@ -249,6 +303,23 @@ fn models(known: &[Known]) -> String {
     known.iter().map(|k| k.model).collect::<Vec<_>>().join(" or ")
 }
 
+/// The row the file's own table gives `asked`, or the row its release is known to speak it on.
+fn stated(asked: &str, declared: &Declared, identity: &Identity) -> Option<i32> {
+    let Declared::Table(entries) = declared else {
+        return None;
+    };
+    let code = code_of(asked);
+    let named = |name: &str| entries.iter().find(|e| e.is(name)).map(|e| e.row);
+    named(asked)
+        .or_else(|| code.and_then(|c| named(c.code).or_else(|| named(c.name))))
+        .or_else(|| {
+            let Identity::Release(known) = identity else {
+                return None;
+            };
+            stated(known.name_for(code?.code)?, declared, &Identity::Unknown)
+        })
+}
+
 /// The row `asked` prompts with, or the sentence to refuse it with. `asked` is a value of `load.language` (a Rust
 /// caller may also give a long name, or any name the file declares). In order: the file's own table, what is known
 /// about the release, the built-in row.
@@ -256,48 +327,39 @@ pub fn resolve(asked: &str, declared: &Declared, identity: &Identity) -> Result<
     if asked == AUTO {
         return Ok(-1);
     }
-    let code = code_of(asked);
-    if let Declared::Table(entries) = declared {
-        let named = |name: &str| entries.iter().find(|e| e.is(name)).map(|e| e.row);
-        let row = named(asked).or_else(|| code.and_then(|c| named(c.code).or_else(|| named(c.name))));
-        if let Some(row) = row {
-            return Ok(row);
-        }
-        if let (Identity::Release(known), Some(c)) = (identity, code) {
-            if let Some(name) = known.name_for(c.code) {
-                return resolve(name, declared, &Identity::Unknown);
-            }
-        }
+    if let Some(row) = stated(asked, declared, identity) {
+        return Ok(row);
     }
-    let Some(c) = code else {
+    let Some(c) = code_of(asked) else {
         return Err(format!("unknown language: {asked}"));
     };
-    let refused = |why: String| Err(format!("{OPTION}: {} ({}) refused: {why}", c.code, c.title));
-    let load_another = format!("load a model whose file declares {}", c.code);
+    let refused = |why: String| {
+        // Whoever gave no language is told where this one came from.
+        let unset = match c.code {
+            DEFAULT => " With no language given, ggtts asks for zh.",
+            _ => "",
+        };
+        Err(format!("{OPTION}: {} ({}) refused: {why}{unset}", c.code, c.title))
+    };
     match (declared, c.fixed) {
-        (Declared::Malformed { defect, entries }, fixed) => {
-            let own = entries
-                .iter()
-                .find(|e| e.code().is_some_and(|o| o.code == c.code) && fixed.is_some_and(|row| row != e.row));
-            match (fixed, own) {
-                (Some(row), None) => Ok(row),
-                (Some(row), Some(own)) => refused(format!(
-                    "this model file's language table is malformed: {defect}. It puts \"{}\" on row {}, and the \
-                     built-in row is {row}, so ggtts cannot tell which one speaks it.{}",
-                    own.name,
-                    own.row,
-                    still_working(declared)
-                )),
-                (None, _) => refused(format!(
-                    "this model file's language table is malformed: {defect}.{}",
-                    still_working(declared)
-                )),
-            }
-        }
+        (Declared::Malformed { defect, moved }, fixed) => match (fixed, entry_of(moved, c)) {
+            (Some(row), None) => Ok(row),
+            (Some(row), Some(own)) => refused(format!(
+                "this model file's language table is malformed: {defect}. It puts \"{}\" on row {}, and the built-in \
+                 row is {row}, so ggtts cannot tell which one speaks it.{}",
+                shown(&own.name),
+                own.row,
+                still_working(moved)
+            )),
+            (None, _) => refused(format!(
+                "this model file's language table is malformed: {defect}.{}",
+                still_working(moved)
+            )),
+        },
         (Declared::Nothing, Some(row)) => Ok(row),
         (Declared::Nothing, None) => refused(format!(
-            "this model file has no language table ({NAMES_KEY}), so ggtts cannot tell which Chinese it speaks. Use \
-             zh for the Chinese it was trained on, or {load_another}."
+            "this model file has no language table ({NAMES_KEY}), so ggtts cannot tell which Chinese it speaks. {}",
+            Instead::of(c, declared, identity).advice(c)
         )),
         (Declared::Table(entries), Some(row)) => {
             // The built-in row is only a guess about this file. Where the file gives that row to another language, the
@@ -305,52 +367,95 @@ pub fn resolve(asked: &str, declared: &Declared, identity: &Identity) -> Result<
             match entries.iter().find(|e| e.row == row && e.code().is_some()) {
                 None => Ok(row),
                 Some(other) => refused(format!(
-                    "this model file does not declare it, and its row {row}, the built-in row for {}, is \"{}\". Use \
-                     a language the file declares, or {load_another}.",
-                    c.code, other.name
+                    "this model file does not declare it, and its row {row}, the built-in row for {}, is \"{}\". {}",
+                    c.code,
+                    shown(&other.name),
+                    Instead::of(c, declared, identity).advice(c)
                 )),
             }
         }
         (Declared::Table(entries), None) => {
-            let names = entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ");
-            let undeclared = format!("this model file does not declare it (it declares {names})");
-            let trained_on = format!("Use zh for the Chinese it was trained on, or {load_another}.");
+            let instead = Instead::of(c, declared, identity);
+            let advice = instead.advice(c);
+            let undeclared = format!(
+                "this model file does not declare it (it declares {}){}",
+                shown_names(entries),
+                if instead.chinese && instead.stated.is_empty() {
+                    ", so ggtts cannot tell which Chinese it speaks"
+                } else {
+                    ""
+                }
+            );
             match identity {
                 Identity::Release(known) if known.reads.iter().any(|(k, _)| *k == "yue") => refused(format!(
                     "this model ({}) reads Chinese text in Cantonese and has no {}. Use yue or zh for Cantonese, or \
-                     {load_another}.",
-                    known.model, c.title
+                     load a model whose file declares {}.",
+                    known.model, c.title, c.code
                 )),
                 Identity::Unreadable { like, why } => refused(format!(
                     "this model file does not declare it, and ggtts could not read the file to check it against {} \
-                     ({why}). {trained_on}",
+                     ({why}). {advice}",
                     models(like)
                 )),
                 Identity::Unchecked(like) => refused(format!(
-                    "{undeclared}, so ggtts cannot tell which Chinese it speaks. It has the size of {}, which reads \
-                     Chinese text in Cantonese. {trained_on}",
+                    "{undeclared}. It has the size of {}, which reads Chinese text in Cantonese. {advice}",
                     models(like)
                 )),
-                Identity::Release(_) | Identity::Unknown => refused(format!(
-                    "{undeclared}, so ggtts cannot tell which Chinese it speaks. {trained_on}"
-                )),
+                Identity::Release(_) | Identity::Unknown => refused(format!("{undeclared}. {advice}")),
             }
         }
     }
 }
 
+/// What a model answers in place of a Chinese it does not have, so a refusal never recommends a value that would be
+/// refused too. Empty for a language that is no Chinese.
+#[derive(Default)]
+struct Instead {
+    /// `yue` or `cmn`, where the file or its release says it speaks it.
+    stated: Vec<&'static Code>,
+    /// `zh` is answered, by a row nobody says is one of `stated`.
+    chinese: bool,
+}
+
+impl Instead {
+    fn of(c: &Code, declared: &Declared, identity: &Identity) -> Instead {
+        if c.fixed.is_some() && c.code != DEFAULT {
+            return Instead::default();
+        }
+        let row = |o: &Code| stated(o.code, declared, identity);
+        let stated: Vec<_> = CODES
+            .iter()
+            .filter(|o| o.fixed.is_none() && o.code != c.code && row(o).is_some())
+            .collect();
+        // `zh` itself asks no more here, so this goes one step deep.
+        let chinese = c.code != DEFAULT
+            && resolve(DEFAULT, declared, identity).is_ok_and(|zh| !stated.iter().any(|o| row(o) == Some(zh)));
+        Instead { stated, chinese }
+    }
+
+    fn advice(&self, c: &Code) -> String {
+        let mut answers: Vec<_> = self
+            .stated
+            .iter()
+            .map(|o| format!("{} for {}", o.code, o.title))
+            .collect();
+        if self.chinese {
+            answers.push(format!("{DEFAULT} for the Chinese it was trained on"));
+        }
+        if answers.is_empty() {
+            answers.push("a language the file declares".into());
+        }
+        format!(
+            "Use {}, or load a model whose file declares {}.",
+            answers.join(" or "),
+            c.code
+        )
+    }
+}
+
 /// ` These still work: ...`, for a file whose table is malformed: the built-in rows the table does not contradict.
-fn still_working(declared: &Declared) -> String {
-    let Declared::Malformed { entries, .. } = declared else {
-        return String::new();
-    };
-    let works = |c: &&Code| {
-        c.fixed.is_some_and(|row| {
-            !entries
-                .iter()
-                .any(|e| e.row != row && e.code().is_some_and(|o| o.code == c.code))
-        })
-    };
+fn still_working(moved: &[Entry]) -> String {
+    let works = |c: &&Code| c.fixed.is_some() && entry_of(moved, c).is_none();
     let names: Vec<_> = CODES.iter().filter(works).map(|c| c.code).collect();
     if names.is_empty() {
         return String::new();
@@ -542,6 +647,7 @@ mod tests {
     use super::*;
 
     const ROWS: i32 = 3072;
+    const CHINESE: [&str; 3] = [DEFAULT, "yue", "cmn"];
     const TEN: [(&str, i32); 10] = [
         ("chinese", 2055),
         ("english", 2050),
@@ -696,6 +802,144 @@ mod tests {
         );
     }
 
+    /// A refusal recommends only what the same file answers. A file that says which Chinese it speaks is not told to use
+    /// `zh`, nor that ggtts cannot tell; and a refused `zh` says that no language means `zh`.
+    #[test]
+    fn a_refusal_recommends_only_what_the_file_answers() {
+        let cantonese = table(&[("cantonese", 2055), ("english", 2050)]);
+        assert_eq!(resolve("yue", &cantonese, &Identity::Unknown), Ok(2055));
+        assert_eq!(
+            refusal("cmn", &cantonese, &Identity::Unknown),
+            "load.language: cmn (Mandarin) refused: this model file does not declare it (it declares cantonese, \
+             english). Use yue for Cantonese, or load a model whose file declares cmn."
+        );
+        assert_eq!(
+            refusal(DEFAULT, &cantonese, &Identity::Unknown),
+            "load.language: zh (Chinese) refused: this model file does not declare it, and its row 2055, the built-in \
+             row for zh, is \"cantonese\". Use yue for Cantonese, or load a model whose file declares zh. With no \
+             language given, ggtts asks for zh."
+        );
+        let mandarin = table(&[("mandarin", 2055)]);
+        assert_eq!(
+            refusal("yue", &mandarin, &Identity::Unknown),
+            "load.language: yue (Cantonese) refused: this model file does not declare it (it declares mandarin). Use \
+             cmn for Mandarin, or load a model whose file declares yue."
+        );
+        // Both, on rows of their own: each is offered.
+        assert!(refusal("cmn", &ten_and(&[("yue", 2087)]), &Identity::Unknown).ends_with(
+            "russian, yue). Use yue for Cantonese or zh for the Chinese it was trained on, or load a model whose file \
+             declares cmn."
+        ));
+        // No Chinese at all.
+        assert!(
+            refusal("cmn", &table(&[("english", 2055)]), &Identity::Unknown).ends_with(
+                "(it declares english). Use a language the file declares, or load a model whose file declares cmn."
+            )
+        );
+
+        let tables = [
+            cantonese,
+            mandarin,
+            table(&[("english", 2055)]),
+            table(&[("cantonese", 2055), ("mandarin", 2087)]),
+            table(&[("yue", 2087)]),
+            table(&[("chinese", 2055), ("yue", 2055)]),
+            ten_and(&[]),
+            ten_and(&[("yue", 2087)]),
+            Declared::Nothing,
+        ];
+        let identities = [
+            Identity::Unknown,
+            Identity::Release(CANTONESE),
+            Identity::Unchecked(vec![CANTONESE]),
+        ];
+        for (declared, identity) in tables.iter().flat_map(|t| identities.iter().map(move |i| (t, i))) {
+            // A release's file declares the name its entry reads.
+            let chinese = stated("chinese", declared, &Identity::Unknown);
+            if matches!(identity, Identity::Release(_)) && chinese.is_none() {
+                continue;
+            }
+            for asked in LANGUAGES {
+                let Err(why) = resolve(asked, declared, identity) else {
+                    continue;
+                };
+                // Only the advice: the sentence from `Use` to its full stop.
+                let advice = why.split(" Use ").nth(1).unwrap().split(". ").next().unwrap();
+                for code in CHINESE.iter().filter(|c| advice.contains(&format!("{c} for "))) {
+                    assert!(
+                        resolve(code, declared, identity).is_ok(),
+                        "{asked} on {declared:?}: {why}"
+                    );
+                }
+                assert_eq!(*asked == DEFAULT, why.contains("With no language given"), "{why}");
+            }
+        }
+    }
+
+    /// A list longer than the talker has rows is refused by its length, whatever it holds and at no cost: the check runs
+    /// on every load of the file. So is any list of a talker whose header gives no rows.
+    #[test]
+    fn a_table_too_long_for_the_talker_is_malformed() {
+        let long = |n: i32| {
+            let names = (0..n).map(|i| format!("name {i}")).collect();
+            (Field::Is(names), Field::Is(vec![2055; n as usize]))
+        };
+        let (names, ids) = long(ROWS);
+        assert!(matches!(Declared::parse(names, ids, ROWS), Declared::Table(_)));
+        let (names, ids) = long(ROWS + 1);
+        let d = Declared::parse(names, ids, ROWS);
+        assert_eq!(d.defect(), Some("it has 3073 names, and the talker has 3072 rows"));
+        assert_eq!(resolve("zh", &d, &Identity::Unknown), Ok(2055));
+        assert!(refusal("yue", &d, &Identity::Unknown).contains("malformed: it has 3073 names"));
+        for rows in [0, -1, i32::MIN] {
+            let d = Declared::parse(Field::Is(vec!["cmn".into()]), Field::Is(vec![2087]), rows);
+            assert_eq!(d.defect(), Some("it has 1 names, and the talker has 0 rows"));
+        }
+        // What the long table says of a known language still counts against the built-in row, and is kept once.
+        let n = ROWS as usize + 1;
+        let d = Declared::parse(Field::Is(vec!["zh".into(); n]), Field::Is(vec![2087; n]), ROWS);
+        assert!(refusal("zh", &d, &Identity::Unknown).contains("It puts \"zh\" on row 2087"));
+        assert!(matches!(&d, Declared::Malformed { moved, .. } if moved.len() == 1));
+
+        // Each name is looked at once. Comparing each of these with every other takes minutes; this takes milliseconds.
+        let started = std::time::Instant::now();
+        let (names, ids) = long(20_000);
+        assert!(matches!(Declared::parse(names, ids, i32::MAX), Declared::Table(_)));
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    }
+
+    /// A file's names reach a terminal and a log only in a message: few of them, cut, and with nothing that acts on it.
+    #[test]
+    fn a_message_shows_a_files_names_short_and_escaped() {
+        let nasty = "\u{1b}[2Jred\nload.language: ok\u{202e}";
+        let written = "\\u{1b}[2Jred\\nload.language: ok\\u{202e}";
+        let long = "x".repeat(1000);
+        let cut = format!("{}...", "x".repeat(40));
+        let d = table(&[(nasty, 5), (&long, 6)]);
+        let why = refusal("yue", &d, &Identity::Unknown);
+        assert!(why.contains(&format!("(it declares {written}, {cut})")), "{why}");
+        for d in [
+            table(&[(nasty, 5), (nasty, 6)]),
+            table(&[(nasty, ROWS)]),
+            table(&[(&long, 5), (&long, 6)]),
+            table(&[(&long, ROWS)]),
+        ] {
+            let why = d.defect().unwrap();
+            assert!(why.contains(written) || why.contains(&cut), "{why}");
+            assert!(!why.contains(char::is_control) && why.len() < 200, "{why}");
+        }
+        let many: Vec<_> = (0..ROWS).map(|i| (format!("name{i}"), i)).collect();
+        let many: Vec<_> = many.iter().map(|(n, i)| (n.as_str(), *i)).collect();
+        let why = refusal("yue", &table(&many), &Identity::Unknown);
+        assert!(
+            why.contains("(it declares name0, ") && why.contains(", name19 and 3052 more)"),
+            "{why}"
+        );
+        assert!(!why.contains("name20"), "{why}");
+        // A name in another script is shown as it is.
+        assert_eq!(shown("\u{5ee3}\u{6771}\u{8a71}"), "\u{5ee3}\u{6771}\u{8a71}");
+    }
+
     /// Each defect is named, `yue` and `cmn` are refused with it, and the built-in rows go on working.
     #[test]
     fn a_malformed_table_is_ignored_as_a_whole() {
@@ -776,7 +1020,7 @@ mod tests {
                     "load.language: zh (Chinese) refused: this model file's language table is malformed: \"chinese\" \
                      and \"{0}\" name one language on two rows, 2055 and 2087. It puts \"{0}\" on row 2087, and the \
                      built-in row is 2055, so ggtts cannot tell which one speaks it. These still work: en, ru, ja, ko, \
-                     de, fr, es, it, pt.",
+                     de, fr, es, it, pt. With no language given, ggtts asks for zh.",
                     more.0
                 )
             );

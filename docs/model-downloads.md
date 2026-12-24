@@ -116,7 +116,8 @@ file either, is refused, listing the names this build knows. A local file whose 
 **A path you give always wins.** `--model` and `--codec` name files to use as they are: they are never downloaded
 over and are not required to match a pinned hash, so ggtts renders unreleased models for experiments. A mix is
 allowed: `--model my-talker.gguf` with no `--codec` uses your talker and the default codec. For a Qwen talker with named speakers, the model's default speaker is used unless `--speaker` selects another. An engine with no default files (Kitten-TTS 2, for now) needs
-its paths.
+a model name from the table or its paths. Kitten-TTS 2 also needs a
+[prepared voice](../crates/ggtts-kitten/README.md#convert-prepare-render), given with `--voice`.
 
 **Where the cache is.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS,
 and `%LOCALAPPDATA%\ggtts\cache` on Windows. `GGTTS_CACHE_DIR` overrides it. Each file is stored at

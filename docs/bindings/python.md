@@ -21,7 +21,7 @@ gh attestation verify ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl -R dan
 pip install ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl
 ```
 
-The wheels carry the Qwen3-TTS and Kitten-TTS 2 engines and render on the CPU. The Linux wheel bundles the GNU OpenMP
+The wheels carry the Qwen3-TTS, Kitten-TTS 2 and VoxCPM engines and render on the CPU. The Linux wheel bundles the GNU OpenMP
 runtime (libgomp), so a minimal system needs nothing added. The wheels' ggml is built portable, as the archives' is,
 so they need the archives' CPU: x86-64 with AVX2, FMA, F16C and BMI2. The Windows wheel is built with MSVC like the
 Windows archive; if `import ggtts` fails for a missing DLL, install the Microsoft Visual C++ Redistributable for x64,

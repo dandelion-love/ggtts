@@ -67,6 +67,8 @@ import 'book_chapter_view.dart';
 import 'resident_model.dart';
 import 'shared_engine_session.dart';
 import 'audio_drain.dart';
+import 'read_language.dart';
+import 'read_language_view.dart';
 import 'read_options.dart';
 import 'read_control_gate.dart';
 import 'read_worker_outcome.dart';
@@ -2226,20 +2228,120 @@ class _ReadPageState extends State<ReadPage>
         ? ReaderUiPreferences(open)
         : DisplayLanguageScope.maybeOf(context)?.ui ??
               ReaderUiPreferences(displaySettingsStore);
-    _loadPlayerCollapsed();
+    _readerUiLoad = _loadReaderUi();
   }
 
-  /// The play area's one-row choice (#1388), kept in the reader's UI preferences.
-  Future<void> _loadPlayerCollapsed() async {
+  /// The reader's UI preferences: the play area's one-row choice (#1388) and
+  /// the reading language (#1391).
+  Future<void> _loadReaderUi() async {
+    var ui = const <String, Object?>{};
     try {
-      final ui = await _readerUi!.load();
-      if (ui['player_collapsed'] == true && mounted) {
-        setState(() => _playerCollapsed = true);
-      }
+      ui = await _readerUi!.load();
     } catch (_) {
-      // Unreadable preferences leave the play area expanded.
+      // Unreadable preferences leave the play area expanded and no language
+      // chosen.
     }
+    if (!mounted) return;
+    setState(() {
+      if (ui['player_collapsed'] == true) _playerCollapsed = true;
+      _languageChoice = storedReadLanguage(ui[readLanguagePreference]);
+      _languageKnown = true;
+    });
   }
+
+  /// The language the person chose, for every read (#1391). Null: none chosen.
+  String? _languageChoice;
+
+  /// The stored choice has been looked for. A read waits for it, so one asked
+  /// for at once is not made in another language.
+  bool _languageKnown = false;
+  late Future<void> _readerUiLoad;
+
+  /// The model and choice for which the person chose Read anyway.
+  ({String? model, String choice})? _languageWaived;
+
+  /// The last read or export that did not start for its language, while its
+  /// message shows, and how to ask for it again.
+  ({LanguageStop stop, String error, VoidCallback again})? _languageRefusal;
+  final _languageControl = GlobalKey(), _languageActions = GlobalKey();
+
+  ReadLanguage get _language => readLanguageOf(
+    schema: _schema,
+    capabilities: _caps,
+    published: _selectedPublishedModel?.languages,
+    saved: savedLoadLanguage(_settings),
+    choice: _languageChoice,
+  );
+
+  void _chooseLanguage(String? code) {
+    setState(() {
+      if (_shownLanguageRefusal != null) _error = null;
+      _languageChoice = code;
+      _languageWaived = null;
+    });
+    // A failed save leaves the choice for this session only.
+    _readerUi!.update({readLanguagePreference: code}).catchError((Object _) {});
+  }
+
+  /// [stop], unless the person chose to read with this model anyway.
+  LanguageStop? _standing(LanguageStop? stop) =>
+      stop != null &&
+          stop.mayGoOn &&
+          _languageWaived == (model: _pinModel, choice: stop.code)
+      ? null
+      : stop;
+
+  /// Says why a read or an export did not start. What the language control can
+  /// settle brings it on screen: the panel opens and focus mode ends.
+  void _refuseLanguage(LanguageStop stop, VoidCallback again) {
+    setState(() {
+      _error = stop.text(
+        lookupAppLocalizations(DisplayLanguage.english.locale),
+      );
+      _languageRefusal = (stop: stop, error: _error!, again: again);
+      if (!stop.mayGoOn) {
+        _modelExpanded = true;
+        _focusMode = false;
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final at =
+          (stop.mayGoOn ? _languageActions : _languageControl).currentContext;
+      if (!mounted || at == null) return;
+      Scrollable.ensureVisible(
+        at,
+        alignmentPolicy: stop.mayGoOn
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
+
+  /// The language refusal on screen: another error since then replaces it.
+  LanguageStop? get _shownLanguageRefusal =>
+      _error != null && _languageRefusal?.error == _error
+      ? _languageRefusal!.stop
+      : null;
+
+  /// What went wrong, in the display language.
+  String _shownError(AppLocalizations strings) =>
+      _shownLanguageRefusal?.text(strings) ?? _readerMessage(strings, _error!);
+
+  /// Read anyway and Cancel, under a refusal the person may pass.
+  Widget? get _languageRefusalActions => _shownLanguageRefusal?.mayGoOn != true
+      ? null
+      : LanguageStopActions(
+          key: _languageActions,
+          onReadAnyway: () {
+            final refused = _languageRefusal!;
+            setState(() {
+              _error = null;
+              _languageWaived = (model: _pinModel, choice: refused.stop.code);
+            });
+            refused.again();
+          },
+          onCancel: () => setState(() => _error = null),
+        );
 
   void _setPlayerCollapsed(bool collapsed) {
     // Expanding removes the row, and with it the slider a finger may hold.
@@ -2278,6 +2380,9 @@ class _ReadPageState extends State<ReadPage>
 
   /// The last Speak replayed saved audio; offers Render again.
   bool _replayed = false;
+
+  /// The language the last Speak asked for, which a replayed read was made in.
+  String? _replayedLanguage;
   bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
 
@@ -2524,12 +2629,18 @@ class _ReadPageState extends State<ReadPage>
       hasSchemaOption(_schema!, 'render', 'max_read_s');
 
   /// Roll, then hear a few seconds of the new voice when nothing reads.
-  void _rollAndPreview() {
+  Future<void> _rollAndPreview() async {
     if (_busy) return;
     _rollSeed();
-    if (_previewAvailable) {
-      unawaited(_speak(previewText: appStrings(context).readerPreviewSentence));
-    }
+    if (!_previewAvailable) return;
+    if (!_languageKnown) await _readerUiLoad;
+    if (!mounted) return;
+    final sentence = previewSentence(
+      _language,
+      choice: _languageChoice,
+      unchosen: appStrings(context).readerPreviewSentence,
+    );
+    if (sentence != null) await _speak(previewText: sentence);
   }
 
   void _choosePinned(PinnedVoice pin) => setState(() {
@@ -3205,13 +3316,21 @@ class _ReadPageState extends State<ReadPage>
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      _readerMessage(strings, _error!),
+                      _shownError(strings),
                       key: const Key('collapsed_error'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      // A language refusal says what to do: it is not cut.
+                      maxLines: _shownLanguageRefusal == null ? 2 : null,
+                      overflow: _shownLanguageRefusal == null
+                          ? TextOverflow.ellipsis
+                          : null,
                       style: small?.copyWith(color: colors.error),
                     ),
                   ),
+                ),
+              if (_languageRefusalActions case final actions?)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: actions,
                 ),
             ],
           ),
@@ -3357,12 +3476,15 @@ class _ReadPageState extends State<ReadPage>
                         ),
                       if (_error != null)
                         Text(
-                          _error!,
+                          _shownLanguageRefusal?.text(strings) ?? _error!,
                           key: const Key('focus_error'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: _shownLanguageRefusal == null ? 2 : null,
+                          overflow: _shownLanguageRefusal == null
+                              ? TextOverflow.ellipsis
+                              : null,
                           style: type.bodySmall?.copyWith(color: colors.error),
                         ),
+                      ?_languageRefusalActions,
                       Row(
                         children: [
                           bar,
@@ -4519,6 +4641,7 @@ class _ReadPageState extends State<ReadPage>
         final setAside = cloneChoice.setAside;
         final restored = cloneChoice.restored;
         if (_pinned != null && _pinned!.model != _pinModel) _pinned = null;
+        if (_languageWaived?.model != _pinModel) _languageWaived = null;
         _status = setAside != null
             ? 'Model ready. ${setAside.name} is a ${engineLabel(_cloneEngine)} voice, so this model reads with its default voice.'
             : restored != null
@@ -4732,6 +4855,7 @@ class _ReadPageState extends State<ReadPage>
     String? cache, {
     required String steering,
     required String? speaker,
+    required String? readLanguage,
   }) {
     final load = composeLoadDocument(
       _settings,
@@ -4755,6 +4879,7 @@ class _ReadPageState extends State<ReadPage>
           _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
       readSeed: _seedAvailable ? _readSeed : null,
       instruction: _readDescription,
+      readLanguage: readLanguage,
     );
     matchPreparedOffline(load, render, _preparedOffline);
     return (load, render);
@@ -4786,6 +4911,7 @@ class _ReadPageState extends State<ReadPage>
       cache,
       steering: _steering.text,
       speaker: _speaker,
+      readLanguage: _language.send,
     );
     final path = await bookAnchorPath(
       library: await _readLibrary(),
@@ -5076,8 +5202,25 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  /// Whether an export may start in the reading language (#1391). An export is
+  /// made in the language of the load, so none starts while the reader would
+  /// read in another. One already begun goes on as it was started.
+  Future<bool> _exportLanguageAllowed() async {
+    if (!_languageKnown) {
+      setState(() => _busy = true);
+      await _readerUiLoad;
+      if (!mounted) return false;
+      setState(() => _busy = false);
+    }
+    final stop = _standing(_language.exportStop);
+    if (stop != null) {
+      _refuseLanguage(stop, () => unawaited(_exportOfflineBook()));
+    }
+    return stop == null;
+  }
+
   Future<void> _exportOfflineBook() async {
-    if (_busy) return;
+    if (_busy || !await _exportLanguageAllowed() || !mounted) return;
     if (Platform.isAndroid && widget.offlineBookPicker == null) {
       return _exportAndroidBook();
     }
@@ -5698,6 +5841,8 @@ class _ReadPageState extends State<ReadPage>
         }
         return;
       }
+      // The read is in the stored language, so it waits for that (#1391).
+      if (!_languageKnown && mounted) await _readerUiLoad;
     } on PlatformException catch (error) {
       if (mounted) {
         setState(() {
@@ -5737,6 +5882,23 @@ class _ReadPageState extends State<ReadPage>
     if (_steeringPreset != null && !_presetsAvailable) {
       setState(
         () => _error = 'These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.',
+      );
+      return;
+    }
+    // A benchmark reads its own fixed text, in the language of the load.
+    final language = benchmarkText == null ? _language : const ReadLanguage();
+    final languageStop = _standing(language.stop);
+    if (languageStop != null) {
+      _refuseLanguage(
+        languageStop,
+        () => unawaited(
+          _speak(
+            observeEvidence: observeEvidence,
+            renderAgain: renderAgain,
+            silent: silent,
+            previewText: previewText,
+          ),
+        ),
       );
       return;
     }
@@ -5794,6 +5956,7 @@ class _ReadPageState extends State<ReadPage>
       _silentGenerationMs = _silentAudioMs = null;
       _silentPieces = 0;
       _replayed = false;
+      _replayedLanguage = language.shown;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
@@ -5917,6 +6080,7 @@ class _ReadPageState extends State<ReadPage>
         cache,
         steering: steering,
         speaker: speaker,
+        readLanguage: language.send,
       );
       // A preview of a rolled voice (#1325) reads at most a few seconds.
       if (previewText != null) {
@@ -8282,6 +8446,8 @@ class _ReadPageState extends State<ReadPage>
         : _status == 'Model ready.'
         ? strings.readerReady
         : strings.readerModelReadyCompact;
+    final language = _language;
+    final renderAgainIn = language.renderAgainIn(_replayedLanguage);
     final canCollapseModel =
         widget.collapseModelWhenReady && _caps != null && !_preparing;
     final modelCollapsed = canCollapseModel && !_modelExpanded;
@@ -8290,28 +8456,27 @@ class _ReadPageState extends State<ReadPage>
       children: [
         Icon(Icons.check_circle_outline, color: colors.onSurfaceVariant),
         const SizedBox(width: 12),
-        Flexible(
-          child: Text(
-            [
-              if (_caps?['family'] case final String family) family,
-              _selectedPublishedModel?.title ?? strings.readerCustomModel,
-            ].join(' · '),
-            style: type.titleSmall,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+        Expanded(
+          child: FoldedModelText(
+            title: Text(
+              [
+                if (_caps?['family'] case final String family) family,
+                _selectedPublishedModel?.title ?? strings.readerCustomModel,
+              ].join(' · '),
+              style: type.titleSmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            state: Text(
+              modelStatus,
+              key: const Key('model_state'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            language: language.folded,
           ),
         ),
-        Text(' · ', style: type.bodyMedium),
-        Flexible(
-          child: Text(
-            modelStatus,
-            key: const Key('model_state'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ),
-        const Spacer(),
         IconButton(
           key: const Key('model_expand'),
           tooltip: strings.readerShowModel,
@@ -8622,7 +8787,15 @@ class _ReadPageState extends State<ReadPage>
                                                       )
                                                     : null,
                                                 child: Text(
-                                                  strings.readerRenderAgain,
+                                                  renderAgainIn == null
+                                                      ? strings
+                                                            .readerRenderAgain
+                                                      : strings.readerRenderAgainIn(
+                                                          strings
+                                                              .readerLanguageName(
+                                                                renderAgainIn,
+                                                              ),
+                                                        ),
                                                 ),
                                               ),
                                             if (_pendingToken != null &&
@@ -8975,15 +9148,13 @@ class _ReadPageState extends State<ReadPage>
                                                         container: true,
                                                         liveRegion: true,
                                                         child: Text(
-                                                          _readerMessage(
-                                                            strings,
-                                                            _error!,
-                                                          ),
+                                                          _shownError(strings),
                                                           key: const Key(
                                                             'error',
                                                           ),
                                                         ),
                                                       ),
+                                                      ?_languageRefusalActions,
                                                       if (_errorDetails !=
                                                               null &&
                                                           _error ==
@@ -9093,34 +9264,20 @@ class _ReadPageState extends State<ReadPage>
                                     if (modelCollapsed)
                                       modelLine
                                     else ...[
-                                      LayoutBuilder(
-                                        builder: (context, constraints) {
-                                          if (constraints.maxWidth /
-                                                  MediaQuery.textScalerOf(
-                                                    context,
-                                                  ).scale(1) >=
-                                              650) {
-                                            return Row(
-                                              children: [
-                                                Expanded(child: modelSummary),
-                                                const SizedBox(width: 16),
-                                                SizedBox(
-                                                  width: 220,
-                                                  child: voiceControl,
-                                                ),
-                                              ],
-                                            );
-                                          }
-                                          return Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              modelSummary,
-                                              const SizedBox(height: 16),
-                                              voiceControl,
-                                            ],
-                                          );
-                                        },
+                                      ModelControls(
+                                        summary: modelSummary,
+                                        voice: voiceControl,
+                                        language: language.selectable
+                                            ? ReaderLanguagePicker(
+                                                key: _languageControl,
+                                                language: language,
+                                                enabled:
+                                                    _languageKnown &&
+                                                    !_busy &&
+                                                    !_benchmarking,
+                                                onChoose: _chooseLanguage,
+                                              )
+                                            : null,
                                       ),
                                       if (_caps != null && _seedAvailable)
                                         _seedRow(context),

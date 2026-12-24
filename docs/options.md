@@ -248,9 +248,12 @@ model's Chinese: it refuses, and the message says why and what to use instead.
 * `auto` names no language to the model, which goes by the text alone.
 * The other languages are the ones the release's file declares. ggtts does not say how well a release speaks them.
 * A name with a region, such as `zh-HK`, is not a value of this option.
+* A file may declare a language that this option has no value for, such as a dialect. It cannot be asked for, so it is
+  neither in the keys below nor in the reader's list.
 * `hk-cantonese-kitten-tq1`, `voxcpm2-2b-q4k` and `voxcpm-1.5-0.8b-q4k` take no language, so they refuse the option.
 
-A front end reads the same answers instead of repeating this table. The capability statement of a loaded engine and
+A front end reads the same answers instead of repeating this table: the reader's **Reading language** list is made from
+them. The capability statement of a loaded engine and
 each release in the model catalogue carry four keys:
 
 | Key | What it holds |

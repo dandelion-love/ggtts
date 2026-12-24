@@ -21,7 +21,7 @@
 | [Measure an existing recording](measure.md) | CLI | 6 | Guide |
 | [Set the display language](preferences.md) | Android · Windows | 5 | Guide |
 | [Saved reads and queue](queue.md) | Android · Kotlin demo APK | 7 | Guide |
-| [Reader](reader.md) | Flutter | 11 | Widgetbook |
+| [Reader](reader.md) | Flutter | 14 | Widgetbook |
 | [Install and prepare a voice](setup.md) | Android · Windows | 9 | Guide |
 | [Android system speech](system.md) | Android · Flutter APK | 12 | Guide |
 | [Terminal rendering](terminal.md) | CLI | 9 | Guide |

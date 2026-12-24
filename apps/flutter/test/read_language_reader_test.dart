@@ -253,8 +253,7 @@ void main() {
     },
   );
 
-  testWidgets('Speak and Render send the chosen language; the default and no '
-      'choice send none', (tester) async {
+  testWidgets('Speak and Render send only a chosen language', (tester) async {
     final harness = await Harness.start(
       tester,
       catalog: _releases,
@@ -466,8 +465,9 @@ void main() {
     });
   }
 
-  testWidgets('Read anyway lasts until the model or the choice changes, and '
-      'keeps the choice', (tester) async {
+  testWidgets('Read anyway lasts until the model or the choice changes', (
+    tester,
+  ) async {
     var model = _model(speaksOne);
     final ui = _MemoryUi({'read_language': 'cmn'});
     final harness = await Harness.start(

@@ -1,6 +1,6 @@
 # Export an audiobook
 
-Choose **Export audiobook** in the reader, then choose an EPUB. M4B includes chapter markers. FLAC creates one lossless audio file. The export uses the selected voice and seed, including a narrator already kept for that book.
+Choose **Export audiobook** in the reader, then choose an EPUB. M4B includes chapter markers. FLAC creates one lossless audio file. The export uses the selected voice and seed, including a narrator already kept for that book. It is read in the model’s own language: if you chose another [reading language](reader.md), the reader says that such an export is not available yet and does not start one.
 
 ### Android
 
@@ -45,8 +45,8 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Choose the book and destination | — | [Choose the book and destination](export.feature#L4) | [Source](../book.md#L11) — Windows file chooser. Integration flows supply paths. | — |
-| Choose a format and folder on Android | — | [Choose a format and folder on Android](export.feature#L10) | [Source](../../apps/flutter/lib/main.dart#L4915) — Reader flow only. A device provider must grant folder access. | — |
-| Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L16) | [Source](../../apps/flutter/lib/main.dart#L4948) — Source entry point. Background limits and notification delivery depend on the device. | — |
+| Choose a format and folder on Android | — | [Choose a format and folder on Android](export.feature#L10) | [Source](../../apps/flutter/lib/main.dart#L5037) — Reader flow only. A device provider must grant folder access. | — |
+| Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L16) | [Source](../../apps/flutter/lib/main.dart#L5070) — Source entry point. Background limits and notification delivery depend on the device. | — |
 | Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L22) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2479) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |
 | Stop and resume | — | [Stop and resume](export.feature#L28) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2499) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
 | Reject incompatible resume data | — | [Reject incompatible resume data](export.feature#L34) | [Rust](../../crates/ggtts-book/tests/engine.rs#L125) — Native fixture checks model identity with a fake engine. | — |

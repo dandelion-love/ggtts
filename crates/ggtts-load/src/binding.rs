@@ -332,6 +332,9 @@ pub fn options(engine: &dyn Engine, seed: u64, instruction: Option<&str>) -> Ren
 
 fn render_error(e: RenderError) -> Fail {
     match e {
+        // Only the loaded model knows which languages it has, so this refusal of an option comes from the pipeline and
+        // not from the check before it. It carries its key like the others do.
+        RenderError::Refused(r) if r.key == "render.read_language" => refusal_err(r),
         RenderError::Stopped => (ERR_STOPPED, "render cancelled".into()),
         RenderError::CancelUnsupported => (ERR_ARG, "cancellable generation is unsupported".into()),
         RenderError::Sink(m) if m == STOPPED => (ERR_STOPPED, "the stream callback asked to stop".into()),

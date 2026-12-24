@@ -303,7 +303,7 @@
           "x-ggtts-phase": "load"
         },
         "language": {
-          "description": "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it (auto prompts with none); unset is zh.",
+          "description": "Qwen3-TTS only: the language the talker is prompted with; auto prompts with none, and unset is zh, the Chinese the model was trained on. The model file's own table says which languages it has. yue (Cantonese) and cmn (Mandarin) are refused by a model that does not say it speaks them; a loaded model lists its languages.",
           "enum": [
             "auto",
             "en",
@@ -315,7 +315,9 @@
             "fr",
             "es",
             "it",
-            "pt"
+            "pt",
+            "yue",
+            "cmn"
           ],
           "x-ggtts-flags": [
             "--language"

@@ -15,6 +15,7 @@ use std::path::Path;
 /// GGUF's value type of a string.
 pub const TYPE_STRING: u32 = 8;
 const TYPE_U32: u32 = 4;
+const TYPE_I32: u32 = 5;
 const TYPE_ARRAY: u32 = 9;
 /// The data section's alignment when the file does not set `general.alignment`.
 pub const DEFAULT_ALIGNMENT: u64 = 32;
@@ -35,6 +36,33 @@ impl Kv {
         Kv {
             key: key.to_string(),
             ty: TYPE_STRING,
+            raw,
+        }
+    }
+
+    /// A key whose value is a list of strings.
+    pub fn strings(key: &str, values: &[&str]) -> Kv {
+        let elements = values.iter().flat_map(|v| {
+            let mut e = (v.len() as u64).to_le_bytes().to_vec();
+            e.extend_from_slice(v.as_bytes());
+            e
+        });
+        Kv::list(key, TYPE_STRING, values.len(), elements.collect())
+    }
+
+    /// A key whose value is a list of 32-bit signed integers.
+    pub fn ints(key: &str, values: &[i32]) -> Kv {
+        let elements = values.iter().flat_map(|v| v.to_le_bytes());
+        Kv::list(key, TYPE_I32, values.len(), elements.collect())
+    }
+
+    fn list(key: &str, element: u32, len: usize, elements: Vec<u8>) -> Kv {
+        let mut raw = element.to_le_bytes().to_vec();
+        raw.extend_from_slice(&(len as u64).to_le_bytes());
+        raw.extend(elements);
+        Kv {
+            key: key.to_string(),
+            ty: TYPE_ARRAY,
             raw,
         }
     }
@@ -239,15 +267,22 @@ pub fn header(path: &Path) -> io::Result<Header> {
 /// Write `input` to `output` with the string keys in `set` given those values (replaced where the key exists, added
 /// at the end otherwise), and every other key, the tensor directory and every tensor byte unchanged.
 pub fn rewrite(input: &Path, output: &Path, set: &BTreeMap<String, String>) -> io::Result<()> {
+    let set: Vec<Kv> = set.iter().map(|(k, v)| Kv::string(k, v)).collect();
+    rewrite_keys(input, output, &set, &[])
+}
+
+/// [`rewrite`] with values of any type, and without the keys `drop` names.
+pub fn rewrite_keys(input: &Path, output: &Path, set: &[Kv], drop: &[&str]) -> io::Result<()> {
     if input == output {
         return Err(bad("rewrite to a new file, not over the input"));
     }
     let h = header(input)?;
     let mut kv = h.kv.clone();
-    for (k, v) in set {
-        match kv.iter_mut().find(|e| &e.key == k) {
-            Some(e) => *e = Kv::string(k, v),
-            None => kv.push(Kv::string(k, v)),
+    kv.retain(|e| !drop.contains(&e.key.as_str()));
+    for new in set {
+        match kv.iter_mut().find(|e| e.key == new.key) {
+            Some(e) => *e = new.clone(),
+            None => kv.push(new.clone()),
         }
     }
     let mut head = Vec::new();
@@ -380,6 +415,46 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&input).unwrap(), original);
         std::fs::remove_file(alias).unwrap();
         let _ = std::fs::remove_dir_all(input.parent().unwrap());
+    }
+
+    /// A list is written as the format lays it out, replaces a key of another type, and a dropped key is gone.
+    #[test]
+    fn a_rewrite_sets_lists_and_drops_keys() {
+        let dir = std::env::temp_dir().join(format!("ggtts-gguf-meta-lists-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (input, output) = (dir.join("in.gguf"), dir.join("out.gguf"));
+        let data = [7u8; 64];
+        std::fs::write(&input, tiny(&[("names", "one"), ("gone", "x"), ("kept", "y")], &data)).unwrap();
+        let set = [Kv::strings("names", &["a", "bc"]), Kv::ints("ids", &[-1, 3000])];
+        rewrite_keys(&input, &output, &set, &["gone"]).unwrap();
+        let bytes = std::fs::read(&output).unwrap();
+        let after = read_header(&bytes[..]).unwrap();
+        let keys: Vec<&str> = after.kv.iter().map(|kv| kv.key.as_str()).collect();
+        assert_eq!(keys, ["general.alignment", "names", "kept", "ids"]);
+        let value = |key: &str| {
+            let kv = after.kv.iter().find(|kv| kv.key == key).unwrap();
+            (kv.ty, kv.raw.clone())
+        };
+        let mut names = [8u32.to_le_bytes().as_slice(), &2u64.to_le_bytes()].concat();
+        for s in ["a", "bc"] {
+            names.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            names.extend_from_slice(s.as_bytes());
+        }
+        assert_eq!(value("names"), (9, names));
+        let ids = [
+            5u32.to_le_bytes().as_slice(),
+            &2u64.to_le_bytes(),
+            &(-1i32).to_le_bytes(),
+            &3000i32.to_le_bytes(),
+        ]
+        .concat();
+        assert_eq!(value("ids"), (9, ids));
+        assert_eq!(
+            &bytes[after.data_start() as usize..],
+            &data[..],
+            "every tensor byte is unchanged"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

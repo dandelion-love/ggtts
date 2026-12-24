@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'l10n/app_localizations.dart';
+import 'read_language.dart';
 import 'saved_reads.dart';
 
 class SavedReadsPage extends StatefulWidget {
@@ -64,6 +66,13 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
       await (_player ??= AudioPlayer()).play(DeviceFileSource(read.audioPath));
     });
   }
+
+  /// The language [read] was made in, where it says so, and when it was saved.
+  String _made(AppLocalizations strings, SavedRead read) => [
+    if (recordedReadLanguage(read.options) case final language?)
+      strings.readerLanguageName(language),
+    read.savedAt.toLocal().toString(),
+  ].join(' · ');
 
   @override
   void dispose() {
@@ -162,7 +171,7 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                                       .viewMetaError((read.problem).toString())
                                 : read.missing
                                 ? appStrings(context).viewMissingAudio
-                                : read.savedAt.toLocal().toString(),
+                                : _made(appStrings(context), read),
                           ),
                           leading: IconButton(
                             tooltip: appStrings(context).viewPlay,

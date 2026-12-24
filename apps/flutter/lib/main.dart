@@ -2395,8 +2395,9 @@ class _ReadPageState extends State<ReadPage>
   /// The last Speak replayed saved audio; offers Render again.
   bool _replayed = false;
 
-  /// The language the last Speak asked for, which a replayed read was made in.
-  String? _replayedLanguage;
+  /// The language of the last read, made or replayed, and of the one that runs
+  /// now. Null: it names none.
+  String? _replayedLanguage, _readingLanguage;
   bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
 
@@ -2941,11 +2942,13 @@ class _ReadPageState extends State<ReadPage>
   List<PublishedModel> _catalog = legacyModels;
   SavedReads? _library;
   String? _pendingToken;
-  ({String token, String path})? _completedRead;
+  ({String token, String path, String? language})? _completedRead;
   var _completedPlayer = GlobalKey<CompletedReadPlayerState>();
 
-  void _selectCompletedRead(String token, String path) {
-    final next = (token: token, path: path);
+  /// Shows the player of a finished read, made in [language]. A read that ends
+  /// early leaves the one before it here, so it does not follow the last read's.
+  void _selectCompletedRead(String token, String path, String? language) {
+    final next = (token: token, path: path, language: language);
     if (_completedRead == next) return;
     _completedPlayer = GlobalKey<CompletedReadPlayerState>();
     _completedRead = next;
@@ -3294,11 +3297,18 @@ class _ReadPageState extends State<ReadPage>
                     key: _completedPlayer,
                     createAudio: widget.completedAudioForTesting,
                     path: completed.path,
+                    language: completed.language,
                     enabled: showCompleted,
                     trailing: [if (!narrow) ...unsaved, expand],
                   ),
                 ),
-              if (!showCompleted) otherRow,
+              if (!showCompleted) ...[
+                // As above a finished read, so the row keeps its height when
+                // the read ends.
+                if (_readingLanguage case final language?)
+                  ReadInLanguage(language),
+                otherRow,
+              ],
               if (narrow && unsaved.isNotEmpty)
                 Row(
                   key: const Key('collapsed_unsaved_line'),
@@ -3478,13 +3488,14 @@ class _ReadPageState extends State<ReadPage>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_completedRead case (token: _, path: final path))
+                      if (_completedRead case final read?)
                         Offstage(
                           offstage: _busy || _benchmarking,
                           child: CompletedReadPlayer(
                             key: _completedPlayer,
                             createAudio: widget.completedAudioForTesting,
-                            path: path,
+                            path: read.path,
+                            language: read.language,
                             enabled: !_busy && !_benchmarking,
                           ),
                         ),
@@ -6022,7 +6033,7 @@ class _ReadPageState extends State<ReadPage>
       _silentGenerationMs = _silentAudioMs = null;
       _silentPieces = 0;
       _replayed = false;
-      _replayedLanguage = language.shown;
+      _replayedLanguage = _readingLanguage = language.shown;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
@@ -6162,6 +6173,7 @@ class _ReadPageState extends State<ReadPage>
         'load_document': load,
         'render_document': render,
         'playback_prebuffer_ms': prebufferMs,
+        readLanguageOption: ?language.shown,
         if (!silent && adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
         if (adaptive && _adaptiveOpening != null)
@@ -6267,7 +6279,11 @@ class _ReadPageState extends State<ReadPage>
                 _queueReadId == queueReadId &&
                 _readCompleted &&
                 benchmarkText == null) {
-              _selectCompletedRead(saved.token, saved.audioPath);
+              _selectCompletedRead(
+                saved.token,
+                saved.audioPath,
+                language.shown,
+              );
             }
             return;
           }
@@ -7157,7 +7173,9 @@ class _ReadPageState extends State<ReadPage>
                 completed: library.completedPending,
                 isCurrent: isCurrent,
               );
-              if (path != null && isCurrent()) _selectCompletedRead(kept, path);
+              if (path != null && isCurrent()) {
+                _selectCompletedRead(kept, path, language.shown);
+              }
               // A book keeps the first narrator one of its chapters set, for
               // every other chapter (#1328).
               final set = path == null ? null : await anchorBeside(path);
@@ -7232,6 +7250,7 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) {
         setState(() {
           _busy = false;
+          _readingLanguage = null;
           if (restart) _chapter = restartChapter;
           if (completedStatus != null) _status = completedStatus;
           _audioReady = false;
@@ -8181,8 +8200,8 @@ class _ReadPageState extends State<ReadPage>
       if (_diagnostics != null) _diagnosticSaved = published;
       if (mounted) {
         setState(() {
-          if (_completedRead?.token == token) {
-            _selectCompletedRead(token, published.audioPath);
+          if (_completedRead case final read? when read.token == token) {
+            _selectCompletedRead(token, published.audioPath, read.language);
           }
           _pendingToken = null;
           _status = 'Read saved.';
@@ -8283,7 +8302,13 @@ class _ReadPageState extends State<ReadPage>
     if (!mounted || _completedRead != source) return;
     for (final read in saved) {
       if (read.id == source.token && !read.invalid && !read.missing) {
-        setState(() => _selectCompletedRead(source.token, read.audioPath));
+        setState(
+          () => _selectCompletedRead(
+            source.token,
+            read.audioPath,
+            source.language,
+          ),
+        );
         return;
       }
     }
@@ -9028,17 +9053,15 @@ class _ReadPageState extends State<ReadPage>
                                           ],
                                         ),
                                       ),
-                                      if (_completedRead case (
-                                        token: _,
-                                        path: final path,
-                                      ))
+                                      if (_completedRead case final read?)
                                         Offstage(
                                           offstage: _busy || _benchmarking,
                                           child: CompletedReadPlayer(
                                             key: _completedPlayer,
                                             createAudio:
                                                 widget.completedAudioForTesting,
-                                            path: path,
+                                            path: read.path,
+                                            language: read.language,
                                             enabled: !_busy && !_benchmarking,
                                           ),
                                         ),

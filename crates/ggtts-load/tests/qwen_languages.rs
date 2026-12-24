@@ -110,6 +110,27 @@ fn a_release_takes_cantonese() {
     }
 }
 
+/// A talker given by path is judged by its own file, not by the release a missing file would come from. A codec given by
+/// path says nothing about the talker.
+#[test]
+fn a_talker_given_by_path_is_not_judged_by_the_release() {
+    let ask = |model: Option<&str>| {
+        let mut req = Request {
+            engine: "qwen3-tts".into(),
+            model: model.map(PathBuf::from),
+            codec: Some("my-codec.gguf".into()),
+            language: Some("cmn".into()),
+            ..Default::default()
+        };
+        resolve(&mut req, &|| panic!("the cache is not opened"), &NoNetwork, &mut |_| {})
+    };
+    let files = ask(Some("my-talker.gguf")).unwrap();
+    let paths: Vec<_> = files.iter().map(|f| f.path.to_str().unwrap()).collect();
+    assert_eq!(paths, ["my-talker.gguf", "my-codec.gguf"]);
+    let why = ask(None).unwrap_err();
+    assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
+}
+
 #[cfg(feature = "ggml")]
 mod header {
     use super::*;
@@ -126,22 +147,27 @@ mod header {
 
     /// A talker of a header alone: these languages, and no tensor.
     fn talker(dir: &Path, table: &[(&str, i32)]) -> PathBuf {
+        talker_with(dir, table, None)
+    }
+
+    /// [`talker`] whose header says how many codec rows it has. One that does not has the usual 3072.
+    fn talker_with(dir: &Path, table: &[(&str, i32)], rows: Option<u32>) -> PathBuf {
         let (empty, path) = (dir.join("empty.gguf"), dir.join("talker.gguf"));
         let _ = std::fs::remove_file(&path);
         std::fs::write(&empty, [b"GGUF".as_slice(), &3u32.to_le_bytes(), &[0; 16]].concat()).unwrap();
         let names: Vec<&str> = table.iter().map(|(n, _)| *n).collect();
-        let rows: Vec<i32> = table.iter().map(|(_, r)| *r).collect();
-        rewrite_keys(
-            &empty,
-            &path,
-            &[
-                Kv::string("general.architecture", "qwen3-tts"),
-                Kv::strings(NAMES_KEY, &names),
-                Kv::ints(IDS_KEY, &rows),
-            ],
-            &[],
-        )
-        .unwrap();
+        let ids: Vec<i32> = table.iter().map(|(_, r)| *r).collect();
+        let mut keys = vec![
+            Kv::string("general.architecture", "qwen3-tts"),
+            Kv::strings(NAMES_KEY, &names),
+            Kv::ints(IDS_KEY, &ids),
+        ];
+        keys.extend(rows.map(|rows| Kv {
+            key: "qwen3-tts.talker.vocab_size".into(),
+            ty: 4, // a 32-bit unsigned integer
+            raw: rows.to_le_bytes().to_vec(),
+        }));
+        rewrite_keys(&empty, &path, &keys, &[]).unwrap();
         path
     }
 
@@ -175,6 +201,50 @@ mod header {
         assert_eq!(key, None, "{why}");
         assert!(!why.contains("Mandarin"), "{why}");
         assert!(!cache.exists(), "nothing was compared with a release");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A row past the talker's own never reaches the prompt: the table is measured by the rows this talker's header gives
+    /// it, whatever that number is.
+    #[test]
+    fn a_row_the_talker_does_not_have_is_refused() {
+        let dir = scratch("rows");
+        let cache = dir.join("cache");
+        for (rows, row, defect) in [
+            (None, 3072, "\"yue\" is row 3072, and the talker has rows 0 to 3071"),
+            (
+                Some(2087),
+                2087,
+                "\"yue\" is row 2087, and the talker has rows 0 to 2086",
+            ),
+            (Some(0x8000_0000), 7, "it has 11 names, and the talker has 0 rows"),
+        ] {
+            let table = [TEN, &[("yue", row)]].concat();
+            let (key, why) = open_file(&talker_with(&dir, &table, rows), "yue", &cache);
+            assert_eq!(key.as_deref(), Some("load.language"), "{why}");
+            assert!(why.contains(&format!("table is malformed: {defect}. ")), "{why}");
+        }
+        // The talker's last row is one of its own.
+        let table = [TEN, &[("yue", 2087)]].concat();
+        let (key, why) = open_file(&talker_with(&dir, &table, Some(2088)), "yue", &cache);
+        assert_eq!(key, None, "{why}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two empty lists are no table, and not a malformed one.
+    #[test]
+    fn an_empty_table_is_no_table() {
+        let dir = scratch("empty");
+        let cache = dir.join("cache");
+        let model = talker(&dir, &[]);
+        let (key, why) = open_file(&model, "yue", &cache);
+        assert_eq!(key.as_deref(), Some("load.language"), "{why}");
+        assert!(
+            why.contains("this model file has no language table (qwen3-tts.codec.language_names)"),
+            "{why}"
+        );
+        let (key, why) = open_file(&model, "zh", &cache);
+        assert_eq!(key, None, "{why}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

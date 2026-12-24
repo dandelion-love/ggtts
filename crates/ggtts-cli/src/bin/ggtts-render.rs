@@ -2954,6 +2954,14 @@ mod tests {
         let (root, cache) = prepared_cache("language");
         let files = resolve(&["--language", "yue"], &|| Ok(cache.clone())).unwrap();
         assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
+        // A talker given by path may speak Mandarin, whatever the release its codec comes from speaks: its own file is
+        // asked when it opens.
+        let files = resolve(&["--model", "my-talker.gguf", "--language", "cmn"], &|| {
+            Ok(cache.clone())
+        })
+        .unwrap();
+        assert_eq!(files[0].path, Path::new("my-talker.gguf"));
+        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
         let _ = std::fs::remove_dir_all(root);
     }
 

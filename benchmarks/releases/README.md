@@ -31,7 +31,7 @@ A release promoted with `scripts/rc_gate.py --device-waiver` records the waiver 
   passed on the gated commit.
 * `stage` waives the whole device stage, so the release may have had no passing device run at all.
 
-Each release's own notes say which it used. Releases before the scope was recorded:
+Each release's own notes say which it used. The scope each release used:
 
 | Release | Waiver | Functional flows | Record |
 |---|---|---|---|
@@ -42,6 +42,7 @@ Each release's own notes say which it used. Releases before the scope was record
 | v1.1.0 | speed only | 14 of 14 passed on the Fold3 | [benchmark-waiver.md](v1.1.0/benchmark-waiver.md) |
 | v1.1.1 | speed only; the last gate, after the notes were added, waived the whole stage | 14 of 14 passed on the Fold3, on 74ef0bbd | [promotion](https://github.com/dandelion-love/ggtts/pull/1380), [benchmark-waiver.md](v1.1.1/benchmark-waiver.md) |
 | v1.1.2 | whole stage: device checks and speed | waived, no phone run | [rc-gate.json in the promotion](https://github.com/dandelion-love/ggtts/pull/1386), [benchmark-waiver.md](v1.1.2/benchmark-waiver.md) |
+| v1.1.3 | speed; the promotion's `rc-gate.json` has the final scope | 13 of 13 passed on the Fold3, on 221fa1d4, without the fresh install | [benchmark-waiver.md](v1.1.3/benchmark-waiver.md) |
 
 ## Release timings
 

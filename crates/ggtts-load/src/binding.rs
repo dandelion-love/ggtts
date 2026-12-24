@@ -1612,6 +1612,7 @@ fn test_engine(name: &str, tuning: &crate::Tuning) -> Option<Held> {
                 max_audio_s: tuning.max_audio_s,
                 flow_steps: tuning.flow_steps,
                 flow_guidance: tuning.flow_guidance,
+                language: ggtts_fake::listed_language(tuning.language.as_deref()),
             };
             ggtts_fake::scripted_with(name, &settings).map(|e| Held::checked(e, None))
         }

@@ -17,6 +17,8 @@ A Qwen3-TTS file's own language table now decides which row each value uses. A f
 
 An audiobook export through the C ABI, which the reader app uses, now records the language and the sampler settings its model was loaded with. An export stopped under one language and continued under another starts its chapters again. Before, it mixed the two. The number of threads is not recorded, so changing it does not start the book again.
 
+Correction to the v1.1.3 notes: their Galaxy Z Fold3 speed figures came from an earlier build. On the released build, Qwen3-TTS texts of 15, 20 and 25 characters missed the limits set for them in the release check (median real-time factors of 1.49, 1.59 and 1.30), and texts of 30, 60, 100, 150 and 240 characters met theirs (1.45, 0.99, 0.64, 0.73 and 0.67). The [release page](https://github.com/dandelion-love/ggtts/releases/tag/v1.1.3) has the corrected figures.
+
 - **C ABI, Python and Kotlin:** the capability statement and each release in the model catalogue gain `languages`, `languages_missing`, `languages_unchecked` and `languages_defect`. A refused language is an argument error that names `load.language`. The ABI version stays 22.
 - **Rust:** `ggtts_core::languages` holds the rule. `Engine` gains `languages`, with an empty default. `ggtts_models::Release` gains `languages`, `ggtts_qwen3_tts::engine::Voice` gains `release`, and `ggtts_fake::Settings` gains `language`, so code that builds one in full must name the new field. `ggtts_load::Tuning::language` is now a `String`, and a name outside the option's list reaches the engine, which refuses it. `ggtts_qwen3_tts::talker::language_id` still knows only the built-in names.
 

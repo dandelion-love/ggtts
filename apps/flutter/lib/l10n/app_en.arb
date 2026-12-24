@@ -881,6 +881,10 @@
   "readerReadStopped": "Read stopped.",
   "readerRenderComplete": "Render complete",
   "readerReadyToSave": "Ready to save",
+  "readerPlaybackEndedShort": "Playback stopped before the end. The read is ready to save.",
+  "@readerPlaybackEndedShort": {
+    "description": "Status when a read is kept although playback stopped before its end, after the listener moved within it."
+  },
   "readerFinishing": "Finishing read...",
   "readerReadFailed": "Read failed.",
   "readerPlayingSaved": "Playing the saved read…",
@@ -902,13 +906,57 @@
   "readerInterruptedAppLeft": "The read stopped when the app left the screen. Continue reading starts it again.",
   "readerContinueReading": "Continue reading",
   "readerReadCouldNotComplete": "The read could not be completed. Check your settings and try again.",
+  "readerLivePlaybackFailed": "Playback stopped working, so the read ended. Start it again.",
+  "@readerLivePlaybackFailed": {
+    "description": "Shown when playback failed or stuck after the listener moved within a read being made, so the read ended."
+  },
   "readerPresetNeedsModel": "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.",
   "readerStreamingUnavailable": "Selected streaming mode is unavailable for this model. Choose another mode to continue.",
   "readerRawRequired": "All-chunk frame streaming requires raw output. Change output settings to continue.",
   "playerPlay": "Play completed read",
   "playerPause": "Pause completed read",
   "playerResume": "Resume completed read",
-  "playerRestart": "Restart completed read",
+  "playerBack": "Back 10 seconds",
+  "playerForward": "Forward 10 seconds",
+  "playerCollapse": "Shrink the player to one row",
+  "playerExpand": "Show all reading controls",
+  "playerUnsaved": "Not saved",
+  "playerLivePosition": "Progress of the read being made",
+  "playerLiveSeek": "Move within the read being made",
+  "playerLiveSeekValue": "{elapsed}, ready to {ready}",
+  "@playerLiveSeekValue": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      }
+    }
+  },
+  "playerLiveTimeSemantics": "Elapsed {elapsed}, ready to {ready}",
+  "@playerLiveTimeSemantics": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      }
+    }
+  },
+  "playerNothingPlaying": "No read is playing",
+  "playerLiveProgress": "{done} of {total}",
+  "@playerLiveProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "playerSeek": "Seek completed read",
   "playerUnavailable": "Unavailable",
   "playerError": "Completed audio could not play.",

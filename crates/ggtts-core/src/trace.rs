@@ -812,6 +812,9 @@ pub fn replay_steered(
         let group = DrawGroup::read(&lines[i - 1..])?;
         let seeds = group.seeds;
         opts.redraw = seeds.len() as u32 - 1;
+        // The recorded seeds already say how many draws the chunk took; a profile's `redraw_on` must not stop the
+        // replay short of them (a render with `render.redraw` redraws every rejection).
+        opts.redraw_on = None;
         opts.instruction = group.instruction.map(str::to_string);
         let mut events = TrimFilter {
             inner: &mut rec,
@@ -819,9 +822,11 @@ pub fn replay_steered(
         };
         let mut hooks = Hooks::new();
         let mut judge = RecordedReads {
-            verdicts: lines[i - 1..i - 1 + group.span]
+            // Every draw's chunk_end, the last draw's too, which follows the group's last chunk_begin.
+            verdicts: lines[i - 1..]
                 .iter()
-                .filter(|l| l["ev"] == "chunk_end")
+                .take_while(|l| !(l["ev"] == "trim" || (l["ev"] == "chunk_begin" && l["chunk"] != group.chunk)))
+                .filter(|l| l["ev"] == "chunk_end" && l["chunk"] == group.chunk)
                 .map(|l| l["verdict"].as_str().map(str::to_string))
                 .collect(),
             next: 0,
@@ -898,6 +903,19 @@ impl crate::pipeline::Judge for RecordedReads {
         let mut j = crate::audio::judge_f32(profile, samples, sample_rate, text);
         let recorded = self.verdicts.get(self.next).cloned().flatten();
         self.next += 1;
+        // A trace recorded before the profile had its silence floor judged this draw by the span alone (and perhaps a
+        // text judge after it). Where the floor makes it silent and the recording does not, replay judges it as it was
+        // judged then: by the span, with a recorded text verdict standing below.
+        if profile.silence_floor.is_some()
+            && j.verdict == Some(crate::audio::Verdict::Silent)
+            && recorded.as_deref() != Some("silent")
+        {
+            let span_only = crate::profile::Profile {
+                silence_floor: None,
+                ..*profile
+            };
+            j = crate::audio::judge_f32(&span_only, samples, sample_rate, text);
+        }
         if j.verdict.is_none() {
             j.verdict = match recorded.as_deref() {
                 Some("lost-text") => Some(crate::audio::Verdict::LostText),

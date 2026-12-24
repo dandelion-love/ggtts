@@ -21,7 +21,7 @@ gh attestation verify ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl -R dan
 pip install ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl
 ```
 
-The wheels carry the Qwen3-TTS and Kitten-TTS 2 engines and render on the CPU. The Linux wheel bundles the GNU OpenMP
+The wheels carry the Qwen3-TTS, Kitten-TTS 2 and VoxCPM engines and render on the CPU. The Linux wheel bundles the GNU OpenMP
 runtime (libgomp), so a minimal system needs nothing added. The wheels' ggml is built portable, as the archives' is,
 so they need the archives' CPU: x86-64 with AVX2, FMA, F16C and BMI2. The Windows wheel is built with MSVC like the
 Windows archive; if `import ggtts` fails for a missing DLL, install the Microsoft Visual C++ Redistributable for x64,
@@ -118,8 +118,7 @@ the model's card before you use its voice; its licence is the model's, not this 
   they download only when asked.)
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. Set the environment variable `GGTTS_CACHE_DIR` to move it; `load` has no
-  argument for it. The README's
-  [default model files](../../README.md#default-model-files-what-ggtts-downloads-and-when) section lists the files,
+  argument for it. The [model download guide](../model-downloads.md) lists the files,
   their hashes and how a download is checked.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
@@ -128,9 +127,8 @@ the model's card before you use its voice; its licence is the model's, not this 
 ### Kitten-TTS 2
 
 Kitten-TTS 2 needs `model` (the LM GGUF), `codec` (the S3Gen GGUF) and `voice` (a reference voice made by
-`ggtts-kitten prepare`). It has no default model, and no ggtts-ready Kitten files are published: make them once with
-`ggtts-kitten-convert` and `ggtts-kitten` from a release archive, as [the Kitten README](../../crates/ggtts-kitten/README.md)
-shows. It takes no speaker and no instruction (`ERR_ARG`). Its licence is the model's: audio rendered with it must not
+`ggtts-kitten prepare`). See [the Kitten README](../../crates/ggtts-kitten/README.md) for the published
+Cantonese GGUFs, conversion from source and the separate voice preparation step. It takes no speaker and no instruction (`ERR_ARG`). Its licence is the model's: audio rendered with it must not
 be used to train other models.
 
 ```sh

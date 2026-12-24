@@ -117,6 +117,54 @@ void main() {
     expect(polls, greaterThan(1));
   });
 
+  test('AC5: a final wait paused for 5 minutes resumes and plays out '
+      '(#1407)', () {
+    var now = Duration.zero;
+    var head = 0;
+    // Playing 1 s, paused until 5 minutes, then playing out the rest.
+    bool paused() =>
+        now >= const Duration(seconds: 1) && now < const Duration(minutes: 5);
+    drainPresentation(
+      state: () => paused() ? 2 : 1,
+      submitted: () => 48000,
+      head: () => head,
+      now: () => now,
+      wait: (d) {
+        now += d;
+        if (!paused()) head = (head + d.inMilliseconds * 24).clamp(0, 48000);
+      },
+    );
+    expect(head, 48000);
+    expect(now, greaterThan(const Duration(minutes: 5)));
+  });
+
+  test('AC5: Stop and an interruption end a paused final wait at once', () {
+    var now = Duration.zero;
+    expect(
+      () => drainPresentation(
+        state: () => now < const Duration(minutes: 2) ? 2 : 3,
+        submitted: () => 10,
+        head: () => 0,
+        now: () => now,
+        wait: (d) => now += d,
+      ),
+      throwsA(isA<ReadStopped>()),
+    );
+    expect(now, lessThan(const Duration(minutes: 2, milliseconds: 40)));
+    now = Duration.zero;
+    expect(
+      () => drainPresentation(
+        state: () => now < const Duration(minutes: 2) ? 2 : -2,
+        submitted: () => 10,
+        head: () => 0,
+        now: () => now,
+        wait: (d) => now += d,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(now, lessThan(const Duration(minutes: 2, milliseconds: 40)));
+  });
+
   test('presentation drain refuses interruption and stalled output', () {
     var now = Duration.zero;
     expect(

@@ -1353,6 +1353,17 @@ fn render_with_models(
                     read.seconds()
                 ),
             );
+            for c in read.not_spoken() {
+                log.stderr(
+                    LogLevel::Warn,
+                    BINARY,
+                    "story",
+                    format_args!(
+                        "chunk {} was not spoken: its kept draw is silent (--duration-report marks it not_spoken)",
+                        c.i
+                    ),
+                );
+            }
             if a.observe.duration_report.is_some() || instruments.is_some() {
                 duration_chunks = Some(
                     read.chunks
@@ -1365,7 +1376,8 @@ fn render_with_models(
                         "decoded_samples": c.decoded_samples,
                         "decoded_seconds": (sr > 0).then(|| c.decoded_samples as f64 / f64::from(sr)),
                         "trimmed_samples": trimmed,
-                        "trimmed_seconds": (sr > 0).then(|| trimmed as f64 / f64::from(sr))})
+                        "trimmed_seconds": (sr > 0).then(|| trimmed as f64 / f64::from(sr)),
+                        "not_spoken": c.final_defect == Some(ggtts_core::audio::Verdict::Silent)})
                         })
                         .collect::<Vec<_>>(),
                 );

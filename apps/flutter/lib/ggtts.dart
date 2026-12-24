@@ -311,6 +311,7 @@ class PlannedAudioBoundary {
     required this.paragraphEnd,
     required this.inputEnd,
     this.speechEnd,
+    this.notSpoken = false,
   });
   final int chunk, end;
 
@@ -318,7 +319,18 @@ class PlannedAudioBoundary {
   final int? speechEnd;
   final String text;
   final bool sentenceEnd, paragraphEnd, inputEnd;
+
+  /// The chunk's kept draw was judged silent, so [text] was not spoken (ABI
+  /// 22; always false from an older library).
+  final bool notSpoken;
 }
+
+/// The chunk completion flags a library of ABI version [abi] may set: sentence
+/// end 2, paragraph end 4, end of input 8, and from ABI 22 not spoken 16.
+int knownCompletionFlags(int abi) => abi >= 22 ? 30 : 14;
+
+/// Whether completion [flags] say the chunk's text was not spoken (ABI 22).
+bool completionNotSpoken(int flags) => flags & 16 != 0;
 
 /// One-shot native cancellation IDs. Keep each ID until its render and all
 /// outstanding signals have returned. An ABI-5 library is explicitly refused.
@@ -1064,7 +1076,7 @@ class Ggtts {
             e.len != 0 ||
             e.samples != nullptr ||
             e.rate != 0 ||
-            e.flags & ~14 != 0) {
+            e.flags & ~knownCompletionFlags(_abiVersion()) != 0) {
           throw StateError('Invalid native chunk completion.');
         }
         // Cheap structural validation precedes the timing hook; text and PCM
@@ -1103,6 +1115,7 @@ class Ggtts {
           paragraphEnd: e.flags & 4 != 0,
           inputEnd: e.flags & 8 != 0,
           speechEnd: speechEnd,
+          notSpoken: completionNotSpoken(e.flags),
         );
         expectedChunkStart = expectedEnd;
         expectedChunk++;

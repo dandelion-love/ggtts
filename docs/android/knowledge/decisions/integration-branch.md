@@ -6,6 +6,8 @@ tags: [android, process]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-11-12T07:30:00-07:00 }
 ---
+> **Historical decision.** This describes the initial Android integration in November 2026. New Android pull requests target `rc` as described in [CONTRIBUTING.md](../../../../CONTRIBUTING.md). The [last Android tree](https://github.com/dandelion-love/ggtts/tree/41a6285db46022b93d041a6ce2db42e6dcab34fb) is preserved in the integration history.
+
 # Decision
 
 All Android work (the build, the binding, the AAR, the demo app and the on-device measurements) lands on the

@@ -42,9 +42,60 @@ void main() {
       paused.observe(0, const Duration(seconds: 19), paused: true),
       PresentationState.pending,
     );
+    // Paused time does not count toward the deadline (#1407).
     expect(
       paused.observe(0, const Duration(seconds: 20), paused: true),
+      PresentationState.pending,
+    );
+    expect(
+      paused.observe(0, const Duration(seconds: 600), paused: true),
+      PresentationState.pending,
+    );
+    // Playing again, the time before the pause still counts: 19 s, then
+    // 1 s more reaches the 20 s deadline.
+    expect(
+      paused.observe(1, const Duration(seconds: 600, milliseconds: 500)),
+      PresentationState.pending,
+    );
+    expect(
+      paused.observe(1, const Duration(seconds: 601, milliseconds: 500)),
       PresentationState.timedOut,
+    );
+    // The time between the last paused observation and a playing one
+    // counts: 3 s before the pause, then 17 s to the next observation.
+    final unpaused = tracker()
+      ..accepted(4)
+      ..seal(Duration.zero);
+    expect(
+      unpaused.observe(1, const Duration(seconds: 3), paused: true),
+      PresentationState.pending,
+    );
+    expect(
+      unpaused.observe(1, const Duration(seconds: 4), paused: true),
+      PresentationState.pending,
+    );
+    expect(
+      unpaused.observe(2, const Duration(seconds: 21)),
+      PresentationState.timedOut,
+    );
+    final resumed = tracker()
+      ..accepted(4)
+      ..seal(Duration.zero);
+    expect(
+      resumed.observe(1, const Duration(seconds: 2)),
+      PresentationState.pending,
+    );
+    expect(
+      resumed.observe(1, const Duration(seconds: 3), paused: true),
+      PresentationState.pending,
+    );
+    expect(
+      resumed.observe(1, const Duration(minutes: 30), paused: true),
+      PresentationState.pending,
+    );
+    expect(
+      resumed.observe(4, const Duration(minutes: 30, seconds: 2)),
+      PresentationState.presented,
     );
     final stalled = tracker()
       ..accepted(4)

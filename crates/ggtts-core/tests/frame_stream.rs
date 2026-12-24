@@ -1049,3 +1049,102 @@ fn all_frame_rejects_scheduler_that_skips_the_plan() {
     );
     assert!(result.is_err());
 }
+
+/// Judges each text's first draw silent and every later draw clean, and logs each judgement in the render's order.
+struct SilentFirst {
+    calls: HashMap<String, u32>,
+    log: Rc<RefCell<Vec<(String, usize)>>>,
+}
+
+impl Judge for SilentFirst {
+    fn judge(&mut self, _profile: &Profile, _samples: &[f32], _rate: u32, text: &str) -> Judgement {
+        let n = self.calls.entry(text.to_string()).or_default();
+        *n += 1;
+        self.log.borrow_mut().push(("judge".into(), *n as usize));
+        Judgement {
+            verdict: (*n == 1).then_some(Verdict::Silent),
+            s_per_char: if *n == 1 { 0.01 } else { 0.3 },
+        }
+    }
+}
+
+/// #1399 AC2 and AC3, a live read on the VoxCPM profile: chunk 1's first draw is silent, so it is redrawn before any of
+/// its samples reach the output and only the redraw plays; chunk 0 streams by frame, so it is drawn once and kept,
+/// and its completion says its text was not spoken. Red without the change: the profile redrew nothing, and the
+/// completion carried no such flag.
+#[test]
+fn a_live_read_redraws_a_silent_chunk_before_it_plays_and_names_a_streamed_one() {
+    use ggtts_core::pipeline::BoundaryStreamEvent;
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Framer::new(&log);
+    let chunks = plan();
+    let seeds = StorySeeds {
+        story_id: "frames",
+        salt: "",
+    };
+    let order: Rc<RefCell<Vec<(String, usize)>>> = Rc::new(RefCell::new(Vec::new()));
+    let mut judge = SilentFirst {
+        calls: HashMap::new(),
+        log: order.clone(),
+    };
+    let mut not_spoken = Vec::new();
+    let sink_order = order.clone();
+    let mut sink = |event: BoundaryStreamEvent<'_>| {
+        match event {
+            BoundaryStreamEvent::Pcm { chunk, .. } => sink_order.borrow_mut().push(("pcm".into(), chunk)),
+            BoundaryStreamEvent::ChunkComplete {
+                chunk,
+                text,
+                not_spoken: n,
+                ..
+            } => {
+                if n {
+                    not_spoken.push((chunk, text.to_string()));
+                }
+            }
+        }
+        Ok(())
+    };
+    let o = RenderOptions {
+        level: false,
+        stream_unit: "frame".into(),
+        ..RenderOptions::for_profile(&ggtts_core::engines::VOXCPM_PROFILE)
+    };
+    let (mut events, mut hooks) = (NullEvents, Hooks::new());
+    let mut obs = Observers::new(&mut events, &mut hooks);
+    let read = render_plan(
+        &mut engine,
+        &chunks,
+        &seeds,
+        &mut judge,
+        &o,
+        &mut obs,
+        Output::StreamBoundaries { sink: &mut sink },
+    )
+    .unwrap();
+
+    // Chunk 0: streamed, drawn once, kept silent, and named.
+    assert_eq!(
+        (read.chunks[0].redraws, read.chunks[0].final_defect),
+        (0, Some(Verdict::Silent))
+    );
+    assert_eq!(not_spoken, vec![(0, chunks[0].text.clone())]);
+    // Chunk 1: its first draw was rejected and its redraw kept; no sample of it reached the output before the second
+    // judgement, the one that passed the redraw.
+    assert_eq!((read.chunks[1].redraws, read.chunks[1].final_defect), (1, None));
+    let order = order.borrow().clone();
+    let judged: Vec<usize> = order
+        .iter()
+        .enumerate()
+        .filter(|(_, (what, _))| what == "judge")
+        .map(|(at, _)| at)
+        .collect();
+    // Judgements in order: chunk 0 once, chunk 1 twice, chunk 2 twice.
+    assert_eq!(judged.len(), 5, "{order:?}");
+    let passed_1 = judged[2];
+    let first_pcm_1 = order.iter().position(|e| *e == ("pcm".to_string(), 1)).unwrap();
+    assert!(
+        first_pcm_1 > passed_1,
+        "chunk 1 played before its redraw was judged: {order:?}"
+    );
+}

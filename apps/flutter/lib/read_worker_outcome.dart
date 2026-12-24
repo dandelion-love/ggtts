@@ -10,6 +10,7 @@ Future<void> runReadOutcome({
   required void Function(Map<String, Object?>) send,
   bool Function(Object)? isStopped,
   bool Function(Object)? supersededByStop,
+  String? Function()? notice,
 }) async {
   Object? failure;
   var stopped = false;
@@ -53,7 +54,7 @@ Future<void> runReadOutcome({
       send({'stopped': true});
     }
   } else {
-    send({'done': true, 'token': token});
+    send({'done': true, 'token': token, 'notice': ?notice?.call()});
   }
 }
 

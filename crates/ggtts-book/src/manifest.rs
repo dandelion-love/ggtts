@@ -51,13 +51,24 @@ pub struct Draws {
 }
 
 impl Draws {
-    /// Whether a fresh render with `redraw` redraws allowed ends at the same draw: it stops at the first draw the judge
-    /// passes, or at draw `redraw` either way. A chunk with no record (a render at redraw 0, or one written before
-    /// draws were recorded) was never judged, so it holds only at redraw 0.
-    pub fn holds_at(draws: Option<&Draws>, redraw: u32) -> bool {
+    /// Whether a fresh render with `redraw` redraws allowed for the verdicts `redraw_on` (`None`: every verdict) would
+    /// keep the recorded draw. It would when the kept draw is within `redraw` and either its verdict is one the render
+    /// does not redraw (none included) or it is draw `redraw` itself. So a chunk kept rejected at its last draw is
+    /// rendered again when the book is resumed with a higher `--redraw`. A render at redraw 0 records its draws and
+    /// verdicts too, so its chunks are judged by the same rule. A chunk with no record comes only from a manifest
+    /// written without those fields; it holds only at redraw 0. This decides within one build: a book begun on
+    /// another build never reaches it, because the render identity includes the ggtts build and the whole book starts
+    /// over.
+    pub fn holds_at(draws: Option<&Draws>, redraw: u32, redraw_on: Option<&[ggtts_core::audio::Verdict]>) -> bool {
         match draws {
             None => redraw == 0,
-            Some(d) => d.kept <= redraw && (d.verdict.is_none() || d.kept == redraw),
+            Some(d) => {
+                let redrawn = d
+                    .verdict
+                    .as_deref()
+                    .is_some_and(|v| redraw_on.is_none_or(|on| on.iter().any(|x| x.as_str() == v)));
+                d.kept <= redraw && (!redrawn || d.kept == redraw)
+            }
         }
     }
 }
@@ -303,6 +314,14 @@ impl Manifest {
     }
 
     /// Read a manifest and check it against `plan`. Nothing in it is trusted unless every check passes.
+    /// The done chunks whose kept draw the judge found silent, by index: their text was not spoken.
+    pub fn not_spoken(&self) -> Vec<usize> {
+        let silent = Some(ggtts_core::audio::Verdict::Silent.as_str());
+        (0..self.draws.len())
+            .filter(|&i| self.draws[i].as_ref().and_then(|d| d.verdict.as_deref()) == silent)
+            .collect()
+    }
+
     pub fn load(dir: &Path, plan: &ChapterPlan) -> Result<Manifest, ManifestError> {
         let text = fs::read_to_string(dir.join(MANIFEST_FILE)).map_err(|e| ManifestError::Io(e.to_string()))?;
         Manifest::parse(&text, plan)
@@ -539,7 +558,10 @@ impl Manifest {
         (0..self.plan.chunks.len())
             .filter(|&i| match &self.done[i] {
                 None => true,
-                Some(o) => !output_intact(dir, o) || !Draws::holds_at(self.draws[i].as_ref(), self.plan.redraw),
+                Some(o) => {
+                    !output_intact(dir, o)
+                        || !Draws::holds_at(self.draws[i].as_ref(), self.plan.redraw, self.plan.redraw_on)
+                }
             })
             .collect()
     }
@@ -648,7 +670,7 @@ pub fn resume(dir: &Path, plan: &ChapterPlan) -> Resume {
                 .copied()
                 .filter(|&i| {
                     manifest.done[i].as_ref().is_some_and(|o| output_intact(dir, o))
-                        && !Draws::holds_at(manifest.draws[i].as_ref(), plan.redraw)
+                        && !Draws::holds_at(manifest.draws[i].as_ref(), plan.redraw, plan.redraw_on)
                 })
                 .collect();
             let mut manifest = manifest;

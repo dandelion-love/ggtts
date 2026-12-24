@@ -45,6 +45,76 @@ int main() {
     assert(ma_stream_session_stop(first) == 0);
     assert(ma_stream_session_handed_off_frames(first) == -1);
     assert(ma_stream_session_uninit(first) == 0);
+    // A flush drops what is queued and returns the frames handed off; the
+    // next push plays next, playing or paused, and the session stays as it was.
+    auto flushing = ma_stream_session_new();
+    assert(ma_stream_session_flush(flushing) == -1);
+    assert(ma_stream_session_init(flushing, 64, 0, 1, 24000, 1) == 0); // with the exhaust fade
+    float stale[] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    assert(ma_stream_session_push(flushing, stale, 6) == 0);
+    data_callback(nullptr, output, nullptr, 2);
+    assert(ma_stream_session_handed_off_frames(flushing) == 2);
+    assert(ma_stream_session_flush(flushing) == 2);
+    assert(ma_stream_session_state(flushing) == 1);
+    assert(ma_stream_session_queued_frames(flushing) == 0);
+    data_callback(nullptr, output, nullptr, 3);
+    assert(output[0] == 0.0f && output[1] == 0.0f && output[2] == 0.0f); // no tail of the dropped audio
+    // The dropped audio is positive and the marker negative, so a sign tells
+    // them apart; the first sample is 0 because the new audio fades in.
+    float marker[] = {-0.875f, -0.875f, -0.875f};
+    assert(ma_stream_session_push(flushing, marker, 3) == 0);
+    data_callback(nullptr, output, nullptr, 3);
+    assert(output[0] == 0.0f && output[1] < 0.0f && output[2] < output[1]);
+    assert(ma_stream_session_handed_off_frames(flushing) == 5);
+    assert(ma_stream_session_push(flushing, stale, 6) == 0);
+    assert(ma_stream_session_pause(flushing) == 0);
+    assert(ma_stream_session_flush(flushing) == 5);
+    assert(ma_stream_session_state(flushing) == 2);
+    assert(ma_stream_session_queued_frames(flushing) == 0);
+    assert(ma_stream_session_resume(flushing) == 0);
+    float next[] = {-0.25f, -0.25f};
+    assert(ma_stream_session_push(flushing, next, 2) == 0);
+    data_callback(nullptr, output, nullptr, 2);
+    assert(output[0] == 0.0f && output[1] < 0.0f); // the new samples, not the dropped ones
+    assert(ma_stream_session_handed_off_frames(flushing) == 7);
+    assert(ma_stream_session_stop(flushing) == 0);
+    assert(ma_stream_session_flush(flushing) == -1);
+    assert(ma_stream_session_uninit(flushing) == 0);
+
+    // A move's producer (#1396): taking it refuses the read's own pushes, so
+    // after the flush only the new producer's audio plays.
+    auto moving = ma_stream_session_new();
+    assert(ma_stream_session_take_producer(moving) == -1); // not yet initialized
+    assert(ma_stream_session_init(moving, 64, 0, 1, 24000, 0) == 0);
+    assert(ma_stream_session_push_as(moving, 1, stale, 6) == -10);
+    assert(ma_stream_session_push(moving, stale, 6) == 0);
+    assert(ma_stream_session_take_producer(moving) == 1);
+    assert(ma_stream_session_push(moving, stale, 2) == -10);
+    assert(ma_stream_session_push_as(moving, 0, stale, 2) == -10);
+    assert(ma_stream_session_push_as(moving, -1, stale, 2) == -10);
+    assert(ma_stream_session_queued_frames(moving) == 6);
+    assert(ma_stream_session_flush(moving) == 0);
+    assert(ma_stream_session_push_as(moving, 1, marker, 3) == 0);
+    data_callback(nullptr, output, nullptr, 3);
+    assert(output[0] < 0.0f && output[1] < 0.0f && output[2] < 0.0f); // no fade: full level
+    assert(ma_stream_session_take_producer(moving) == 2);
+    assert(ma_stream_session_push_as(moving, 1, marker, 3) == -10);
+    assert(ma_stream_session_stop(moving) == 0);
+    assert(ma_stream_session_take_producer(moving) == -1);
+    assert(ma_stream_session_push_as(moving, 2, marker, 3) == -3);
+    assert(ma_stream_session_uninit(moving) == 0);
+    // The next read starts again with the read itself as the producer, and the
+    // old session's flush and take touch nothing.
+    auto after = ma_stream_session_new();
+    assert(ma_stream_session_init(after, 64, 0, 1, 24000, 0) == 0);
+    assert(ma_stream_session_push(after, stale, 2) == 0);
+    assert(ma_stream_session_flush(moving) == -1);
+    assert(ma_stream_session_take_producer(moving) == -1);
+    assert(ma_stream_session_queued_frames(after) == 2);
+    assert(ma_stream_session_push(after, stale, 2) == 0);
+    assert(ma_stream_session_stop(after) == 0);
+    assert(ma_stream_session_uninit(after) == 0);
+
     auto second = ma_stream_session_new();
     assert(second > first && ma_stream_session_init(second, 64, 0, 1, 24000, 0) == 0);
     assert(ma_stream_session_handed_off_frames(first) == -1);

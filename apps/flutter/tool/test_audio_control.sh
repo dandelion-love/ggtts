@@ -10,6 +10,14 @@ trap 'rm -f "$test_bin" "$shared_lib"' EXIT
 "$test_bin"
 echo "audio control tests passed"
 
+# The real ring and callback with fake devices: the handoff count and flush.
+handoff_bin="${test_bin}.handoff"
+trap 'rm -f "$test_bin" "$shared_lib" "$handoff_bin"' EXIT
+"${CXX:-c++}" -std=c++17 -pthread -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -DGGTTS_TEST_ANDROID_FALLBACK \
+  "$app/vendor/mp_audio_stream/ggtts_tests/handoff_test.cc" "$app/vendor/mp_audio_stream/src/mp_audio_stream.cc" \
+  -o "$handoff_bin" -ldl -lm
+"$handoff_bin"
+
 # Exercise Android fallback through the real session wrapper with fake devices.
 bash "$app/tool/test_audio_android_fallback_fake.sh"
 

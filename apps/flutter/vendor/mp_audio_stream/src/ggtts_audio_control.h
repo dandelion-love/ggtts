@@ -64,6 +64,24 @@ public:
         return true;
     }
 
+    // Drops everything queued and keeps the session as it was, paused or
+    // running. The ring has one consumer, the device callback, so a running
+    // device is stopped around the clear: ma_device_stop returns only after
+    // its callback has finished. A device that will not start again is left
+    // paused, which is the state it is in.
+    bool flush() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_ != State::running && state_ != State::paused) return false;
+        const bool running = state_ == State::running;
+        if (running && !backend_.stop()) return false;
+        backend_.clear();
+        if (running && !backend_.start()) {
+            state_ = State::paused;
+            return false;
+        }
+        return true;
+    }
+
     // Always destroy the device even when the explicit stop fails. The
     // result reports that failure; no producer can race device destruction.
     bool teardown() {
@@ -121,6 +139,7 @@ public:
         current_ = next_++;
         cancelled_ = false;
         initialized_ = false;
+        producer_ = 0;
         return current_;
     }
 
@@ -165,11 +184,25 @@ public:
         return static_cast<int64_t>(control.state());
     }
 
+    // [producer] is who pushes: 0 is the read itself, and each takeProducer
+    // names a later one. A push from any other producer is refused with -10.
     template <typename F>
-    int64_t pushSession(uint64_t id, F operation) {
+    int64_t pushSession(uint64_t id, F operation, int64_t producer = 0) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!id || id != current_ || cancelled_ || !initialized_) return -3;
+        if (producer < 0 || static_cast<uint64_t>(producer) != producer_) return -10;
         return operation();
+    }
+
+    // Hands the output to a new producer (#1396) and returns its number, or
+    // -1. Pushes are admitted under this same lock, so once this returns no
+    // push from an earlier producer can land: a flush after it drops all of
+    // theirs, and the new producer's audio is the only audio that follows.
+    int64_t takeProducer(uint64_t id) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!id || id != current_ || cancelled_ || !initialized_) return -1;
+        if (producer_ >= static_cast<uint64_t>(INT64_MAX)) return -1;
+        return static_cast<int64_t>(++producer_);
     }
 
     template <typename F>
@@ -181,6 +214,7 @@ public:
         current_ = 0;
         initialized_ = false;
         cancelled_ = false;
+        producer_ = 0;
         return result;
     }
 
@@ -195,6 +229,7 @@ private:
     uint64_t current_ = 0;
     bool cancelled_ = false;
     bool initialized_ = false;
+    uint64_t producer_ = 0;
 };
 
 #endif

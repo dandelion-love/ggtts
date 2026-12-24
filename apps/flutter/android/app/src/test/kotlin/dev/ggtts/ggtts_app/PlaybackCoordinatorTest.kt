@@ -21,6 +21,10 @@ class PlaybackCoordinatorTest {
         var writeLimit = Int.MAX_VALUE
         var failWrite = false
         var probe: RecoveryProbe? = null
+        var resetOnFlush = false
+        var failFlush = false
+        var start = 0
+        override fun startFrames() = start
         override fun play() {}
         override fun pause() {}
         override fun write(samples: FloatArray, offset: Int, count: Int): Int {
@@ -35,8 +39,91 @@ class PlaybackCoordinatorTest {
             ?: longArrayOf(revision, if (presentationOk) 1 else 0, if (ready) 1 else 0)
         override fun recoveryRoute() = probe?.routeId
         override fun recoveryProbe() = probe
-        override fun flush() {}
+        override fun flush() { check(!failFlush); if (resetOnFlush) position = 0 }
         override fun release() { released++ }
+    }
+
+    @Test fun flushKeepsTheStateAndCountsOnlyWhatPlayed() {
+        val sink = Sink().also { it.resetOnFlush = true }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(-1L, c.flush(id)) // not initialized
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 3
+        assertEquals(3L, c.flush(id))
+        assertEquals(1, c.status(id)) // still playing
+        assertEquals(3L, c.head(id))
+        assertEquals(3L, c.submitted(id))
+        assertEquals(2, c.push(id, FloatArray(2)))
+        sink.position = 1 // the track counts from the flush
+        assertEquals(4L, c.head(id))
+        assertEquals(5L, c.submitted(id))
+        assertEquals(0, c.pause(id))
+        sink.position = 2
+        assertEquals(5L, c.flush(id))
+        assertEquals(2, c.status(id)) // still paused
+        assertEquals(-2, c.push(id, FloatArray(1)))
+        assertEquals(0, c.resume(id))
+        assertEquals(1, c.push(id, FloatArray(1)))
+        assertEquals(6L, c.submitted(id))
+        sink.failFlush = true
+        assertEquals(-1L, c.flush(id))
+        assertEquals(-2, c.status(id)) // a failed flush fails the session, as a failed write does
+        assertEquals(-1, c.release(id))
+        assertEquals(-1L, c.flush(id))
+    }
+    @Test fun theStartThresholdAndTheLastHeadReachTheCaller() {
+        val sink = Sink().also { it.start = 2420 }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(-1L, c.startFrames(id)) // not initialized
+        assertEquals(-1L, c.lastHead(id))
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(2420L, c.startFrames(id))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 4
+        assertEquals(4L, c.head(id))
+        // The last head is what the read last checked: the track is not asked.
+        sink.position = 7
+        assertEquals(4L, c.lastHead(id))
+        // So a device that has just changed cannot end the read through it.
+        sink.headHook = { throw IllegalStateException("route changed") }
+        assertEquals(4L, c.lastHead(id))
+        assertEquals(1, c.status(id))
+        // A fresh check fails the read, as before.
+        assertEquals(-1L, c.head(id))
+        assertTrue(c.status(id) < 0)
+        assertEquals(-1L, c.lastHead(id))
+    }
+    @Test fun aTakenProducerRefusesTheReadsOwnWrites() {
+        val sink = Sink().also { it.resetOnFlush = true }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(-1L, c.takeProducer(id)) // not initialized
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(-10, c.push(id, FloatArray(4), 1L))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        assertEquals(1L, c.takeProducer(id))
+        assertEquals(-10, c.push(id, FloatArray(4))) // the read's own write lands nowhere
+        assertEquals(10L, c.submitted(id))
+        sink.position = 3
+        assertEquals(3L, c.flush(id))
+        assertEquals(4, c.push(id, FloatArray(4), 1L))
+        assertEquals(7L, c.submitted(id))
+        assertEquals(0, c.pause(id))
+        assertEquals(-10, c.push(id, FloatArray(1))) // refused before the pause says wait
+        assertEquals(-2, c.push(id, FloatArray(1), 1L))
+        assertEquals(0, c.resume(id))
+        assertEquals(2L, c.takeProducer(id))
+        assertEquals(-10, c.push(id, FloatArray(1), 1L))
+        assertEquals(0, c.stop(id))
+        assertEquals(-1L, c.takeProducer(id))
+        assertEquals(0, c.release(id))
+        // The next read starts again with the read itself as the producer.
+        val next = c.reserve()
+        assertEquals(0, c.init(next, 24000))
+        assertEquals(2, c.push(next, FloatArray(2)))
     }
     @Test fun cleanStopIsDistinctFromFailureAndStaleSessions() {
         val focus = Focus()
@@ -321,6 +408,84 @@ class PlaybackCoordinatorTest {
         sink.probe = RecoveryProbe(3, 19, 40, 40)
         assertEquals(20L, c.head(id))
         assertEquals(1, events.count { it == "post-route timestamp candidate verified" })
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun aFlushAfterARouteChangeStartsRecoveryAgainAtTheFlush() {
+        val events = mutableListOf<String>()
+        val sink = Sink().also { it.resetOnFlush = true }
+        lateinit var route: () -> Unit
+        val c = PlaybackCoordinator(Focus(), { events.add(it) }, true) { _, listener ->
+            route = listener; sink
+        }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 10
+        sink.probe = RecoveryProbe(3, 10, 10, 10)
+        route() // headphones in: following waits for the recovery
+        assertEquals(1L, c.recoveryGeneration(id))
+        assertEquals(20, c.push(id, FloatArray(20)))
+        sink.position = 12
+        assertEquals(12L, c.flush(id)) // a move, before the recovery was verified
+        assertEquals(2L, c.recoveryGeneration(id))
+        assertEquals(12L, c.recoveryFence(id)) // fenced at the flush, not dropped
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 2 // the track counts from the flush: 14 in the read's frames
+        sink.probe = RecoveryProbe(3, 1, 20, 20)
+        assertEquals(14L, c.head(id))
+        sink.position = 4
+        sink.probe = RecoveryProbe(3, 3, 30, 30)
+        assertEquals(16L, c.head(id))
+        assertEquals(1, events.count { it == "post-route timestamp candidate verified" })
+        assertEquals(2, events.count { it == "post-route recovery fence established" })
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun adaptiveProgressCountsFromTheReadAfterAFlush() {
+        val sink = Sink().also { it.resetOnFlush = true }
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 3
+        assertEquals(3L, c.flush(id))
+        assertArrayEquals(longArrayOf(1, 3, 3, 0, 1), c.adaptiveProgress(id))
+        assertEquals(4, c.push(id, FloatArray(4)))
+        sink.position = 2
+        assertArrayEquals(longArrayOf(1, 5, 7, 0, 1), c.adaptiveProgress(id))
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun aFlushFromAnOldSessionTouchesNothing() {
+        val sink = Sink()
+        val c = PlaybackCoordinator(Focus()) { _, _ -> sink }
+        val old = c.reserve()
+        assertEquals(0, c.init(old, 24000))
+        assertEquals(0, c.release(old))
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 4
+        assertEquals(-1L, c.flush(old))
+        assertEquals(-1L, c.takeProducer(old))
+        assertEquals(1, c.status(id))
+        assertEquals(10L, c.submitted(id))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        assertEquals(0, c.release(id))
+    }
+
+    @Test fun aFlushWithNoRouteChangeStartsNoRecovery() {
+        val events = mutableListOf<String>()
+        val sink = Sink().also { it.resetOnFlush = true; it.probe = RecoveryProbe(3, 0, 0, 0) }
+        val c = PlaybackCoordinator(Focus(), { events.add(it) }, true) { _, _ -> sink }
+        val id = c.reserve()
+        assertEquals(0, c.init(id, 24000))
+        assertEquals(10, c.push(id, FloatArray(10)))
+        sink.position = 4
+        assertEquals(4L, c.flush(id))
+        assertEquals(1, c.trackingValid(id)) // following was never off
+        assertFalse(events.contains("post-route recovery fence established"))
         assertEquals(0, c.release(id))
     }
 

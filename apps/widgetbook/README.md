@@ -28,7 +28,7 @@ the catalog and addons.
 | **Enter text** | Type a passage or choose **Use sample text**, then start **Speak** or **Render**. |
 | **Speak live** | Follow the first-audio and reading states. Pause, resume or stop the simulation. A finished read exposes **Play**. |
 | **Render silently** | Follow the render progress. **Play** becomes available when rendering completes. |
-| **Completed Speak** | Play the finished clip, pause, drag the seek slider, restart, or wait until the end and play again. |
+| **Completed Speak** | Play the finished clip, pause, drag the seek slider (to 0:00 to start over), skip back or forward 10 s, or wait until the end and play again. |
 | **Completed Render** | Use the same transport on a completed silent render. |
 | **Stop and recover** | Stop the active read, wait for the stopped status, then start a new Speak or Render with the same passage. |
 | **Playback error and retry** | Select Play twice. The first attempt shows the localized playback error, and the second starts playback. |

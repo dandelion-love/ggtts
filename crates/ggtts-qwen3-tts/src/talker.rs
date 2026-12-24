@@ -18,6 +18,7 @@
 //! graphs and are not reproduced.
 
 use ggtts_core::hooks::Wants;
+use ggtts_core::languages::{self, Declared, Field};
 use ggtts_core::steer::Steering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -196,7 +197,7 @@ pub use planted::Plant;
 mod batch;
 pub use batch::{BatchChunk, BATCH_ROWS, MAX_BATCH_ROWS};
 #[cfg(not(feature = "plant"))]
-use planted::Plant;
+pub(crate) use planted::Plant;
 
 mod planted {
     /// A deliberate defect, for showing that the token identity check can fail. Public only with the `plant`
@@ -296,22 +297,27 @@ mod planted {
     }
 }
 
-/// The reference CLI's language table (`src/main.cpp:679-689`): `auto` is -1, the rest are codec token ids.
+/// The reference CLI's language table (`src/main.cpp:679-689`): `auto` is -1, the rest are codec token ids. It says
+/// nothing about a file: [`Qwen3Tts`](crate::engine::Qwen3Tts) asks the file's own table first
+/// ([`ggtts_core::languages`]).
 pub fn language_id(lang: &str) -> Option<i32> {
-    Some(match lang {
-        "auto" => -1,
-        "en" | "english" => 2050,
-        "ru" | "russian" => 2069,
-        "zh" | "chinese" => 2055,
-        "ja" | "japanese" => 2058,
-        "ko" | "korean" => 2064,
-        "de" | "german" => 2053,
-        "fr" | "french" => 2061,
-        "es" | "spanish" => 2054,
-        "it" | "italian" => 2070,
-        "pt" | "portuguese" => 2071,
-        _ => return None,
-    })
+    languages::fixed_row(lang)
+}
+
+/// The language table a talker's header holds, for a talker of `rows` codec rows.
+fn declared_languages(gguf: &Gguf, rows: i32) -> Declared {
+    fn field<T>(gguf: &Gguf, key: &str, list: Option<Vec<T>>) -> Field<T> {
+        match list {
+            Some(list) => Field::Is(list),
+            None if gguf.has(key) => Field::WrongType,
+            None => Field::Absent,
+        }
+    }
+    Declared::parse(
+        field(gguf, languages::NAMES_KEY, gguf.strings(languages::NAMES_KEY)),
+        field(gguf, languages::IDS_KEY, gguf.ints(languages::IDS_KEY)),
+        rows,
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -704,16 +710,24 @@ impl Talker {
 
     /// Loads onto `device`: the weights in its buffer, the caches and graphs on its backend.
     pub fn load_on(path: &Path, threads: i32, device: Device) -> Result<Self, EngineError> {
-        Self::load_with(path, threads, device, Plant::None)
+        Self::load_with(path, threads, device, Plant::None, |_| Ok(())).map(|(talker, ())| talker)
     }
 
     /// [`load_on`](Self::load_on) with a planted defect, for the identity tests' expected failures.
     #[cfg(feature = "plant")]
     pub fn load_planted(path: &Path, threads: i32, device: Device, plant: Plant) -> Result<Self, EngineError> {
-        Self::load_with(path, threads, device, plant)
+        Self::load_with(path, threads, device, plant, |_| Ok(())).map(|(talker, ())| talker)
     }
 
-    fn load_with(path: &Path, threads: i32, device: Device, plant: Plant) -> Result<Self, EngineError> {
+    /// `check` is handed the languages the file declares once its header is read, before any weight is, so a load it
+    /// refuses costs no more than the header. What it returns comes back with the talker.
+    pub(crate) fn load_with<T>(
+        path: &Path,
+        threads: i32,
+        device: Device,
+        plant: Plant,
+        check: impl FnOnce(Declared) -> Result<T, EngineError>,
+    ) -> Result<(Self, T), EngineError> {
         let gguf = Gguf::open(path)?;
         let hidden_size = u32_any(
             &gguf,
@@ -902,6 +916,12 @@ impl Talker {
             supports_instruction: false,
         };
 
+        let declared = declared_languages(&gguf, config.codec_vocab_size);
+        if let Some(defect) = declared.defect() {
+            tracing::warn!("language table ignored: {defect}; using the built-in rows");
+        }
+        let checked = check(declared)?;
+
         // Speakers: `qwen3-tts.codec.speaker_names` and `speaker_ids`, names lower-cased
         // (`transformer_loader_metadata.cpp:314-350`, `normalize_speaker_name`).
         let mut speakers = HashMap::new();
@@ -1062,7 +1082,7 @@ impl Talker {
                 }
             }
         }
-        Ok(Self::from_model(TalkerModel {
+        let talker = Self::from_model(TalkerModel {
             config,
             tokenizer,
             speakers,
@@ -1095,7 +1115,8 @@ impl Talker {
             batch: None,
             cp_prefill_ns: None,
             plant,
-        }))
+        });
+        Ok((talker, checked))
     }
 
     /// The model with the default components: today's talker step and code predictor.

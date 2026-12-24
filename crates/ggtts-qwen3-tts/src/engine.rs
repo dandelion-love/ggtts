@@ -16,6 +16,7 @@ use ggtts_core::engine::{
     FrameStream, Generated, Pcm, Split, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::{Hooks, LayerStep, Step, StopTrace, TensorHook, Wants};
+use ggtts_core::languages::{self, Identity, Languages};
 use ggtts_core::profile::Profile;
 use ggtts_core::steer::Steering;
 use ggtts_core::trace::{Event, Events, NullEvents};
@@ -24,7 +25,7 @@ use crate::codec::{CodecDecoder, Decoder};
 use crate::cpu::Device;
 use crate::decoder_thread::DecoderThread;
 use crate::stream::{Context, FrameDecoder};
-use crate::talker::{language_id, FrameHook, Generation, Sampling, Talker};
+use crate::talker::{FrameHook, Generation, Sampling, Talker};
 
 /// What a request is rendered with besides its text and seed. The defaults are the reference CLI's, with the
 /// model's default speaker, on CPU, untraced.
@@ -33,8 +34,12 @@ pub struct Voice {
     /// A speaker the model has, case ignored. Empty (the default) is the model's default speaker
     /// ([`Talker::default_speaker`]), resolved at load.
     pub speaker: String,
-    /// A language the reference CLI's `-l` accepts, for example `zh` or `auto`.
+    /// A value of `load.language`, for example `zh` or `auto`, or any name the talker file declares. The file's own table
+    /// is asked first ([`ggtts_core::languages`]).
     pub language: String,
+    /// How to learn which release the talker file is, for what a release says of its languages beyond its file. None, the
+    /// default, answers from the file alone.
+    pub release: Option<ReleaseLookup>,
     /// The frame cap (`--max-tokens`).
     pub max_frames: i32,
     /// Checked at [`Qwen3Tts::load`]: a temperature at or below zero (greedy decoding) is refused.
@@ -78,6 +83,15 @@ pub struct Voice {
     /// Where LiteRT keeps the decoder's packed weights between loads (`<cache root>/litert`, from `load.cache_dir`);
     /// none packs them in memory on every load, at about 0.9 GB more peak memory on a phone (#583).
     pub codec_litert_cache: Option<PathBuf>,
+}
+
+/// How a load learns which release a talker file is ([`Voice::release`]): plain data, so a voice stays cloneable.
+#[derive(Debug, Clone)]
+pub struct ReleaseLookup {
+    /// Given the talker's path, [`cache_root`](Self::cache_root), and whether it may read the whole file to find out.
+    pub identify: fn(&Path, Option<&Path>, bool) -> Identity,
+    /// The root of the model files' cache, where a file that was compared before is remembered.
+    pub cache_root: Option<PathBuf>,
 }
 
 /// `load.codec_runtime` not given (#800): the fastest decoder this build and device load, by [`AUTO_ORDER`].
@@ -160,7 +174,8 @@ impl Default for Voice {
     fn default() -> Self {
         Self {
             speaker: String::new(),
-            language: "zh".into(),
+            language: languages::DEFAULT.into(),
+            release: None,
             max_frames: 1200,
             sampling: Sampling::default(),
             device: Device::Cpu,
@@ -184,6 +199,8 @@ pub struct Qwen3Tts {
     info: EngineInfo,
     /// The chunking profile the talker's header declares ([`crate::profile_for`]).
     profile: Profile,
+    /// What the talker file declares and which release it is, as the load found them.
+    languages: Languages,
     generator: QwenGenerator,
     codec: QwenDecoder,
 }
@@ -234,15 +251,14 @@ impl Qwen3Tts {
         reference: Option<&Path>,
     ) -> Result<Self, EngineError> {
         voice.sampling.check()?;
-        let language_id = language_of(&voice)?;
-        let mut talker = Talker::load_on(talker, threads, voice.device)?;
+        let (mut talker, language) = open_talker(talker, threads, &voice, crate::talker::Plant::None)?;
         if let Some(path) = reference {
             if !voice.speaker.is_empty() {
                 return Err(EngineError("choose either a speaker or a voice reference".into()));
             }
             talker.set_reference(path)?;
         }
-        Self::with_talker(talker, language_id, codec, threads, voice, instruction)
+        Self::with_talker(talker, language, codec, threads, voice, instruction)
     }
 
     /// [`load`](Self::load) with a planted defect in the talker, for the identity tests' expected failures.
@@ -255,14 +271,13 @@ impl Qwen3Tts {
         plant: crate::talker::Plant,
     ) -> Result<Self, EngineError> {
         voice.sampling.check()?;
-        let language_id = language_of(&voice)?;
-        let talker = Talker::load_planted(talker, threads, voice.device, plant)?;
-        Self::with_talker(talker, language_id, codec, threads, voice, None)
+        let (talker, language) = open_talker(talker, threads, &voice, plant)?;
+        Self::with_talker(talker, language, codec, threads, voice, None)
     }
 
     fn with_talker(
         talker: Talker,
-        language_id: i32,
+        (language_id, languages): (i32, Languages),
         codec: &Path,
         threads: i32,
         mut voice: Voice,
@@ -340,6 +355,7 @@ impl Qwen3Tts {
                 }
                 .into(),
             },
+            languages,
             codec: QwenDecoder { decoder },
             generator: QwenGenerator {
                 talker,
@@ -500,9 +516,22 @@ fn capabilities_of(talker: &Talker) -> Capabilities {
     c
 }
 
-/// The voice's language as the talker's id, or the error a user sees for one it does not know.
-fn language_of(voice: &Voice) -> Result<i32, EngineError> {
-    language_id(&voice.language).ok_or_else(|| EngineError(format!("unknown language: {}", voice.language)))
+/// The talker at `path` with the row of the voice's language and what the file says of the others. A language it does not
+/// have is refused from the header, before the weights are read. This is the one place a language becomes a row: the
+/// whole, streamed and batched paths all prompt with it.
+fn open_talker(
+    path: &Path,
+    threads: i32,
+    voice: &Voice,
+    plant: crate::talker::Plant,
+) -> Result<(Talker, (i32, Languages)), EngineError> {
+    let identify = |may_hash: bool| match &voice.release {
+        Some(lookup) => (lookup.identify)(path, lookup.cache_root.as_deref(), may_hash),
+        None => Identity::Unknown,
+    };
+    Talker::load_with(path, threads, voice.device, plant, |declared| {
+        languages::settle(&voice.language, declared, identify).map_err(EngineError)
+    })
 }
 
 /// What the talker must export this request: what the caller's hooks want, plus `p_stop` when the voice has its
@@ -666,6 +695,9 @@ impl Engine for Qwen3Tts {
     }
     fn speakers(&self) -> Vec<String> {
         self.generator.talker.speaker_names()
+    }
+    fn languages(&self) -> languages::Listing {
+        languages::listing(&self.languages)
     }
     fn info(&self) -> &EngineInfo {
         &self.info

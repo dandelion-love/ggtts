@@ -188,6 +188,10 @@ impl Gguf {
                 return None;
             }
             let n = g::gguf_get_arr_n(self.ctx, id);
+            if n == 0 {
+                // An empty list may have no data to point at.
+                return Some(Vec::new());
+            }
             let data = g::gguf_get_arr_data(self.ctx, id) as *const i32;
             Some(std::slice::from_raw_parts(data, n).to_vec())
         }

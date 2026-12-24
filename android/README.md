@@ -8,6 +8,16 @@ The reader can [open EPUBs](../docs/journeys/books.md) and [export audiobooks](.
 For development, the same release includes an arm64 AAR, a command-line archive and a separate debug APK
 for the native Kotlin demo. The instructions below cover the library and demo unless they specify the Flutter reader.
 
+To run the command-line archive on a phone (arm64, API 24 or newer), unpack it on your computer and run this from the
+unpacked folder. Its README.txt has the same steps.
+
+```sh
+adb push . /data/local/tmp/ggtts
+adb shell 'cd /data/local/tmp/ggtts && LD_LIBRARY_PATH=. ./ggtts-render --help'
+```
+
+It carries no models. Push the files you want to use into the same folder and name them with `--model` and `--codec`.
+
 Three Gradle modules:
 
 * **`ggtts`**, the Android library (AAR): the Kotlin binding [`Ggtts.kt`](ggtts/src/main/kotlin/ggtts/Ggtts.kt) and

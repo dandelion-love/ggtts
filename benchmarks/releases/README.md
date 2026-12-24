@@ -40,6 +40,8 @@ Each release's own notes say which it used. Releases before the scope was record
 | v1.0.13 | whole stage: device checks and speed | waived, none recorded | [benchmark-waiver.md](v1.0.13/benchmark-waiver.md) |
 | v1.0.14 | speed only | 12 of 12 passed on the Fold3 | [benchmark-waiver.md](v1.0.14/benchmark-waiver.md) |
 | v1.1.0 | speed only | 14 of 14 passed on the Fold3 | [benchmark-waiver.md](v1.1.0/benchmark-waiver.md) |
+| v1.1.1 | speed only | 14 of 14 passed on the Fold3 | [benchmark-waiver.md](v1.1.1/benchmark-waiver.md) |
+| v1.1.2 | whole stage: device checks and speed | waived, none recorded | [benchmark-waiver.md](v1.1.2/benchmark-waiver.md) |
 
 ## Release timings
 

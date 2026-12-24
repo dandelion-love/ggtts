@@ -18,8 +18,10 @@ Choose a file from the [latest release](https://github.com/dandelion-love/ggtts/
 | --- | --- |
 | Read on Android | `flutter-android.apk` for the reader and system speech. The separate `android-demo-debug.apk` demonstrates the Kotlin library. |
 | Read on Windows | `flutter-windows-x64.zip`. Extract the whole folder before launching the app. |
-| Render or measure from a terminal | The Linux x86-64 CPU or CUDA archive, Windows x86-64 CPU archive, or [Android arm64 CLI](android/README.md) archive. |
+| Render or measure from a terminal | The Linux x86-64 CPU or CUDA archive, Windows x86-64 CPU archive, or [Android arm64 command line](android/README.md) archive. |
 | Build an app | [C library and header](docs/bindings/c.md) in the desktop archives, [Android arm64 AAR](docs/bindings/kotlin-android.md), or [Python wheel](docs/bindings/python.md) for Linux or Windows. |
+
+The desktop archives and wheels need an x86-64 processor with AVX2, FMA, F16C and BMI2. The CUDA archive also needs the NVIDIA driver and the CUDA 12.6 runtime and cuBLAS libraries, even to run with `--device cpu`.
 
 ## Quick start
 

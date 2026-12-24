@@ -1,6 +1,7 @@
 # On-device Qwen voice cloning
 
-The v1.0.12 Flutter Android release includes the reference encoder. Choose **Voice → Add or manage voices…**.
+The [Flutter Android release](../../../../scripts/release_android.sh) includes the Qwen reference encoder.
+Expand the model row, then choose **Voice → Add or manage voices…**.
 Record the guided sentence or import a clip and type the exact words. Use a single consenting
 speaker, ideally 5–10 seconds in a quiet room. Save, then tap **Use**. The selected voice
 applies to reading and offline export until you change voices or restart the app.

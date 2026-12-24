@@ -44,7 +44,7 @@ nonempty reference fails rather than reporting a zero error rate.
 ## As a render's judge
 
 `judge_worker.py` runs the same model as a render's judge (`--judge asr-qwen,model=DIR[,device=cpu|cuda]`, with
-`--redraw N`, for `ggtts-render --story` and `ggtts-book render`). ggtts starts it once per render; it loads the
+`--redraw N`, for `ggtts-render --story`). ggtts starts it once per render. It loads the
 model once and reads back every draw the duration judge keeps, so a chunk that lost or repeated a run of its text is
 redrawn. It speaks JSON lines on stdin and stdout: `{"ready": true}` (or `{"error": ...}`) once loaded, then one
 `{"text": ...}` (or `{"error": ...}`) per `{"audio": PATH, "text": ...}` request. It writes nothing else to stdout,

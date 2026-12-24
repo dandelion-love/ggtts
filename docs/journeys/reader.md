@@ -45,7 +45,7 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Choose how to listen | [Enter text](../../apps/widgetbook/lib/reader.g.dart#L7) | [Choose how to hear a passage](reader.feature#L10) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L84) | — |
+| Choose how to listen | [Enter text](../../apps/widgetbook/lib/reader.g.dart#L7) | [Choose how to hear a passage](reader.feature#L10) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L84) | [Simulation](../images/reader.png) [origin](../../apps/flutter/test/support/capture_reader.dart) |
 | Hear speech as it arrives | [Speak live](../../apps/widgetbook/lib/reader.g.dart#L8) | [Listen to a new passage immediately](reader.feature#L15) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L137) | [Simulation](reader-speak-live.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
 | Replay matching saved audio | — | [Speak again after saving](reader.feature#L21) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1920) | — |
 | Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a pending match](reader.feature#L28) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1883) — The app test seeds an exact pending match. The preview simulates generation. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
@@ -61,7 +61,17 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 
 <!-- journey:end -->
 
-## What the listener sees
+## Reader and focus mode
+
+| Paste a passage | Follow an EPUB |
+| --- | --- |
+| <img src="../images/reader.png" width="300" alt="Speak and Render below a pasted passage"> | <img src="../images/reader-focus.png" width="300" alt="Chapter text and a simulated highlight in focus mode"> |
+
+These [reader previews](../../apps/flutter/README.md#refresh-the-reader-screenshots) use simulated model and book data. The full-screen control hides the model and settings panels. See [reading a book](books.md) to select chapters.
+
+The [Galaxy Z Fold5](../images/app-fold5.png) and [Galaxy Tab S9](../images/app-s9.png) story screenshots from December 2026 show an earlier reader layout. They document those individual reads.
+
+## Widgetbook simulations
 
 In **Journeys → Reader**, open **Enter text** and choose an action. These two Widgetbook previews simulate generation. Neither plays sound.
 
@@ -69,9 +79,9 @@ In **Journeys → Reader**, open **Enter text** and choose an action. These two 
 | --- | --- |
 | ![Speak in progress with Pause and Stop](reader-speak-live.png) | ![Silent generation with progress and Stop](reader-render-silently.png) |
 
-### Completed playback on Android
+### Historical Android playback captures from v1.0.12
 
-These are Tab S9 captures of the same 59-character passage on an [instrumented development build](../android/data/playback-tabs9-v1.0.12/README.md). The controls at the bottom distinguish starting a new read from playing the finished file.
+The player layout has since changed. These are Tab S9 captures of the same 59-character passage on an [instrumented development build](../android/data/playback-tabs9-v1.0.12/README.md). The controls at the bottom distinguish starting a new read from playing the finished file.
 
 | After Speak | After Render |
 | --- | --- |
@@ -103,4 +113,4 @@ Group the catalog by product area, component and named use case. One use case re
 
 [Storybook 11 recommends CSF 4](https://storybook.js.org/docs/releases/migration-guide). Its [official integrations](https://storybook.js.org/docs/configure/integration/frameworks) do not list Flutter. The Flutter catalog uses [Widgetbook](https://pub.dev/packages/widgetbook) and native Dart use cases. It ships separately from ggtts.
 
-For a future cloned voice, start with permission to use the sample. [Recording and transcript setup](https://github.com/dandelion-love/ggtts/issues/1113) lets a listener preview the reference. That step alone does not establish model support for cloning. Reuse this reader journey once a voice is selected. Test removal and recovery separately. These are proposed steps. [Character-level replay and Jyutping selection](https://github.com/dandelion-love/ggtts/issues/1111) also require separate evidence. File position alone cannot locate a character.
+To use a reference voice, start with [recording and transcript setup](cloning.md). A playback position alone cannot identify a character for [Jyutping selection](https://github.com/dandelion-love/ggtts/issues/1111).

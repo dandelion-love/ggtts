@@ -1,10 +1,14 @@
 # EPUB books and offline export
 
-The Windows app opens EPUBs for playback and offers **Export audiobook** for
-full-speed offline rendering to FLAC or M4B. The standalone book executable has
-been removed; EPUB handling and rendering are shared native library features.
+The Android and Windows readers use the native book library for EPUB playback and offline export.
+[Choose a format and destination](journeys/export.md) to make a FLAC or chaptered M4B. The standalone
+book executable has been removed.
 
-Choose an EPUB in the app, then choose **Export audiobook** and an output file.
+Android renders in app-private storage and copies the finished file into the selected folder. A notification
+shows background progress. **Continue export** reopens the most recent unfinished job with its book,
+format and destination. See the [Android export implementation](../apps/flutter/lib/android_book_export.dart).
+
+On Windows, choose **Export audiobook**, an EPUB and a new output file.
 The app retains a work directory beside the output so a cancelled or interrupted
 render can resume. Completed work is reused only when its recorded input and
 model identity match. A render interrupted before all chapters finish cannot be

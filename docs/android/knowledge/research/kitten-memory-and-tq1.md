@@ -7,7 +7,7 @@ status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-11-12T12:05:00-07:00 }
 sources:
   - { id: record, resource: "/research/on-device-parity-and-budget.md", title: "On-device parity and resource budget" }
-  - { id: scripts, resource: "https://github.com/dandelion-love/ggtts/tree/track/android/scripts/android_on_device", title: "The phone scripts: run-mem.sh, tq1-measure.sh" }
+  - { id: scripts, resource: "https://github.com/dandelion-love/ggtts/tree/41a6285db46022b93d041a6ce2db42e6dcab34fb/scripts/android_on_device", title: "The phone scripts: run-mem.sh, tq1-measure.sh" }
 ---
 # What was compared
 

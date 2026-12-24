@@ -21,7 +21,7 @@ On Android, pausing a read while it is still being made no longer ends it. Befor
 
 After a read is made, dragging the position straight after Pause is no longer ignored. If playback gets stuck near the end of a live read, after all its audio is made, the read now ends with an error after 60 seconds instead of 30, and its audio is not kept ([#1418](https://github.com/dandelion-love/ggtts/issues/1418)). If you had moved within the read, it ends after 30 seconds, and the audio is kept for you to save. With adaptive buffering or a playback prebuffer on, the limit has not changed.
 
-VoxCPM2 and VoxCPM 1.5 redraw a chunk that comes out silent, up to twice at new seeds, instead of keeping it ([#1399](https://github.com/dandelion-love/ggtts/issues/1399)). This covers stories, books and every chunk of a live read that is rendered ahead of playback. A chunk heard as it is generated, such as the first under `render.stream_unit` `frame`, is drawn once. A runaway chunk, one far too long for its text, is still kept, and a render that sets `render.redraw` (`--redraw`) itself still redraws every rejection. In a live read forced to the batched scheduler (`--scheduler batched`), a silent chunk is redrawn only after the rest of the read has been generated, and every chunk after it waits with it.
+VoxCPM2 and VoxCPM 1.5 redraw a chunk that comes out silent, up to twice at new seeds, instead of keeping it ([#1399](https://github.com/dandelion-love/ggtts/issues/1399)). This covers stories, books and every chunk of a live read that is rendered ahead of playback. A chunk heard as it is generated, such as the first under `render.stream_unit` `frame`, is drawn once. A runaway chunk, one far too long for its text, is still kept, and a render that sets `render.redraw` (`--redraw`) itself still redraws every rejection. In a live read forced to the batched scheduler (`--scheduler batched`), a silent chunk that comes after the narrator is set is redrawn only after the rest of the read has been generated, and every chunk after it waits with it.
 
 VoxCPM's silence check now finds a chunk that is quiet from end to end. A chunk is now also silent when it has under 0.01 s a character louder than -60 dBFS, before the read is levelled. Other engines are checked as before. With VoxCPM2 and no chosen voice, a silent chunk no longer sets the narrator; the next spoken chunk of at least 1 s does.
 
@@ -37,7 +37,7 @@ Correction to the v1.0.7 notes: on Android, the spoken sentence in a book is hig
 
 ### Measured speed
 
-No speed work ships in this release and no speedup is claimed. On the Galaxy Z Fold3, the release check read Qwen3-TTS texts of 15, 20, 30 and 60 characters more slowly than the limits set for them (real-time factors of 1.00 to 1.69), much as v1.1.1 did. A VoxCPM chunk that comes out silent takes up to two more draws. See the attached `benchmark-waiver.md` for coverage and limitations.
+No speed work ships in this release and no speedup is claimed. On the Galaxy Z Fold3, Qwen3-TTS texts of 15, 20, 30 and 60 characters did not get under the limits set for them in the release check (real-time factors of 1.00 to 1.69), much as in v1.1.1. A VoxCPM chunk that comes out silent takes up to two more draws. See the attached `benchmark-waiver.md` for coverage and limitations.
 
 ## v1.1.2 (2026-12-22)
 

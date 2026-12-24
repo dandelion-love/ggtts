@@ -31,7 +31,7 @@ A release promoted with `scripts/rc_gate.py --device-waiver` records the waiver 
   passed on the gated commit.
 * `stage` waives the whole device stage, so the release may have had no passing device run at all.
 
-Each release's own notes say which it used. The scope each release used:
+Each release's own notes say which it used. The scope of these releases:
 
 | Release | Waiver | Functional flows | Record |
 |---|---|---|---|

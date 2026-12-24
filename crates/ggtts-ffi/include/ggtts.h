@@ -272,9 +272,15 @@ const char *ggtts_options_schema(void);
 /* ggtts_capabilities: the capability statement of a loaded engine, as JSON in *json (free it with ggtts_string_free):
  *   {"format": "ggtts-capabilities/1", "cancellable": true, "family": "qwen3-tts", "instruction": true, "no_instruction_why": null,
  *    "steering": true, "speakers": true, "speaker_names": ["...", ...], "devices": ["cpu", "cuda"],
- *    "hooks": {"p_stop": true, "logits": true}, "step_events": true}
+ *    "hooks": {"p_stop": true, "logits": true}, "step_events": true,
+ *    "languages": [{"code": "yue", "id": 2055, "names": ["chinese"], "asked_as": ["yue", "zh"], "default": true}, ...],
+ *    "languages_missing": [{"code": "cmn", "why": "..."}], "languages_unchecked": [], "languages_defect": null}
  * speaker_names are the loaded model's (empty for an engine without speakers); no_instruction_why says why a
- * checkpoint takes no instruction, when instruction is false. A freed or unknown handle is GGTTS_ERR_HANDLE, an
+ * checkpoint takes no instruction, when instruction is false. languages are the loaded model's (empty for an engine
+ * that takes no language): asked_as are the load.language values that ask for each. languages_missing gives the reason
+ * for each value the model refuses. Offer a value in languages_unchecked: the model may have it, and asking for it
+ * checks. languages_defect says why the file's own table was not used. ggtts_model_catalog lists each release's
+ * languages under the same four keys. A freed or unknown handle is GGTTS_ERR_HANDLE, an
  * engine that is rendering GGTTS_ERR_BUSY; *json is NULL on any error. */
 int32_t ggtts_capabilities(uint64_t handle, char **json);
 /* EPUB inspect: qwen3-tts default profile and seed.

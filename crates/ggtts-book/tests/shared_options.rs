@@ -280,6 +280,57 @@ fn a_resume_under_another_instruction_starts_again_naming_it() {
     std::fs::remove_dir_all(book.parent().unwrap()).ok();
 }
 
+/// #1391: a chapter resumed under another language, or none where there was one, starts again, its manifest refused
+/// naming both; the same language resumes. The name asked is what is recorded, so `yue` and `zh` differ here even on a
+/// model that reads both alike.
+#[test]
+fn a_resume_under_another_language_starts_again() {
+    let d = dir("resume-language");
+    let book = nested().write_temp("options-resume-language");
+    let out = d.join("out");
+    let run = |language: &[&str]| {
+        let start = [
+            book.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--engine",
+            "fake-latent",
+        ];
+        let args: Vec<String> = start.iter().chain(language).map(|s| s.to_string()).collect();
+        let (path, options) = ggtts_book::options::parse("render", &args, &|_| None).unwrap();
+        let settings = ggtts_fake::Settings::of(&options.load);
+        let report = render_command_options(&path, &options, || {
+            Ok(LoadedEngine {
+                engine: ggtts_fake::scripted_with("fake-latent", &settings).unwrap(),
+                files: Vec::new(),
+                speaker: None,
+            })
+        });
+        let read = chapters(&report.unwrap());
+        let rendered: u64 = read.iter().map(|c| c.1).sum();
+        (read, rendered)
+    };
+    let (_, total) = run(&["--language", "yue"]);
+    assert!(total > 3, "the fixture book renders chunks");
+    let (same, again) = run(&["--language", "yue"]);
+    assert_eq!(again, 0, "the same language resumes everything");
+    assert!(same.iter().all(|c| c.2.is_none()));
+    for (args, manifest, plan) in [
+        (vec!["--language", "cmn"], "yue", "cmn"),
+        (vec!["--language", "zh"], "cmn", "zh"),
+        (vec![], "zh", "none"),
+    ] {
+        let (read, again) = run(&args);
+        assert_eq!(again, total, "{plan}: every chunk again");
+        for (id, _, refused) in read {
+            let refused = refused.unwrap_or_else(|| panic!("{id}: the manifest was trusted under {plan}"));
+            assert!(refused.contains(manifest) && refused.contains(plan), "{id}: {refused}");
+        }
+    }
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::remove_dir_all(book.parent().unwrap()).ok();
+}
+
 /// #283: `--edge-s` reaches every chunk (a longer edge keeps more audio in the chapter), and a chapter resumed under
 /// another edge starts again, its manifest refused naming the edge; the same edge resumes.
 #[test]

@@ -835,10 +835,7 @@ mod tests {
         // A real model must have file hashes; this fake engine has no files.
         super::super::loaded_identity().get_or_insert_with(HashMap::new).insert(
             handle,
-            super::super::LoadedIdentity {
-                files: vec![],
-                speaker: None,
-            },
+            super::super::LoadedIdentity::of(&super::super::Options::default(), vec![], None),
         );
         let book_path = super::super::shared_book_fixtures::nested().write_temp("ffi-offline");
         let out = std::env::temp_dir().join(format!("ggtts-offline-{}-{}", std::process::id(), clock));

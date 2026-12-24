@@ -4099,6 +4099,7 @@ void main() {
             tree: Uri.parse('content://test/tree'),
             title: 'Test book',
             format: 'flac',
+            language: null,
           ),
         );
         try {
@@ -4229,6 +4230,10 @@ class Harness {
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
     PendingBookExport? pendingExport,
+
+    /// Exports as on Android; the test answers the platform's channels.
+    bool androidExport = false,
+    Future<Uri?> Function()? sharedFolderPicker,
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
     Future<ImportedBook> Function(String path)? offlineBookInspector,
@@ -4417,6 +4422,8 @@ class Harness {
       offlineExportEnabledOverride: offlineExportEnabled,
       offlineBookPicker: offlineBookPicker,
       pendingExportForTesting: pendingExport,
+      androidExportForTesting: androidExport,
+      sharedFolderPicker: sharedFolderPicker,
       offlineSavePicker: offlineSavePicker,
       offlineExportFactory: offlineExportFactory,
       offlineBookInspector: offlineBookInspector,

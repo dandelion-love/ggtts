@@ -5,17 +5,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/display_language.dart';
-import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
-import 'package:ggtts_app/model_catalog.dart';
-import 'package:ggtts_app/offline_book_export.dart';
 import 'package:ggtts_app/read_language.dart';
 import 'package:ggtts_app/reader_ui_preferences.dart';
-import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 
 import 'read_control_integration_test.dart' show Harness;
 import 'support/model_languages.dart';
+import 'support/reader_language.dart';
 import 'support/roboto.dart';
 
 // The reading language in the reader (#1391): the control beside the voice,
@@ -23,45 +20,6 @@ import 'support/roboto.dart';
 
 final _english = lookupAppLocalizations(DisplayLanguage.english.locale);
 final _hongKong = lookupAppLocalizations(DisplayLanguage.hongKong.locale);
-
-const _control = Key('read_language');
-
-Map<String, Object?> _model(
-  Map<String, Object?> capabilities, [
-  Map<String, Object?>? schema,
-]) => {
-  'stream_evidence': false,
-  'schema': schema ?? readLanguageSchema,
-  'capabilities': {
-    ...capabilities,
-    'stream_units': ['chunk'],
-  },
-};
-
-PublishedModel _release(String id, {Map<String, Object?>? languages}) =>
-    PublishedModel(
-      id: id,
-      title: id,
-      description: '',
-      engine: 'qwen3-tts',
-      sizeBytes: 1,
-      voices: 1,
-      isDefault: id == 'hk-cantonese-1.7b',
-      languages: ModelLanguages.parse(languages),
-    );
-
-final _releases = [
-  _release('hk-cantonese-1.7b', languages: released),
-  _release('hk-cantonese-1.7b-q8', languages: released),
-  _release('hk-cantonese-0.6b', languages: released),
-  _release('hk-cantonese-kitten-tq1', languages: speaksOne),
-  _release('voxcpm2-2b-q4k', languages: speaksOne),
-];
-
-/// A model of the person's own, so nothing in the catalogue names its Chinese.
-const _own = {
-  'load': {'model': '/models/own.gguf'},
-};
 
 List<Map> _reads(Harness harness) => harness.events
     .whereType<Map>()
@@ -71,50 +29,18 @@ List<Map> _reads(Harness harness) => harness.events
 Object? _sent(Map read) =>
     ((read['render'] as Map)['render'] as Map)['read_language'];
 
-Text? _text(WidgetTester tester, String key) {
-  final found = find.byKey(Key(key));
-  return found.evaluate().isEmpty ? null : tester.widget<Text>(found);
-}
-
 DropdownButton<String> _field(WidgetTester tester) => tester.widget(
   find.descendant(
-    of: find.byKey(_control),
+    of: find.byKey(languageControl),
     matching: find.byType(DropdownButton<String>),
   ),
 );
 
 /// What the closed control shows.
-Finder _shows(String language) =>
-    find.descendant(of: find.byKey(_control), matching: find.text(language));
-
-Future<void> _openList(WidgetTester tester) async {
-  final field = find.descendant(
-    of: find.byKey(_control),
-    matching: find.byType(DropdownButton<String>),
-  );
-  await tester.ensureVisible(field);
-  await tester.pump();
-  await tester.tap(field);
-  await tester.pumpAndSettle();
-}
-
-Future<void> _pick(WidgetTester tester, String code) async {
-  final item = find
-      .descendant(
-        of: find.byKey(Key('reading_language_$code')),
-        matching: find.byType(Text),
-      )
-      .last;
-  await tester.ensureVisible(item);
-  await tester.pump();
-  await tester.tap(item);
-  await tester.pumpAndSettle();
-}
-
-Future<void> _choose(WidgetTester tester, String code) async {
-  await _openList(tester);
-  await _pick(tester, code);
-}
+Finder _shows(String language) => find.descendant(
+  of: find.byKey(languageControl),
+  matching: find.text(language),
+);
 
 /// The languages of the open list, in their order.
 List<String> _listed(WidgetTester tester) {
@@ -134,13 +60,6 @@ List<String> _listed(WidgetTester tester) {
   return codes;
 }
 
-Future<void> _press(WidgetTester tester, Finder button) async {
-  await tester.ensureVisible(button);
-  await tester.pump();
-  await tester.tap(button);
-  await tester.pump();
-}
-
 /// One read, stopped once its worker has its documents.
 Future<Map> _read(Harness harness, [String button = 'Speak']) async {
   final count = _reads(harness).length + 1;
@@ -152,33 +71,9 @@ Future<Map> _read(Harness harness, [String button = 'Speak']) async {
   return _reads(harness).last;
 }
 
-/// Long enough for a read that should not start to have started.
-Future<void> _settle(Harness harness) async {
-  for (var i = 0; i < 8; i++) {
-    await harness.tick();
-  }
-}
-
 Future<Map<String, Object?>> _stored(Harness harness) async => (await harness
     .tester
     .runAsync(() => SettingsStore(harness.readerUiFile).load()))!;
-
-/// The page asks for its model again with [settings], as after a change on the
-/// settings page.
-Future<void> _changeSettings(
-  Harness harness,
-  Map<String, Object?> settings,
-) async {
-  final tester = harness.tester;
-  final open = find.byTooltip(_english.readerSettings).first;
-  await tester.ensureVisible(open);
-  await tester.tap(open);
-  await tester.pumpAndSettle();
-  harness.settings.value = settings;
-  Navigator.of(tester.element(find.byType(SettingsPage))).pop(true);
-  await tester.pumpAndSettle();
-  await _settle(harness);
-}
 
 void main() {
   for (final id in [
@@ -193,17 +88,17 @@ void main() {
       ) async {
         final harness = await Harness.start(
           tester,
-          catalog: _releases,
+          catalog: releases,
           savedSettings: {
             'load': {'model': id},
           },
           model: (_) =>
-              _model(speaking(compared ? released : releasedUnchecked)),
+              modelStatement(speaking(compared ? released : releasedUnchecked)),
         );
         try {
           expect(_shows('Cantonese'), findsOneWidget);
           expect(find.byKey(const Key('language_note')), findsNothing);
-          await _openList(tester);
+          await openLanguages(tester);
           expect(_listed(tester), [
             'yue', 'en', 'de', 'it', 'pt', 'es', 'ja', 'ko', 'fr', 'ru', //
           ]);
@@ -234,14 +129,14 @@ void main() {
       for (final id in ['hk-cantonese-kitten-tq1', 'voxcpm2-2b-q4k']) {
         final harness = await Harness.start(
           tester,
-          catalog: _releases,
+          catalog: releases,
           savedSettings: {
             'load': {'model': id},
           },
-          model: (_) => _model(speaksOne),
+          model: (_) => modelStatement(speaksOne),
         );
         try {
-          expect(find.byKey(_control), findsNothing, reason: id);
+          expect(find.byKey(languageControl), findsNothing, reason: id);
           expect(find.byKey(const Key('voice')), findsOneWidget, reason: id);
           final read = await _read(harness);
           expect(_sent(read), isNull, reason: id);
@@ -256,13 +151,13 @@ void main() {
   testWidgets('Speak and Render send only a chosen language', (tester) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
-      model: (_) => _model(speaking(releasedUnchecked)),
+      catalog: releases,
+      model: (_) => modelStatement(speaking(releasedUnchecked)),
     );
     try {
       final plain = await _read(harness);
       expect(_sent(plain), isNull);
-      await _choose(tester, 'ja');
+      await chooseLanguage(tester, 'ja');
       expect(_shows('Japanese'), findsOneWidget);
       final japanese = await _read(harness);
       expect(_sent(japanese), 'ja');
@@ -271,7 +166,7 @@ void main() {
       expect(jsonEncode(japanese['load']), jsonEncode(plain['load']));
       ((japanese['render'] as Map)['render'] as Map).remove('read_language');
       expect(jsonEncode(japanese['render']), jsonEncode(plain['render']));
-      await _choose(tester, 'yue');
+      await chooseLanguage(tester, 'yue');
       final again = await _read(harness);
       expect(jsonEncode(again['render']), jsonEncode(plain['render']));
       expect(jsonEncode(again['load']), jsonEncode(plain['load']));
@@ -286,18 +181,18 @@ void main() {
     (tester) async {
       final harness = await Harness.start(
         tester,
-        catalog: _releases,
+        catalog: releases,
         savedSettings: {
           'load': {'model': 'hk-cantonese-1.7b', 'language': 'en'},
           'render': {'read_language': 'ja'},
         },
-        model: (_) => _model(speaking(releasedUnchecked)),
+        model: (_) => modelStatement(speaking(releasedUnchecked)),
       );
       try {
         // The load answers, and a saved language of a read is not one.
         expect(_shows('English'), findsOneWidget);
         expect(_sent(await _read(harness)), isNull);
-        await _choose(tester, 'yue');
+        await chooseLanguage(tester, 'yue');
         final read = await _read(harness);
         // This engine has not compared the file, so it knows the row as zh.
         expect(_sent(read), 'zh');
@@ -314,17 +209,17 @@ void main() {
   ) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
+      catalog: releases,
       savedSettings: {
         'load': {'model': 'hk-cantonese-1.7b', 'language': 'auto'},
       },
-      model: (_) => _model(speaking(released)),
+      model: (_) => modelStatement(speaking(released)),
     );
     try {
       expect(_shows('No language set'), findsOneWidget);
-      await _choose(tester, 'yue');
+      await chooseLanguage(tester, 'yue');
       expect(_sent(await _read(harness)), 'yue');
-      await _choose(tester, 'auto');
+      await chooseLanguage(tester, 'auto');
       expect(_sent(await _read(harness)), isNull);
       expect((await _stored(harness))['read_language'], isNull);
     } finally {
@@ -336,8 +231,8 @@ void main() {
       'when nothing is chosen', (tester) async {
     final harness = await Harness.start(
       tester,
-      savedSettings: _own,
-      model: (_) => _model(speaking(threeChinese)),
+      savedSettings: ownModel,
+      model: (_) => modelStatement(speaking(threeChinese)),
     );
     try {
       expect(_shows('Cantonese'), findsOneWidget);
@@ -371,7 +266,7 @@ void main() {
           (
             'a file that does not say which Chinese it speaks',
             ownFile,
-            _own,
+            ownModel,
             'yue',
             'This model file does not say which Chinese it speaks. Choose another language or another model.',
             '此模型檔案沒有說明是哪一種中文。請選擇其他語言或其他模型。',
@@ -379,7 +274,7 @@ void main() {
           (
             'a file with the size of a release, not compared',
             releasedUnchecked,
-            _own,
+            ownModel,
             'yue',
             'This looks like a published model, but ggtts has not checked the file, so it cannot say which Chinese it speaks. Pick the published model in Model settings to be sure.',
             '此檔案看似已發佈的模型，但 ggtts 尚未核對，所以無法確定是哪一種中文。請在模型設定選擇已發佈的模型。',
@@ -390,30 +285,30 @@ void main() {
         final harness = await Harness.start(
           tester,
           locale: language.locale,
-          catalog: _releases,
+          catalog: releases,
           savedSettings: settings,
-          readerUi: () async => _MemoryUi({'read_language': choice}),
-          model: (_) => _model(speaking(model)),
+          readerUi: () async => MemoryUi({'read_language': choice}),
+          model: (_) => modelStatement(speaking(model)),
         );
         try {
           final words = language == DisplayLanguage.english ? english : chinese;
-          await _settle(harness);
+          await settle(harness);
           // Said beside the control before anything is pressed.
-          expect(_text(tester, 'language_stop')?.data, words);
+          expect(textOf(tester, 'language_stop')?.data, words);
           expect(_shows(strings.readerLanguageName(choice)), findsOneWidget);
           for (final button in [strings.readerSpeak, strings.readerRender]) {
-            await _press(tester, find.text(button));
-            await _settle(harness);
-            expect(_text(tester, 'error')?.data, words, reason: button);
+            await press(tester, find.text(button));
+            await settle(harness);
+            expect(textOf(tester, 'error')?.data, words, reason: button);
             expect(_reads(harness), isEmpty, reason: button);
           }
           expect(find.byKey(const Key('language_read_anyway')), findsNothing);
           expect(find.byKey(const Key('language_cancel')), findsNothing);
           // Another language settles it.
-          await _choose(tester, 'en');
+          await chooseLanguage(tester, 'en');
           expect(find.byKey(const Key('error')), findsNothing);
           expect(find.byKey(const Key('language_stop')), findsNothing);
-          await _press(tester, find.text(strings.readerSpeak));
+          await press(tester, find.text(strings.readerSpeak));
           await harness.waitFor('worker');
           expect(_sent(_reads(harness).single), 'en');
           harness.worker!.send('stopped');
@@ -429,12 +324,12 @@ void main() {
       final harness = await Harness.start(
         tester,
         locale: language.locale,
-        catalog: _releases,
+        catalog: releases,
         savedSettings: {
           'load': {'model': 'hk-cantonese-kitten-tq1'},
         },
-        readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-        model: (_) => _model(speaksOne),
+        readerUi: () async => MemoryUi({'read_language': 'cmn'}),
+        model: (_) => modelStatement(speaksOne),
       );
       try {
         final (words, anyway, cancel) = language == DisplayLanguage.english
@@ -444,16 +339,16 @@ void main() {
                 'Cancel',
               )
             : ('此模型不能指定語言，未必會以普通話朗讀。', '仍然朗讀', '取消');
-        await _press(tester, find.text(strings.readerSpeak));
-        await _settle(harness);
-        expect(_text(tester, 'error')?.data, words);
+        await press(tester, find.text(strings.readerSpeak));
+        await settle(harness);
+        expect(textOf(tester, 'error')?.data, words);
         expect(_reads(harness), isEmpty);
-        await _press(tester, find.text(cancel));
+        await press(tester, find.text(cancel));
         expect(find.byKey(const Key('error')), findsNothing);
         expect(_reads(harness), isEmpty);
-        await _press(tester, find.text(strings.readerSpeak));
-        await _settle(harness);
-        await _press(tester, find.text(anyway));
+        await press(tester, find.text(strings.readerSpeak));
+        await settle(harness);
+        await press(tester, find.text(anyway));
         await harness.waitFor('worker');
         // The read names no language: the model takes none.
         expect(_sent(_reads(harness).single), isNull);
@@ -468,11 +363,11 @@ void main() {
   testWidgets('Read anyway lasts until the model or the choice changes', (
     tester,
   ) async {
-    var model = _model(speaksOne);
-    final ui = _MemoryUi({'read_language': 'cmn'});
+    var model = modelStatement(speaksOne);
+    final ui = MemoryUi({'read_language': 'cmn'});
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
+      catalog: releases,
       savedSettings: {
         'load': {'model': 'hk-cantonese-kitten-tq1'},
       },
@@ -482,8 +377,8 @@ void main() {
     final anyway = find.byKey(const Key('language_read_anyway'));
     try {
       await harness.tap('Speak');
-      await _settle(harness);
-      await _press(tester, anyway);
+      await settle(harness);
+      await press(tester, anyway);
       await harness.waitFor('worker');
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
@@ -493,18 +388,18 @@ void main() {
       expect(_sent(await _read(harness, 'Render')), isNull);
       expect(ui.value['read_language'], 'cmn');
 
-      await _changeSettings(harness, {
+      await changeSettings(harness, {
         'load': {'model': 'voxcpm2-2b-q4k'},
       });
       await harness.waitSpeakReady();
       await harness.tap('Speak');
-      await _settle(harness);
+      await settle(harness);
       expect(anyway, findsOneWidget);
       expect(_reads(harness), hasLength(3));
 
       // The choice is still there for a model that takes one.
-      model = _model(speaking(withMandarin));
-      await _changeSettings(harness, _own);
+      model = modelStatement(speaking(withMandarin));
+      await changeSettings(harness, ownModel);
       await harness.waitSpeakReady();
       expect(_shows('Mandarin'), findsOneWidget);
       expect(_sent(await _read(harness)), 'cmn');
@@ -521,9 +416,9 @@ void main() {
     Future<Harness> open() async {
       final harness = await Harness.start(
         tester,
-        catalog: _releases,
+        catalog: releases,
         readerUi: () async => SettingsStore(file),
-        model: (_) => _model(speaking(released)),
+        model: (_) => modelStatement(speaking(released)),
       );
       for (var i = 0; i < 100 && _field(tester).onChanged == null; i++) {
         await harness.tick();
@@ -533,8 +428,8 @@ void main() {
 
     var harness = await open();
     try {
-      await _choose(tester, 'en');
-      await _settle(harness);
+      await chooseLanguage(tester, 'en');
+      await settle(harness);
     } finally {
       await harness.close();
     }
@@ -558,17 +453,17 @@ void main() {
     final loads = <String>[];
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
-      readerUi: () async => _MemoryUi({'read_language': 'ko'}),
+      catalog: releases,
+      readerUi: () async => MemoryUi({'read_language': 'ko'}),
       model: (document) {
         loads.add(jsonEncode(document));
-        return _model(speaking(released));
+        return modelStatement(speaking(released));
       },
     );
     try {
-      await _settle(harness);
+      await settle(harness);
       expect(_sent(await _read(harness)), 'ko');
-      await _changeSettings(harness, {
+      await changeSettings(harness, {
         'load': {'model': 'hk-cantonese-0.6b'},
       });
       await harness.waitSpeakReady();
@@ -588,17 +483,17 @@ void main() {
       final gate = Completer<void>();
       final harness = await Harness.start(
         tester,
-        catalog: _releases,
+        catalog: releases,
         readerUi: () async {
           await gate.future;
-          return _MemoryUi({'read_language': 'ko'});
+          return MemoryUi({'read_language': 'ko'});
         },
-        model: (_) => _model(speaking(released)),
+        model: (_) => modelStatement(speaking(released)),
       );
       try {
         expect(_field(tester).onChanged, isNull);
         await harness.tap('Speak');
-        await _settle(harness);
+        await settle(harness);
         expect(_reads(harness), isEmpty);
         gate.complete();
         await harness.waitFor('worker');
@@ -614,14 +509,14 @@ void main() {
   testWidgets('unreadable preferences choose nothing', (tester) async {
     for (final readerUi in <Future<SettingsStore> Function()>[
       () async => throw const FileSystemException('planted'),
-      () async => _MemoryUi({'read_language': 7}),
-      () async => _MemoryUi({'read_language': 'Mandarin, please'}),
+      () async => MemoryUi({'read_language': 7}),
+      () async => MemoryUi({'read_language': 'Mandarin, please'}),
     ]) {
       final harness = await Harness.start(
         tester,
-        catalog: _releases,
+        catalog: releases,
         readerUi: readerUi,
-        model: (_) => _model(speaking(released)),
+        model: (_) => modelStatement(speaking(released)),
       );
       try {
         expect(_shows('Cantonese'), findsOneWidget);
@@ -638,32 +533,32 @@ void main() {
   ) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
+      catalog: releases,
       collapseModelWhenReady: true,
-      readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: (_) => _model(speaking(released)),
+      readerUi: () async => MemoryUi({'read_language': 'cmn'}),
+      model: (_) => modelStatement(speaking(released)),
     );
     try {
-      await _settle(harness);
+      await settle(harness);
       // Folded, the line still says which language is chosen.
-      expect(find.byKey(_control), findsNothing);
-      expect(_text(tester, 'folded_language')?.data, 'Mandarin');
+      expect(find.byKey(languageControl), findsNothing);
+      expect(textOf(tester, 'folded_language')?.data, 'Mandarin');
       await harness.tap('Speak');
-      await _settle(harness);
-      expect(find.byKey(_control), findsOneWidget);
+      await settle(harness);
+      expect(find.byKey(languageControl), findsOneWidget);
       expect(_shows('Mandarin'), findsOneWidget);
 
-      await _press(tester, find.byKey(const Key('model_collapse')));
+      await press(tester, find.byKey(const Key('model_collapse')));
       await tester.pumpAndSettle();
-      expect(find.byKey(_control), findsNothing);
-      await _press(tester, find.byTooltip(_english.readerFocus).first);
+      expect(find.byKey(languageControl), findsNothing);
+      await press(tester, find.byTooltip(_english.readerFocus).first);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('focus_mode')), findsOneWidget);
       await tester.tap(find.byKey(const Key('focus_speak')));
-      await _settle(harness);
+      await settle(harness);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('focus_mode')), findsNothing);
-      expect(find.byKey(_control), findsOneWidget);
+      expect(find.byKey(languageControl), findsOneWidget);
       expect(_reads(harness), isEmpty);
     } finally {
       await harness.close();
@@ -674,41 +569,41 @@ void main() {
       'play area and in focus mode', (tester) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
+      catalog: releases,
       collapseModelWhenReady: true,
       savedSettings: {
         'load': {'model': 'hk-cantonese-kitten-tq1'},
       },
-      readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: (_) => _model(speaksOne),
+      readerUi: () async => MemoryUi({'read_language': 'cmn'}),
+      model: (_) => modelStatement(speaksOne),
     );
     const words =
         'This model cannot be told which language to read, so it may not read in Mandarin.';
     try {
-      await _press(tester, find.byTooltip(_english.readerFocus).first);
+      await press(tester, find.byTooltip(_english.readerFocus).first);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('focus_speak')));
-      await _settle(harness);
+      await settle(harness);
       expect(find.byKey(const Key('focus_mode')), findsOneWidget);
-      expect(_text(tester, 'focus_error')?.data, words);
-      expect(_text(tester, 'focus_error')?.maxLines, isNull);
+      expect(textOf(tester, 'focus_error')?.data, words);
+      expect(textOf(tester, 'focus_error')?.maxLines, isNull);
       await tester.tap(find.byKey(const Key('language_cancel')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('focus_error')), findsNothing);
       await tester.tap(find.byTooltip(_english.readerLeaveFocus).first);
       await tester.pumpAndSettle();
 
-      await _press(tester, find.byKey(const Key('player_collapse')));
+      await press(tester, find.byKey(const Key('player_collapse')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('player_play')).hitTestable());
-      await _settle(harness);
-      expect(_text(tester, 'collapsed_error')?.data, words);
-      expect(_text(tester, 'collapsed_error')?.maxLines, isNull);
-      await _press(tester, find.byKey(const Key('language_read_anyway')));
+      await settle(harness);
+      expect(textOf(tester, 'collapsed_error')?.data, words);
+      expect(textOf(tester, 'collapsed_error')?.maxLines, isNull);
+      await press(tester, find.byKey(const Key('language_read_anyway')));
       await harness.waitFor('worker');
       expect(_sent(_reads(harness).single), isNull);
       harness.worker!.send('stopped');
-      await _settle(harness);
+      await settle(harness);
     } finally {
       await harness.close();
     }
@@ -721,15 +616,15 @@ void main() {
       final harness = await Harness.start(
         tester,
         seedSalt: false,
-        savedSettings: _own,
-        model: (_) => _model(
+        savedSettings: ownModel,
+        model: (_) => modelStatement(
           speaking(withMandarin),
           optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
         ),
       );
       Future<Map> roll() async {
         final count = _reads(harness).length + 1;
-        await _press(tester, find.byKey(const Key('roll_seed')));
+        await press(tester, find.byKey(const Key('roll_seed')));
         await harness.waitFor('worker', count: count);
         harness.worker!.send('stopped');
         await harness.waitText('Read stopped.');
@@ -741,11 +636,11 @@ void main() {
         final plain = await roll();
         expect(plain['text'], _english.readerPreviewSentence);
         expect(_sent(plain), isNull);
-        await _choose(tester, 'cmn');
+        await chooseLanguage(tester, 'cmn');
         final mandarin = await roll();
         expect(mandarin['text'], '你剛換的聲音，聽起來就是這樣。');
         expect(_sent(mandarin), 'cmn');
-        await _choose(tester, 'en');
+        await chooseLanguage(tester, 'en');
         expect(
           (await roll())['text'],
           'This is how the voice you rolled sounds.',
@@ -760,18 +655,18 @@ void main() {
       'nothing; in one the model lacks it says so', (tester) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
-      model: (_) => _model(
+      catalog: releases,
+      model: (_) => modelStatement(
         speaking(released),
         optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
       ),
     );
     try {
-      await _choose(tester, 'ja');
-      final before = _text(tester, 'read_seed')?.data;
-      await _press(tester, find.byKey(const Key('roll_seed')));
-      await _settle(harness);
-      expect(_text(tester, 'read_seed')?.data, isNot(before));
+      await chooseLanguage(tester, 'ja');
+      final before = textOf(tester, 'read_seed')?.data;
+      await press(tester, find.byKey(const Key('roll_seed')));
+      await settle(harness);
+      expect(textOf(tester, 'read_seed')?.data, isNot(before));
       expect(_reads(harness), isEmpty);
       expect(find.byKey(const Key('error')), findsNothing);
     } finally {
@@ -779,18 +674,18 @@ void main() {
     }
     final refused = await Harness.start(
       tester,
-      catalog: _releases,
-      readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: (_) => _model(
+      catalog: releases,
+      readerUi: () async => MemoryUi({'read_language': 'cmn'}),
+      model: (_) => modelStatement(
         speaking(released),
         optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
       ),
     );
     try {
-      await _press(tester, find.byKey(const Key('roll_seed')));
-      await _settle(refused);
+      await press(tester, find.byKey(const Key('roll_seed')));
+      await settle(refused);
       expect(
-        _text(tester, 'error')?.data,
+        textOf(tester, 'error')?.data,
         _english.readerLanguageMissing('Mandarin'),
       );
       expect(_reads(refused), isEmpty);
@@ -810,7 +705,7 @@ void main() {
         // A replay key needs model files that exist, so this names none.
         savedSettings: const {},
         catalog: const [],
-        model: (_) => _model(speaking(withMandarin)),
+        model: (_) => modelStatement(speaking(withMandarin)),
       );
       try {
         await harness.speak();
@@ -823,7 +718,7 @@ void main() {
         await harness.waitText('Replay stopped.');
         await harness.waitSpeakReady();
         expect(find.text('Render again'), findsOneWidget);
-        await _choose(tester, 'cmn');
+        await chooseLanguage(tester, 'cmn');
         expect(find.text('Render again'), findsNothing);
         await harness.tap('Render again in Mandarin');
         await harness.waitFor('worker', count: 2);
@@ -836,92 +731,11 @@ void main() {
     },
   );
 
-  for (final language in DisplayLanguage.values) {
-    testWidgets(
-      '${language.tag}: an export does not start in a language of the '
-      "reader's own, and does in the model's",
-      (tester) async {
-        final strings = lookupAppLocalizations(language.locale);
-        var picks = 0, exports = 0;
-        final harness = await Harness.start(
-          tester,
-          locale: language.locale,
-          catalog: _releases,
-          offlineExportEnabled: true,
-          offlineBookPicker: () async {
-            picks++;
-            return null;
-          },
-          offlineExportFactory: () {
-            exports++;
-            return _neverExports();
-          },
-          model: (_) => _model(speaking(released)),
-        );
-        try {
-          final export = find.byKey(const Key('export_book'));
-          await _press(tester, export);
-          await _settle(harness);
-          expect(picks, 1);
-          await _choose(tester, 'en');
-          await _press(tester, export);
-          await _settle(harness);
-          expect(
-            _text(tester, 'error')?.data,
-            language == DisplayLanguage.english
-                ? 'Exporting in a chosen language is not available yet.'
-                : '暫時未能以所選語言匯出。',
-          );
-          expect((picks, exports), (1, 0));
-          await _choose(tester, 'yue');
-          expect(find.byKey(const Key('error')), findsNothing);
-          await _press(tester, export);
-          await _settle(harness);
-          expect(picks, 2);
-          expect(find.text(strings.readerReadAnyway), findsNothing);
-        } finally {
-          await harness.close();
-        }
-      },
-    );
-  }
-
-  testWidgets('an export with a model that cannot be told a language asks '
-      'first', (tester) async {
-    var picks = 0;
-    final harness = await Harness.start(
-      tester,
-      catalog: _releases,
-      savedSettings: {
-        'load': {'model': 'hk-cantonese-kitten-tq1'},
-      },
-      readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      offlineExportEnabled: true,
-      offlineBookPicker: () async {
-        picks++;
-        return null;
-      },
-      offlineExportFactory: _neverExports,
-      model: (_) => _model(speaksOne),
-    );
-    try {
-      await _press(tester, find.byKey(const Key('export_book')));
-      await _settle(harness);
-      expect(picks, 0);
-      await _press(tester, find.byKey(const Key('language_read_anyway')));
-      await _settle(harness);
-      expect(picks, 1);
-      expect(_reads(harness), isEmpty);
-    } finally {
-      await harness.close();
-    }
-  });
-
   testWidgets('the control is off while a read runs', (tester) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
-      model: (_) => _model(speaking(released)),
+      catalog: releases,
+      model: (_) => modelStatement(speaking(released)),
     );
     try {
       expect(_field(tester).onChanged, isNotNull);
@@ -941,14 +755,14 @@ void main() {
       'off, whatever is chosen', (tester) async {
     final harness = await Harness.start(
       tester,
-      catalog: _releases,
+      catalog: releases,
       // Speak would be refused.
-      readerUi: () async => _MemoryUi({'read_language': 'cmn'}),
-      model: (_) => _model(speaking(released)),
+      readerUi: () async => MemoryUi({'read_language': 'cmn'}),
+      model: (_) => modelStatement(speaking(released)),
     );
     try {
-      await _settle(harness);
-      await _press(tester, find.byTooltip(_english.readerBenchmarkTooltip));
+      await settle(harness);
+      await press(tester, find.byTooltip(_english.readerBenchmarkTooltip));
       await tester.pumpAndSettle();
       await tester.tap(find.text(_english.readerThreeRuns));
       await tester.pump();
@@ -974,13 +788,13 @@ void main() {
       ]) {
         final harness = await Harness.start(
           tester,
-          catalog: _releases,
-          savedSettings: _own,
-          model: (_) => _model(speaking(file)),
+          catalog: releases,
+          savedSettings: ownModel,
+          model: (_) => modelStatement(speaking(file)),
         );
         try {
           expect(_shows('Chinese'), findsOneWidget);
-          expect(_text(tester, 'language_note')?.data, note);
+          expect(textOf(tester, 'language_note')?.data, note);
           expect(_sent(await _read(harness)), isNull);
         } finally {
           await harness.close();
@@ -1006,12 +820,12 @@ void main() {
         viewSize: size,
         textScale: textScale,
         locale: locale,
-        catalog: _releases,
+        catalog: releases,
         collapseModelWhenReady: folded,
-        readerUi: () async => _MemoryUi({'read_language': choice}),
-        model: (_) => _model(speaking(file ?? released)),
+        readerUi: () async => MemoryUi({'read_language': choice}),
+        model: (_) => modelStatement(speaking(file ?? released)),
       );
-      await _settle(harness);
+      await settle(harness);
       return harness;
     }
 
@@ -1024,7 +838,7 @@ void main() {
       final harness = await show(tester, narrow);
       try {
         final voice = tester.getRect(find.byKey(const Key('voice')));
-        final language = tester.getRect(find.byKey(_control));
+        final language = tester.getRect(find.byKey(languageControl));
         expect(language.top, greaterThanOrEqualTo(voice.bottom));
         expect(language.left, voice.left);
         expect(language.right, voice.right);
@@ -1038,7 +852,7 @@ void main() {
       final harness = await show(tester, wide);
       try {
         final voice = tester.getRect(find.byKey(const Key('voice')));
-        final language = tester.getRect(find.byKey(_control));
+        final language = tester.getRect(find.byKey(languageControl));
         expect(language.left, greaterThan(voice.right));
         expect(language.top, lessThan(voice.bottom));
         expect(tester.takeException(), isNull);
@@ -1060,16 +874,30 @@ void main() {
           final strings = lookupAppLocalizations(language.locale);
           try {
             expect(tester.takeException(), isNull);
-            await _press(tester, find.text(strings.readerSpeak));
-            await _settle(harness);
+            await press(tester, find.text(strings.readerSpeak));
+            await settle(harness);
             expect(tester.takeException(), isNull);
             expect(
-              _text(tester, 'error')?.data,
+              textOf(tester, 'error')?.data,
               strings.readerLanguageMissing(strings.readerLanguageName('cmn')),
             );
-            await _openList(tester);
+            // The whole reason is on screen, and so is what answers it.
+            expect(
+              tester.getRect(find.byKey(const Key('error'))).bottom,
+              lessThanOrEqualTo(size.height),
+            );
+            expect(
+              find
+                  .descendant(
+                    of: find.byKey(languageControl),
+                    matching: find.byType(DropdownButton<String>),
+                  )
+                  .hitTestable(),
+              findsOneWidget,
+            );
+            await openLanguages(tester);
             expect(tester.takeException(), isNull);
-            await _pick(tester, 'pt');
+            await pickLanguage(tester, 'pt');
             expect(_shows(strings.readerLanguageName('pt')), findsOneWidget);
             expect(tester.takeException(), isNull);
           } finally {
@@ -1093,24 +921,24 @@ void main() {
           try {
             switch (place) {
               case 'card':
-                await _press(
+                await press(
                   tester,
                   find.text(
                     lookupAppLocalizations(language.locale).readerSpeak,
                   ),
                 );
               case 'folded play area':
-                await _press(tester, find.byKey(const Key('player_collapse')));
+                await press(tester, find.byKey(const Key('player_collapse')));
                 await tester.pumpAndSettle();
                 await tester.tap(
                   find.byKey(const Key('player_play')).hitTestable(),
                 );
               case 'focus mode':
-                await _press(tester, find.byKey(const Key('enter_focus')));
+                await press(tester, find.byKey(const Key('enter_focus')));
                 await tester.pumpAndSettle();
                 await tester.tap(find.byKey(const Key('focus_speak')));
             }
-            await _settle(harness);
+            await settle(harness);
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
             // Both buttons are on screen, without a scroll.
@@ -1144,8 +972,8 @@ void main() {
         );
         try {
           final name = find.byKey(const Key('folded_language'));
-          expect(_text(tester, 'folded_language')?.data, 'Portuguese');
-          expect(_text(tester, 'folded_language')?.overflow, isNull);
+          expect(textOf(tester, 'folded_language')?.data, 'Portuguese');
+          expect(textOf(tester, 'folded_language')?.overflow, isNull);
           final box = tester.getRect(name);
           final line = tester.getRect(find.byKey(const Key('model_line')));
           expect(line.left <= box.left && box.right <= line.right, isTrue);
@@ -1153,7 +981,7 @@ void main() {
             text: TextSpan(
               text: 'Portuguese',
               style: DefaultTextStyle.of(tester.element(name)).style
-                  .merge(_text(tester, 'folded_language')?.style),
+                  .merge(textOf(tester, 'folded_language')?.style),
             ),
             textDirection: TextDirection.ltr,
             textScaler: TextScaler.linear(scale),
@@ -1215,20 +1043,3 @@ void main() {
     await ui.settled;
   });
 }
-
-class _MemoryUi extends SettingsStore {
-  _MemoryUi(this.value) : super(File('unused'));
-  Map<String, Object?> value;
-  @override
-  Future<Map<String, Object?>> load() async => Map.of(value);
-  @override
-  Future<void> save(Map<String, Object?> document) async =>
-      value = Map.of(document);
-}
-
-OfflineBookExport _neverExports() => OfflineBookExport.forTesting(
-  () => 1,
-  (_) {},
-  (_) {},
-  (_, _, _, _, _, _) => Future.error(GgttsException(-5, 'not expected')),
-);

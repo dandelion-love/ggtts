@@ -240,7 +240,6 @@ void main() {
       expect(language.shown, choice, reason: why);
       expect(language.folded, choice, reason: why);
       expect(_codes(language), isNot(contains(choice)), reason: why);
-      expect(language.exportStop, isNotNull, reason: why);
     }
   });
 
@@ -283,7 +282,6 @@ void main() {
       );
       expect(on(null).selectable, isFalse, reason: why);
       expect(on(null).stop, isNull, reason: why);
-      expect(on(null).exportStop, isNull, reason: why);
       final chosen = on('cmn');
       expect(chosen.selectable, isFalse, reason: why);
       expect(
@@ -292,7 +290,6 @@ void main() {
         reason: why,
       );
       expect(chosen.stop!.mayGoOn, isTrue, reason: why);
-      expect(chosen.exportStop, chosen.stop, reason: why);
       expect(chosen.send, isNull, reason: why);
       expect(chosen.folded, isNull, reason: why);
     }
@@ -306,28 +303,77 @@ void main() {
     );
     expect(language.selectable, isFalse);
     expect(language.stop, isNull);
-    expect(language.exportStop, isNull);
   });
 
-  test('an export starts only in the language of the load', () {
-    for (final (why, file, saved, choice, starts)
-        in <(String, Map<String, Object?>, String?, String?, bool)>[
-          ('nothing chosen', released, null, null, true),
-          ('the default chosen', released, null, 'yue', true),
-          ('another chosen', released, null, 'en', false),
-          ('nothing chosen, en saved', released, 'en', null, true),
-          ('en chosen, en saved', released, 'en', 'en', true),
-          ('Cantonese chosen, en saved', released, 'en', 'yue', false),
-          ('auto saved', released, 'auto', null, true),
-          ('a language it lacks', released, null, 'cmn', false),
-          // The reader reads Cantonese here and the load would not.
-          ('three Chinese rows', threeChinese, null, null, false),
+  test('an export begun in a language goes on where the engine has it', () {
+    LanguageStop? stop(Map<String, Object?> languages, String? started) =>
+        continuedExportStop(
+          schema: readLanguageSchema,
+          capabilities: speaking(languages),
+          started: started,
+        );
+    for (final (why, file, started, goesOn)
+        in <(String, Map<String, Object?>, String?, bool)>[
+          ('none set', released, null, true),
+          ('Cantonese', released, 'yue', true),
+          // The code of a file the engine had not yet compared.
+          ('its other name', released, 'zh', true),
+          ('Mandarin beside', withMandarin, 'cmn', true),
+          ('Mandarin on a release', released, 'cmn', false),
+          ('Cantonese on an own file', ownFile, 'yue', false),
+          ('its Chinese', ownFile, 'zh', true),
+          // The export's load compares the file, which a read does not.
+          ('Cantonese, not yet compared', releasedUnchecked, 'yue', true),
+          ('Mandarin, not yet compared', releasedUnchecked, 'cmn', false),
+          ('answered, not declared', noTable, 'en', true),
+          ('Japanese', threeChinese, 'ja', false),
+          ('a later language', released, 'th', false),
         ]) {
-      final stop = _of(file, saved: saved, choice: choice).exportStop;
-      expect(stop == null, starts, reason: why);
-      if (stop != null) {
-        expect(stop.kind, LanguageStopKind.exportLater, reason: why);
-      }
+      expect(
+        stop(file, started),
+        goesOn ? isNull : LanguageStop(LanguageStopKind.startedIn, started!),
+        reason: why,
+      );
+    }
+    // Not one to read through: the export would be in another language.
+    expect(stop(released, 'cmn')!.mayGoOn, isFalse);
+  });
+
+  test('an export begun in a language stops on a model that takes none', () {
+    LanguageStop? stop(Map<String, Object?>? capabilities, String? started) =>
+        continuedExportStop(
+          schema: readLanguageSchema,
+          capabilities: capabilities,
+          started: started,
+        );
+    expect(
+      stop(speaksOne, 'cmn'),
+      const LanguageStop(LanguageStopKind.startedIn, 'cmn'),
+    );
+    expect(stop(speaksOne, null), isNull);
+    expect(stop(null, 'cmn'), isNull);
+  });
+
+  test('the language a saved read names, or none', () {
+    for (final code in ['yue', 'zh', 'th', 'auto']) {
+      expect(recordedReadLanguage({readLanguageOption: code}), code);
+    }
+    expect(recordedReadLanguage({}), isNull);
+    // A read made before it was recorded has the load's document at most.
+    expect(
+      recordedReadLanguage({
+        'load_document': {
+          'load': {'language': 'en'},
+        },
+      }),
+      isNull,
+    );
+    for (final bad in [null, '', 7, 'Cantonese', '../x']) {
+      expect(
+        recordedReadLanguage({readLanguageOption: bad}),
+        isNull,
+        reason: '$bad',
+      );
     }
   });
 

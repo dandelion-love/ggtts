@@ -59,6 +59,7 @@ class PendingBookExport {
     required this.tree,
     required this.title,
     required this.format,
+    required this.language,
   });
 
   final AndroidBookExportPlace place;
@@ -66,12 +67,23 @@ class PendingBookExport {
   final String title;
   final String format;
 
+  /// The `load.language` the export set for the reading language (#1391), or
+  /// null when it set none: its load then has only what the saved settings hold.
+  /// Continue export sets the same, so the book goes on in one language. It is
+  /// the engine's own code, not the name a person was shown.
+  final String? language;
+
   static const file = 'pending.json';
 
   Future<void> save() async {
     final partial = File('${place.directory.path}/$file.part');
     await partial.writeAsString(
-      jsonEncode({'tree': '$tree', 'title': title, 'format': format}),
+      jsonEncode({
+        'tree': '$tree',
+        'title': title,
+        'format': format,
+        'language': ?language,
+      }),
     );
     await partial.rename('${place.directory.path}/$file');
   }
@@ -96,10 +108,15 @@ class PendingBookExport {
         final tree = Uri.tryParse('${body['tree']}');
         final format = body['format'];
         final title = body['title'];
+        // Absent where the export set none, and in a record from before it was
+        // kept. An unreadable one is not taken for either: the book would go on
+        // in another language.
+        final language = body['language'];
         if (tree == null ||
             tree.scheme != 'content' ||
             (format != 'm4b' && format != 'flac') ||
-            title is! String) {
+            title is! String ||
+            (language != null && (language is! String || language.isEmpty))) {
           continue;
         }
         final at = await record.lastModified();
@@ -110,6 +127,7 @@ class PendingBookExport {
             tree: tree,
             title: title,
             format: format as String,
+            language: language as String?,
           );
         }
       } on FileSystemException {
@@ -208,13 +226,15 @@ class AndroidBookExportRun {
   /// [tree] and removes the private folder. [onProgress] hears each change in
   /// chapters ready. A Stop, a pause at Android's daily limit or a failure
   /// keeps the private folder and its [PendingBookExport] record, so the next
-  /// run continues from the chunks already rendered.
+  /// run continues from the chunks already rendered. [language] is the
+  /// [PendingBookExport.language] of that record.
   Future<String> run({
     required Map<String, Object?> loadDocument,
     required Map<String, Object?> renderDocument,
     required Uri tree,
     required String title,
     required String format,
+    required String? language,
     void Function(BookExportProgress progress)? onProgress,
     void Function()? onPublishing,
   }) async {
@@ -227,6 +247,7 @@ class AndroidBookExportRun {
       tree: tree,
       title: title,
       format: format,
+      language: language,
     ).save();
     final output = File(place.output(format));
     // ggtts-book never replaces a file: an output left by an earlier run that

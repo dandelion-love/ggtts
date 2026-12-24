@@ -1653,6 +1653,7 @@ class ReadPage extends StatefulWidget {
     this.offlineBookInspector,
     this.bookExportNotice,
     this.pendingExportForTesting,
+    this.androidExportForTesting = false,
     this.systemEngine,
     this.replayPlayerForTesting,
     this.openReaderUi,
@@ -1749,6 +1750,11 @@ class ReadPage extends StatefulWidget {
   /// An Android export left to continue, as if found at start; it offers
   /// Continue export on any platform, so a test can run the Android path.
   final PendingBookExport? pendingExportForTesting;
+
+  /// Exports as on Android, on any platform: the book is picked, kept and
+  /// published through the app's platform channels.
+  @visibleForTesting
+  final bool androidExportForTesting;
 
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
@@ -2265,6 +2271,7 @@ class _ReadPageState extends State<ReadPage>
   /// message shows, and how to ask for it again.
   ({LanguageStop stop, String error, VoidCallback again})? _languageRefusal;
   final _languageControl = GlobalKey(), _languageActions = GlobalKey();
+  final _errorCard = GlobalKey();
 
   ReadLanguage get _language => readLanguageOf(
     schema: _schema,
@@ -2288,8 +2295,9 @@ class _ReadPageState extends State<ReadPage>
   LanguageStop? _standing(LanguageStop? stop) =>
       stop != null && stop.mayGoOn && _languageWaived != null ? null : stop;
 
-  /// Says why a read or an export did not start. What the language control can
-  /// settle brings it on screen: the panel opens and focus mode ends.
+  /// Says why a read or an export did not start. One the person cannot pass is
+  /// settled in the voice panel, by another language or another model: the panel
+  /// opens and focus mode ends.
   void _refuseLanguage(LanguageStop stop, VoidCallback again) {
     setState(() {
       _error = stop.text(
@@ -2302,16 +2310,26 @@ class _ReadPageState extends State<ReadPage>
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final at =
-          (stop.mayGoOn ? _languageActions : _languageControl).currentContext;
-      if (!mounted || at == null) return;
-      Scrollable.ensureVisible(
-        at,
-        alignmentPolicy: stop.mayGoOn
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
-            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-      );
+      if (!mounted) return;
+      if (stop.mayGoOn) {
+        _bringIntoView(_languageActions);
+      } else {
+        _bringIntoView(_languageControl);
+        _bringIntoView(_errorCard);
+      }
     });
+  }
+
+  /// Scrolls no further than it takes to show [key] whole or, where it is too
+  /// tall, from its start.
+  void _bringIntoView(GlobalKey key) {
+    for (final policy in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      final at = key.currentContext;
+      if (at != null) Scrollable.ensureVisible(at, alignmentPolicy: policy);
+    }
   }
 
   /// The language refusal on screen: another error since then replaces it.
@@ -3529,7 +3547,7 @@ class _ReadPageState extends State<ReadPage>
     _refreshPending();
     unawaited(_readKeptProfile());
     _pendingExport = widget.pendingExportForTesting;
-    if (Platform.isAndroid) unawaited(_loadPendingExport());
+    if (_exportsAsAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
       unawaited(
@@ -4888,13 +4906,14 @@ class _ReadPageState extends State<ReadPage>
         : await widget.readDirectory!(),
   );
 
-  /// The narrator the reader kept for [book] under its current settings
-  /// (#1328), or null: on an engine that anchors a read with no voice, an
-  /// export of the book starts from it (#1354).
+  /// The narrator the reader kept for [book] under its current settings and in
+  /// [language] (#1328), or null: on an engine that anchors a read with no
+  /// voice, an export of the book starts from it (#1354).
   Future<String?> _keptBookNarrator(
     String epubPath,
     String? cache,
     Map<String, Object?> exportRender,
+    String? language,
   ) async {
     if (!readAnchors(_caps, exportRender)) return null;
     final inspect =
@@ -4907,7 +4926,7 @@ class _ReadPageState extends State<ReadPage>
       cache,
       steering: _steering.text,
       speaker: _speaker,
-      readLanguage: _language.send,
+      readLanguage: language,
     );
     final path = await bookAnchorPath(
       library: await _readLibrary(),
@@ -4925,8 +4944,9 @@ class _ReadPageState extends State<ReadPage>
     String epubPath,
     String? cache,
     Map<String, Object?> render,
+    String? language,
   ) async {
-    final narrator = await _keptBookNarrator(epubPath, cache, render);
+    final narrator = await _keptBookNarrator(epubPath, cache, render, language);
     if (narrator == null) return render;
     return {
       ...render,
@@ -4937,9 +4957,14 @@ class _ReadPageState extends State<ReadPage>
   /// The load and render documents an offline book export uses, on every
   /// platform: the reader's settings, its model and voice, chunk streaming, no
   /// short opening chunk and the book's own seeds.
+  ///
+  /// [language] is what a read would send for the reading language (#1391). A
+  /// book has one language, its load's, so it is set there, over a saved one.
+  /// Null leaves the load as the saved settings make it.
   (Map<String, Object?>, Map<String, Object?>) _offlineExportDocuments(
-    String? cache,
-  ) {
+    String? cache, {
+    required String? language,
+  }) {
     final load = composeLoadDocument(
       _settings,
       cache,
@@ -4952,6 +4977,7 @@ class _ReadPageState extends State<ReadPage>
     } else if (_speaker == null) {
       (load['load'] as Map).remove('speaker');
     }
+    if (language != null) (load['load'] as Map)['language'] = language;
     _applyClone(load);
     final render = renderOptions(
       saved: _settings,
@@ -5011,10 +5037,15 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  bool get _exportsAsAndroid =>
+      Platform.isAndroid || widget.androidExportForTesting;
+
   /// Android (#1350): the same ggtts-book export as Windows, worked in private
   /// storage keyed by the book so Stop or a killed app resumes, and published
-  /// into a folder picked with the system picker.
-  Future<void> _exportAndroidBook() async {
+  /// into a folder picked with the system picker. [kept] is a book already
+  /// picked, which is not asked for again.
+  Future<void> _exportAndroidBook([AndroidBookExportPlace? kept]) async {
+    if (_busy) return;
     const picker = MethodChannel('ggtts/epub_picker');
     final before = _statusLine;
     setState(() {
@@ -5026,24 +5057,32 @@ class _ReadPageState extends State<ReadPage>
     String? handle;
     PendingBookExport? chosen;
     try {
-      final picked = await picker.invokeMapMethod<String, Object?>('pick');
-      if (picked == null || !mounted) return;
-      handle = picked['handle'] as String;
-      final root = _androidExportRoot(await readAppSupportDirectory());
-      final place = await keepEpubForExport(picked['path'] as String, root);
-      await picker.invokeMethod<bool>('release', {'handle': handle});
-      handle = null;
-      if (!mounted) return;
+      var place = kept;
+      if (place == null) {
+        final picked = await picker.invokeMapMethod<String, Object?>('pick');
+        if (picked == null || !mounted) return;
+        handle = picked['handle'] as String;
+        final root = _androidExportRoot(await readAppSupportDirectory());
+        place = await keepEpubForExport(picked['path'] as String, root);
+        await picker.invokeMethod<bool>('release', {'handle': handle});
+        handle = null;
+        if (!mounted) return;
+      }
+      final language = await _exportLanguage(() => _exportAndroidBook(place));
+      if (language == null || !mounted) return;
       final format = await _chooseExportFormat();
       if (format == null || !mounted) return;
       final tree = await _pickSharedFolder();
       if (tree == null || !mounted) return;
-      final book = await AndroidEpubInspection().inspect(place.epub);
+      final inspect =
+          widget.offlineBookInspector ?? AndroidEpubInspection().inspect;
+      final book = await inspect(place.epub);
       chosen = PendingBookExport(
         place: place,
         tree: tree,
         title: book.title,
         format: format,
+        language: language.send,
       );
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -5066,10 +5105,22 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// Continue export (#1351): the export not yet published, with the book,
-  /// folder and format it was started with, from the chunks already rendered.
+  /// folder, format and language it was started with, from the chunks already
+  /// rendered. The reading language chosen since does not change it (#1391).
+  /// A model that lacks its language would be refused only by the export's own
+  /// load, after the reader's was released, so it is asked about here.
   Future<void> _continueAndroidExport() async {
     final pending = _pendingExport;
     if (_busy || pending == null) return;
+    final stop = continuedExportStop(
+      schema: _schema,
+      capabilities: _caps,
+      started: pending.language,
+    );
+    if (stop != null) {
+      _refuseLanguage(stop, () => unawaited(_continueAndroidExport()));
+      return;
+    }
     final before = _statusLine;
     setState(() {
       _busy = true;
@@ -5099,8 +5150,16 @@ class _ReadPageState extends State<ReadPage>
     try {
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, plain) = _offlineExportDocuments(cache);
-      final render = await _narratedExport(export.place.epub, cache, plain);
+      final (load, plain) = _offlineExportDocuments(
+        cache,
+        language: export.language,
+      );
+      final render = await _narratedExport(
+        export.place.epub,
+        cache,
+        plain,
+        export.language,
+      );
       if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
@@ -5137,6 +5196,7 @@ class _ReadPageState extends State<ReadPage>
               tree: export.tree,
               title: export.title,
               format: export.format,
+              language: export.language,
               onProgress: (progress) {
                 unawaited(
                   notice.progress(
@@ -5198,26 +5258,32 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
-  /// Whether an export may start in the reading language (#1391). An export is
-  /// made in the language of the load, so none starts while the reader would
-  /// read in another. One already begun goes on as it was started.
-  Future<bool> _exportLanguageAllowed() async {
-    if (!_languageKnown) {
-      setState(() => _busy = true);
-      await _readerUiLoad;
-      if (!mounted) return false;
-      setState(() => _busy = false);
-    }
-    final stop = _standing(_language.exportStop);
-    if (stop != null) {
-      _refuseLanguage(stop, () => unawaited(_exportOfflineBook()));
-    }
-    return stop == null;
+  /// The language of an export of the book just picked (#1391): what a read
+  /// would be made in, by the same answer. Null when a read would not start
+  /// either; the reader then says why, and [again] goes on after Read anyway.
+  Future<ReadLanguage?> _exportLanguage(Future<void> Function() again) async {
+    if (!_languageKnown) await _readerUiLoad;
+    if (!mounted) return null;
+    final language = _language;
+    final stop = _standing(language.stop);
+    if (stop == null) return language;
+    _refuseLanguage(stop, () => unawaited(again()));
+    return null;
   }
 
-  Future<void> _exportOfflineBook() async {
-    if (_busy || !await _exportLanguageAllowed() || !mounted) return;
-    if (Platform.isAndroid && widget.offlineBookPicker == null) {
+  Future<String?> _pickExportBook() async => (await openFile(
+    acceptedTypeGroups: [
+      XTypeGroup(
+        label: appStrings(context).readerEpubFile,
+        extensions: ['epub'],
+      ),
+    ],
+  ))?.path;
+
+  /// [picked] is a book already picked, which is not asked for again.
+  Future<void> _exportOfflineBook([String? picked]) async {
+    if (_busy) return;
+    if (_exportsAsAndroid && widget.offlineBookPicker == null) {
       return _exportAndroidBook();
     }
     final before = _statusLine;
@@ -5229,17 +5295,13 @@ class _ReadPageState extends State<ReadPage>
       _workStatus = false;
     });
     try {
-      final bookPath = widget.offlineBookPicker == null
-          ? (await openFile(
-              acceptedTypeGroups: [
-                XTypeGroup(
-                  label: appStrings(context).readerEpubFile,
-                  extensions: ['epub'],
-                ),
-              ],
-            ))?.path
-          : await widget.offlineBookPicker!();
+      final bookPath =
+          picked ?? await (widget.offlineBookPicker ?? _pickExportBook)();
       if (bookPath == null || !mounted) return;
+      final language = await _exportLanguage(
+        () => _exportOfflineBook(bookPath),
+      );
+      if (language == null || !mounted) return;
       final selected = widget.offlineSavePicker == null
           ? (await getSaveLocation(
               suggestedName: 'audiobook.flac',
@@ -5264,8 +5326,16 @@ class _ReadPageState extends State<ReadPage>
       }
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, plain) = _offlineExportDocuments(cache);
-      final render = await _narratedExport(bookPath, cache, plain);
+      final (load, plain) = _offlineExportDocuments(
+        cache,
+        language: language.send,
+      );
+      final render = await _narratedExport(
+        bookPath,
+        cache,
+        plain,
+        language.send,
+      );
       if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
@@ -9099,6 +9169,7 @@ class _ReadPageState extends State<ReadPage>
                                       ],
                                       if (_error != null)
                                         Card(
+                                          key: _errorCard,
                                           color: Theme.of(context)
                                               .colorScheme
                                               .errorContainer,
@@ -9602,7 +9673,7 @@ class _ReadPageState extends State<ReadPage>
                                       ),
                                     if (_pendingExport != null &&
                                         _offlineExport == null &&
-                                        (Platform.isAndroid ||
+                                        (_exportsAsAndroid ||
                                             widget.pendingExportForTesting !=
                                                 null))
                                       OutlinedButton.icon(

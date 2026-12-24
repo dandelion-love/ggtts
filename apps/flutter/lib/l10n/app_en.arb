@@ -1784,7 +1784,22 @@
     }
   },
   "readerReadAnyway": "Read anyway",
-  "readerLanguageExportLater": "Exporting in a chosen language is not available yet.",
+  "readerReadIn": "Read in {language}",
+  "@readerReadIn": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerExportStartedIn": "This audiobook was started in {language}, and this model cannot read {language}. Load the model it was started with.",
+  "@readerExportStartedIn": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
   "readerRenderAgainIn": "Render again in {language}",
   "@readerRenderAgainIn": {
     "placeholders": {

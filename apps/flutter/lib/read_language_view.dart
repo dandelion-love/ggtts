@@ -15,8 +15,30 @@ extension LanguageStopText on LanguageStop {
     LanguageStopKind.cannotTell => strings.readerLanguageCannotTell(
       strings.readerLanguageName(code),
     ),
-    LanguageStopKind.exportLater => strings.readerLanguageExportLater,
+    LanguageStopKind.startedIn => strings.readerExportStartedIn(
+      strings.readerLanguageName(code),
+    ),
   };
+}
+
+/// The language a read was made in, [code], above its player.
+class ReadInLanguage extends StatelessWidget {
+  const ReadInLanguage(this.code, {super.key = const Key('read_in_language')});
+
+  final String code;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appStrings(context);
+    final name = strings.readerLanguageName(code);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Text(
+        code == 'auto' ? name : strings.readerReadIn(name),
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    );
+  }
 }
 
 /// The reading language of the loaded model (#1391): its list, and under the

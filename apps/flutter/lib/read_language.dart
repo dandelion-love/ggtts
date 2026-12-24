@@ -117,8 +117,8 @@ enum LanguageStopKind {
   /// The model cannot be told a language, so it may read in another.
   cannotTell,
 
-  /// An audiobook cannot be exported in a chosen language yet.
-  exportLater,
+  /// An audiobook begun in the language cannot go on: the model does not have it.
+  startedIn,
 }
 
 /// Why nothing was read or exported, and the language it is about.
@@ -151,7 +151,6 @@ class ReadLanguage {
     this.unchosen,
     this.send,
     this.stop,
-    this.exportStop,
     this.uncheckedFile = false,
   });
 
@@ -169,17 +168,13 @@ class ReadLanguage {
   /// What [shown] would be with nothing chosen.
   final String? unchosen;
 
-  /// `render.read_language` of a read. Null leaves the key out: the read is
-  /// then made in the language of the load.
+  /// `render.read_language` of a read, and `load.language` of an audiobook
+  /// export, which has an engine of its own. Null leaves the key as it is: both
+  /// are then made in the language of the saved settings, or in the model's.
   final String? send;
 
-  /// Why a read may not start, or null.
+  /// Why a read or an audiobook export may not start, or null.
   final LanguageStop? stop;
-
-  /// Why an audiobook export may not start, or null. An export is still made
-  /// in the language of the load, so one that would differ from the reader is
-  /// refused.
-  final LanguageStop? exportStop;
 
   /// The file has the size of a release and has not been compared with it.
   final bool uncheckedFile;
@@ -227,10 +222,11 @@ ReadLanguage readLanguageOf({
   if (capabilities == null) return const ReadLanguage();
   final values = _valuesOf(schema, capabilities);
   if (values == null) {
-    final stop = choice == null
-        ? null
-        : LanguageStop(LanguageStopKind.cannotTell, choice);
-    return ReadLanguage(stop: stop, exportStop: stop);
+    return ReadLanguage(
+      stop: choice == null
+          ? null
+          : LanguageStop(LanguageStopKind.cannotTell, choice),
+    );
   }
   final stated = ModelLanguages.parse(capabilities);
   final own = stated ?? const ModelLanguages();
@@ -242,9 +238,8 @@ ReadLanguage readLanguageOf({
       rows.where((row) => row.code == asked).firstOrNull ??
       rows.where((row) => row.asks.contains(asked)).firstOrNull;
   final byDefault = rows.where((row) => row.isDefault).firstOrNull;
-  // What the load prompts with, and what a read does with nothing chosen.
-  final loaded = saved == null ? byDefault : rowFor(saved);
-  final open = saved == null ? rowFor('yue') ?? byDefault : loaded;
+  // What a read is made in with nothing chosen.
+  final open = saved == null ? rowFor('yue') ?? byDefault : rowFor(saved);
   final unchosen = open?.code ?? saved;
   final entries = <LanguageEntry>[
     if (open == null && saved != null) (code: saved, clears: true),
@@ -260,7 +255,6 @@ ReadLanguage readLanguageOf({
       shown: choice,
       unchosen: unchosen,
       stop: LanguageStop(_lacks(choice, rows, unchecked), choice),
-      exportStop: LanguageStop(LanguageStopKind.exportLater, choice),
       uncheckedFile: unchecked,
     );
   }
@@ -278,11 +272,30 @@ ReadLanguage readLanguageOf({
     shown: row?.code ?? saved,
     unchosen: unchosen,
     send: send,
-    exportStop: row == loaded
-        ? null
-        : LanguageStop(LanguageStopKind.exportLater, row!.code),
     uncheckedFile: unchecked,
   );
+}
+
+/// Why an audiobook begun with `load.language` set to [started] cannot go on
+/// with the model [capabilities] and [schema] describe, or null. [started] is
+/// null for one whose export set none.
+///
+/// It is the engine's own code, so only the engine's own statement answers it,
+/// not the catalogue's names. A value the file may have is let through: the
+/// export's load compares the file with its release, as a read does not.
+LanguageStop? continuedExportStop({
+  required Map<String, Object?>? schema,
+  required Map<String, Object?>? capabilities,
+  required String? started,
+}) {
+  if (started == null || capabilities == null) return null;
+  final values = _valuesOf(schema, capabilities);
+  final missing = ModelLanguages.parse(capabilities)?.missing ?? const {};
+  return values != null &&
+          values.contains(started) &&
+          !missing.contains(started)
+      ? null
+      : LanguageStop(LanguageStopKind.startedIn, started);
 }
 
 /// The values a read can name a language by, or null where it can name none: on
@@ -394,6 +407,17 @@ String? storedReadLanguage(Object? value) =>
         RegExp(r'^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$').hasMatch(value)
     ? value
     : null;
+
+/// The key of a read's saved options that names the language it was made in, as
+/// it was shown to the person. It is not the code the read sent.
+const readLanguageOption = 'read_language';
+
+/// The language a read's saved [options] name, or null: none is named by a read
+/// made before this was recorded, nor by one from a model that takes none.
+String? recordedReadLanguage(Map<String, Object?> options) {
+  final value = options[readLanguageOption];
+  return value == 'auto' ? 'auto' : storedReadLanguage(value);
+}
 
 /// What Roll reads to let a person hear a new voice, or null for no preview: a
 /// sentence in the chosen language. [unchosen], the reader's own sentence, is

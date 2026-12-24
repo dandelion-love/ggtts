@@ -9,7 +9,16 @@ needed at run time.
 How it was ported, from where, and the parity levels with their measurements: [`DESIGN.md`](https://github.com/dandelion-love/ggtts/blob/main/crates/ggtts-kitten/DESIGN.md).
 A release archive carries this file as `README-kitten.md`.
 
+## Using the published Cantonese model
+
+Choose `hk-cantonese-kitten-tq1` in a build that lists it under `ggtts-render --models`.
+The [published GGUFs](https://huggingface.co/jmtl/hk-cantonese-cc0-kitten-tts-2-qat-GGUF) include
+the language model and S3Gen decoder. You still need a voice JSON. Use the **prepare** step below
+with the matching decoder and a recording you have permission to use. Pass the JSON with `--voice`.
+
 ## What it needs
+
+For a conversion from the original weights, gather the following inputs.
 
 - **The model.** `KittenML/kitten-tts-2` at `c93cb7c271baa51d9ae8204d5277988906f235a2`: `config.json`, `lm/` and
   `speaker/model.safetensors`. A QAT export in Kitten's key layout works in place of `lm/model.safetensors`.
@@ -22,7 +31,7 @@ A release archive carries this file as `README-kitten.md`.
 - **A reference clip**, as a lossless FLAC or WAV file of about 5 to 30 seconds of one speaker, and its transcript.
   The model's `voices/` holds clips, with their transcripts in `voices/voices.json`.
 
-No ggtts-ready GGUFs are published; the steps below make them once. A GGUF converted before the tokenizer was
+A GGUF converted before the tokenizer was
 embedded is refused by `ggtts-render` ("this GGUF has no embedded tokenizer"): convert it again with the first step.
 
 ## Convert, prepare, render

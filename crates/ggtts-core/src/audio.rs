@@ -103,12 +103,35 @@ pub fn trim_edges_f32(profile: &Profile, y: &[f32], sr: u32, max_edge_s: f64) ->
     trim_edges(profile, &wide, sr, max_edge_s)
 }
 
+/// An absolute floor for the silent verdict: a draw is silent when it has fewer than `spc` seconds per character of
+/// 10 ms frames louder than `dbfs` (RMS, as decoded, before the read is levelled), strictly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SilenceFloor {
+    pub dbfs: f64,
+    pub spc: f64,
+}
+
+/// Seconds of `y` in 10 ms frames whose RMS is above `dbfs`, strictly.
+pub fn seconds_above(y: &[f64], sr: u32, dbfs: f64) -> f64 {
+    let hop = std::cmp::max(1, (sr / 100) as usize);
+    let above = y
+        .chunks(hop)
+        .filter(|f| {
+            let ms = f.iter().map(|x| x * x).sum::<f64>() / f.len() as f64;
+            ms > 0.0 && 10.0 * log10(ms) > dbfs
+        })
+        .map(<[f64]>::len)
+        .sum::<usize>();
+    above as f64 / f64::from(sr)
+}
+
 /// A functional failure the judge can name without a listener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// Speech over the profile's [`runaway_spc`](Profile::runaway_spc) seconds per character.
     Runaway,
-    /// Speech under the profile's [`silent_spc`](Profile::silent_spc) seconds per character.
+    /// Speech under the profile's [`silent_spc`](Profile::silent_spc) seconds per character, or under its
+    /// [`silence_floor`](Profile::silence_floor).
     Silent,
     /// The read-back lost a run of the chunk's text ([`crate::textjudge`]).
     LostText,
@@ -145,8 +168,14 @@ pub struct Judgement {
 pub fn judge(profile: &Profile, y: &[f64], sr: u32, text: &str) -> Judgement {
     let edge = trim_edges(profile, y, sr, 0.0);
     let speech = (edge.end_sample - edge.start_sample) as f64 / f64::from(sr);
-    let spc = speech / judge_chars(text) as f64;
-    let verdict = if spc > profile.runaway_spc {
+    let chars = judge_chars(text) as f64;
+    let spc = speech / chars;
+    let below_floor = profile
+        .silence_floor
+        .is_some_and(|f| seconds_above(y, sr, f.dbfs) / chars < f.spc);
+    let verdict = if below_floor {
+        Some(Verdict::Silent)
+    } else if spc > profile.runaway_spc {
         Some(Verdict::Runaway)
     } else if spc < profile.silent_spc {
         Some(Verdict::Silent)

@@ -240,10 +240,47 @@ class ProfileTest(unittest.TestCase):
                         pathlib.Path(tmp),
                     )
 
-    def test_the_live_benchmark_is_opt_in(self):
-        self.assertNotIn("live-benchmark", flows.FLOWS)
+    def test_opt_in_flows_run_only_when_named(self):
         source = (flows.APP / "integration_test/app_flows_test.dart").read_text(encoding="utf-8")
-        self.assertIn("if (name == 'live-benchmark') return onlyFlows.split(',').contains(name);", source)
+        start = source.index("bool selected(String name)")
+        gate = source[start:source.index("return onlyFlows.isEmpty", start)]
+        self.assertIn("return onlyFlows.split(',').contains(name);", gate)
+        for name in flows.OPT_IN_FLOWS:
+            self.assertNotIn(name, flows.FLOWS)
+            self.assertIn(f"'{name}',", gate, name)
+            self.assertIn(f"flow('{name}'", source, name)
+
+
+class LeaveAppTest(unittest.TestCase):
+    @staticmethod
+    def flow(pieces, plan=12, passed=True, engine=True):
+        read = {"label": "leave", "ended": "failed"}
+        if engine:
+            read["engine"] = {"chunk_chars": [10] * plan, "pieces": pieces}
+        return {"name": "live-leave-app", "passed": passed, "reads": [read], "notes": []}
+
+    def test_an_early_stop_passes(self):
+        given = [self.flow(3)]
+        flows.check_leave_app(given)
+        self.assertTrue(given[0]["passed"])
+        self.assertIn("3 of 12", given[0]["notes"][-1])
+
+    def test_every_piece_made_fails(self):
+        given = [self.flow(12)]
+        flows.check_leave_app(given)
+        self.assertFalse(given[0]["passed"])
+
+    def test_no_engine_record_fails(self):
+        given = [self.flow(3, engine=False)]
+        flows.check_leave_app(given)
+        self.assertFalse(given[0]["passed"])
+
+    def test_other_flows_and_failed_flows_are_left_alone(self):
+        other = dict(self.flow(12), name="live-move")
+        failed = self.flow(12, passed=False)
+        flows.check_leave_app([other, failed])
+        self.assertTrue(other["passed"])
+        self.assertEqual(failed["notes"], [])
 
 
 class StampTest(unittest.TestCase):

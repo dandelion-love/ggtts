@@ -6,7 +6,7 @@ tags: [android, parity, performance]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-11-12T11:45:00-07:00 }
 sources:
-  - { id: record, resource: "https://github.com/dandelion-love/ggtts/blob/track/android/docs/android/on-device-2026-11-12.md", title: "On a phone, parity and a resource budget (2026-11-12)" }
+  - { id: record, resource: "https://github.com/dandelion-love/ggtts/blob/41a6285db46022b93d041a6ce2db42e6dcab34fb/docs/android/on-device-2026-11-12.md", title: "On a phone, parity and a resource budget (2026-11-12)" }
 ---
 # Finding
 

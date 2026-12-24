@@ -48,7 +48,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | List published models | — | [List published models](terminal.feature#L4) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L48) — Catalog listing with an empty cache. | — |
-| Choose model files | — | [Choose model files](terminal.feature#L10) | [Source](../bindings/README.md#L29) — Shared model selection documentation. | — |
+| Choose model files | — | [Choose model files](terminal.feature#L10) | [Source](../bindings/README.md#L27) — Shared model selection documentation. | — |
 | Recover from missing model files | — | [Recover from missing model files](terminal.feature#L16) | [Rust](../../crates/ggtts-cli/tests/default_models_cli.rs#L79) — An offline refusal preserves the destination FLAC. Missing file diagnostics require a ggml build. Later engine initialization failures are outside this check. | — |
 | Save a FLAC | — | [Save a FLAC](terminal.feature#L23) | [Rust](../../crates/ggtts-cli/tests/measure_cli.rs#L267) — Fake engine. Checks documented audio state for both inputs. | — |
 | Stream audio as it renders | — | [Stream audio as it renders](terminal.feature#L29) | [Rust](../../crates/ggtts-cli/tests/stream_cli.rs#L90) — Fake engine. WAV stdout plus a separate FLAC. | — |

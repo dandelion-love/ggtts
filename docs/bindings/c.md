@@ -38,7 +38,9 @@ frame mode refuses it. Python and Kotlin do not yet expose the event stream.
 Each PCM event gives the actual planned chunk index, its borrowed UTF-8 text and the sample offset and count; the
 text is the planner's rendered text, not an offset into the original source. A separate completion event gives the
 exclusive sample end, including any gap, and independent flags for a profile-recognized sentence end, paragraph end
-and end of input. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
+and end of input. Since ABI 22 a completion also carries flag 16 when the chunk's kept draw was judged silent, so its
+text was not spoken: a chunk heard as it was generated (the first under `frame`, every one under `frame_all`) is drawn
+once and kept whatever the judge says, and any chunk can still be silent once its redraws are spent. Ignore completion flags you do not know, as a later ABI may add one: a caller that refuses unknown flags, as the Flutter binding before ABI 22 did, fails on the first chunk not spoken. An unset sentence flag means the plan did not recognize one; it does not prove there was no natural
 break or that the chunk was forcibly cut. The exact-seed one-chunk path does not classify sentence punctuation.
 Qwen 1.7B's default planner may merge several sentences into one chunk; use the shared
 `render.split_at_sentence_end` option when sentence-end splitting is required. The planner can still split long
@@ -283,8 +285,7 @@ Read the model's card before you use its voice; its licence is the model's, not 
   user before a 1.59 GB download.
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. The environment variable `GGTTS_CACHE_DIR`, or the `cache_dir` setting,
-  moves it. Each file is at `models/<sha256>/<file name>` under it. The README's
-  [default model files](../../README.md#default-model-files-what-ggtts-downloads-and-when) section lists the files,
+  moves it. Each file is at `models/<sha256>/<file name>` under it. The [model download guide](../model-downloads.md) lists the files,
   their hashes and how a download is checked.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
@@ -296,9 +297,8 @@ Read the model's card before you use its voice; its licence is the model's, not 
 ### Kitten-TTS 2
 
 Kitten-TTS 2 needs all three files: `model` (the LM GGUF), `codec` (the S3Gen GGUF) and `voice` (a reference voice
-made by `ggtts-kitten prepare`). It has no default model, and no ggtts-ready Kitten files are published: make them
-once with `ggtts-kitten-convert` and `ggtts-kitten`, which the release archives include, as
-[the Kitten README](../../crates/ggtts-kitten/README.md) shows. It takes no speaker and no instruction: either one is
+made by `ggtts-kitten prepare`). See [the Kitten README](../../crates/ggtts-kitten/README.md) for the published
+Cantonese GGUFs, conversion from source and the separate voice preparation step. It takes no speaker and no instruction: either one is
 `GGTTS_ERR_ARG`. Its licence is the model's: audio rendered with it must not be used to train other models.
 
 ```sh
@@ -318,8 +318,7 @@ driver, and it refuses `"cuda"` with `GGTTS_ERR_ENGINE` before reading any file.
 usable GPU refuses `"cuda"` with `GGTTS_ERR_ENGINE` while loading. Any other device name is `GGTTS_ERR_ARG`, and the
 fake engine takes `"cpu"` only. Kitten-TTS 2 takes the setting too, but its CUDA path through this library is not yet
 tested. Building it needs the CUDA toolkit, and running it needs the NVIDIA driver and the CUDA runtime and cuBLAS
-libraries it was built against. The README's [Building](../../README.md#building) section lists the GPUs the
-release's CUDA build supports.
+libraries it was built against. See [Building](../../README.md#building) for the source build options.
 
 ## Rendering
 
@@ -719,6 +718,7 @@ struct, a struct field or a code is added. A function never changes its signatur
 | 19 | Boundary speech-end offsets and shared adaptive playback defaults |
 | 20 | `ggtts_render_opts_timing_cancellable`: versioned timing events alongside raw PCM |
 | 21 | `ggtts_render_opts_progress_cancellable` sends live plan and piece progress alongside raw PCM |
+| 22 | boundary stream completion flag 16: the chunk's kept draw was judged silent, so its text was not spoken |
 
 The evidence callback's UTF-8 text and sample pointers are borrowed until the callback returns. Its `start` and `speech_end` are sample offsets in the generated stream, not a device playback position. A caller must copy anything it retains. Evidence is provisional until the render succeeds. Evidence streams refuse frame streaming because frames can arrive before a draw is kept.
 

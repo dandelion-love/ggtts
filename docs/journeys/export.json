@@ -2,7 +2,7 @@
   "version": 1,
   "component": "Export",
   "title": "Export an audiobook",
-  "surface": "Windows",
+  "surface": "Android · Windows",
   "external": true,
   "start": "choose",
   "nodes": [
@@ -13,9 +13,31 @@
       "evidence": {
         "kind": "source",
         "path": "docs/book.md",
-        "anchor": "Choose an EPUB in the app, then choose"
+        "anchor": "On Windows, choose **Export audiobook**"
       },
-      "limit": "Documented chooser. Integration flows supply paths."
+      "limit": "Windows file chooser. Integration flows supply paths."
+    },
+    {
+      "id": "android",
+      "label": "Choose a format and folder on Android",
+      "example": "android",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/lib/main.dart",
+        "anchor": "final format = await _chooseExportFormat();"
+      },
+      "limit": "Reader flow only. A device provider must grant folder access."
+    },
+    {
+      "id": "continue",
+      "label": "Continue an interrupted Android export",
+      "example": "continue",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/lib/main.dart",
+        "anchor": "Future<void> _continueAndroidExport() async"
+      },
+      "limit": "Source entry point. Background limits and notification delivery depend on the device."
     },
     {
       "id": "publish",
@@ -63,9 +85,13 @@
     }
   ],
   "edges": [
+    ["choose", "Android", "android"],
+    ["android", "Finish in background", "publish"],
+    ["android", "Stop or reach background limit", "continue"],
+    ["continue", "Finish", "publish"],
     [
       "choose",
-      "Export",
+      "Windows",
       "publish"
     ],
     [

@@ -49,7 +49,7 @@ Feature: Review Cantonese speech at a convenient time
       When I press Play and pause
       And I seek to halfway and resume
       Then the recording continues from halfway without another generation
-      When I restart playback
+      When I drag the position back to 0:00
       Then the playhead returns to the beginning
 
       Examples:
@@ -60,7 +60,7 @@ Feature: Review Cantonese speech at a convenient time
     @transport
     Scenario: Return to the start of a paused recording
       Given a completed recording is playing
-      When I pause, seek and restart
+      When I pause, seek and drag the position back to 0:00
       Then the playhead returns to the beginning without generating speech
 
     @retry

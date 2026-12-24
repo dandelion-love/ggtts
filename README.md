@@ -1,156 +1,85 @@
 # ggtts
 
-A rendering tool dedicated to getting the data that improves text-to-speech training. It renders speech, lets a person hear it and mark what is wrong, and stores those marks where training can use them.
+Read text and EPUBs aloud on your device, or export a chaptered audiobook. ggtts includes a Flutter reader for Android and Windows, command-line tools, and a Rust engine you can call from C, Kotlin or Python.
 
-> **Status: stable, v1.0.x.** Qwen3-TTS and Kitten-TTS 2 render with ggml on CPU and, in the Linux CUDA build, on supported NVIDIA GPUs. Each [release](https://github.com/dandelion-love/ggtts/releases/latest) carries `ggtts-render`, `ggtts-measure` and the C library with `ggtts.h` for Linux and Windows, Python wheels, an Android AAR, and the app for Android (APK) and Windows (zip). Model files are separate and download on first use.
+**[Download ggtts](https://github.com/dandelion-love/ggtts/releases/latest)** · [Set up a voice](docs/journeys/setup.md) · [User guides](docs/journeys/README.md) · [Release notes](CHANGELOG.md) · [繁體中文](#繁體中文)
 
-[Explore the user journeys](docs/journeys/README.md) · [Use ggtts as Android’s speech engine](docs/journeys/system.md) · [Compare Speak and Render](docs/journeys/reader.md)
+| Read a passage | Follow a book in focus mode |
+| :---: | :---: |
+| <img src="docs/images/reader.png" alt="English reader with a Cantonese passage and the Speak and Render buttons" width="330"> | <img src="docs/images/reader-focus.png" alt="Dark focus mode with Hong Kong Chinese controls, the current paragraph highlighted and a chapter indicator" width="330"> |
 
-## 簡介與狀態
+[Flutter previews](apps/flutter/README.md#refresh-the-reader-screenshots) use an original sample story and a simulated reading position. The app can display English or [Hong Kong Traditional Chinese](docs/journeys/preferences.md).
 
-專為取得可改善文字轉語音（TTS）訓練的資料而設的渲染工具。它負責生成語音，讓人聆聽並標記哪裡有問題，再把這些標記存放在訓練可以使用的地方。
+## Install
 
-> **狀態：穩定，v1.0.x。** Qwen3-TTS 及 Kitten-TTS 2 以 ggml 在 CPU 上渲染；Linux CUDA 版本亦支援在受支援的 NVIDIA GPU 上渲染。每個[發佈版本](https://github.com/dandelion-love/ggtts/releases/latest)均附有 `ggtts-render`、`ggtts-measure`，以及附 `ggtts.h` 的 C 函式庫（Linux 及 Windows）、Python wheel、Android AAR，以及 Android（APK）和 Windows（zip）應用程式。模型檔案另行提供，首次使用時下載。
+Choose a file from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest). Model files download separately.
 
-## Speed
+| I want to… | Choose |
+| --- | --- |
+| Read on Android | `flutter-android.apk` for the reader and system speech. The separate `android-demo-debug.apk` demonstrates the Kotlin library. |
+| Read on Windows | `flutter-windows-x64.zip`. Extract the whole folder before launching the app. |
+| Render or measure from a terminal | The Linux x86-64 CPU or CUDA archive, Windows x86-64 CPU archive, or [Android arm64 command line](android/README.md) archive. |
+| Build an app | [C library and header](docs/bindings/c.md) in the desktop archives, [Android arm64 AAR](docs/bindings/kotlin-android.md), or [Python wheel](docs/bindings/python.md) for Linux or Windows. |
 
-RTF is generation time over audio length, model load excluded; below 1 is faster than real time. Story text, default settings, default 1.7B model (4-bit talker) unless named.
-
-| Device | Where | RTF | Since |
-|---|---|---|---|
-| RTX 3080 Ti | Windows app, CUDA | 0.47 | [v1.0.1](CHANGELOG.md#v101-2026-12-05) |
-| i9-12900K | Windows app, CPU | 0.61 | [v1.0.1](CHANGELOG.md#v101-2026-12-05) |
-| Galaxy Z Fold5 | Android, 1.7B | 0.98 | [v1.0.5](CHANGELOG.md#v105-2026-12-05) |
-| Galaxy Z Fold5 | Android, 0.6B (8-bit talker) | 0.57 | [v1.0.3](CHANGELOG.md#v103-2026-12-05) |
-
-How each figure was measured is in its CHANGELOG entry.
-
-<table>
-<tr>
-<td><img src="docs/images/app-fold5.png" alt="The ggtts Android app after a story read on a Galaxy Z Fold5, RTF 0.69" width="300"></td>
-<td><img src="docs/images/app-s9.png" alt="The ggtts Android app after a story read on a Galaxy Tab S9, RTF 1.08" width="300"></td>
-</tr>
-<tr>
-<td>Galaxy Z Fold5, 1.7B (default), story read: RTF 0.69, first audio after 3.1 s.</td>
-<td>Galaxy Tab S9, 1.7B (default), story read: RTF 1.08.</td>
-</tr>
-</table>
-
-[Galaxy Tab S9 adaptive RTF screenshot](docs/android/data/adaptive-story-2026-12-16-tabs9/tabs9-release859.png) · [Build and read receipt](docs/android/data/adaptive-story-2026-12-16-tabs9/README.md#release-mode-reader-capture)
-
-## 速度
-
-RTF 是生成時間除以音訊長度（不含模型載入時間）；低於 1 即快於即時。除另有註明外，均使用故事文字、預設設定及預設的 1.7B 模型（4 位元 talker）。
-
-| 裝置 | 環境 | RTF | 自版本 |
-|---|---|---|---|
-| RTX 3080 Ti | Windows 應用程式，CUDA | 0.47 | [v1.0.1](CHANGELOG.md#v101-2026-12-05) |
-| i9-12900K | Windows 應用程式，CPU | 0.61 | [v1.0.1](CHANGELOG.md#v101-2026-12-05) |
-| Galaxy Z Fold5 | Android，1.7B | 0.98 | [v1.0.5](CHANGELOG.md#v105-2026-12-05) |
-| Galaxy Z Fold5 | Android，0.6B（8 位元 talker） | 0.57 | [v1.0.3](CHANGELOG.md#v103-2026-12-05) |
-
-各項數字的量度方法，載於其 CHANGELOG 條目。
-
-上方兩張應用程式截圖的說明：
-
-- Galaxy Z Fold5，1.7B（預設），朗讀故事：RTF 0.69，3.1 秒後出現首段音訊。
-- Galaxy Tab S9，1.7B（預設），朗讀故事：RTF 1.08。
-
-## Android's text-to-speech engine
-
-The Android app is also a system text-to-speech engine, so apps that speak through Android's `TextToSpeech` API (reading apps, Settings' "Listen to an example") can read Cantonese with it, without the app open. Load a voice in the app, then pick "ggtts" as the preferred engine in the phone's text-to-speech settings. It speaks with the voice the app last loaded. It is slow to start (the first audio takes several seconds), so it does not suit screen readers. [android/README.md](android/README.md#androids-text-to-speech-engine) has the details and the limits.
-
-<table>
-<tr>
-<td><img src="docs/images/systts-engine.png" alt="Preferred engine list in Android's settings with ggtts selected" width="300"></td>
-<td><img src="docs/images/systts-settings.png" alt="Text-to-speech settings with ggtts as the preferred engine and Cantonese (Hong Kong) as the language" width="300"></td>
-</tr>
-<tr>
-<td>ggtts chosen as the preferred engine (Galaxy Z Fold5).</td>
-<td>The engine set to Cantonese (Hong Kong).</td>
-</tr>
-</table>
-
-## The loop
-
-![The loop: render, listen, mark, store, feed back](docs/images/loop.svg)
-
-1. **Render.** Text or a book chapter into speech, with a fixed seed so the render can be reproduced exactly.
-2. **Listen.** On desktop or on a phone.
-3. **Mark.** Say what is wrong and where: a wrong tone, a wrong reading, a skipped word. One tap per mark, where you are listening.
-4. **Store.** Every instrument reading for a clip lands in one record.
-5. **Feed back.** Marks go back into training.
-
-## 循環
-
-（圖示見上方英文部分：渲染、聆聽、標記、儲存、回饋。）
-
-1. **渲染。** 把文字或書本章節轉成語音，並使用固定種子，令渲染結果可以精確重現。
-2. **聆聽。** 在桌面電腦或手機上均可。
-3. **標記。** 指出哪裡出錯及出錯的位置：聲調錯誤、讀音錯誤、漏讀字詞。每個標記只需點一下，在你聆聽的位置即可完成。
-4. **儲存。** 每段音訊的所有儀器讀數，都寫入同一條記錄。
-5. **回饋。** 標記會回到訓練之中。
+The desktop archives, the wheels and the Windows reader need an x86-64 processor with AVX2, FMA, F16C and BMI2. On Windows they also need the Microsoft Visual C++ Redistributable for x64. On Linux they need glibc 2.35 or newer (Ubuntu 22.04 or later), and the archives need libgomp. The CUDA archive also needs the NVIDIA driver and the CUDA 12.6 runtime and cuBLAS libraries, even to run with `--device cpu`. See the [full requirements](docs/bindings/c.md#requirements).
 
 ## Quick start
 
-![One command to a first render](docs/images/quickstart.svg)
+1. Open **Settings** and select a model. Start with **Hong Kong Cantonese · Qwen3-TTS 1.7B** for Cantonese. Choose **Download model**, or **Use existing folder** on Android to reuse verified files.
+2. Paste a passage or choose **Open book** and pick a chapter. Expand the model row to change the voice. Use the full-screen button to focus on the text.
+3. Choose **Speak** to hear the passage as it’s made. A matching saved read can play immediately. **Render** makes a new recording silently. Press **Play** when it finishes.
 
-```bash
-ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out x.flac
+For a whole book, choose [**Export audiobook**](docs/journeys/export.md). Pick M4B for chapter markers or FLAC for a single audio file. Android shows progress in a notification and offers **Continue export** after an interruption.
+
+| Model family | Voice options |
+| --- | --- |
+| Qwen3-TTS | Choose a built-in speaker or [prepare a voice reference](apps/flutter/tool/icl/README.md) on Android. |
+| Kitten-TTS 2 | Supply a [prepared voice JSON](crates/ggtts-kitten/README.md#convert-prepare-render) with the model and decoder. |
+| VoxCPM | VoxCPM2 can generate a narrator, take a reference clip or use a voice description. [Keep a narrator across chapters](docs/journeys/books.md). |
+
+Only use recordings you have permission to use. See [model downloads](docs/model-downloads.md) for file locations and checks.
+
+## Android's text-to-speech engine
+
+After loading a voice in the Flutter reader, select **ggtts** in Android’s text-to-speech settings. The service uses the last prepared voice for the requested language. Startup can take tens of seconds, which makes it unsuitable for screen readers. See [setup screenshots and troubleshooting](docs/journeys/system.md).
+
+## From the terminal
+
+With the extracted tools on your `PATH`, list the available models and make a Cantonese FLAC.
+
+```sh
+ggtts-render --models
+ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out sunset.flac
 ```
 
-The first such run downloads the default model files (1.59 GB in all) into a per-user cache, checks each against its pinned sha256, and renders; later runs download nothing. The default speaker is `hk_voice_343`. The full file table and the download rules are in [docs/options.md](docs/options.md).
+The default desktop render uses `hk-cantonese-1.7b` and speaker `hk_voice_343`. The first run downloads about 1.59 GB and checks the files against their pinned hashes. Use `--offline` to require cached files. See [terminal rendering](docs/journeys/terminal.md), [options](docs/options.md) and [existing audio measurements](docs/journeys/measure.md).
 
-## 快速開始
+## 繁體中文
 
-上方的指令可一步完成首次渲染。首次運行會把預設模型檔案（合共 1.59 GB）下載到每位使用者的快取目錄，逐一以固定的 sha256 核對後再渲染；之後的運行不會再下載。預設說話者是 `hk_voice_343`。完整的檔案表及下載規則見 [docs/options.md](docs/options.md)。
+ggtts 可以喺裝置上朗讀文字同 EPUB，亦可以匯出有章節標記嘅有聲書。[下載最新版本](https://github.com/dandelion-love/ggtts/releases/latest)後，Android 用戶請安裝 `flutter-android.apk`，Windows 用戶請解壓 `flutter-windows-x64.zip`。模型需要另行下載。
 
-## Where to go next
+1. 喺設定揀模型。想聽香港粵語，可以先試 **Hong Kong Cantonese · Qwen3-TTS 1.7B**。Android 可以重用已有嘅模型資料夾。Kitten-TTS 2 需要預先準備好嘅聲音 JSON 檔。VoxCPM2 可以用文字描述聲音，亦可以用獲授權嘅錄音做參考。
+2. 貼上文字，或者開啟 EPUB 揀章節。撳 **朗讀** 可以邊生成邊聽，已有相符錄音時會重播。撳 **靜默生成** 會靜默生成新錄音，完成後再撳 **播放**。想專心睇書，可以用全螢幕模式。
+3. 匯出整本書時，揀 **M4B** 可以保留章節標記，亦可以揀 **FLAC**。Android 可以喺背景匯出，中斷後可以繼續。
 
-- [Why labelling is the work](docs/why-labelling.md): the bottleneck, and why instruments are the answer.
-- [The labelling loop](docs/labelling-loop.md): the five steps in full, and what a stored record holds.
-- [Instruments](docs/instruments.md): the named hooks, the trace, and the rule that instruments never change output.
-- [What is being built now](docs/roadmap.md): fast rendering on Android, ebooks mode, the mark UI in Flutter, and one central store.
-- [What ggtts is today](docs/overview.md): the engines, the pipeline, and the binaries.
-- [How parity is tested](docs/parity.md): the ladder from identical tokens to distributions.
-
-## 接下來可看
-
-- [為何標記才是真正的工作](docs/why-labelling.md)：瓶頸所在，以及為何答案是儀器。
-- [標記循環](docs/labelling-loop.md)：五個步驟的完整說明，以及一條儲存記錄包含甚麼。
-- [儀器](docs/instruments.md)：具名掛鉤、追蹤（trace），以及「儀器絕不改變輸出」的規則。
-- [目前正在開發的項目](docs/roadmap.md)：Android 上的快速渲染、電子書模式、Flutter 中的標記介面，以及單一中央儲存庫。
-- [ggtts 現況](docs/overview.md)：引擎、處理流程及執行檔。
-- [如何測試一致性](docs/parity.md)：由相同 token 到分佈的測試階梯。
-
-（以上文件均為英文。）
+[切換顯示語言](docs/journeys/preferences.md) · [設定 Android 系統朗讀](docs/journeys/system.md) · [使用指南](docs/journeys/README.md) · [版本紀錄](CHANGELOG.md)
 
 ## Building
 
+The [Rust toolchain](rust-toolchain.toml) is pinned. For a CPU renderer on Linux x86-64, install CMake and a C++ toolchain, then run the following commands from the repository root.
+
 ```sh
-cargo build
-cargo test
-cargo run -p ggtts-cli --bin ggtts-render -- --version
+git submodule update --init crates/ggtts-ggml-sys/ggml
+cargo build --locked --release -p ggtts-cli --features ggml
+./target/release/ggtts-render --models
 ```
 
-`rust-toolchain.toml` pins the Rust toolchain. CI runs `cargo fmt`, `clippy -D warnings`, and the tests on Linux and Windows. What changed between releases is in [`CHANGELOG.md`](CHANGELOG.md).
-
-## 建置
-
-指令見上方英文部分。`rust-toolchain.toml` 固定了 Rust 工具鏈。CI 在 Linux 及 Windows 上運行 `cargo fmt`、`clippy -D warnings` 及測試。各版本之間的改動見 [`CHANGELOG.md`](CHANGELOG.md)。
+On Windows x64 use the MSVC toolchain, libclang and `--features bindgen`. The `cuda` feature enables NVIDIA acceleration with a compatible CUDA toolkit. See the [Flutter build](apps/flutter/README.md#build), [Android library](android/README.md), [bindings](docs/bindings/README.md) and [architecture](docs/overview.md).
 
 ## Contributing
 
-Open an issue before a large change. The ground rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md): parity is the contract, every test must be able to fail, instruments never change output, and audio output is FLAC.
-
-## 參與貢獻
-
-進行大型改動前，請先開 issue。基本規則載於 [`CONTRIBUTING.md`](CONTRIBUTING.md)：一致性（parity）就是合約、每個測試都必須有可能失敗、儀器絕不改變輸出，以及音訊輸出一律為 FLAC。
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before a large change. Pull requests target `rc`. For evaluation work, start with [instruments](docs/instruments.md), [feedback](docs/journeys/feedback.md) and [parity tests](docs/parity.md). [Release benchmarks](benchmarks/releases/README.md) describe the devices, settings and limits behind performance figures.
 
 ## Licence
 
-MIT. Third-party sources and what is taken from each are listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).
-
-## 授權
-
-MIT。第三方來源及從各來源取用的內容，列於 [`THIRD_PARTY.md`](THIRD_PARTY.md)。
+[MIT](LICENSE). See [third-party notices](THIRD_PARTY.md) and the licence for your chosen model.

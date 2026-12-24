@@ -80,7 +80,8 @@ pub const GGTTS_ERR_BUSY: i32 = binding::ERR_BUSY;
 /// Version 18 adds opt-in reserve-checked boundary prefetch.
 /// Version 19 adds exact speech-end offsets and shared adaptive playback defaults.
 /// Version 20 adds the separate render timing event callback.
-pub const GGTTS_ABI_VERSION: u32 = 21;
+/// Version 22 adds the boundary stream's not-spoken completion flag (16): the kept draw was judged silent.
+pub const GGTTS_ABI_VERSION: u32 = 22;
 
 /// The settings [`ggtts_load_with`] takes, by pointer. **Frozen at version 3**: no field is ever added; a new option
 /// goes in an options document ([`ggtts_load_opts`], [`ggtts_render_opts`]). `size` is `sizeof(ggtts_settings)` as the caller's header
@@ -1388,7 +1389,7 @@ unsafe fn render_opts_observed(
 #[repr(C)]
 pub struct BoundaryEvent {
     pub kind: u32,  // 0 PCM, 1 chunk complete
-    pub flags: u32, // PCM provisional=1; completion sentence=2, paragraph=4, input=8
+    pub flags: u32, // PCM provisional=1; completion sentence=2, paragraph=4, input=8, not spoken=16 (ABI 22)
     pub chunk: usize,
     pub text: *const u8,
     pub text_len: usize,
@@ -1477,9 +1478,13 @@ fn dispatch_boundary(
             sentence_end,
             paragraph_end,
             end_of_input,
+            not_spoken,
         } => BoundaryEvent {
             kind: 1,
-            flags: (u32::from(sentence_end) << 1) | (u32::from(paragraph_end) << 2) | (u32::from(end_of_input) << 3),
+            flags: (u32::from(sentence_end) << 1)
+                | (u32::from(paragraph_end) << 2)
+                | (u32::from(end_of_input) << 3)
+                | (u32::from(not_spoken) << 4),
             chunk,
             text: text.as_ptr(),
             text_len: text.len(),
@@ -3050,6 +3055,56 @@ mod cancellation_ffi_tests {
                 .extend_from_slice(unsafe { std::slice::from_raw_parts(e.samples, e.len) });
         }
         i32::from(c.stop_on_pcm && e.kind == 0)
+    }
+
+    /// #1399 AC3: a chunk whose kept draw is silent completes with the not-spoken flag (16) in the C stream, and one
+    /// spoken completes without it. The fake engine declares the VoxCPM profile, which redraws a silent draw twice;
+    /// planted silent on every draw, the chunk keeps its last draw.
+    #[test]
+    fn boundary_completion_flags_a_chunk_that_was_not_spoken() {
+        let text = "一二三四。";
+        let flags_for = |seconds: f64| {
+            let script = std::collections::HashMap::from([(text.to_string(), vec![seconds])]);
+            let fake = ggtts_fake::FakeEngine::with_profile(
+                ggtts_core::engines::VOXCPM_PROFILE,
+                script,
+                std::collections::HashMap::new(),
+            );
+            let (started, _waiting) = mpsc::channel();
+            let engine = Blocking {
+                inner: fake,
+                started,
+                first: false,
+            };
+            let handle = register(&Options::default(), Held::checked(Box::new(engine), None));
+            let mut token = 0;
+            assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+            let input = CString::new(text).unwrap();
+            let raw = CString::new(r#"{"output":{"stream":"raw"}}"#).unwrap();
+            let mut c = Boundaries::default();
+            assert_eq!(
+                unsafe {
+                    ggtts_render_opts_boundaries_cancellable(
+                        handle,
+                        input.as_ptr(),
+                        raw.as_ptr(),
+                        token,
+                        Some(record_boundary),
+                        (&mut c as *mut Boundaries).cast(),
+                    )
+                },
+                GGTTS_OK
+            );
+            assert_eq!(ggtts_cancel_free(token), GGTTS_OK);
+            assert_eq!(ggtts_free(handle), GGTTS_OK);
+            c.records.iter().filter(|r| r.0 == 1).map(|r| r.1).collect::<Vec<u32>>()
+        };
+        let silent = flags_for(0.1);
+        assert_eq!(silent.len(), 1);
+        assert_ne!(silent[0] & 16, 0, "a silent kept draw is flagged: {silent:?}");
+        let spoken = flags_for(1.2);
+        assert_eq!(spoken.len(), 1);
+        assert_eq!(spoken[0] & 16, 0, "a spoken chunk is not flagged: {spoken:?}");
     }
 
     extern "C" fn collect_plain_audio(user: *mut c_void, samples: *const f32, len: usize, _rate: u32) -> i32 {

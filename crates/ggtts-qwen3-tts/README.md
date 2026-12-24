@@ -69,14 +69,12 @@ Both hold whether ggml is built by `ggtts-ggml-sys` or the reference's own archi
 * **One machine.** The fixtures and the checks ran on one CPU with `-march=native`. A different CPU, a different
   instruction set or a different compiler may change ggml's kernels and so the bits; re-record with
   `scripts/record_fixtures.sh` on the machine that checks.
-* **CPU proven, CUDA not yet run.** The `cuda` feature builds ggml's CUDA backend (`GGML_CUDA_ARCH`, default 86)
+* **These identity measurements cover the CPU.** The `cuda` feature builds ggml's CUDA backend (`GGML_CUDA_ARCH`, default 86)
   and `Device::Cuda` follows the reference's CUDA-only branches: weights and caches on the device with a CPU
   fallback in the scheduler, packed Q/K/V projections in the talker and code predictor step graphs, and the
   decoder's per-codebook projection from 64 frames up. `scripts/cuda_probe.sh` records the fixtures with the
-  reference built for CUDA and runs both checks and every plant's expected-failure test on CUDA. One open question
-  it answers: the reference normalizes the decoder's codebooks by writing through the tensor's data pointer, which
-  is host memory only on CPU; here the same arithmetic goes through the backend API. Until it has passed, the
-  engine reports its parity on CUDA as `unmeasured` (`EngineInfo.parity`), and `exact` only on CPU.
+  reference built for CUDA and runs both checks and every plant's expected-failure test on CUDA. The [engine report](src/engine.rs) treats CUDA and non-ggml codec runtimes
+  as `unmeasured` for exact parity. [Release measurements](../../CHANGELOG.md) cover performance separately.
 * **Sampling, never greedy.** `Sampling::check` refuses a temperature at or below zero (and one that is not a
   finite number), at `Qwen3Tts::load` and at every `Talker::generate`: greedy decoding of the talker and code
   predictor does not terminate on this model, it runs to the frame cap. The reference CLI accepts `--temperature 0`;

@@ -11,6 +11,15 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+`load.language` (`--language`) takes two more values: `yue` (Cantonese) and `cmn` (Mandarin) ([#1391](https://github.com/dandelion-love/ggtts/issues/1391)). On the released Qwen3-TTS models, `yue`, `zh` and no language are all Cantonese and render the same audio. They have no Mandarin, so `cmn` is refused, and the message says why. [What each language value means](docs/options.md#what-each-language-value-means) lists every value for every release.
+
+A Qwen3-TTS file's own language table now decides which row each value uses. A file that declares `cmn` speaks Mandarin with no new version of ggtts. The released models declare the rows ggtts already used, so their audio does not change. A file whose table gives a language another row than before now renders with the file's row. A malformed table is ignored with a warning in the log.
+
+An audiobook export through the C ABI, which the reader app uses, now records the language and the sampler settings its model was loaded with. An export stopped under one language and continued under another starts its chapters again. Before, it mixed the two. The number of threads is not recorded, so changing it does not start the book again.
+
+- **C ABI, Python and Kotlin:** the capability statement and each release in the model catalogue gain `languages`, `languages_missing`, `languages_unchecked` and `languages_defect`. A refused language is an argument error that names `load.language`. The ABI version stays 22.
+- **Rust:** `ggtts_core::languages` holds the rule. `Engine` gains `languages`, with an empty default. `ggtts_models::Release` gains `languages`, `ggtts_qwen3_tts::engine::Voice` gains `release`, and `ggtts_fake::Settings` gains `language`, so code that builds one in full must name the new field. `ggtts_load::Tuning::language` is now a `String`, and a name outside the option's list reaches the engine, which refuses it. `ggtts_qwen3_tts::talker::language_id` still knows only the built-in names.
+
 ## v1.1.3 (2026-12-24)
 
 The reader's play area can shrink to one row, and it stays that way across reads and restarts until you expand it. The row and focus mode share one compact player: play and pause, back 10 s, forward 10 s, a position you can drag, and the time. Moving between the row, the full play area and focus mode does not interrupt playback. Stop, progress, an unsaved read and an error stay in view, and the text takes the room the play area frees. The Restart button is gone: drag the position to 0:00 instead. Quick skips add up, and Play at the very end starts again from 0:00.

@@ -9,6 +9,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+# Reading a file that arrives as an open descriptor, and what a release says about its languages.
+ggtts-core.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 # HTTPS with rustls and its bundled roots: no OpenSSL or other system TLS library, so a release binary stays portable.

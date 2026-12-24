@@ -28,11 +28,13 @@ fn every_row_that_needs_a_key_names_a_known_one() {
         assert!(TABLE.iter().any(|d| d.needs == Some(*key)), "no option needs {key}");
         assert!(!words.is_empty(), "{key}");
     }
-    // The settings list is exactly the rows of the settings keys.
+    // The settings list is exactly the load's rows of the settings keys. A read may have one of its own
+    // (`render.read_language`), which is no setting of the load.
     let mut rows: Vec<String> = TABLE
         .iter()
         .filter(|d| d.needs.is_some_and(|k| SETTINGS.contains(&k)))
         .map(|d| d.key())
+        .filter(|k| k != "render.read_language")
         .collect();
     rows.sort();
     let mut listed: Vec<String> = SAMPLER.iter().map(|k| k.to_string()).collect();
@@ -61,6 +63,7 @@ fn the_sampler_group_is_split_by_key() {
         ("load.kitten_full_head", "full_head"),
         ("render.instruction", "instruction"),
         ("render.steer", "steering"),
+        ("render.read_language", "language"),
     ] {
         assert_eq!(needs(key), Some(want), "{key}");
     }
@@ -130,6 +133,7 @@ fn an_engine_with_part_of_the_group_takes_that_part() {
         ("--top-k", "40", "load.top_k"),
         ("--subtalker-top-k", "40", "load.subtalker_top_k"),
         ("--language", "en", "load.language"),
+        ("--read-language", "en", "render.read_language"),
         ("--codec-runtime", "ggml", "load.codec_runtime"),
     ] {
         let r = check(&flags(&[flag, value]), &caps).unwrap_err();

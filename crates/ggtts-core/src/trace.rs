@@ -93,6 +93,9 @@ pub struct Header {
     /// The render's steering, as [`Steering::record`](crate::steer::Steering::record) writes it: the file's sha256,
     /// the layers applied and the scale. Absent from the line for an unsteered render.
     pub steer: Option<Value>,
+    /// The language given for the read (`render.read_language`). Absent from the line when none was: the read is in the
+    /// language of the load, which [`sampling`](Self::sampling) names when it was given.
+    pub read_language: Option<String>,
     /// Kitten-TTS 2 computed its whole output head (`load.kitten_full_head`). Absent from the line when false.
     pub kitten_full_head: bool,
     /// The Qwen3-TTS sampler settings, frame cap and language given (`load.temperature` and the rest, by their name
@@ -105,12 +108,16 @@ pub struct Header {
 }
 
 impl Header {
-    /// Sets the instruction, the steering and the whole-head switch from a provenance record
+    /// Sets the instruction, the steering, the read's language and the whole-head switch from a provenance record
     /// ([`crate::options::record`]): its [`REPORTED`](crate::options::REPORTED) fields, as every report carries them.
     pub fn set_reported(&mut self, record: &Value) {
         let reported = crate::options::reported(record);
         self.instruction = reported.get("instruction").and_then(Value::as_str).map(str::to_string);
         self.steer = reported.get("steer").cloned();
+        self.read_language = reported
+            .get("read_language")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         self.kitten_full_head = reported.get("kitten_full_head") == Some(&Value::Bool(true));
         self.sampling = reported.get("sampling").cloned();
     }
@@ -134,6 +141,7 @@ impl Header {
             models: Vec::new(),
             instruction: None,
             steer: None,
+            read_language: None,
             kitten_full_head: false,
             sampling: None,
             units: engine.unit_format().map(|f| f.record()),
@@ -260,6 +268,7 @@ impl Event<'_> {
                 }
                 put(&mut m, "instruction", h.instruction.clone());
                 put(&mut m, "steer", h.steer.clone());
+                put(&mut m, "read_language", h.read_language.clone());
                 if h.kitten_full_head {
                     m.insert("kitten_full_head".into(), true.into());
                 }
@@ -792,6 +801,8 @@ pub fn replay_steered(
     let mut opts = RenderOptions::for_profile(&profile);
     opts.edge_s = edge_s;
     opts.steer = steer.cloned();
+    // The engine was loaded as the traced one was; the read's own language is the header's.
+    opts.read_language = head.get("read_language").and_then(Value::as_str).map(str::to_string);
     let mut draws = 0;
     let mut last: Option<u32> = None;
     let mut i = 0;

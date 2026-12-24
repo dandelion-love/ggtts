@@ -70,7 +70,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L71) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L13) | — |
 | Delete a saved recording | — | [Delete a saved recording](library.feature#L77) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L179) — Control visibility only. No deletion observation here. | — |
 | Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1969) | — |
-| Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L244) | — |
+| Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L256) | — |
 | Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L83) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2025) | — |
 
 [Journey source](library.json) · [How to update](README.md)

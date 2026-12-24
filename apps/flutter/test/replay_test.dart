@@ -14,6 +14,7 @@ Map<String, Object?> options({
   Object? seed,
   bool offline = true,
   int prebuffer = 600,
+  String? language,
 }) => {
   'load_document': {
     'load': {
@@ -22,6 +23,7 @@ Map<String, Object?> options({
       'speaker': speaker,
       'offline': offline,
       'engine': 'qwen3-tts',
+      'language': ?language,
     },
   },
   'render_document': {
@@ -165,6 +167,16 @@ void main() {
         await key('一', options(model: '/proc/self/fd/77')),
         await key('一', options()),
       );
+    });
+
+    test('another language renders anew', () async {
+      final keys = [
+        for (final language in [null, 'zh', 'yue', 'cmn'])
+          await key('一', options(language: language)),
+      ];
+      expect(keys, everyElement(isNotNull));
+      expect(keys.toSet(), hasLength(keys.length));
+      expect(await key('一', options(language: 'yue')), keys[2]);
     });
 
     test('another model file renders anew', () async {

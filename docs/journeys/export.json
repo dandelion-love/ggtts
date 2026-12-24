@@ -73,6 +73,28 @@
       "limit": "Native fixture checks model identity with a fake engine."
     },
     {
+      "id": "changedLanguage",
+      "label": "Export again in another language",
+      "example": "changedLanguage",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/book_language.rs",
+        "anchor": "a_book_continued_in_another_language_is_rendered_again"
+      },
+      "limit": "Native fixture with a test engine that draws other audio for each language."
+    },
+    {
+      "id": "lacksLanguage",
+      "label": "Told that the model cannot continue it",
+      "example": "lacksLanguage",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_language_export_test.dart",
+        "anchor": "Continue export goes on once a model has its language"
+      },
+      "limit": "App test with a stand-in engine and stand-in Android channels."
+    },
+    {
       "id": "protected",
       "label": "Protect the destination",
       "example": "protected",
@@ -89,6 +111,10 @@
     ["android", "Finish in background", "publish"],
     ["android", "Stop or reach background limit", "continue"],
     ["continue", "Finish", "publish"],
+    ["continue", "The model lacks its language", "lacksLanguage"],
+    ["lacksLanguage", "Load the model it was started with", "continue"],
+    ["stop", "Changed reading language", "changedLanguage"],
+    ["changedLanguage", "Render again", "publish"],
     [
       "choose",
       "Windows",

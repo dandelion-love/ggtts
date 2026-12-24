@@ -14,9 +14,9 @@
 | [Cloning](cloning.md) | Flutter | 9 | Widgetbook |
 | [Native Android demo](demo.md) | Android · Kotlin demo APK | 7 | Guide |
 | [Inspect a benchmark read](diagnostics.md) | Flutter | 10 | Guide |
-| [Export an audiobook](export.md) | Android · Windows | 7 | Guide |
+| [Export an audiobook](export.md) | Android · Windows | 9 | Guide |
 | [Offline desktop feedback](feedback.md) | Desktop · CLI and browser | 5 | Guide |
-| [Keep or replay a recording](library.md) | Flutter | 14 | Guide |
+| [Keep or replay a recording](library.md) | Flutter | 15 | Guide |
 | [Listening assignments](listening.md) | Flutter · Android and desktop | 7 | Guide |
 | [Measure an existing recording](measure.md) | CLI | 6 | Guide |
 | [Set the display language](preferences.md) | Android · Windows | 5 | Guide |

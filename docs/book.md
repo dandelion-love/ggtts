@@ -6,12 +6,12 @@ book executable has been removed.
 
 Android renders in app-private storage and copies the finished file into the selected folder. A notification
 shows background progress. **Continue export** reopens the most recent unfinished job with its book,
-format and destination. See the [Android export implementation](../apps/flutter/lib/android_book_export.dart).
+language, format and destination. See the [Android export implementation](../apps/flutter/lib/android_book_export.dart).
 
 On Windows, choose **Export audiobook**, an EPUB and a new output file.
 The app retains a work directory beside the output so a cancelled or interrupted
-render can resume. Completed work is reused only when its recorded input and
-model identity match. A render interrupted before all chapters finish cannot be
+render can resume. Completed work is reused only when its recorded input,
+language and model identity match. A render interrupted before all chapters finish cannot be
 exported until it is resumed. A work directory made by another build of ggtts is
 rendered again from the start, because the recorded model identity includes the build. Render and
 export hold an exclusive work-directory lock while they run. Export publishes a

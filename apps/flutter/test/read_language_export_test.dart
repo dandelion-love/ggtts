@@ -473,8 +473,9 @@ void main() {
     });
   }
 
-  testWidgets('a continued export keeps its code when the engine has since '
-      'compared the file', (tester) async {
+  testWidgets('Continue export keeps the code the export was begun with', (
+    tester,
+  ) async {
     final phone = _Phone();
     final exports = _Exports();
     var file = releasedUnchecked;
@@ -494,6 +495,7 @@ void main() {
     } finally {
       await harness.close();
     }
+    // The engine has since compared the file, and would now be asked for yue.
     file = released;
     harness = await reader();
     try {
@@ -627,8 +629,9 @@ void main() {
     }
   });
 
-  testWidgets('Continue export goes on once a model with its language is '
-      'loaded', (tester) async {
+  testWidgets('Continue export goes on once a model has its language', (
+    tester,
+  ) async {
     final phone = _Phone()..leave(language: 'cmn');
     final exports = _Exports();
     var file = released;

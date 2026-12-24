@@ -253,8 +253,7 @@ model's Chinese: it refuses, and the message says why and what to use instead.
 * `hk-cantonese-kitten-tq1`, `voxcpm2-2b-q4k` and `voxcpm-1.5-0.8b-q4k` take no language, so they refuse the option.
 
 A front end reads the same answers instead of repeating this table: the reader's **Reading language** list is made from
-them. The capability statement of a loaded engine and
-each release in the model catalogue carry four keys:
+them. The capability statement of a loaded engine and each release in the model catalogue carry four keys:
 
 | Key | What it holds |
 |---|---|

@@ -70,7 +70,7 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | Generation failed | — | [Recover from a failed generation](reader.feature#L40) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L323) | — |
 | Switch language while paused | — | [Change the interface language while paused](reader.feature#L74) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L54) | [Tab S9](../android/data/language-tabs9-v1.0.12/hong-kong-paused.png) [origin](../android/data/language-tabs9-v1.0.12/README.md) |
 | Choose the reading language | — | [Read in another language the model has](reader.feature#L82) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L256) — The app test uses a stand-in engine. | — |
-| Told that the model cannot read it | — | [The model cannot read the chosen language](reader.feature#L90) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L634) | — |
+| Told that the model cannot read it | — | [The model cannot read the chosen language](reader.feature#L90) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L636) | — |
 | Asked before reading | — | [The model cannot be told a language](reader.feature#L98) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L468) | — |
 
 [Journey source](reader.json) · [How to update](README.md)

@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/read_language.dart';
 
 import 'support/model_languages.dart';
@@ -26,6 +30,34 @@ List<String> _codes(ReadLanguage language) => [
 const _nine = ['en', 'de', 'it', 'pt', 'es', 'ja', 'ko', 'fr', 'ru'];
 
 void main() {
+  test("the library's own schema takes every language the reader names", () {
+    final schema = jsonDecode(
+      File('../../schemas/ggtts-options-1.schema.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    final render =
+        ((schema['properties'] as Map)['render'] as Map)['properties'] as Map;
+    final values = (render['read_language'] as Map)['enum'] as List;
+    expect(values, languageValues);
+    expect(
+      readLanguageOf(
+        schema: schema,
+        capabilities: speaking(released),
+      ).selectable,
+      isTrue,
+    );
+    // Each has a name for a person, in both display languages.
+    for (final locale in AppLocalizations.supportedLocales) {
+      final strings = lookupAppLocalizations(locale);
+      for (final code in values.cast<String>()) {
+        expect(
+          strings.readerLanguageName(code),
+          isNot(code),
+          reason: '$code in $locale',
+        );
+      }
+    }
+  });
+
   test('reads the four keys of a statement, or says there is none', () {
     final languages = ModelLanguages.parse(released)!;
     expect(languages.spoken.first.code, 'yue');

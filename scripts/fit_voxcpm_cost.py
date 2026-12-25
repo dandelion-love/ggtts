@@ -211,6 +211,11 @@ def summarize(rows, missing):
     if any(row[key] != rows[0][key] for row in rows[1:]
            for key in ("models", "sampling", "scheduler", "backend", "stream_unit", "step_audio_s")):
         raise ValueError("mixed model, sampling, scheduler, backend or stream unit")
+    first_calls = rows[0]["recurring"]["flow_solve"]["calls"]
+    first_patches = rows[0]["patches"]
+    if any(row["recurring"]["flow_solve"]["calls"] * first_patches != first_calls * row["patches"]
+           for row in rows[1:]):
+        raise ValueError("mixed flow_solve calls per patch; do not pool differing count semantics")
     held_out = {}
     for suffix, train, test in text_folds(rows, "label"):
         rate = coefficients(train)

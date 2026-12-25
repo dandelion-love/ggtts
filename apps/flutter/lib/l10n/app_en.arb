@@ -1792,7 +1792,7 @@
       }
     }
   },
-  "readerExportStartedIn": "This audiobook was started in {language}, and this model cannot read {language}. Load the model it was started with.",
+  "readerExportStartedIn": "This audiobook was started in {language}, and it cannot go on in {language} with this model. Load the model it was started with.",
   "@readerExportStartedIn": {
     "placeholders": {
       "language": {

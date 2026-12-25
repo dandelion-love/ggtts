@@ -681,6 +681,6 @@
   "readerLanguageCannotTell": "此模型不能指定語言，未必會以{language}朗讀。",
   "readerReadAnyway": "仍然朗讀",
   "readerReadIn": "以{language}朗讀",
-  "readerExportStartedIn": "這本有聲書以{language}開始製作，但此模型不支援{language}。請載入當初使用的模型。",
+  "readerExportStartedIn": "這本有聲書以{language}開始製作，使用此模型無法以{language}繼續。請載入當初使用的模型。",
   "readerRenderAgainIn": "以{language}重新生成"
 }

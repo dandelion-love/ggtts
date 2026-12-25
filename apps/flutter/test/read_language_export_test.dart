@@ -11,6 +11,7 @@ import 'package:ggtts_app/epub_import.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart' show ResidentWorkerClient;
+import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/offline_book_export.dart';
 
 import 'read_control_integration_test.dart' show Harness;
@@ -107,8 +108,9 @@ class _Phone {
 
   Map get pending => jsonDecode(record!.readAsStringSync()) as Map;
 
-  /// Leaves an export to continue, begun in [language].
-  void leave({String? language}) {
+  /// Leaves an export to continue, begun in [language], for which its load was
+  /// asked by [code].
+  void leave({String? language, String? code}) {
     final place = Directory('${support.path}/audiobook_exports/one')
       ..createSync(recursive: true);
     File('${place.path}/book.epub').writeAsStringSync('epub');
@@ -117,7 +119,8 @@ class _Phone {
         'tree': 'content://test/tree',
         'title': 'Outing',
         'format': 'm4b',
-        'language': ?language,
+        'language': ?code,
+        'read_in': ?language,
       }),
     );
   }
@@ -154,6 +157,7 @@ Future<Harness> _reader(
   String? choice,
   Future<String?> Function()? bookPicker,
   Future<String?> Function()? savePicker,
+  FutureOr<List<PublishedModel>>? catalog,
   ResidentWorkerClient? resident,
   Locale? locale,
   MemoryUi? ui,
@@ -165,7 +169,7 @@ Future<Harness> _reader(
   viewSize: size,
   textScale: textScale,
   resident: resident,
-  catalog: releases,
+  catalog: catalog ?? releases,
   savedSettings: settings,
   readerUi: () async => ui ?? MemoryUi({'read_language': ?choice}),
   model: model ?? (_) => modelStatement(speaking(file)),
@@ -256,6 +260,11 @@ void main() {
             final set = choice == null && saved != null ? '-' : language;
             expect(phone!.pending.containsKey('language'), set != '-');
             expect(phone.pending['language'] ?? '-', set);
+            // And the language it is, as the person was shown it.
+            expect(
+              phone.pending['read_in'],
+              language == '-' ? 'yue' : language,
+            );
           }
         } finally {
           await harness.close();
@@ -286,7 +295,10 @@ void main() {
       try {
         await _exportAndStop(harness, exports, android: android);
         expect(exports.language, 'zh');
-        if (android) expect(phone!.pending['language'], 'zh');
+        if (android) {
+          expect(phone!.pending['language'], 'zh');
+          expect(phone.pending['read_in'], 'yue');
+        }
       } finally {
         await harness.close();
       }
@@ -375,7 +387,9 @@ void main() {
         expect(android ? phone!.picks : picks, 1);
         if (!android) expect(exports.runs.single.epub, 'picked 1.epub');
         expect(exports.language, '-');
-        if (android) expect(phone!.pending.containsKey('language'), isFalse);
+        if (android) {
+          expect(phone!.pending.keys, ['tree', 'title', 'format']);
+        }
         await _stop(harness);
       } finally {
         await harness.close();
@@ -578,6 +592,205 @@ void main() {
     }
   });
 
+  // The same code, or none, can be another language on another model or with
+  // another saved one.
+  for (final (why, begunOn, choice, saved, on, savedNow, goesOn)
+      in <
+        (
+          String,
+          Map<String, Object?>,
+          String?,
+          String?,
+          Map<String, Object?>,
+          String?,
+          String,
+        )
+      >[
+        (
+          'Cantonese by default, then a file with a Chinese of its own',
+          released, null, null, threeChinese, null, 'yue', //
+        ),
+        (
+          'Cantonese chosen, then a file with a Chinese of its own',
+          released, 'yue', null, threeChinese, null, 'yue', //
+        ),
+        (
+          'Cantonese over a saved language, then a file with its own Chinese',
+          releasedUnchecked, 'yue', 'en', threeChinese, null, 'yue', //
+        ),
+        (
+          // The export's load compares the file, which a read does not.
+          'Cantonese, then a file that may be a release',
+          released, null, null, releasedUnchecked, null, 'yue', //
+        ),
+        (
+          'a saved language, since taken out',
+          released, null, 'en', released, null, 'en', //
+        ),
+        (
+          'Cantonese by default, and another language saved since',
+          released, null, null, released, 'en', 'yue', //
+        ),
+        (
+          'no language set, and that setting taken out since',
+          released, null, 'auto', released, null, 'auto', //
+        ),
+        (
+          'a Chinese no file names',
+          ownFile, null, null, ownFile, null, '-', //
+        ),
+      ]) {
+    testWidgets('Continue export stays in the language it was begun in: $why', (
+      tester,
+    ) async {
+      final phone = _Phone();
+      final exports = _Exports();
+      var statement = begunOn;
+      final harness = await _reader(
+        tester,
+        exports,
+        phone: phone,
+        model: (_) => modelStatement(speaking(statement)),
+        choice: choice,
+        settings: {
+          'load': {
+            'model': identical(begunOn, ownFile)
+                ? '/models/own.gguf'
+                : 'hk-cantonese-1.7b',
+            'language': ?saved,
+          },
+        },
+      );
+      try {
+        await _exportAndStop(harness, exports, android: true);
+        final readIn = phone.pending['read_in'];
+        expect(readIn, isNotNull);
+        statement = on;
+        await changeSettings(harness, {
+          'load': {
+            'model': identical(on, begunOn) && !identical(on, ownFile)
+                ? 'hk-cantonese-1.7b'
+                : '/models/other.gguf',
+            'language': ?savedNow,
+          },
+        });
+        await _continueAndStop(harness, exports);
+        expect(textOf(tester, 'error'), isNull);
+        expect(exports.language, goesOn);
+        expect(phone.pending['read_in'], readIn);
+        expect(phone.pending['language'] ?? '-', goesOn);
+        // And once more, from the record of the second run.
+        await _continueAndStop(harness, exports);
+        expect(exports.runs.last.load, exports.runs[1].load);
+      } finally {
+        await harness.close();
+      }
+    });
+  }
+
+  for (final (why, begunOn, settings, on, language)
+      in <
+        (
+          String,
+          Map<String, Object?>,
+          Map<String, Object?>,
+          Map<String, Object?>,
+          String,
+        )
+      >[
+        (
+          'a file that does not say which Chinese it speaks',
+          speaking(released),
+          {'model': 'hk-cantonese-1.7b'},
+          speaking(ownFile),
+          'Cantonese',
+        ),
+        (
+          'a model that takes no language',
+          speaking(released),
+          {'model': 'hk-cantonese-1.7b'},
+          speaksOne,
+          'Cantonese',
+        ),
+        (
+          'a release, after a Chinese no file named',
+          speaking(ownFile),
+          {'model': '/models/own.gguf'},
+          speaking(released),
+          'Chinese',
+        ),
+      ]) {
+    testWidgets('Continue export of a book begun with nothing chosen stops on '
+        '$why', (tester) async {
+      final phone = _Phone();
+      final exports = _Exports();
+      final resident = _Resident();
+      var statement = begunOn;
+      final harness = await _reader(
+        tester,
+        exports,
+        phone: phone,
+        resident: resident,
+        model: (_) => modelStatement(statement),
+        settings: {'load': settings},
+      );
+      try {
+        await _exportAndStop(harness, exports, android: true);
+        expect(exports.language, '-');
+        final record = phone.record!.readAsStringSync();
+        statement = on;
+        await changeSettings(harness, {
+          'load': {'model': '/models/other.gguf'},
+        });
+        final before = resident.released;
+        await press(tester, _continue);
+        await _until(harness, () => textOf(tester, 'error') != null);
+        await settle(harness);
+        expect(
+          textOf(tester, 'error')?.data,
+          'This audiobook was started in $language, and it cannot go on in '
+          '$language with this model. Load the model it was started with.',
+        );
+        expect(exports.runs, hasLength(1));
+        expect(resident.released, before);
+        expect(phone.record!.readAsStringSync(), record);
+      } finally {
+        await harness.close();
+      }
+    });
+  }
+
+  testWidgets('Continue export waits for the catalogue, which names what a '
+      'release speaks', (tester) async {
+    final phone = _Phone()..leave(language: 'yue');
+    final exports = _Exports();
+    final catalog = Completer<List<PublishedModel>>();
+    final harness = await _reader(
+      tester,
+      exports,
+      phone: phone,
+      catalog: catalog.future,
+      settings: {
+        'load': {'model': 'hk-cantonese-1.7b'},
+      },
+      file: releasedUnchecked,
+    );
+    try {
+      await _until(harness, () => _continue.evaluate().isNotEmpty);
+      await press(tester, _continue);
+      await settle(harness);
+      expect(textOf(tester, 'error'), isNull);
+      expect(exports.runs, isEmpty);
+      catalog.complete(releases);
+      await _until(harness, () => exports.runs.isNotEmpty);
+      // The load it was begun with, so its finished chapters are kept.
+      expect(exports.language, '-');
+      await _stop(harness);
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('an unfinished export from before the language was kept goes on '
       'as it did, and is published', (tester) async {
     final phone = _Phone()..leave();
@@ -635,9 +848,10 @@ void main() {
         expect(
           tester.widget<Text>(error).data,
           language == DisplayLanguage.english
-              ? 'This audiobook was started in Mandarin, and this model cannot '
-                    'read Mandarin. Load the model it was started with.'
-              : '這本有聲書以普通話開始製作，但此模型不支援普通話。請載入當初使用的模型。',
+              ? 'This audiobook was started in Mandarin, and it cannot go on '
+                    'in Mandarin with this model. Load the model it was started '
+                    'with.'
+              : '這本有聲書以普通話開始製作，使用此模型無法以普通話繼續。請載入當初使用的模型。',
         );
         expect(find.byKey(const Key('language_read_anyway')), findsNothing);
         expect(exports.runs, isEmpty);

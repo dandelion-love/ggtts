@@ -5103,6 +5103,7 @@ class _ReadPageState extends State<ReadPage>
         title: book.title,
         format: format,
         language: language.send,
+        readIn: language.shown,
       );
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -5127,15 +5128,20 @@ class _ReadPageState extends State<ReadPage>
   /// Continue export (#1351): the export not yet published, with the book,
   /// folder, format and language it was started with, from the chunks already
   /// rendered. The reading language chosen since does not change it (#1391).
-  /// A model that lacks its language would be refused only by the export's own
-  /// load, after the reader's was released, so it is asked about here.
+  /// On a model that cannot go on in it nothing starts, and the reader keeps
+  /// its model.
   Future<void> _continueAndroidExport() async {
+    if (_busy) return;
+    if (!_languageSettled) await _settleLanguage();
     final pending = _pendingExport;
-    if (_busy || pending == null) return;
-    final stop = continuedExportStop(
+    if (!mounted || _busy || pending == null) return;
+    final (:send, :stop) = continuedExport(
       schema: _schema,
       capabilities: _caps,
+      published: _selectedPublishedModel?.languages,
+      saved: savedLoadLanguage(_settings),
       started: pending.language,
+      readIn: pending.readIn,
     );
     if (stop != null) {
       _refuseLanguage(stop, () => unawaited(_continueAndroidExport()));
@@ -5146,7 +5152,7 @@ class _ReadPageState extends State<ReadPage>
       _busy = true;
       _error = null;
     });
-    await _runAndroidExport(pending, before);
+    await _runAndroidExport(pending.asking(send), before);
   }
 
   /// The status line and whether it is a work outcome, as one value.
@@ -5217,6 +5223,7 @@ class _ReadPageState extends State<ReadPage>
               title: export.title,
               format: export.format,
               language: export.language,
+              readIn: export.readIn,
               onProgress: (progress) {
                 unawaited(
                   notice.progress(

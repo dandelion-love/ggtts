@@ -4100,6 +4100,7 @@ void main() {
             title: 'Test book',
             format: 'flac',
             language: null,
+            readIn: null,
           ),
         );
         try {

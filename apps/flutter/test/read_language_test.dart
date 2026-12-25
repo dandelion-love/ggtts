@@ -327,53 +327,119 @@ void main() {
     expect(language.stop, isNull);
   });
 
-  test('an export begun in a language goes on where the engine has it', () {
-    LanguageStop? stop(Map<String, Object?> languages, String? started) =>
-        continuedExportStop(
-          schema: readLanguageSchema,
-          capabilities: speaking(languages),
-          started: started,
-        );
-    for (final (why, file, started, goesOn)
-        in <(String, Map<String, Object?>, String?, bool)>[
-          ('none set', released, null, true),
-          ('Cantonese', released, 'yue', true),
-          // The code of a file the engine had not yet compared.
-          ('its other name', released, 'zh', true),
-          ('Mandarin beside', withMandarin, 'cmn', true),
-          ('Mandarin on a release', released, 'cmn', false),
-          ('Cantonese on an own file', ownFile, 'yue', false),
-          ('its Chinese', ownFile, 'zh', true),
+  test('an unfinished audiobook goes on in the language it was begun in', () {
+    // The load's language it goes on with ('-': none), or null where it stops.
+    String? goesOn(
+      Map<String, Object?> capabilities,
+      String? started,
+      String? readIn, {
+      Map<String, Object?>? published,
+      String? saved,
+    }) {
+      final (:send, :stop) = continuedExport(
+        schema: readLanguageSchema,
+        capabilities: capabilities,
+        published: ModelLanguages.parse(published),
+        saved: saved,
+        started: started,
+        readIn: readIn,
+      );
+      if (stop == null) return send ?? '-';
+      expect(stop, LanguageStop(LanguageStopKind.startedIn, readIn!));
+      // Not one to read through: the export would be in another language.
+      expect(stop.mayGoOn, isFalse);
+      expect(send, isNull);
+      return null;
+    }
+
+    for (final (why, file, published, saved, started, readIn, now)
+        in <
+          (
+            String,
+            Map<String, Object?>,
+            Map<String, Object?>?,
+            String?,
+            String?,
+            String?,
+            String?,
+          )
+        >[
+          // As it was begun: its finished chapters are kept.
+          ('the default', released, released, null, null, 'yue', '-'),
+          ('set over a saved one', released, null, 'en', 'yue', 'yue', 'yue'),
+          ('the saved one', released, null, 'en', null, 'en', '-'),
+          ('Mandarin', withMandarin, null, null, 'cmn', 'cmn', 'cmn'),
+          ('not declared', noTable, null, null, 'en', 'en', 'en'),
+          ('an unnamed Chinese', ownFile, null, null, null, 'zh', '-'),
+          // The code of a file the engine had not yet compared, and it since.
+          ('its other name', released, released, 'en', 'zh', 'yue', 'zh'),
+          (
+            'the release, not compared',
+            releasedUnchecked,
+            released,
+            null,
+            null,
+            'yue',
+            '-',
+          ),
+          // The same code, or none, is now another language.
+          ('a Chinese row', threeChinese, null, null, null, 'yue', 'yue'),
+          ('its code', threeChinese, null, null, 'zh', 'yue', 'yue'),
+          ('a saved one since', released, null, 'en', null, 'yue', 'yue'),
+          ('a saved one gone', released, null, null, null, 'en', 'en'),
+          // By the loaded engine's own code.
+          (
+            'a release not compared, a saved one since',
+            releasedUnchecked,
+            released,
+            'en',
+            null,
+            'yue',
+            'zh',
+          ),
+          // The model does not have it, or does not say so.
+          ('Mandarin', released, released, null, 'cmn', 'cmn', null),
+          ('Japanese', threeChinese, null, null, 'ja', 'ja', null),
+          ('a later language', released, null, null, 'th', 'th', null),
+          ('Cantonese', ownFile, null, null, null, 'yue', null),
+          ('Cantonese', besideMandarin, null, null, null, 'yue', null),
+          ('an unnamed Chinese', released, null, null, null, 'zh', null),
           // The export's load compares the file, which a read does not.
-          ('Cantonese, not yet compared', releasedUnchecked, 'yue', true),
-          ('Mandarin, not yet compared', releasedUnchecked, 'cmn', false),
-          ('answered, not declared', noTable, 'en', true),
-          ('Japanese', threeChinese, 'ja', false),
-          ('a later language', released, 'th', false),
+          (
+            'may be Cantonese',
+            releasedUnchecked,
+            null,
+            null,
+            null,
+            'yue',
+            'yue',
+          ),
+          ('may be, asked', releasedUnchecked, null, 'en', 'yue', 'yue', 'yue'),
+          ('has none', releasedUnchecked, null, null, null, 'cmn', null),
+          // No language set is one way of being begun, too.
+          ('auto', released, null, 'auto', null, 'auto', '-'),
+          ('auto, since gone', released, null, null, null, 'auto', 'auto'),
+          ('auto, since en', released, null, 'en', null, 'auto', 'auto'),
+          // From before it was recorded, or from a model that takes none.
+          ('not known', released, null, 'en', null, null, '-'),
         ]) {
       expect(
-        stop(file, started),
-        goesOn ? isNull : LanguageStop(LanguageStopKind.startedIn, started!),
-        reason: why,
+        goesOn(
+          speaking(file),
+          started,
+          readIn,
+          published: published,
+          saved: saved,
+        ),
+        now,
+        reason: '$why: $started for $readIn',
       );
     }
-    // Not one to read through: the export would be in another language.
-    expect(stop(released, 'cmn')!.mayGoOn, isFalse);
-  });
-
-  test('an export begun in a language stops on a model that takes none', () {
-    LanguageStop? stop(Map<String, Object?>? capabilities, String? started) =>
-        continuedExportStop(
-          schema: readLanguageSchema,
-          capabilities: capabilities,
-          started: started,
-        );
-    expect(
-      stop(speaksOne, 'cmn'),
-      const LanguageStop(LanguageStopKind.startedIn, 'cmn'),
-    );
-    expect(stop(speaksOne, null), isNull);
-    expect(stop(null, 'cmn'), isNull);
+    // A model that takes no language.
+    expect(goesOn(speaksOne, 'cmn', 'cmn'), isNull);
+    expect(goesOn(speaksOne, null, 'yue'), isNull);
+    expect(goesOn(speaksOne, null, null), '-');
+    expect(goesOn(speaksOne, null, 'auto'), '-');
   });
 
   test('the language a saved read names, or none', () {

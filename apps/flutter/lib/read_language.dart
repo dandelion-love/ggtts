@@ -118,7 +118,8 @@ enum LanguageStopKind {
   /// The model cannot be told a language, so it may read in another.
   cannotTell,
 
-  /// An audiobook begun in the language cannot go on: the model does not have it.
+  /// An audiobook begun in the language cannot go on in it: the model does not
+  /// have it, does not say so, or takes no language.
   startedIn,
 }
 
@@ -277,26 +278,62 @@ ReadLanguage readLanguageOf({
   );
 }
 
-/// Why an audiobook begun with `load.language` set to [started] cannot go on
-/// with the model [capabilities] and [schema] describe, or null. [started] is
-/// null for one whose export set none.
+/// How an unfinished audiobook goes on: with `load.language` set to [send], or
+/// left as the saved settings make it where that is null; or not, for [stop].
+typedef ContinuedExport = ({String? send, LanguageStop? stop});
+
+/// How an audiobook begun in [readIn], the language the person was shown, goes
+/// on with the model [capabilities] and [schema] describe. [published] and
+/// [saved] are those of [readLanguageOf].
 ///
-/// It is the engine's own code, so only the engine's own statement answers it,
-/// not the catalogue's names. A value the file may have is let through: the
-/// export's load compares the file with its release, as a read does not.
-LanguageStop? continuedExportStop({
+/// [started] is the `load.language` its export set, or null for none. It is
+/// kept where it still means [readIn], since a chapter is rendered again when
+/// its load changes. On another model, or with another saved language, the same
+/// code, or none, can mean another language. The export then asks for [readIn]
+/// by the code that means it now, or stops where the model does not have it or
+/// does not say so.
+///
+/// With [readIn] null the language is not known: the export was begun before it
+/// was recorded, or with a model that takes none. It goes on as its load has it.
+ContinuedExport continuedExport({
   required Map<String, Object?>? schema,
   required Map<String, Object?>? capabilities,
+  required ModelLanguages? published,
+  required String? saved,
   required String? started,
+  required String? readIn,
 }) {
-  if (started == null || capabilities == null) return null;
-  final values = _valuesOf(schema, capabilities);
-  final missing = ModelLanguages.parse(capabilities)?.missing ?? const {};
-  return values != null &&
-          values.contains(started) &&
-          !missing.contains(started)
-      ? null
-      : LanguageStop(LanguageStopKind.startedIn, started);
+  if (readIn == null || capabilities == null) {
+    return (send: started, stop: null);
+  }
+  ReadLanguage on(String? choice) => readLanguageOf(
+    schema: schema,
+    capabilities: capabilities,
+    published: published,
+    saved: saved,
+    choice: choice,
+  );
+  final asBegun = on(started);
+  if (asBegun.stop == null &&
+      asBegun.shown == readIn &&
+      (started != null || asBegun.send == null)) {
+    return (send: started, stop: null);
+  }
+  if (readIn == 'auto') {
+    return (send: asBegun.selectable ? 'auto' : null, stop: null);
+  }
+  final now = on(readIn);
+  // A Chinese no file named is not known to be the one this model names.
+  if (now.stop == null && now.shown == readIn) {
+    return (send: now.send, stop: null);
+  }
+  // The export's load compares the file with the release it may be, as a read
+  // does not, and then has the language or refuses it.
+  final unchecked = ModelLanguages.parse(capabilities)?.unchecked;
+  if (unchecked != null && unchecked.contains(readIn)) {
+    return (send: readIn, stop: null);
+  }
+  return (send: null, stop: LanguageStop(LanguageStopKind.startedIn, readIn));
 }
 
 /// The values a read can name a language by, or null where it can name none: on

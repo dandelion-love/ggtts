@@ -124,6 +124,7 @@ void main() {
         title: 'Outing',
         format: 'm4b',
         language: null,
+        readIn: null,
       ),
       throwsA(isA<GgttsException>().having((e) => e.code, 'code', -5)),
     );
@@ -149,6 +150,7 @@ void main() {
           title: 'Outing',
           format: 'm4b',
           language: null,
+          readIn: null,
           onProgress: seen.add,
         );
     expect(book.rendered, ['001_one', '002_two', '003_three']);
@@ -198,6 +200,7 @@ void main() {
         title: 't',
         format: 'flac',
         language: null,
+        readIn: null,
       );
       expect(bytes, '001_one');
     },
@@ -224,6 +227,7 @@ void main() {
         title: 't',
         format: 'm4b',
         language: null,
+        readIn: null,
       ),
       throwsStateError,
     );
@@ -253,6 +257,7 @@ void main() {
             title: 't',
             format: 'wav',
             language: null,
+            readIn: null,
           ),
       throwsArgumentError,
     );
@@ -279,6 +284,7 @@ void main() {
           title: 'Outing',
           format: 'flac',
           language: null,
+          readIn: null,
         );
     // Stopped, or paused at Android's limit (both are the native stop): kept.
     await expectLater(run(place), throwsA(isA<GgttsException>()));
@@ -298,11 +304,16 @@ void main() {
     expect(await PendingBookExport.latest(root), isNull);
   });
 
-  test('the record holds the language the export set, or nothing', () async {
+  test('the record holds the language the export set and the one it is in, or '
+      'nothing', () async {
     final root = Directory('${temp.path}/exports');
     final place = await keepEpubForExport(epub.path, root);
     final record = File('${place.directory.path}/${PendingBookExport.file}');
-    for (final language in ['zh', null]) {
+    for (final (language, readIn) in [
+      ('zh', 'yue'),
+      (null, 'yue'),
+      (null, null),
+    ]) {
       await expectLater(
         AndroidBookExportRun(
           place: place,
@@ -320,6 +331,7 @@ void main() {
           title: 't',
           format: 'm4b',
           language: language,
+          readIn: readIn,
         ),
         throwsA(isA<GgttsException>()),
       );
@@ -328,8 +340,14 @@ void main() {
         'title': 't',
         'format': 'm4b',
         'language': ?language,
+        'read_in': ?readIn,
       });
-      expect((await PendingBookExport.latest(root))!.language, language);
+      final pending = (await PendingBookExport.latest(root))!;
+      expect((pending.language, pending.readIn), (language, readIn));
+      final asking = pending.asking('en');
+      expect((asking.language, asking.readIn), ('en', readIn));
+      expect((asking.tree, asking.title), (pending.tree, 't'));
+      expect((asking.place, asking.format), (pending.place, 'm4b'));
     }
   });
 
@@ -347,6 +365,10 @@ void main() {
           '"language": 7}',
       '{"tree": "content://p/tree/t", "title": "t", "format": "m4b", '
           '"language": ""}',
+      '{"tree": "content://p/tree/t", "title": "t", "format": "m4b", '
+          '"read_in": 7}',
+      '{"tree": "content://p/tree/t", "title": "t", "format": "m4b", '
+          '"read_in": ""}',
     ]) {
       record.writeAsStringSync(body);
       expect(await PendingBookExport.latest(root), isNull, reason: body);
@@ -355,7 +377,8 @@ void main() {
       '{"tree": "content://p/tree/t", "title": "t", "format": "m4b"}',
     );
     // A record from before the language was kept.
-    expect((await PendingBookExport.latest(root))!.language, isNull);
+    final old = (await PendingBookExport.latest(root))!;
+    expect((old.language, old.readIn), (null, null));
     File(place.epub).deleteSync();
     expect(
       await PendingBookExport.latest(root),

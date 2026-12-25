@@ -130,7 +130,13 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                                     context,
                                   ).viewRecoverError((read.problem).toString()),
                                 )
-                              : null,
+                              : switch (recordedReadLanguage(read.options)) {
+                                  final language? => Text(
+                                    appStrings(context)
+                                        .readerLanguageName(language),
+                                  ),
+                                  null => null,
+                                },
                           leading: IconButton(
                             tooltip: appStrings(context).viewRecover,
                             onPressed: _busy || read.invalid

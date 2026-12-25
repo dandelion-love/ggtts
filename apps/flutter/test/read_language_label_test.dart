@@ -363,8 +363,8 @@ void main() {
     }
   });
 
-  testWidgets('a read kept from the list of unsaved reads still has its '
-      'language', (tester) async {
+  testWidgets('a read kept from the list of unsaved reads is named there in '
+      'its language, and still has it', (tester) async {
     final harness = await _reader(tester, choice: 'cmn');
     try {
       await harness.speak();
@@ -374,6 +374,16 @@ void main() {
       await harness.waitText('1 unsaved read on this device — manage');
       await harness.tap('1 unsaved read on this device — manage');
       await harness.waitText('Completed reads to recover');
+      expect(
+        find.descendant(
+          of: find.ancestor(
+            of: find.byTooltip('Recover'),
+            matching: find.byType(ListTile),
+          ),
+          matching: find.text('Mandarin'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('Recover'));
       final library = SavedReads(harness.root);
       for (var i = 0; i < 300; i++) {

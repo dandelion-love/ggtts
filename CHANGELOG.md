@@ -11,6 +11,10 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+VoxCPM now requires at least two flow solver steps. A one-step setting returned the starting noise,
+because the first step is idle. In timing reports, `flow_solve.calls` now counts evaluated estimator rows
+across live draws. At the default ten steps and guidance 2, each patch counts 18 rows. Guidance 1 counts nine.
+
 ## v1.1.3 (2026-12-24)
 
 The reader's play area can shrink to one row, and it stays that way across reads and restarts until you expand it. The row and focus mode share one compact player: play and pause, back 10 s, forward 10 s, a position you can drag, and the time. Moving between the row, the full play area and focus mode does not interrupt playback. Stop, progress, an unsaved read and an error stay in view, and the text takes the room the play area frees. The Restart button is gone: drag the position to 0:00 instead. Quick skips add up, and Play at the very end starts again from 0:00.

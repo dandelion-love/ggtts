@@ -202,11 +202,11 @@ fn kitten_tts_2() -> Capabilities {
     }
 }
 
-/// The flow VoxCPM solves with: 1 to 100 solver steps for each patch, and a guidance scale from 1 to 10, where 1
+/// The flow VoxCPM solves with: 2 to 100 solver steps for each patch, and a guidance scale from 1 to 10, where 1
 /// is the solve without guidance. Ten steps at scale 2 when a load names neither; a loaded model states its own
 /// scale.
 pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::FlowRange {
-    steps: (1, 100),
+    steps: (2, 100),
     guidance: (1.0, 10.0),
     default_steps: 10,
     default_guidance: 2.0,

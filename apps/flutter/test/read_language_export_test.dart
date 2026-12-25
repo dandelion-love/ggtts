@@ -399,6 +399,8 @@ void main() {
           _english.readerLanguageCannotTell('Mandarin'),
         );
         expect(_format, findsNothing);
+        // The book it goes on with.
+        if (android) expect(phone!.kept, ['book.epub']);
         await press(tester, anyway);
         if (android) {
           await _chooseFormat(harness);
@@ -444,6 +446,45 @@ void main() {
         }
         await _until(harness, () => exports.runs.isNotEmpty);
         expect(exports.language, 'cmn');
+        await _stop(harness);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('on $where an export waits for the catalogue', (tester) async {
+      final phone = android ? _Phone() : null;
+      final folder = Directory.systemTemp.createTempSync('ggtts-out-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final exports = _Exports();
+      final catalog = Completer<List<PublishedModel>>();
+      final harness = await _reader(
+        tester,
+        exports,
+        phone: phone,
+        catalog: catalog.future,
+        // Only the catalogue knows that its Chinese is Cantonese.
+        file: releasedUnchecked,
+        choice: 'yue',
+        settings: {
+          'load': {'model': 'hk-cantonese-1.7b'},
+        },
+        bookPicker: () async => 'picked.epub',
+        savePicker: () async => '${folder.path}/book.flac',
+      );
+      try {
+        await press(tester, _export);
+        if (android) await _until(harness, () => phone!.kept.isNotEmpty);
+        await settle(harness);
+        expect(_format, findsNothing);
+        expect(exports.runs, isEmpty);
+        expect(textOf(tester, 'error'), isNull);
+        catalog.complete(releases);
+        if (android) {
+          await _chooseFormat(harness);
+        }
+        await _until(harness, () => exports.runs.isNotEmpty);
+        expect(exports.language, '-');
         await _stop(harness);
       } finally {
         await harness.close();

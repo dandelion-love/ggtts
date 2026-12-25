@@ -182,6 +182,37 @@ void main() {
     }
   });
 
+  testWidgets('a Roll before the catalogue is known waits for it', (
+    tester,
+  ) async {
+    final catalog = Completer<List<PublishedModel>>();
+    final harness = await Harness.start(
+      tester,
+      catalog: catalog.future,
+      savedSettings: {
+        'load': {'model': 'hk-cantonese-1.7b'},
+      },
+      readerUi: () async => MemoryUi({'read_language': 'yue'}),
+      model: (_) => modelStatement(
+        speaking(releasedUnchecked),
+        optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
+      ),
+    );
+    try {
+      await press(tester, find.byKey(const Key('roll_seed')));
+      await settle(harness);
+      expect(_reads(harness), isEmpty);
+      catalog.complete(releases);
+      await harness.waitFor('worker');
+      // The sentence for Cantonese, not the one for no language.
+      expect(_reads(harness).single['text'], '你啱啱換嘅聲，聽落就係咁。');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets(
     'a model that takes no language has no control, and one with none '
     'chosen reads as before',

@@ -44,6 +44,11 @@ Each release's own notes say which it used. The scope of these releases:
 | v1.1.2 | whole stage: device checks and speed | waived, no phone run | [rc-gate.json in the promotion](https://github.com/dandelion-love/ggtts/pull/1386), [benchmark-waiver.md](v1.1.2/benchmark-waiver.md) |
 | v1.1.3 | speed; the promotion's `rc-gate.json` has the final scope | 13 of 13 passed on the Fold3, on 221fa1d4, without the fresh install | [benchmark-waiver.md](v1.1.3/benchmark-waiver.md) |
 
+## Reference benchmarks only
+
+The [v1.1.4 exception](v1.1.4/benchmark-waiver.md) covers only the unavailable Fold5 and Tab S9 reports, screenshots
+and replay. The Fold3 functional and speed gates still apply.
+
 ## Release timings
 
 Every release also records how long each of its stages took, as start and end times in UTC

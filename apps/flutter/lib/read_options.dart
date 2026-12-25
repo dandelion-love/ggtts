@@ -102,6 +102,9 @@ Map<String, Object?> composeLoadDocument(
     final loadRender = Map<String, Object?>.from(render);
     loadRender.remove('seed');
     loadRender.remove('stream_unit');
+    // The language is each read's own (#1391): in a load it would load the model
+    // again at a change, and reach the voice handed to Android's text-to-speech.
+    loadRender.remove('read_language');
     if (loadRender.isEmpty) {
       doc.remove('render');
     } else {
@@ -159,6 +162,7 @@ Map<String, Object?> renderOptions({
   bool supportsStreamUnit = true,
   int? readSeed,
   String? instruction,
+  String? readLanguage,
 }) {
   playbackPrebufferMs(saved);
   final snapshot = Map<String, Object?>.from(
@@ -183,6 +187,10 @@ Map<String, Object?> renderOptions({
   if (described != null && described.isNotEmpty) {
     render['instruction'] = described;
   }
+  // The read's language (#1391): the reader's control is its only source, so a
+  // value written into the settings by hand is never read or exported with.
+  render.remove('read_language');
+  if (readLanguage != null) render['read_language'] = readLanguage;
   if (steeringPreset != null) {
     const hashes = {
       'angry':

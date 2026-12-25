@@ -5,6 +5,7 @@ Feature: Export an audiobook
     Given I have a compatible voice on Windows or Android
     When I choose Export audiobook and select an EPUB
     Then I can choose where to save the audiobook
+    And the audiobook is read in the reading language
 
   @android
   Scenario: Choose a format and folder on Android
@@ -17,6 +18,7 @@ Feature: Export an audiobook
     Given Android stopped an export before the audiobook reached my folder
     When I choose Continue export with matching settings
     Then the reader reuses finished chapters and publishes the completed file
+    And the book goes on in the language it was started in
 
   @publish
   Scenario: Publish FLAC or chaptered M4B
@@ -35,6 +37,26 @@ Feature: Export an audiobook
     Given the work directory contains earlier results
     When I export after changing the model file
     Then the old chunks are not reused with the new model
+
+  @updatedModel
+  Scenario: Continue after an update of the model
+    Given I stopped an export and then updated the model to a newer version
+    When I continue the export
+    Then the book goes on with the version it was started with
+    And the reader keeps the newer version
+
+  @changedLanguage
+  Scenario: Export again in another language
+    Given I stopped an export and then chose another reading language
+    When I export the same book to the same destination
+    Then every chapter is rendered again in the language chosen now
+
+  @lacksLanguage
+  Scenario: The model cannot continue the audiobook
+    Given an unfinished export was started in a language that the loaded model does not have
+    When I choose Continue export
+    Then the reader names the language and asks for the model it was started with
+    And the unfinished export is kept
 
   @protected
   Scenario: Protect the destination

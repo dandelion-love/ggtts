@@ -83,7 +83,7 @@ int32_t ggtts_load(const char *engine, const char *model, const char *codec, con
  *                   per-user cache directory). An Android app passes its own (for example under Context.getFilesDir()).
  *   allow_download  1: download a default model file missing from the cache; 0 (the default): never download.
  * Default model files (version 3, engine "qwen3-tts"): a NULL model or codec is the pinned default ggtts-render uses
- * with no --model or --codec (the v0.0.5 talker and codec, 2.33 GB), from its cache and verified against the same
+ * with no --model or --codec (the v0.0.6 4-bit talker and codec, 1.59 GB), from its cache and verified against the same
  * sha256; a path given is used as it is. With no model and no speaker, the speaker is the default model's
  * ("hk_voice_343"). A file missing from the cache with allow_download 0 is GGTTS_ERR_ENGINE naming the file and its
  * URL; with 1 it is downloaded over HTTPS inside the call, which blocks until it is verified. */
@@ -115,7 +115,10 @@ uint32_t ggtts_abi_version(void);
 /* Version 14: this library's build, "<version> <commit>", the value a ggtts_configure report records as
  * "ggtts_build"; a host that kept a report configures again when they differ. Static UTF-8; do not free. */
 const char *ggtts_version(void);
-/* Static UTF-8 JSON listing verified installable releases; do not free. */
+/* Static UTF-8 JSON listing verified installable releases; do not free. A release that is a newer version of another
+ * one says so, for an app to offer the update:
+ *   "updates": {"id": "<the older one>", "adds": "Mandarin", "files": ["<filename>", ...], "size_bytes": 1298869504}
+ * files are the ones the update downloads, by their filename in the release's own "files". */
 const char *ggtts_model_catalog(void);
 /* Fetch a steering URL independently of a model. cache_dir may be NULL for
  * the standard cache; offline must be 0 or 1. Free *path with ggtts_string_free. */
@@ -272,9 +275,15 @@ const char *ggtts_options_schema(void);
 /* ggtts_capabilities: the capability statement of a loaded engine, as JSON in *json (free it with ggtts_string_free):
  *   {"format": "ggtts-capabilities/1", "cancellable": true, "family": "qwen3-tts", "instruction": true, "no_instruction_why": null,
  *    "steering": true, "speakers": true, "speaker_names": ["...", ...], "devices": ["cpu", "cuda"],
- *    "hooks": {"p_stop": true, "logits": true}, "step_events": true}
+ *    "hooks": {"p_stop": true, "logits": true}, "step_events": true,
+ *    "languages": [{"code": "yue", "id": 2055, "names": ["chinese"], "asked_as": ["yue", "zh"], "default": true}, ...],
+ *    "languages_missing": [{"code": "cmn", "why": "..."}], "languages_unchecked": [], "languages_defect": null}
  * speaker_names are the loaded model's (empty for an engine without speakers); no_instruction_why says why a
- * checkpoint takes no instruction, when instruction is false. A freed or unknown handle is GGTTS_ERR_HANDLE, an
+ * checkpoint takes no instruction, when instruction is false. languages are the loaded model's (empty for an engine
+ * that takes no language): asked_as are the load.language values that ask for each. languages_missing gives the reason
+ * for each value the model refuses. Offer a value in languages_unchecked: the model may have it, and asking for it
+ * checks. languages_defect says why the file's own table was not used. ggtts_model_catalog lists each release's
+ * languages under the same four keys. A freed or unknown handle is GGTTS_ERR_HANDLE, an
  * engine that is rendering GGTTS_ERR_BUSY; *json is NULL on any error. */
 int32_t ggtts_capabilities(uint64_t handle, char **json);
 /* EPUB inspect: qwen3-tts default profile and seed.

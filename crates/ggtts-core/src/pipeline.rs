@@ -95,6 +95,10 @@ pub struct RenderOptions {
     /// with one ([#1325](https://github.com/dandelion-love/ggtts/issues/1325)); unlike `load.max_audio_s`, which caps
     /// one chunk's draw and is fixed when the engine loads, it is per read.
     pub max_read_s: Option<f64>,
+    /// The language every chunk is prompted with (`render.read_language`), by its `load.language` value; `None` is the
+    /// language the engine was loaded with. It is per read, so a loaded engine reads one text in one language and the
+    /// next in another. A language the model does not have is refused before anything is drawn.
+    pub read_language: Option<String>,
     /// What a live read's opening is chosen for (#1003): the profile's [`objectives`](Profile::objectives), with
     /// `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie` over them. The planner takes the same.
     pub objectives: crate::planning::Objectives,
@@ -140,6 +144,7 @@ impl RenderOptions {
             anchor_clip: None,
             anchor_out: None,
             max_read_s: None,
+            read_language: None,
             objectives: profile.objectives,
             clock: ReadClock::default(),
         }
@@ -1064,14 +1069,15 @@ pub fn render_chunk(
     caps.check_stream_unit(&opts.stream_unit)
         .map_err(RenderError::Refused)?;
     check_contract(engine, opts)?;
-    let profile = *engine.profile();
-    let mut halves = Halves::of(engine);
     if opts.all_frame_streams() {
         return Err(RenderError::Refused(crate::options::Refusal::new(
             "render.stream_unit",
             "frame_all requires an ordered raw PCM stream",
         )));
     }
+    begin_read(engine, opts.read_language.as_deref())?;
+    let profile = *engine.profile();
+    let mut halves = Halves::of(engine);
     // A first chunk that streams by frame is drawn as render_plan would draw it; here nothing takes the pieces.
     let mut nowhere = |_: &[f32], _: u32| Ok(());
     let frame_out: Option<&mut FrameOut<'_>> =
@@ -1092,6 +1098,16 @@ pub fn render_chunk(
         frame_out,
         reference_of(&anchor),
     )
+}
+
+/// Tells the engine the language of the read about to start ([`Engine::read_in`]): [`RenderOptions::read_language`].
+/// Every way into a render calls it, after its own checks and before anything is drawn, whether or not the read gives a
+/// language: an engine keeps the last one it was told. A front end that opens files for the read calls it before it
+/// opens them, so a read refused for its language leaves them as they were.
+pub fn begin_read(engine: &mut dyn Engine, language: Option<&str>) -> Result<(), RenderError> {
+    engine
+        .read_in(language)
+        .map_err(|why| RenderError::Refused(crate::options::Refusal::new("render.read_language", why)))
 }
 
 /// Talker layer hooks on an engine that cannot take them are refused before anything is drawn.
@@ -1709,6 +1725,7 @@ pub fn render_kept_plan(
         .map_err(RenderError::Refused)?;
     check_contract(engine, opts)?;
     check_layer_hooks(engine, obs)?;
+    begin_read(engine, opts.read_language.as_deref())?;
     let profile = *engine.profile();
     let frame_next = std::cell::Cell::new(0usize);
     let frame_active = std::cell::Cell::new(false);
@@ -1886,6 +1903,7 @@ pub(crate) fn render_plan_with_offset(
     });
     let engine_anchors = engine.capabilities().chunk_reference;
     check_layer_hooks(engine, obs)?;
+    begin_read(engine, opts.read_language.as_deref())?;
     let n = chunks.len();
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
     // each piece arrives (#1003). A read returned whole, or streamed by frame, holds nothing, so its samples are

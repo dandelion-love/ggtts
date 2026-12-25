@@ -35,7 +35,7 @@
       "evidence": {
         "kind": "source",
         "path": "apps/flutter/lib/main.dart",
-        "anchor": "Future<void> _continueAndroidExport() async"
+        "anchor": "Future<void> _continueAndroidExport({bool inUse = false}) async"
       },
       "limit": "Source entry point. Background limits and notification delivery depend on the device."
     },
@@ -73,6 +73,39 @@
       "limit": "Native fixture checks model identity with a fake engine."
     },
     {
+      "id": "updatedModel",
+      "label": "Continue after an update of the model",
+      "example": "updatedModel",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/model_update_test.dart",
+        "anchor": "goes on with it after the update is taken, and the reader keeps the newer"
+      },
+      "limit": "App test with a stand-in engine and stand-in Android channels."
+    },
+    {
+      "id": "changedLanguage",
+      "label": "Export again in another language",
+      "example": "changedLanguage",
+      "evidence": {
+        "kind": "rust",
+        "path": "crates/ggtts-ffi/tests/book_language.rs",
+        "anchor": "a_book_continued_in_another_language_is_rendered_again"
+      },
+      "limit": "Native fixture with a test engine that draws other audio for each language."
+    },
+    {
+      "id": "lacksLanguage",
+      "label": "Told that the model cannot continue it",
+      "example": "lacksLanguage",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_language_export_test.dart",
+        "anchor": "Continue export goes on once a model has its language"
+      },
+      "limit": "App test with a stand-in engine and stand-in Android channels."
+    },
+    {
       "id": "protected",
       "label": "Protect the destination",
       "example": "protected",
@@ -89,6 +122,13 @@
     ["android", "Finish in background", "publish"],
     ["android", "Stop or reach background limit", "continue"],
     ["continue", "Finish", "publish"],
+    ["continue", "The model lacks its language", "lacksLanguage"],
+    ["lacksLanguage", "Load the model it was started with", "continue"],
+    ["continue", "The model was updated", "updatedModel"],
+    ["stop", "The model was updated", "updatedModel"],
+    ["updatedModel", "Finish", "publish"],
+    ["stop", "Changed reading language", "changedLanguage"],
+    ["changedLanguage", "Render again", "publish"],
     [
       "choose",
       "Windows",

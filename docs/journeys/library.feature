@@ -67,6 +67,13 @@ Feature: Keep or replay a recording
     When I choose Play
     Then the player opens its file
 
+  @language
+  Scenario: See which language a take was made in
+    Given I made a recording in one reading language and chose another
+    When I open its player or Saved reads
+    Then the language it was made in is named
+    And Render again makes a new take in the language chosen now
+
   @missing
   Scenario: Remove a missing entry
     Given the file is missing

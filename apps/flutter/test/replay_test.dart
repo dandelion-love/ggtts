@@ -14,6 +14,8 @@ Map<String, Object?> options({
   Object? seed,
   bool offline = true,
   int prebuffer = 600,
+  String? language,
+  String? readLanguage,
 }) => {
   'load_document': {
     'load': {
@@ -22,10 +24,11 @@ Map<String, Object?> options({
       'speaker': speaker,
       'offline': offline,
       'engine': 'qwen3-tts',
+      'language': ?language,
     },
   },
   'render_document': {
-    'render': {'speed': 1.0, 'seed': ?seed},
+    'render': {'speed': 1.0, 'seed': ?seed, 'read_language': ?readLanguage},
   },
   'playback_prebuffer_ms': prebuffer,
 };
@@ -165,6 +168,25 @@ void main() {
         await key('一', options(model: '/proc/self/fd/77')),
         await key('一', options()),
       );
+    });
+
+    test('another language renders anew', () async {
+      final keys = [
+        for (final language in [null, 'zh', 'yue', 'cmn'])
+          await key('一', options(language: language)),
+      ];
+      expect(keys, everyElement(isNotNull));
+      expect(keys.toSet(), hasLength(keys.length));
+      expect(await key('一', options(language: 'yue')), keys[2]);
+    });
+
+    test("another language of the read's own renders anew", () async {
+      final keys = [
+        for (final language in [null, 'yue', 'cmn'])
+          await key('一', options(readLanguage: language)),
+      ];
+      expect(keys, everyElement(isNotNull));
+      expect(keys.toSet(), hasLength(keys.length));
     });
 
     test('another model file renders anew', () async {

@@ -141,7 +141,7 @@ class Ggtts private constructor(private var handle: Long) : AutoCloseable {
          * 1.7B) throws GGTTS_ERR_ENGINE. Another engine refuses either one with GGTTS_ERR_ARG.
          *
          * The default model: for "qwen3-tts", a null [model] or [codec] is the pinned default file ggtts-render uses
-         * with no --model (the v0.0.5 4-bit talker and codec, 1.59 GB), from the cache under [cacheDir] and verified
+         * with no --model (the v0.0.6 4-bit talker and codec, 1.59 GB), from the cache under [cacheDir] and verified
          * against its sha256; a path given is used as it is. With a null [model] and [speaker], the speaker is the
          * default model's ("hk_voice_343"). [cacheDir] null is ggtts-render's cache (GGTTS_CACHE_DIR, else the
          * per-user cache directory), which an Android process does not have: an app passes its own, for example under
@@ -301,7 +301,8 @@ class Ggtts private constructor(private var handle: Long) : AutoCloseable {
     /**
      * What this engine supports, as JSON, as the library states it (the C-ABI's `ggtts_capabilities`, format
      * `ggtts-capabilities/1`): `family`, `instruction` (and `no_instruction_why`), `steering`, `speakers` and
-     * `speaker_names` (the model's speakers), `devices`, `hooks`, `step_events`, and `backend`, what the loaded engine
+     * `speaker_names` (the model's speakers), `languages`, `languages_missing`, `languages_unchecked` and
+     * `languages_defect` (what the model speaks), `devices`, `hooks`, `step_events`, and `backend`, what the loaded engine
      * runs on, the codec runtime an unnamed `load.codec_runtime` picked included (`ggml-cpu+litert-gpu-fp16`).
      */
     fun capabilities(): String = Native.capabilities(handle)

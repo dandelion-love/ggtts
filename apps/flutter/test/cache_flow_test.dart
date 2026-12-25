@@ -225,4 +225,24 @@ void main() {
       expect(find.text('Retry preparation'), findsOneWidget);
     }
   });
+
+  test('a refusal that names the older release in the cache is known too', () {
+    const older =
+        'hk-cantonese-1.7b-v0.0.5 is in the cache and can be loaded now; hk-cantonese-1.7b needs a download: ';
+    expect(isMissingCachedModel(StateError(missing)), isTrue);
+    expect(isMissingCachedModel(StateError('$older$missing')), isTrue);
+    expect(
+      isMissingCachedModel(StateError('ggtts error -3: $older$missing')),
+      isTrue,
+    );
+    for (final other in [
+      older,
+      '$older$older$missing',
+      'hk-cantonese-1.7b needs a download: $missing',
+      '$older it failed',
+      '/private/model is in the cache and can be loaded now; x needs a download: $missing',
+    ]) {
+      expect(isMissingCachedModel(other), isFalse, reason: other);
+    }
+  });
 }

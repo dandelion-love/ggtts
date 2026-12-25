@@ -27,6 +27,20 @@ class AndroidBookExportPlace {
   String get epub => '${directory.path}/book.epub';
   String get work => '${directory.path}/work';
   String output(String format) => '${directory.path}/out/audiobook.$format';
+
+  /// Removes the copy of a book whose export did not start. One with a record
+  /// or rendered chapters belongs to an unfinished export, and stays.
+  Future<void> discardUnstarted() async {
+    try {
+      if (await File('${directory.path}/${PendingBookExport.file}').exists() ||
+          await Directory(work).exists()) {
+        return;
+      }
+      await directory.delete(recursive: true);
+    } on FileSystemException {
+      // The next export of the same book uses the copy.
+    }
+  }
 }
 
 /// Where an export of the EPUB at [snapshot] works: `<root>/<sha256 prefix>/`.
@@ -59,6 +73,8 @@ class PendingBookExport {
     required this.tree,
     required this.title,
     required this.format,
+    required this.language,
+    required this.readIn,
   });
 
   final AndroidBookExportPlace place;
@@ -66,12 +82,40 @@ class PendingBookExport {
   final String title;
   final String format;
 
+  /// The `load.language` the export set for the reading language (#1391), or
+  /// null when it set none: its load then has only what the saved settings hold.
+  /// It is the engine's own code, not the name a person was shown, and alone it
+  /// does not say the language: the same code, or none, can mean another one on
+  /// another model or with other saved settings.
+  final String? language;
+
+  /// The language the person was shown when the export began, which Continue
+  /// export stays in (`continuedExport`). Null when it is not known: in a record
+  /// from before it was kept, and for a model that takes no language.
+  final String? readIn;
+
+  /// This export with [language] set in its load.
+  PendingBookExport asking(String? language) => PendingBookExport(
+    place: place,
+    tree: tree,
+    title: title,
+    format: format,
+    language: language,
+    readIn: readIn,
+  );
+
   static const file = 'pending.json';
 
   Future<void> save() async {
     final partial = File('${place.directory.path}/$file.part');
     await partial.writeAsString(
-      jsonEncode({'tree': '$tree', 'title': title, 'format': format}),
+      jsonEncode({
+        'tree': '$tree',
+        'title': title,
+        'format': format,
+        'language': ?language,
+        'read_in': ?readIn,
+      }),
     );
     await partial.rename('${place.directory.path}/$file');
   }
@@ -96,10 +140,16 @@ class PendingBookExport {
         final tree = Uri.tryParse('${body['tree']}');
         final format = body['format'];
         final title = body['title'];
+        // Absent where the export set none, and in a record from before they
+        // were kept. An unreadable one is not taken for either: the book would
+        // go on in another language.
+        final language = body['language'], readIn = body['read_in'];
         if (tree == null ||
             tree.scheme != 'content' ||
             (format != 'm4b' && format != 'flac') ||
-            title is! String) {
+            title is! String ||
+            (language != null && (language is! String || language.isEmpty)) ||
+            (readIn != null && (readIn is! String || readIn.isEmpty))) {
           continue;
         }
         final at = await record.lastModified();
@@ -110,6 +160,8 @@ class PendingBookExport {
             tree: tree,
             title: title,
             format: format as String,
+            language: language as String?,
+            readIn: readIn as String?,
           );
         }
       } on FileSystemException {
@@ -208,13 +260,16 @@ class AndroidBookExportRun {
   /// [tree] and removes the private folder. [onProgress] hears each change in
   /// chapters ready. A Stop, a pause at Android's daily limit or a failure
   /// keeps the private folder and its [PendingBookExport] record, so the next
-  /// run continues from the chunks already rendered.
+  /// run continues from the chunks already rendered. [language] and [readIn]
+  /// are that record's.
   Future<String> run({
     required Map<String, Object?> loadDocument,
     required Map<String, Object?> renderDocument,
     required Uri tree,
     required String title,
     required String format,
+    required String? language,
+    required String? readIn,
     void Function(BookExportProgress progress)? onProgress,
     void Function()? onPublishing,
   }) async {
@@ -227,6 +282,8 @@ class AndroidBookExportRun {
       tree: tree,
       title: title,
       format: format,
+      language: language,
+      readIn: readIn,
     ).save();
     final output = File(place.output(format));
     // ggtts-book never replaces a file: an output left by an earlier run that

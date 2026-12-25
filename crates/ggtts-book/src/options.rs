@@ -115,6 +115,7 @@ pub fn refusal(key: &str) -> &'static str {
             "a book keeps its narrator in its work directory (anchor.f32), so it writes no anchor file"
         }
         "render.max_read_s" => "a book renders whole chapters: cap a preview with ggtts-render or a binding",
+        "render.read_language" => "a book is read in one language, fixed when its engine loads: use --language",
         _ => "a book does not take it",
     }
 }

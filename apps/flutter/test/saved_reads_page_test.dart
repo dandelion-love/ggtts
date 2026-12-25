@@ -68,6 +68,11 @@ void main() {
     });
     final old = File(saved!.audioPath).readAsBytesSync();
     expect(old[43] & 1, 1);
+    // Dated back, so that the rewrite shows in the file's date. A look inside
+    // the file can hold it open just as the page replaces it, which Windows
+    // refuses, and the page tries only once.
+    final dated = DateTime(2020);
+    File(saved.audioPath).setLastModifiedSync(dated);
     await tester.pumpWidget(
       MaterialApp(home: SavedReadsPage(library: library)),
     );
@@ -81,7 +86,8 @@ void main() {
       );
       await tester.pump();
       final upgraded = await tester.runAsync(
-        () async => (await File(saved.audioPath).readAsBytes())[43] & 1 == 0,
+        () async =>
+            (await FileStat.stat(saved.audioPath)).modified.isAfter(dated),
       );
       if (upgraded == true && find.text('old read').evaluate().isNotEmpty) {
         break;

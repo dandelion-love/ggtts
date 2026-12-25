@@ -303,7 +303,7 @@
           "x-ggtts-phase": "load"
         },
         "language": {
-          "description": "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it (auto prompts with none); unset is zh.",
+          "description": "Qwen3-TTS only: the language the talker is prompted with; auto prompts with none, and unset is zh, the Chinese the model was trained on. The model file's own table says which languages it has. yue (Cantonese) and cmn (Mandarin) are refused by a model that does not say it speaks them; a loaded model lists its languages.",
           "enum": [
             "auto",
             "en",
@@ -315,7 +315,9 @@
             "fr",
             "es",
             "it",
-            "pt"
+            "pt",
+            "yue",
+            "cmn"
           ],
           "x-ggtts-flags": [
             "--language"
@@ -1031,6 +1033,29 @@
             "--pause-holds",
             "--no-pause-holds"
           ],
+          "x-ggtts-phase": "render"
+        },
+        "read_language": {
+          "description": "The language this read is prompted with, while the model stays loaded. It takes the values of load.language and wins over it for this read; unset is the language of the load. A language the model does not have is refused before anything is drawn. A read does not compare the model file with a release, as a load does, so yue on a file given by path may need load.language yue.",
+          "enum": [
+            "auto",
+            "en",
+            "ru",
+            "zh",
+            "ja",
+            "ko",
+            "de",
+            "fr",
+            "es",
+            "it",
+            "pt",
+            "yue",
+            "cmn"
+          ],
+          "x-ggtts-flags": [
+            "--read-language"
+          ],
+          "x-ggtts-needs": "language",
           "x-ggtts-phase": "render"
         },
         "redraw": {

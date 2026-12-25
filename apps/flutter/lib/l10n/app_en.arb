@@ -88,6 +88,18 @@
   },
   "settingsNoModels": "No matching published models.",
   "settingsMoreModels": "Show more models",
+  "settingsModelUpdate": "Newer version available: adds {adds}. {size} GB.",
+  "@settingsModelUpdate": {
+    "placeholders": {
+      "adds": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUpdateModel": "Update",
   "settingsManualModel": "Manual model files",
   "settingsManualModelHelp": "Choose your own model, codec and prepared voice",
   "settingsPreparedVoiceHelp": "Choose a prepared reference voice to use this model.",
@@ -815,6 +827,7 @@
   "readerCheckingFiles": "Checking existing model files…",
   "readerFolderIncomplete": "Some model files are missing or do not match this release.",
   "readerUseFolder": "Use existing folder",
+  "readerModelNotUpdated": "The model was not updated. Your current model is still in use.",
   "readerDownloadShared": "Choose a folder with model files or download a model.",
   "readerModelNotDownloaded": "Model not downloaded yet.",
   "readerPrepareFailedStatus": "Model preparation failed. Check the error and retry.",
@@ -1753,5 +1766,67 @@
   "readerGeneratedDefault": "Generated · default seed",
   "readerVoiceDescription": "Voice description",
   "readerVoiceDescriptionHint": "e.g. a calm, slow-speaking middle-aged man",
-  "readerNoVoiceDescription": "This model does not take a voice description, so it is not used."
+  "readerNoVoiceDescription": "This model does not take a voice description, so it is not used.",
+  "readerReadingLanguage": "Reading language",
+  "readerLanguageName": "{language, select, yue{Cantonese} cmn{Mandarin} zh{Chinese} en{English} ja{Japanese} ko{Korean} de{German} fr{French} ru{Russian} pt{Portuguese} es{Spanish} it{Italian} auto{No language set} other{{language}}}",
+  "@readerLanguageName": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLanguagesListed": "ggtts has not checked how well this model reads each language.",
+  "readerLanguageUnsaid": "This model file does not say which Chinese it speaks.",
+  "readerLanguageUnsaidStop": "This model file does not say which Chinese it speaks. Choose another language or another model.",
+  "readerLanguageUnchecked": "This looks like a published model, but ggtts has not checked the file, so it cannot say which Chinese it speaks. Pick the published model in Model settings to be sure.",
+  "readerLanguageMissing": "This model cannot read {language}. Choose another language or another model.",
+  "@readerLanguageMissing": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLanguageInNewer": "This model cannot read {language}, but its newer version can. Choose that version in Settings, or choose another language.",
+  "@readerLanguageInNewer": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerLanguageCannotTell": "This model cannot be told which language to read, so it may not read in {language}.",
+  "@readerLanguageCannotTell": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerReadAnyway": "Read anyway",
+  "readerReadIn": "Read in {language}",
+  "@readerReadIn": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerExportStartedIn": "This audiobook was started in {language}, and it cannot go on in {language} with this model. Load the model it was started with.",
+  "@readerExportStartedIn": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "readerRenderAgainIn": "Render again in {language}",
+  "@readerRenderAgainIn": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  }
 }

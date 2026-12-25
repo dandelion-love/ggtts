@@ -73,6 +73,14 @@ fn steering_prefetch_validates_inputs_and_reports_offline_misses() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// What a statement and a catalogue entry say of languages.
+const LANGUAGE_KEYS: [&str; 4] = [
+    "languages",
+    "languages_missing",
+    "languages_unchecked",
+    "languages_defect",
+];
+
 /// The statement an engine with `caps` and `speakers` must give, spelled out here rather than by the library's own
 /// function, so a field the library drops, renames or reshapes is red.
 fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
@@ -98,6 +106,11 @@ fn expected(caps: &Capabilities, speakers: &[String], backend: &str) -> Value {
         "stream_units": caps.stream_units,
         "codec_runtimes": caps.codec_runtimes,
         "backend": backend,
+        // An engine that takes no language. One that does replaces them.
+        "languages": [],
+        "languages_missing": [],
+        "languages_unchecked": [],
+        "languages_defect": serde_json::Value::Null,
     })
 }
 
@@ -158,6 +171,28 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
             release.name
         );
         assert_eq!(entry["voices"], release.speakers.len());
+        // The languages a load would state, before one: the Qwen3-TTS releases have Cantonese, and the newest 1.7B one
+        // Mandarin too.
+        let codes = |key: &str| -> Vec<&str> {
+            let list = entry[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{}: {key}", release.name));
+            list.iter().map(|l| l["code"].as_str().unwrap()).collect()
+        };
+        let (spoken, missing) = (codes("languages"), codes("languages_missing"));
+        if release.engine == "qwen3-tts" {
+            if ["hk-cantonese-1.7b", "hk-cantonese-1.7b-q8"].contains(&release.name) {
+                assert_eq!((spoken.len(), spoken[0], &missing[..]), (11, "yue", &[][..]));
+                assert!(spoken.contains(&"cmn"), "{spoken:?}");
+            } else {
+                assert_eq!((spoken.len(), spoken[0], &missing[..]), (10, "yue", &["cmn"][..]));
+            }
+            assert_eq!(entry["languages"][0]["asked_as"], json!(["yue", "zh"]));
+        } else {
+            assert!(spoken.is_empty() && missing.is_empty(), "{}", release.name);
+        }
+        assert!(codes("languages_unchecked").is_empty());
+        assert_eq!(entry.get("languages_defect"), Some(&Value::Null));
         assert_eq!(entry["default_speaker"].as_str(), release.default_speaker);
         assert_eq!(entry["default"], ggtts_models::is_picker_default(release));
         assert!(!entry["title"].as_str().unwrap().is_empty());
@@ -170,6 +205,50 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
             assert_eq!(file["size_bytes"], pinned.size);
             assert_eq!(file["sha256"], pinned.sha256);
             assert_eq!(file["licence"], pinned.licence);
+        }
+    }
+}
+
+/// #1428: a front end can offer an update from the catalogue alone, on a desktop and on Android: which release it is for,
+/// what it adds, and the one file it fetches with its size. A release that updates none has no such key.
+#[test]
+fn the_catalog_says_which_release_updates_which_and_what_that_fetches() {
+    for android_litert in [false, true] {
+        let catalog: Value = serde_json::from_str(&model_catalog_text(android_litert)).unwrap();
+        let models = catalog["models"].as_array().unwrap();
+        let updates: Vec<_> = models
+            .iter()
+            .filter_map(|m| m.get("updates").map(|u| (m["id"].as_str().unwrap(), u.clone())))
+            .collect();
+        let update = |id: &str, file: &str, size: u64| json!({"id": id, "adds": "Mandarin", "files": [file], "size_bytes": size});
+        assert_eq!(
+            updates,
+            [
+                (
+                    "hk-cantonese-1.7b",
+                    update(
+                        "hk-cantonese-1.7b-v0.0.5",
+                        "qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf",
+                        1_298_869_504
+                    )
+                ),
+                (
+                    "hk-cantonese-1.7b-q8",
+                    update(
+                        "hk-cantonese-1.7b-v0.0.5-q8",
+                        "qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf",
+                        2_042_834_176
+                    )
+                ),
+            ]
+        );
+        // Every name in it is an entry of the same catalogue: the older release, and the release's own files.
+        for (id, update) in updates {
+            assert!(models.iter().any(|m| m["id"] == update["id"]), "{update}");
+            let own = &models.iter().find(|m| m["id"] == id).unwrap()["files"];
+            for name in update["files"].as_array().unwrap() {
+                assert!(own.as_array().unwrap().iter().any(|f| f["filename"] == *name), "{name}");
+            }
         }
     }
 }
@@ -227,6 +306,65 @@ fn the_fake_engines_capabilities() {
     assert_eq!(last_error(), "");
     assert_eq!(key(), None);
     assert_eq!(ggtts_free(h), GGTTS_OK);
+}
+
+/// #1391: an engine that takes a language states each one it speaks: its code, its row, the file's names for it, every
+/// value that asks for it, and whether it is the default.
+#[test]
+fn an_engine_that_takes_a_language_states_the_ones_it_speaks() {
+    let (code, h) = load_doc(r#"{"load": {"engine": "fake-latent", "language": "yue"}}"#);
+    assert_eq!(code, GGTTS_OK, "{}", last_error());
+    let statement = capabilities(h).1.unwrap();
+    let spoken = statement["languages"].as_array().unwrap();
+    assert_eq!(spoken.len(), 12);
+    for want in [
+        json!({"code": "zh", "id": 0, "names": ["chinese"], "asked_as": ["zh"], "default": true}),
+        json!({"code": "yue", "id": 10, "names": ["cantonese"], "asked_as": ["yue"], "default": false}),
+        json!({"code": "cmn", "id": 11, "names": ["mandarin"], "asked_as": ["cmn"], "default": false}),
+    ] {
+        assert!(spoken.contains(&want), "{want} in {statement}");
+    }
+    assert_eq!(ggtts_free(h), GGTTS_OK);
+}
+
+/// #1391 AC3 through the C ABI: a released model with no Mandarin refuses it under the option's key before it opens the
+/// cache or downloads. One that has it, by name or as the default, goes on to its files (#1428).
+#[test]
+fn a_release_refuses_mandarin_before_resolving_or_downloading() {
+    let cache = std::env::temp_dir().join(format!("ggtts-ffi-mandarin-{}", std::process::id()));
+    let load = |model: Value| {
+        let mut doc = json!({"load": {"engine": "qwen3-tts", "language": "cmn", "cache_dir": cache, "offline": true}});
+        if !model.is_null() {
+            doc["load"]["model"] = model;
+        }
+        load_doc(&doc.to_string())
+    };
+    for model in [
+        "hk-cantonese-1.7b-v0.0.5",
+        "hk-cantonese-1.7b-v0.0.5-q8",
+        "hk-cantonese-0.6b",
+    ] {
+        let (code, h) = load(json!(model));
+        assert_eq!((code, h), (GGTTS_ERR_ARG, 0), "{model}: {}", last_error());
+        assert_eq!(key().as_deref(), Some("load.language"), "{model}");
+        assert!(last_error().contains("has no Mandarin"), "{model}: {}", last_error());
+        assert!(!cache.exists(), "{model}: refused before cache access");
+    }
+    for model in [json!(null), json!("hk-cantonese-1.7b"), json!("hk-cantonese-1.7b-q8")] {
+        let (code, h) = load(model.clone());
+        assert_eq!(
+            (code, h, key()),
+            (GGTTS_ERR_ENGINE, 0, None),
+            "{model}: {}",
+            last_error()
+        );
+        let missing = if ggtts_load::engines_built() {
+            "is not in the cache"
+        } else {
+            "built without the ggml feature"
+        };
+        assert!(last_error().contains(missing), "{model}: {}", last_error());
+    }
 }
 
 /// AC4 (rejection): a freed, never-loaded or zero handle is GGTTS_ERR_HANDLE, and `*json` is NULL; a NULL `json` is
@@ -396,6 +534,22 @@ fn a_qwen3_tts_models_capabilities_and_speakers() {
     // The CPU talker with the decoder an unnamed load.codec_runtime picked (#800): ggml without a LiteRT file.
     let mut expected_statement = expected(&caps, &speakers, "ggml-cpu");
     expected_statement["cancellable"] = json!(true);
+    // Which languages it lists is the file's: every value of the option but `auto` is answered or explained once.
+    let mut told: Vec<&str> = ["languages_missing", "languages_unchecked"]
+        .iter()
+        .flat_map(|k| statement[k].as_array().unwrap())
+        .map(|m| m["code"].as_str().unwrap())
+        .collect();
+    for l in statement["languages"].as_array().unwrap() {
+        told.extend(l["asked_as"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()));
+    }
+    told.sort_unstable();
+    let mut values: Vec<&str> = ggtts_core::options::LANGUAGES[1..].to_vec();
+    values.sort_unstable();
+    assert_eq!(told, values, "{statement}");
+    for key in LANGUAGE_KEYS {
+        expected_statement[key] = statement[key].clone();
+    }
     assert_eq!(statement, expected_statement);
     println!("qwen3-tts statement: {statement}");
     assert_eq!(ggtts_free(h), GGTTS_OK);

@@ -7,9 +7,9 @@
 //!     cargo test -p ggtts-ffi --features ggml --test qwen_settings -- --ignored --nocapture
 //! ```
 //!
-//! The published v0.0.5 GGUF (`jmtl/hk-cantonese-cc0-qwen3-tts-GGUF`, speakers `hk_voice_343` and `hk_voice_777`)
+//! The published v0.0.6 GGUF (`jmtl/hk-cantonese-cc0-qwen3-tts-GGUF`, speakers `hk_voice_343` and `hk_voice_777`)
 //! is such a talker. `GGTTS_BASE_TALKER`, a Qwen3-TTS Base talker GGUF, is needed by the Base test only. The
-//! default-model test needs `GGTTS_TALKER` and `GGTTS_CODEC` to be the pinned v0.0.5 files themselves (it puts them
+//! default-model test needs `GGTTS_TALKER` and `GGTTS_CODEC` to be the pinned v0.0.6 files themselves (it puts them
 //! in a cache of its own, where the library verifies their sha256). The CUDA test needs a build with the `cuda`
 //! feature and a GPU:
 //!
@@ -200,7 +200,7 @@ fn an_instruction_on_a_base_checkpoint_is_refused() {
 /// `hk_voice_343`. A given model with no speaker uses its own default, the same `hk_voice_343`, and a given codec is used as it is. Nothing is
 /// downloaded (downloading stays off).
 #[test]
-#[ignore = "needs GGTTS_TALKER and GGTTS_CODEC to be the pinned v0.0.5 talker and codec"]
+#[ignore = "needs GGTTS_TALKER and GGTTS_CODEC to be the pinned v0.0.6 talker and codec"]
 fn the_default_model_and_its_default_speaker_come_from_the_cache() {
     let (talker, codec) = (env("GGTTS_TALKER"), env("GGTTS_CODEC"));
     let root = std::env::temp_dir().join(format!("ggtts-ffi-default-model-{}", std::process::id()));
@@ -233,7 +233,7 @@ fn the_default_model_and_its_default_speaker_come_from_the_cache() {
     assert_eq!(code, GGTTS_OK, "{}", last_error());
     assert_eq!(render_once(h, "a given codec"), explicit);
 
-    // A given talker with no speaker uses the model's default, hk_voice_343 for the v0.0.5 talker: the same voice
+    // A given talker with no speaker uses the model's default, hk_voice_343 for the v0.0.6 talker: the same voice
     // as the default model. Until 2026-11-13 this failed, asking for hk_cantonese_speaker, which it does not have.
     let (code, h) = load_v3(Some(&talker), None, st);
     assert_eq!(code, GGTTS_OK, "{}", last_error());

@@ -1065,4 +1065,182 @@ void main() {
     expect(read, flow);
     expect(engineLabel('voxcpm'), 'VoxCPM');
   });
+
+  group('a newer release of the model in use', () {
+    const newer = 'hk-cantonese-1.7b', older = 'hk-cantonese-1.7b-v0.0.5';
+    PublishedModel release(String id, {ReleaseUpdate? updates}) =>
+        PublishedModel(
+          id: id,
+          title: id,
+          description: '',
+          engine: 'qwen3-tts',
+          sizeBytes: 1590020128,
+          voices: 2,
+          isDefault: id == newer,
+          updates: updates,
+        );
+    final models = [
+      release(
+        newer,
+        updates: const ReleaseUpdate(
+          id: older,
+          adds: 'Mandarin',
+          sizeBytes: 1298869504,
+        ),
+      ),
+      release(older),
+    ];
+    final offer = find.byKey(const Key('model_update'));
+
+    /// The page over [store], what it said was chosen, and whether it closed.
+    Future<({List<(String, bool)> chosen, List<bool?> closed})> open(
+      WidgetTester tester,
+      FakeStore store, {
+      bool inUse = true,
+    }) async {
+      final chosen = <(String, bool)>[], closed = <bool?>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => closed.add(
+                await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => SettingsPage(
+                      store: store,
+                      loadModels: () async => models,
+                      engines: const ['qwen3-tts', 'kitten-tts-2'],
+                      standIn: inUse ? (newer: newer, older: older) : null,
+                      onChosen: (id, {required update}) =>
+                          chosen.add((id, update)),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      return (chosen: chosen, closed: closed);
+    }
+
+    Future<void> press(WidgetTester tester, Finder button) async {
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('is offered with the size of what it downloads', (
+      tester,
+    ) async {
+      final store = FakeStore()
+        ..document = {
+          'load': {'model': newer},
+        };
+      final page = await open(tester, store);
+      expect(
+        find.text('Newer version available: adds Mandarin. 1.30 GB.'),
+        findsOneWidget,
+      );
+      expect(page.closed, isEmpty);
+      await press(tester, find.byKey(const Key('model_update_button')));
+      expect(page.chosen, [(newer, true)]);
+      expect(page.closed, [true]);
+      expect(store.document['load'], {'model': newer});
+    });
+
+    testWidgets("keeps the person's own codec, and is of the release also "
+        'after other files were typed', (tester) async {
+      const own = '/mine/codec.gguf';
+      for (final (stored, typed) in [
+        (null, false),
+        (newer, false),
+        (newer, true),
+      ]) {
+        final before = {
+          'load': {'model': ?stored, 'codec': own},
+        };
+        final store = FakeStore()
+          ..document = jsonDecode(jsonEncode(before)) as Map<String, Object?>;
+        final page = await open(tester, store);
+        expect(find.byKey(const Key('codec_path')), findsOneWidget);
+        if (typed) {
+          await press(tester, find.byKey(const Key('engine')));
+          await tester.tap(find.text('Kitten-TTS 2').last);
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('model_path')),
+            '/models/other.gguf',
+          );
+        }
+        await press(tester, find.byKey(const Key('model_update_button')));
+        expect(page.chosen, [(newer, true)], reason: '$stored $typed');
+        expect(page.closed, [true]);
+        expect(store.document, before);
+      }
+    });
+
+    testWidgets('keeps a codec that was typed just before Update', (
+      tester,
+    ) async {
+      const own = '/mine/codec.gguf';
+      final store = FakeStore()
+        ..document = {
+          'load': {'model': newer},
+        };
+      final page = await open(tester, store);
+      await press(tester, find.byKey(const Key('model_source_manual')));
+      await tester.enterText(find.byKey(const Key('codec_path')), own);
+      await press(tester, find.byKey(const Key('model_update_button')));
+      expect(page.chosen, [(newer, true)]);
+      expect(page.closed, [true]);
+      expect((store.document['load'] as Map)['codec'], own);
+    });
+
+    testWidgets('is not offered to someone who has it, or chose the older', (
+      tester,
+    ) async {
+      final page = await open(
+        tester,
+        FakeStore()
+          ..document = {
+            'load': {'model': older},
+          },
+        inUse: false,
+      );
+      expect(offer, findsNothing);
+      // Choosing it by its card is a choice too, and starts no download.
+      await press(tester, find.byKey(const Key('model_source_published')));
+      await press(tester, find.text('Save settings'));
+      expect(page.chosen, [(newer, false)]);
+    });
+
+    testWidgets('leaves the stored settings alone until it is chosen', (
+      tester,
+    ) async {
+      final store = FakeStore()
+        ..document = {
+          'load': {'model': newer, 'threads': 4},
+        };
+      final before = jsonEncode(store.document);
+      final page = await open(tester, store);
+      await press(tester, find.text('Save settings'));
+      expect(page.chosen, isEmpty);
+      expect(jsonEncode(store.document), before);
+      // Another setting saved beside it keeps the name too.
+      await press(tester, find.text('open'));
+      final threads = find.widgetWithText(
+        TextField,
+        'Threads (blank for default)',
+      );
+      await tester.ensureVisible(threads);
+      await tester.enterText(threads, '2');
+      await press(tester, find.text('Save settings'));
+      expect(page.chosen, isEmpty);
+      expect(store.document['load'], {'model': newer, 'threads': 2});
+    });
+  });
 }

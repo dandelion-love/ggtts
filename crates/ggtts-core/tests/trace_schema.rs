@@ -149,6 +149,7 @@ fn every_variant() -> Vec<Map<String, Value>> {
         ],
         instruction: Some("Speak slowly and softly.".into()),
         steer: Some(json!({"sha256": "2".repeat(64), "layers": [12, 13], "scale": 0.5})),
+        read_language: Some("cmn".into()),
         kitten_full_head: true,
         sampling: Some(
             json!({"temperature": 0.7, "top_k": 0, "subtalker_temperature": 1.1, "max_frames": 600,
@@ -172,6 +173,7 @@ fn every_variant() -> Vec<Map<String, Value>> {
         models: Vec::new(),
         instruction: None,
         steer: None,
+        read_language: None,
         kitten_full_head: false,
         sampling: None,
         units: None,

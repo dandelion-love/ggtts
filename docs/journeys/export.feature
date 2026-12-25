@@ -38,6 +38,13 @@ Feature: Export an audiobook
     When I export after changing the model file
     Then the old chunks are not reused with the new model
 
+  @updatedModel
+  Scenario: Continue after an update of the model
+    Given I stopped an export and then updated the model to a newer version
+    When I continue the export
+    Then the book goes on with the version it was started with
+    And the reader keeps the newer version
+
   @changedLanguage
   Scenario: Export again in another language
     Given I stopped an export and then chose another reading language

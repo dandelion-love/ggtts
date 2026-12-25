@@ -62,9 +62,17 @@ name as `load.model`, or as the model argument.
 **Without a network**, `hk-cantonese-1.7b` is refused when only v0.0.5 is in the cache. The message names
 `hk-cantonese-1.7b-v0.0.5`, which you can load at once.
 
+**In the reader app** nothing changes until you ask for it. After an update of the app, the reader goes on with the
+v0.0.5 files on your device, also without a network. **Settings** then shows one line with the size of the download,
+"Newer version available: adds Mandarin. 1.30 GB.", and an **Update** button. Until you press it, the app downloads
+nothing. If the download stops or fails, the reader goes on with v0.0.5. After the update both versions are in the list
+of models, and you can choose v0.0.5 again. A new installation gets v0.0.6. An unfinished audiobook goes on with the
+version it was started with, and saved reads still play.
+
 **The old file stays.** ggtts does not delete v0.0.5's talker. To free its 1.30 GB, delete the folder
 `models/90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f` in the cache. "Where the cache is", below, says
-where to find it.
+where to find it. In the reader app on Android, the file is in the folder you chose for the models, with `v0.0.5` in its
+name.
 
 A steering vector made for v0.0.5 works on v0.0.6 in the same way, because the layers it acts on are the same.
 

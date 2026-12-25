@@ -44,6 +44,38 @@ class PublishedModelFile {
   }
 }
 
+/// What a release says of the older one it replaces (#1428): a name moves to a
+/// newer release, and the older one is listed under a name of its own.
+class ReleaseUpdate {
+  const ReleaseUpdate({
+    required this.id,
+    required this.adds,
+    required this.sizeBytes,
+  });
+
+  /// The older release's name.
+  final String id;
+
+  /// What the newer one adds, in English, such as `Mandarin`.
+  final String adds;
+
+  /// The size of the files the older release does not have.
+  final int sizeBytes;
+
+  /// Null for a statement this app cannot read: the release is still offered,
+  /// but not as an update.
+  static ReleaseUpdate? parse(Object? value) => switch (value) {
+    {
+      'id': final String id,
+      'adds': final String adds,
+      'size_bytes': final int size,
+    }
+        when id.isNotEmpty && adds.isNotEmpty && size > 0 =>
+      ReleaseUpdate(id: id, adds: adds, sizeBytes: size),
+    _ => null,
+  };
+}
+
 class PublishedModel {
   const PublishedModel({
     required this.id,
@@ -58,6 +90,7 @@ class PublishedModel {
     this.files,
     this.memoryBytes,
     this.languages,
+    this.updates,
   });
   final String id, title, description, engine;
   final int sizeBytes, voices;
@@ -76,6 +109,9 @@ class PublishedModel {
   /// Null where the catalog does not state them, or states them in a form this
   /// app cannot read: the model is still offered.
   final ModelLanguages? languages;
+
+  /// The older release this one is an update of (#1428), or null.
+  final ReleaseUpdate? updates;
 
   String get details => [
     if (description.isNotEmpty) description,
@@ -107,6 +143,29 @@ PublishedModel? selectedPublishedModel(
   }
   return null;
 }
+
+/// The release [newer] is an update of, or null. An update is between two
+/// releases of one engine that a load can be given the same way.
+PublishedModel? olderRelease(
+  PublishedModel? newer,
+  List<PublishedModel> models,
+) {
+  final id = newer?.updates?.id;
+  if (id == null || id == newer!.id) return null;
+  return models
+      .where((model) => model.id == id && model.engine == newer.engine)
+      .firstOrNull;
+}
+
+/// The release that is an update of [older], or null.
+PublishedModel? newerRelease(
+  PublishedModel? older,
+  List<PublishedModel> models,
+) => older == null
+    ? null
+    : models
+          .where((model) => olderRelease(model, models)?.id == older.id)
+          .firstOrNull;
 
 List<PublishedModelFile> _parseFiles(Object? value, int totalBytes) {
   if (value is! List || value.isEmpty || value.length > 100) {
@@ -243,6 +302,7 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
             : null,
         memoryBytes: row['memory_bytes'] as int?,
         languages: ModelLanguages.parse(row),
+        updates: ReleaseUpdate.parse(row['updates']),
       ),
     );
   }

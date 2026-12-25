@@ -867,7 +867,7 @@ def engine_reads(lines) -> list[dict[str, object]]:
     return reads
 
 
-def silences(pieces: list[dict[str, object]]) -> list[float] | None:
+def silences(pieces: list[dict[str, object]], *, digits: int = 2) -> list[float] | None:
     """The silence before each piece after the first, as a listener hears it: playback starts when piece 1 arrives and
     each later piece plays at its arrival or when the one before it ends, whichever is later. Arrival is the piece's
     wall time on the phone (logcat), so time the engine spent waiting for playback counts as it did for the listener."""
@@ -876,7 +876,7 @@ def silences(pieces: list[dict[str, object]]) -> list[float] | None:
     end = pieces[0]["wall_s"] + pieces[0]["audio_s"]
     gaps = []
     for p in pieces[1:]:
-        gaps.append(round(max(0.0, p["wall_s"] - end), 2))
+        gaps.append(round(max(0.0, p["wall_s"] - end), digits))
         end = max(end, p["wall_s"]) + p["audio_s"]
     return gaps
 
@@ -933,6 +933,7 @@ def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
         read["engine"] = {
             "chunk_chars": plan,
             "pieces": len(r["pieces"]),
+            "reported_pieces": end.get("pieces"),
             "piece_wall_s": [p["wall_s"] for p in r["pieces"]],
             "piece_audio_s": [p["audio_s"] for p in r["pieces"]],
             "silences_s": silences(r["pieces"]),
@@ -1133,6 +1134,61 @@ def rtf_bar(size: int) -> float:
     return SHORT_RTF_BARS[max([n for n in listed if n <= size] or listed[:1])]
 
 
+# Playback objectives (#1003). Keep the existing release bars separate from tuning eligibility.
+LIVE_GAP_S = 0.8
+LIVE_START_S = 10.0
+
+
+def live_tuning(report: dict) -> dict:
+    """Screen a candidate before comparing throughput. One late piece can be invisible in a size median."""
+    expected = {r["label"]: (r["source"], r["size"]) for r in ladder()}
+    declared = ladder_entries(report)
+    flows = [f for f in report.get("flows", []) if isinstance(f, dict) and f.get("name") == LADDER_FLOW]
+    reads = [r for f in flows for r in f.get("reads", []) if isinstance(r, dict)]
+    problems, missing, gaps, starts = [], [], [], []
+    totals = {}
+    if len(flows) != 1 or flows[0].get("passed") is not True:
+        missing.append("expected one successful size-ladder flow")
+    sources = {r.get("label"): (r.get("source"), r["size"]) for r in declared}
+    if (len(declared) != len(expected) or sources != expected
+            or len(reads) != len(expected) or {r.get("label") for r in reads} != expected.keys()):
+        missing.append("expected one completed read of each size fixture")
+    if report_engine(report)[0] is None:
+        missing.append("mixed engine families")
+    for read in reads:
+        label = read.get("label")
+        engine = read.get("engine") or {}
+        n = engine.get("pieces")
+        walls, audio = engine.get("piece_wall_s"), engine.get("piece_audio_s")
+        first = read.get("first_audio_s")
+        if (read.get("ended") != "completed" or not engine.get("family")
+                or parse_rtf(read.get("rtf_line")) is None
+                or type(n) is not int or n < 1 or engine.get("reported_pieces") != n
+                or not isinstance(walls, list) or not isinstance(audio, list) or len(walls) != n or len(audio) != n
+                or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0 for x in [first, *walls, *audio])
+                or any(x == 0 for x in audio) or walls != sorted(walls)):
+            missing.append(f"{label}: missing or inconsistent live delivery timing")
+            continue
+        waits = silences([{"wall_s": w, "audio_s": a} for w, a in zip(walls, audio)], digits=6)
+        if label in expected:
+            totals.setdefault(expected[label][1], []).append(sum(waits))
+        gaps.extend(waits)
+        starts.append(first)
+        if max(waits, default=0) > LIVE_GAP_S:
+            problems.append(f"{label}: longest gap {max(waits):.3f} s")
+        if first > LIVE_START_S:
+            problems.append(f"{label}: first audio {first:.3f} s")
+    for size, values in sorted(totals.items()):
+        if len(values) == TEXTS_PER_SIZE and _median(values) > GAP_BAR_S:
+            problems.append(f"size {size}: median total silence {_median(values):.3f} s")
+    return {"status": "fail" if problems else "incomplete" if missing else "pass",
+            "measured": len(starts), "expected": len(expected),
+            "median_total_limit_s": GAP_BAR_S, "long_gaps": sum(g > LIVE_GAP_S for g in gaps), "max_gap_s": LIVE_GAP_S,
+            "longest_gap_s": max(gaps, default=0.0) if starts else None,
+            "max_first_audio_s": LIVE_START_S, "latest_start_s": max(starts, default=None),
+            "problems": problems + missing}
+
+
 def check_gaps(rows: list[dict[str, object]]) -> dict[str, object]:
     """The silence bar (#991): `fail` when a ladder size's median read has more than GAP_BAR_S of silence after first
     audio, summed over every gap; `incomplete` when a completed read carries no gap measurement. Blocking only when
@@ -1203,6 +1259,7 @@ def check_speed(report: dict, baselines: dict | None = None, sizes: bool = True)
                  "gap_bar_s": GAP_BAR_S, "gaps_block": GAPS_BLOCK, "sizes_fixture": SIZES_FIXTURE_NAME},
         "problems": (size_part["problems"] if size_part else []) + regress["problems"],
         "sizes": size_part["sizes"] if size_part else None,
+        "live_tuning": live_tuning(report) if sizes else None,
         "gaps": size_part["gaps"] if size_part else None,
         "order": size_part["order"] if size_part else None,
         "regressions": regress,
@@ -1223,6 +1280,13 @@ def speed_table(verdict: dict) -> str:
              f"and first audio by {b['first_audio_rise_s']:.1f} s; engine "
              f"{verdict['regressions'].get('engine') or 'not one'}; baseline: "
              f"{base or 'none stored for this phone and engine'})"]
+    tuning = verdict.get("live_tuning")
+    if tuning:
+        lines.insert(0, f"live tuning: {tuning['status']} ({tuning['measured']}/{tuning['expected']} reads, "
+                     f"{tuning['long_gaps']} gaps over {tuning['max_gap_s']} s, "
+                     f"median total silence limit {tuning['median_total_limit_s']} s per size, "
+                     f"first audio limit {tuning['max_first_audio_s']} s)")
+        lines[1:1] = [f"  tuning: {problem}" for problem in tuning["problems"]]
     def num(v, unit="", fmt="{:.2f}"):
         return "-" if v is None else fmt.format(v) + unit
 

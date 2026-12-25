@@ -1738,7 +1738,8 @@ impl Cache {
 
 /// The files a render uses: `given[i]` when it is a path, else `defaults.files[i]` from the cache, downloading what
 /// is missing first. `given` is in the order of `defaults.files`. Offline, a missing file is an error naming it and
-/// its URL, and the older release that can be loaded now, if the cache has one ([`Release::updates`]). `say` receives what is about to be downloaded, from where, how much and where it goes, before it starts.
+/// its URL, and the older release that can be loaded now, if the cache has one ([`Release::updates`]). `say` receives
+/// what is about to be downloaded, from where, how much and where it goes, before it starts.
 pub fn resolve(
     defaults: &Defaults,
     given: &[Option<PathBuf>],

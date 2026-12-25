@@ -214,7 +214,18 @@ class _SettingsPageState extends State<SettingsPage> {
           onPressed: _picking || _saving
               ? null
               : () {
-                  setState(() => _modelSource = newer.id);
+                  setState(() {
+                    if (_modelSource != 'manual' || _openedWith != 'manual') {
+                      _modelSource = newer.id;
+                      return;
+                    }
+                    // Files of the person's own beside the release: they stay,
+                    // and the name is the newer release's already.
+                    if (_model.text.trim().isNotEmpty || !newer.isDefault) {
+                      _model.text = newer.id;
+                    }
+                    if (_engine != newer.engine) _engine = null;
+                  });
                   unawaited(_save(update: true));
                 },
           child: Text(strings.settingsUpdateModel),
@@ -568,11 +579,13 @@ class _SettingsPageState extends State<SettingsPage> {
           : _modelSource == inUse?.older.id
           ? inUse!.newer
           : _models.firstWhere((m) => m.id == _modelSource);
-      final chosen =
-          selectedModel != null &&
-          selectedModel.updates != null &&
-          _modelSource == selectedModel.id &&
-          _modelSource != _openedWith;
+      final chosen = update
+          ? inUse?.newer
+          : selectedModel?.updates != null &&
+                _modelSource == selectedModel!.id &&
+                _modelSource != _openedWith
+          ? selectedModel
+          : null;
       if (selectedModel?.requiresVoice == true && _voice.text.trim().isEmpty) {
         throw FormatException(appStrings(context).settingsNeedVoice);
       }
@@ -731,7 +744,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       playbackPrebufferMs(doc);
       adaptiveBufferWait(doc);
-      if (!chosen &&
+      if (chosen == null &&
           mapEquals(previousLoad, load) &&
           mapEquals(previousOutput, output) &&
           jsonEncode(previousRender) == jsonEncode(render)) {
@@ -753,7 +766,7 @@ class _SettingsPageState extends State<SettingsPage> {
           .where((value) => value.startsWith('content://'))
           .toSet();
       await _settleDocumentGrants();
-      if (chosen) widget.onChosen?.call(selectedModel.id, update: update);
+      if (chosen != null) widget.onChosen?.call(chosen.id, update: update);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) {

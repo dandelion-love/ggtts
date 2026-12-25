@@ -325,6 +325,24 @@ class Phone extends _Device {
   static final tree = Uri.parse('content://files/tree/models');
   final _files = <String, StandIn>{};
 
+  /// The talkers in the engine's own cache in the app. The engine looks for a
+  /// release there where the load gives a codec or a voice of the person's own.
+  final engineCache = <StandIn>{};
+
+  /// The person's own files, by their address and, while open, by their path.
+  final _own = <String>{}, _ownOpen = <String>{};
+  final _ownLeases = <String, List<String>>{};
+
+  /// A file of the person's own, picked in Settings; answers its address.
+  String own(String filename) {
+    final address = 'content://files/own/$filename';
+    _own.add(address);
+    return address;
+  }
+
+  /// Whether [path] is one of the person's own files, and open.
+  bool isOwn(Object? path) => _ownOpen.contains(path);
+
   /// The names of the files looked for in the folder, and of those a download
   /// was begun for.
   final looked = <String>[], fetched = <String>[];
@@ -427,6 +445,16 @@ class Phone extends _Device {
   @override
   Map<String, Object?> engine(Map<String, Object?> document) {
     final load = document['load'] as Map;
+    if (isOwn(load['codec'])) {
+      final talker = releaseTalker(
+        load,
+        engineCache,
+        ownCodec: true,
+        download: (missing) => throw StateError('not in this test: $missing'),
+      );
+      loaded.add(talker);
+      return _loaded(talker);
+    }
     final file = at(load['model']);
     if (file == null || at(load['codec']) != codec) {
       throw StateError('no such file: ${load['model']}, ${load['codec']}');
@@ -440,7 +468,14 @@ class Phone extends _Device {
   final broken = <StandIn>{};
 
   @override
-  StandIn? exported(Map<String, Object?> load) => at(load['model']);
+  StandIn? exported(Map<String, Object?> load) => isOwn(load['codec'])
+      ? releaseTalker(
+          load,
+          engineCache,
+          ownCodec: true,
+          download: (missing) => throw StateError('not in this test: $missing'),
+        )
+      : at(load['model']);
 
   @override
   Future<Harness> start(WidgetTester tester, {String? until}) async =>
@@ -495,6 +530,23 @@ class Phone extends _Device {
             '00000000-0000-0000-0000-${'${_next++}'.padLeft(12, '0')}';
         _leases[token] = paths.values.toList();
         return {'token': token, 'paths': paths};
+      case 'openManualLease':
+        final paths = <String, String>{};
+        for (final row in values['files'] as List) {
+          if (!_own.contains(row['uri'])) {
+            throw PlatformException(code: 'shared_model_storage');
+          }
+          _ownOpen.add(
+            paths[row['role'] as String] = '/proc/self/fd/${_next++}',
+          );
+        }
+        final token =
+            '00000000-0000-0000-0002-${'${_next++}'.padLeft(12, '0')}';
+        _ownLeases[token] = paths.values.toList();
+        return {'token': token, 'paths': paths};
+      case 'releaseManualLease':
+        _ownLeases.remove(values['token'])!.forEach(_ownOpen.remove);
+        return null;
       case 'releaseLease':
         _leases.remove(values['token'])!.forEach(_open.remove);
         return null;
@@ -531,6 +583,53 @@ class Phone extends _Device {
   }
 }
 
+final _releases = {
+  plain: talker6,
+  '$plain-q8': talker6q8,
+  older: talker5,
+  '$older-q8': talker5q8,
+  'hk-cantonese-0.6b': talkerSmall,
+};
+
+/// The talker of a load by a release's name, as the engine finds it in [cache].
+/// Offline the engine refuses missing files in its own words; else [download]
+/// gets them. A codec of the person's own is not looked for.
+StandIn releaseTalker(
+  Map load,
+  Set<StandIn> cache, {
+  required bool ownCodec,
+  required void Function(List<StandIn> missing) download,
+}) {
+  final name = load['model'] as String? ?? plain;
+  final talker = _releases[name]!;
+  bool has(StandIn file) => (ownCodec && file == codec) || cache.contains(file);
+  final missing = [
+    for (final file in [talker, codec])
+      if (!has(file)) file,
+  ];
+  if (missing.isEmpty) return talker;
+  if (load['offline'] != true) {
+    download(missing);
+    return talker;
+  }
+  // With the older release it could load.
+  final kept = updatedCatalog()
+      .firstWhere((model) => model.id == name)
+      .updates
+      ?.id;
+  final usable = kept != null && has(_releases[kept]!) && has(codec);
+  throw StateError(
+    'ggtts error -3: '
+    '${usable ? '$kept is in the cache and can be loaded now; '
+              '$name needs a download: ' : ''}'
+    '${missing.map((file) => '${file.role} ${file.filename} is not in '
+        'the cache (/cache/models/${file.digest}/${file.filename}) and '
+        'offline mode does not download it from '
+        'https://example.com/${file.filename}').join('; ')}'
+    ' (downloading is off: set load.offline to false to allow it)',
+  );
+}
+
 /// A desktop, where the engine finds and downloads a release's files itself.
 class Desktop extends _Device {
   /// The files in the engine's cache, and those it downloaded.
@@ -539,19 +638,21 @@ class Desktop extends _Device {
   /// Whether a download fails, and whether it stops midway.
   bool unreachable = false, dropped = false;
 
-  static final _releases = {
-    plain: talker6,
-    '$plain-q8': talker6q8,
-    older: talker5,
-    '$older-q8': talker5q8,
-    'hk-cantonese-0.6b': talkerSmall,
-  };
+  /// The load of every model loaded, in order.
+  final loads = <Map>[];
+
+  /// A file of the person's own on the disk; answers its path.
+  String own(String filename) {
+    final file = File('${home.path}/$filename')..writeAsStringSync('own');
+    return file.path;
+  }
 
   @override
   Map<String, Object?> engine(Map<String, Object?> document) {
     final load = document['load'] as Map;
     final talker = _find(load);
     loaded.add(talker);
+    loads.add(load);
     return _loaded(talker);
   }
 
@@ -559,35 +660,11 @@ class Desktop extends _Device {
   StandIn? exported(Map<String, Object?> load) => _find(load);
 
   /// The talker of a load whose files are in the cache, or are downloaded.
-  StandIn _find(Map load) {
-    final name = load['model'] as String? ?? plain;
-    final talker = _releases[name]!;
-    final missing = [
-      for (final file in [talker, codec])
-        if (!cache.contains(file)) file,
-    ];
-    if (missing.isNotEmpty) {
-      if (load['offline'] == true) {
-        // The engine's own words, with the older release it could load.
-        final kept = updatedCatalog()
-            .firstWhere((model) => model.id == name)
-            .updates
-            ?.id;
-        final usable =
-            kept != null &&
-            cache.contains(_releases[kept]) &&
-            cache.contains(codec);
-        throw StateError(
-          'ggtts error -3: '
-          '${usable ? '$kept is in the cache and can be loaded now; '
-                    '$name needs a download: ' : ''}'
-          '${missing.map((file) => '${file.role} ${file.filename} is not in '
-              'the cache (/cache/models/${file.digest}/${file.filename}) and '
-              'offline mode does not download it from '
-              'https://example.com/${file.filename}').join('; ')}'
-          ' (downloading is off: set load.offline to false to allow it)',
-        );
-      }
+  StandIn _find(Map load) => releaseTalker(
+    load,
+    cache,
+    ownCodec: load['codec'] != null,
+    download: (missing) {
       if (unreachable) throw StateError('ggtts error -3: could not download');
       if (dropped) {
         throw const ModelDownloadInterrupted(
@@ -598,9 +675,8 @@ class Desktop extends _Device {
       }
       cache.addAll(missing);
       fetched.addAll(missing);
-    }
-    return talker;
-  }
+    },
+  );
 
   /// The book an export asks for, and the file it asks to write.
   String? book, output;

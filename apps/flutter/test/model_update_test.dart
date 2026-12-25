@@ -389,6 +389,62 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('an update fetches no faster decoder where the phone has '
+        'none, so it is the size the offer states', (tester) async {
+      final phone = Phone()
+        ..install(talker5, decoder: false)
+        ..serve([talker6, export]);
+      final harness = await phone.start(tester);
+      await _openSettings(harness);
+      await _pressUpdate(harness);
+      await _ready(harness, talker6, phone.loaded);
+      expect(phone.fetched, [talker6.filename]);
+      await phone.close();
+    });
+
+    testWidgets('that read with another model goes on with the older files '
+        'when the plain name is chosen again', (tester) async {
+      final phone = Phone()
+        ..install(talker5)
+        ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
+      var harness = await phone.start(tester);
+      expect(phone.loaded.last, talker5);
+      await _choose(harness, 'compact');
+      await _ready(harness, talkerSmall, phone.loaded);
+      await _choose(harness, 'published');
+      await _ready(harness, talker5, phone.loaded);
+      expect(phone.fetched, isEmpty);
+      await _openSettings(harness);
+      expect(_offer, findsOneWidget);
+      Navigator.of(tester.element(find.byType(SettingsPage))).pop();
+      await tester.pumpAndSettle();
+      harness = await phone.restart(tester);
+      expect(phone.loaded.last, talker5);
+      await phone.close();
+    });
+
+    testWidgets("with a codec of the person's own goes on with the older "
+        "talker in the app's cache", (tester) async {
+      final phone = Phone()..engineCache.add(talker5);
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'codec': phone.own('mine.gguf'),
+        },
+      };
+      final before = jsonEncode(phone.settings);
+      var harness = await phone.start(tester);
+      for (var start = 0; start < 2; start++) {
+        final load = await readOnce(harness);
+        expect(load['model'], older);
+        expect(phone.isOwn(load['codec']), isTrue);
+        if (start == 0) harness = await phone.restart(tester);
+      }
+      expect(phone.loaded, [talker5, talker5]);
+      expect(jsonEncode(harness.settings.value), before);
+      await phone.close();
+    });
+
     testWidgets('Optimize and the faster decoder do not fetch the newer '
         'talker', (tester) async {
       final phone = Phone()
@@ -725,6 +781,30 @@ void main() {
       },
     );
 
+    for (final (what, kept, talker) in [
+      ('goes on with the older talker', true, talker5),
+      ('goes on with the newer one where the older is gone', false, talker6),
+    ]) {
+      testWidgets("beside a codec of the person's own $what", (tester) async {
+        final phone = Phone()..engineCache.addAll([talker6, if (kept) talker5]);
+        phone.settings = {
+          'load': {
+            ...phone.settings['load'] as Map,
+            'codec': phone.own('mine.gguf'),
+          },
+        };
+        leave(phone, talker5);
+        final harness = await phone.start(tester);
+        expect(phone.loaded, [talker6]);
+        await goOn(harness, phone);
+        expect(phone.exports.last.$1, talker);
+        final load = await readOnce(harness);
+        expect(load['model'], isNull);
+        expect(phone.isOwn(load['codec']), isTrue);
+        await phone.close();
+      });
+    }
+
     testWidgets('goes on with the newer one where the older is gone', (
       tester,
     ) async {
@@ -854,6 +934,137 @@ void main() {
       }
       expect(desktop.fetched, isEmpty);
       expect(harness.settings.value, isEmpty);
+      await desktop.close();
+    });
+
+    for (final (what, own, stored) in [
+      ('a codec', 'codec', null),
+      ('a codec and the name stored', 'codec', plain),
+      ('a codec and the 8-bit name stored', 'codec', '$plain-q8'),
+      ('a prepared voice', 'voice', null),
+      ('a prepared voice and the name stored', 'voice', plain),
+    ]) {
+      testWidgets("with $what of the person's own goes on with the older "
+          'talker, and takes the update with it', (tester) async {
+        final eight = stored == '$plain-q8';
+        final (before, after) = eight
+            ? (talker5q8, talker6q8)
+            : (talker5, talker6);
+        final desktop = Desktop()
+          ..cache.addAll([before, if (own != 'codec') codec]);
+        final path = desktop.own('mine');
+        desktop
+          ..settings = {
+            'load': {own: path, 'model': ?stored},
+          }
+          ..book = '${desktop.home.path}/book.epub'
+          ..output = '${desktop.home.path}/book.m4b';
+        final saved = jsonEncode(desktop.settings);
+        var harness = await desktop.start(tester);
+        for (var start = 0; start < 2; start++) {
+          expect(desktop.loaded.last, before);
+          expect(desktop.loads.last[own], path);
+          final load = await readOnce(harness);
+          expect(load['model'], eight ? '$older-q8' : older);
+          expect(load[own], path);
+          if (start == 0) harness = await desktop.restart(tester);
+        }
+        await press(tester, find.text('Export audiobook'));
+        await harness.waitText('Audiobook exported.');
+        final (made, load) = desktop.exports.single;
+        expect(made, before);
+        expect(load[own], path);
+        expect(desktop.fetched, isEmpty);
+        expect(jsonEncode(harness.settings.value), saved);
+
+        await _openSettings(harness);
+        expect(_selected(tester), 'manual');
+        expect(_offer, findsOneWidget);
+        // Saving without a choice changes nothing.
+        await press(tester, find.text('Save settings'));
+        await _settingsClosed(harness);
+        await settle(harness);
+        expect(desktop.fetched, isEmpty);
+        // An update that fails keeps both files in use.
+        desktop.unreachable = true;
+        await _openSettings(harness);
+        await _pressUpdate(harness);
+        await harness.waitText(
+          'The model was not updated. Your current model is still in use.',
+        );
+        expect(desktop.loaded.last, before);
+        expect(jsonEncode(harness.settings.value), saved);
+        desktop.unreachable = false;
+        await _openSettings(harness);
+        await _pressUpdate(harness);
+        await _ready(harness, after, desktop.loaded);
+        expect(desktop.fetched, [after]);
+        expect(desktop.loads.last[own], path);
+        expect(jsonEncode(harness.settings.value), saved);
+        harness = await desktop.restart(tester);
+        expect(desktop.loaded.last, after);
+        expect((await readOnce(harness))[own], path);
+        await _openSettings(harness);
+        expect(_offer, findsNothing);
+        await desktop.close();
+      });
+    }
+
+    testWidgets("with a codec of the person's own keeps its pinned voices, "
+        'and is pointed to the update for Mandarin', (tester) async {
+      final desktop = Desktop()
+        ..cache.add(talker5)
+        ..pins = MemoryPinnedVoiceStore([
+          const PinnedVoice(name: 'Bright', model: plain, seed: 51),
+        ]);
+      desktop.settings = {
+        'load': {'model': plain, 'codec': desktop.own('mine')},
+      };
+      final harness = await desktop.start(tester);
+      expect(await _hasVoice(harness, 'Pinned · Bright'), isTrue);
+      await desktop.close();
+      desktop.ui.writeAsStringSync(jsonEncode({'read_language': 'cmn'}));
+      final again = await desktop.start(tester);
+      await press(tester, find.text('Speak'));
+      await settle(again);
+      expect(
+        textOf(tester, 'error')?.data,
+        contains('but its newer version can'),
+      );
+      await desktop.close();
+    });
+
+    testWidgets("with a codec of the person's own and no talker gets the "
+        'newer', (tester) async {
+      final desktop = Desktop();
+      desktop.settings = {
+        'load': {'codec': desktop.own('mine')},
+      };
+      final harness = await desktop.start(
+        tester,
+        until: 'Download missing model files',
+      );
+      expect(desktop.fetched, isEmpty);
+      await press(tester, find.text('Download missing model files'));
+      await _ready(harness, talker6, desktop.loaded);
+      expect(desktop.fetched, [talker6]);
+      await desktop.close();
+    });
+
+    testWidgets('that read with another model goes on with the older one when '
+        'the plain name is chosen again', (tester) async {
+      final desktop = Desktop()
+        ..cache.addAll([talker5, talkerSmall, codec])
+        ..settings = {
+          'load': {'model': 'hk-cantonese-0.6b'},
+        };
+      var harness = await desktop.start(tester);
+      expect(desktop.loaded.last, talkerSmall);
+      await _choose(harness, 'published');
+      await _ready(harness, talker5, desktop.loaded);
+      harness = await desktop.restart(tester);
+      expect(desktop.loaded.last, talker5);
+      expect(desktop.fetched, isEmpty);
       await desktop.close();
     });
 
@@ -994,18 +1205,27 @@ void main() {
 
     testWidgets('waits for what it knows of the older model before it '
         'chooses', (tester) async {
-      final desktop = Desktop()..cache.addAll([talker5, codec]);
-      await desktop.start(tester);
-      await desktop.close();
-      desktop.cache.add(talker6);
-      for (final ui in [true, false]) {
-        final hold = _heldFor(const Duration(milliseconds: 200));
-        desktop
-          ..holdUi = ui ? hold : null
-          ..holdCatalog = ui ? null : hold;
+      for (final own in [false, true]) {
+        final desktop = Desktop()..cache.addAll([talker5, codec]);
+        if (own) {
+          desktop.settings = {
+            'load': {'codec': desktop.own('mine')},
+          };
+        }
         await desktop.start(tester);
-        expect(desktop.loaded.toSet(), {talker5}, reason: 'ui late: $ui');
         await desktop.close();
+        desktop.cache.add(talker6);
+        for (final ui in [true, false]) {
+          final hold = _heldFor(const Duration(milliseconds: 200));
+          desktop
+            ..holdUi = ui ? hold : null
+            ..holdCatalog = ui ? null : hold;
+          await desktop.start(tester);
+          expect(desktop.loaded.toSet(), {
+            talker5,
+          }, reason: 'own codec: $own, ui late: $ui');
+          await desktop.close();
+        }
       }
     });
 

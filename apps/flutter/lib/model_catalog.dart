@@ -126,18 +126,32 @@ PublishedModel? selectedPublishedModel(
   Map<String, Object?> settings,
   List<PublishedModel> models,
 ) {
+  final model = namedRelease(settings, models);
+  final load = settings['load'] as Map? ?? const {};
+  return model == null ||
+          load['codec'] != null ||
+          (load['voice'] != null && !model.requiresVoice)
+      ? null
+      : model;
+}
+
+/// The release whose talker [settings] load: the one they name, or the default
+/// where they name none. A codec or a voice file of the person's own does not
+/// change that, so it is this that says what a name means here (#1428).
+PublishedModel? namedRelease(
+  Map<String, Object?> settings,
+  List<PublishedModel> models,
+) {
   final raw = settings['load'];
   if (raw != null && raw is! Map) return null;
   final load = raw as Map? ?? const {};
-  if (load['codec'] != null) return null;
   final selected = load['model'];
   final engine = load['engine'];
   for (final model in models) {
     if ((selected == null || selected == ''
             ? model.isDefault
             : selected == model.id) &&
-        (engine == null || engine == 'auto' || engine == model.engine) &&
-        (load['voice'] == null || model.requiresVoice)) {
+        (engine == null || engine == 'auto' || engine == model.engine)) {
       return model;
     }
   }

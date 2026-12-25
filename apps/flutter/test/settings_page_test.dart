@@ -1109,6 +1109,7 @@ void main() {
                     builder: (_) => SettingsPage(
                       store: store,
                       loadModels: () async => models,
+                      engines: const ['qwen3-tts', 'kitten-tts-2'],
                       standIn: inUse ? (newer: newer, older: older) : null,
                       onChosen: (id, {required update}) =>
                           chosen.add((id, update)),
@@ -1149,6 +1150,37 @@ void main() {
       expect(page.chosen, [(newer, true)]);
       expect(page.closed, [true]);
       expect(store.document['load'], {'model': newer});
+    });
+
+    testWidgets("keeps the person's own codec, and is of the release also "
+        'after other files were typed', (tester) async {
+      const own = '/mine/codec.gguf';
+      for (final (stored, typed) in [
+        (null, false),
+        (newer, false),
+        (newer, true),
+      ]) {
+        final before = {
+          'load': {'model': ?stored, 'codec': own},
+        };
+        final store = FakeStore()
+          ..document = jsonDecode(jsonEncode(before)) as Map<String, Object?>;
+        final page = await open(tester, store);
+        expect(find.byKey(const Key('codec_path')), findsOneWidget);
+        if (typed) {
+          await press(tester, find.byKey(const Key('engine')));
+          await tester.tap(find.text('Kitten-TTS 2').last);
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('model_path')),
+            '/models/other.gguf',
+          );
+        }
+        await press(tester, find.byKey(const Key('model_update_button')));
+        expect(page.chosen, [(newer, true)], reason: '$stored $typed');
+        expect(page.closed, [true]);
+        expect(store.document, before);
+      }
     });
 
     testWidgets('is not offered to someone who has it, or chose the older', (

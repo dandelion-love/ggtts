@@ -2306,7 +2306,7 @@ class _ReadPageState extends State<ReadPage>
     schema: _schema,
     capabilities: _caps,
     published: _selectedPublishedModel?.languages,
-    newer: newerRelease(_selectedPublishedModel, _catalog)?.languages,
+    newer: newerRelease(_namedRelease, _catalog)?.languages,
     saved: savedLoadLanguage(_settings),
     choice: _languageChoice,
   );
@@ -2622,10 +2622,12 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// The model in use: the catalog release, or the files' path.
-  String? get _modelInUse {
-    final published = _selectedPublishedModel?.id;
+  String? get _modelInUse => _modelOf(_settings);
+
+  String? _modelOf(Map<String, Object?> settings) {
+    final published = selectedPublishedModel(settings, _catalog)?.id;
     if (published != null) return published;
-    final load = _settings['load'];
+    final load = settings['load'];
     final model = load is Map ? load['model'] : null;
     return model is String && model.isNotEmpty ? model : null;
   }
@@ -2633,8 +2635,11 @@ class _ReadPageState extends State<ReadPage>
   /// The model a pin belongs to. A release and the one it updates have the same
   /// voices, so a pin belongs to both. It is kept under the newer one's name,
   /// which was the older one's when it was made (#1428).
-  String? get _pinModel =>
-      newerRelease(_selectedPublishedModel, _catalog)?.id ?? _modelInUse;
+  String? get _pinModel {
+    final model = _modelOf(_saved);
+    final release = _catalog.where((row) => row.id == model).firstOrNull;
+    return newerRelease(release, _catalog)?.id ?? model;
+  }
 
   Future<void> _loadPins() async {
     try {
@@ -3001,7 +3006,7 @@ class _ReadPageState extends State<ReadPage>
   Map<String, Object?> get _settings {
     final older = _standIn?.older;
     return older == null ||
-            selectedPublishedModel(_saved, _catalog)?.id != _standIn!.newer ||
+            namedRelease(_saved, _catalog)?.id != _standIn!.newer ||
             !_catalog.any((model) => model.id == older)
         ? _saved
         : withModel(_saved, older);
@@ -4488,7 +4493,7 @@ class _ReadPageState extends State<ReadPage>
   /// [work], a book's work folder, and may still be here (#1428). A book begun
   /// with one release goes on with it.
   Future<PublishedModel?> _releaseThatBegan(String work) async {
-    final current = _selectedPublishedModel;
+    final current = _namedRelease;
     final other =
         olderRelease(current, _catalog) ?? newerRelease(current, _catalog);
     if (other == null || (_sharedInstall && _sharedModelLoad == null)) {
@@ -4501,7 +4506,9 @@ class _ReadPageState extends State<ReadPage>
         )) {
       return null;
     }
-    if (!_sharedInstall) return other;
+    // Off the shared folder, and beside a codec or a voice of the person's own,
+    // the engine finds the talker itself.
+    if (!_sharedInstall || _selectedPublishedModel == null) return other;
     final inventory = await (await _sharedInventoryStore()).load();
     final tree = inventory.preferredTree;
     return tree == null || inventory.documentsFor(tree, other) == null
@@ -4693,11 +4700,12 @@ class _ReadPageState extends State<ReadPage>
         .catchError((Object _) {});
   }
 
-  /// Loads the model of [document] off a shared folder, and answers with the
-  /// document it was loaded by.
+  /// Loads the model of [document], and answers with the document it was loaded
+  /// by.
   ///
-  /// There the engine finds a release's files itself, so whether they are there
-  /// is learnt by asking it. A name that has moved to a newer release goes on
+  /// Where [document] names a release, and not files from a shared folder, the
+  /// engine finds the release's files itself, so whether they are there is
+  /// learnt by asking it. A codec or a voice of the person's own stays as it is. A name that has moved to a newer release goes on
   /// with the older one where only that is in the cache, or where the person had
   /// it already (#1428). Nothing is downloaded but the release that is named.
   Future<(Map<String, Object?>, Map<String, Object?>)> _loadRelease(
@@ -4705,7 +4713,7 @@ class _ReadPageState extends State<ReadPage>
     void Function(String) onProgress, {
     required bool offline,
   }) async {
-    var named = selectedPublishedModel(document, _catalog);
+    var named = namedRelease(document, _catalog);
     // Null when its files are not in the cache.
     Future<(Map<String, Object?>, Map<String, Object?>)?> inPlace(
       String older,
@@ -4740,7 +4748,7 @@ class _ReadPageState extends State<ReadPage>
       if (!offline || wanted || !isMissingCachedModel(error)) rethrow;
       await _catalogLoad;
       if (_prepareStopped || !mounted) rethrow;
-      named = selectedPublishedModel(document, _catalog);
+      named = namedRelease(document, _catalog);
       final older = olderRelease(named, _catalog)?.id;
       final loaded = older == null || older == kept
           ? null
@@ -4876,8 +4884,7 @@ class _ReadPageState extends State<ReadPage>
         await Future.any([loading, _readerUiLoad]);
       }
       if (_kept.isNotEmpty) await _catalogLoad;
-      if (olderRelease(selectedPublishedModel(settings, _catalog), _catalog) !=
-          null) {
+      if (olderRelease(namedRelease(settings, _catalog), _catalog) != null) {
         await _readerUiLoad;
       }
       _toKeep = null;
@@ -4885,7 +4892,7 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           _saved = settings;
           _settingsKnown = true;
-          final named = selectedPublishedModel(settings, _catalog)?.id;
+          final named = namedRelease(settings, _catalog)?.id;
           final kept = _kept[named];
           _standIn = kept == null || _wanted == named
               ? null
@@ -4961,15 +4968,11 @@ class _ReadPageState extends State<ReadPage>
         if (_prepareStopped || !mounted) return;
       }
       final Map<String, Object?> result;
-      if (_sharedInstall) {
-        result = await _loadDocument(document, onProgress);
-      } else {
-        (document, result) = await _loadRelease(
-          document,
-          onProgress,
-          offline: offline,
-        );
-      }
+      (document, result) = await _loadRelease(
+        document,
+        onProgress,
+        offline: offline,
+      );
       if (!mounted) return;
       if (_prepareStopped) {
         setState(() => _status = 'Model preparation stopped.');
@@ -6262,6 +6265,10 @@ class _ReadPageState extends State<ReadPage>
 
   PublishedModel? get _selectedPublishedModel =>
       selectedPublishedModel(_settings, _catalog);
+
+  /// The release whose talker is in use, also beside a codec or a voice file of
+  /// the person's own.
+  PublishedModel? get _namedRelease => namedRelease(_settings, _catalog);
 
   bool get _presetsAvailable {
     return _schema != null &&
@@ -8869,6 +8876,7 @@ class _ReadPageState extends State<ReadPage>
     _epubGeneration++;
     // The release the person chose there, and whether to update to it at once.
     ({String id, bool update})? chosen;
+    final before = _namedRelease;
     try {
       final store = await widget.openSettingsStore();
       if (!mounted) return;
@@ -8919,7 +8927,17 @@ class _ReadPageState extends State<ReadPage>
           if (mounted) setState(() => _busy = false);
         }
         if (!mounted) return;
-        _wanted = chosen?.id;
+        // Chosen in place of the release it updates, it alone is meant. Chosen
+        // after another model, its name means what it does when the app starts:
+        // the older release, where the person has that one (#1428).
+        final replaced = _catalog
+            .where((model) => model.id == chosen?.id)
+            .firstOrNull
+            ?.updates
+            ?.id;
+        _wanted = chosen?.update == true || replaced == before?.id
+            ? chosen?.id
+            : null;
         await (chosen?.update == true
             ? _takeUpdate()
             : _prepare(offline: true));

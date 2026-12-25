@@ -8,7 +8,7 @@ After [Speak or Render](reader.md), play the finished recording, **Save read** t
 | Eligible saved match | Reuse the file | Generate silently |
 | No eligible match | Generate and play | Generate silently |
 
-To hear a particular take, open Saved reads and press Play there. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
+To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
 <!-- journey:start -->
 
@@ -25,6 +25,7 @@ flowchart TD
   step_save["Save to the library"]
   step_savedReplay["Speak after saving"]
   step_play["Play from Saved reads"]
+  step_language["See its language"]
   step_missing["Remove a missing entry"]
   step_remove["Delete a saved recording"]
   step_savedFinish["Finish a saved replay"]
@@ -34,6 +35,8 @@ flowchart TD
   step_pending -->|Render| step_render
   step_match -->|Stop then Render| step_render
   step_render -->|Complete| step_pending
+  step_pending -->|Look at its player| step_language
+  step_language -->|Render again| step_render
   step_match -->|Cannot play| step_fallback
   step_fallback -->|Complete| step_pending
   step_pending -->|Reopen| step_recover
@@ -59,19 +62,20 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Finish a recording | — | [Finish a recording](library.feature#L4) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L19) | — |
-| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1883) | — |
-| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1883) | — |
-| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1855) | — |
+| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1884) | — |
+| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1884) | — |
+| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1856) | — |
 | Reopen pending reads | — | [Reopen pending reads](library.feature#L28) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L117) | — |
 | Discard pending audio | — | [Discard pending audio](library.feature#L34) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L70) | — |
-| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2107) | — |
-| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1920) | — |
-| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L64) — Playback call only. Audible output unverified. | — |
-| Remove a missing entry | — | [Remove a missing entry](library.feature#L71) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L13) | — |
-| Delete a saved recording | — | [Delete a saved recording](library.feature#L77) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L179) — Control visibility only. No deletion observation here. | — |
-| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1969) | — |
-| Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L256) | — |
-| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L83) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2025) | — |
+| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2108) | — |
+| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1921) | — |
+| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L66) — Playback call only. Audible output unverified. | — |
+| See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L296) — The app test uses a stand-in engine and player. | — |
+| Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L13) | — |
+| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L194) — Control visibility only. No deletion observation here. | — |
+| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1970) | — |
+| Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L266) | — |
+| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L90) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2026) | — |
 
 [Journey source](library.json) · [How to update](README.md)
 

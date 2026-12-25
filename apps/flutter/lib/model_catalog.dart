@@ -1,6 +1,7 @@
 import 'dart:isolate';
 
 import 'ggtts.dart';
+import 'read_language.dart';
 
 /// The engine can identify a release but does not provide verified file pins.
 class PublishedModelFilesUnavailable implements Exception {
@@ -56,6 +57,7 @@ class PublishedModel {
     this.defaultSpeaker,
     this.files,
     this.memoryBytes,
+    this.languages,
   });
   final String id, title, description, engine;
   final int sizeBytes, voices;
@@ -69,6 +71,11 @@ class PublishedModel {
   /// The memory a load of this release needs, as the engine's catalog states
   /// it (`memory_bytes`); null where the catalog does not state it.
   final int? memoryBytes;
+
+  /// The languages the release speaks (#1391), before anything is installed.
+  /// Null where the catalog does not state them, or states them in a form this
+  /// app cannot read: the model is still offered.
+  final ModelLanguages? languages;
 
   String get details => [
     if (description.isNotEmpty) description,
@@ -235,6 +242,7 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
             ? _parseFiles(row['files'], row['size_bytes'] as int)
             : null,
         memoryBytes: row['memory_bytes'] as int?,
+        languages: ModelLanguages.parse(row),
       ),
     );
   }

@@ -1409,6 +1409,8 @@ jobs:
           # How a live read ends on the page, and its move controls (#1397).
           flutter test --no-pub test/live_read_status_test.dart test/live_seek_test.dart
           flutter test --no-pub test/read_control_integration_test.dart --plain-name "#1397"
+          # The reading language: the list, what is sent and refused, exports, saved reads and their labels (#1391).
+          flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook

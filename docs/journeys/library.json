@@ -98,6 +98,17 @@
       "limit": "Playback call only. Audible output unverified."
     },
     {
+      "id": "language",
+      "label": "See its language",
+      "example": "language",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_language_label_test.dart",
+        "anchor": "Render again records and names the language chosen now"
+      },
+      "limit": "The app test uses a stand-in engine and player."
+    },
+    {
       "id": "missing",
       "label": "Remove a missing entry",
       "example": "missing",
@@ -169,6 +180,16 @@
       "render",
       "Complete",
       "pending"
+    ],
+    [
+      "pending",
+      "Look at its player",
+      "language"
+    ],
+    [
+      "language",
+      "Render again",
+      "render"
     ],
     [
       "match",

@@ -67,6 +67,8 @@ import 'book_chapter_view.dart';
 import 'resident_model.dart';
 import 'shared_engine_session.dart';
 import 'audio_drain.dart';
+import 'read_language.dart';
+import 'read_language_view.dart';
 import 'read_options.dart';
 import 'read_control_gate.dart';
 import 'read_worker_outcome.dart';
@@ -1651,6 +1653,7 @@ class ReadPage extends StatefulWidget {
     this.offlineBookInspector,
     this.bookExportNotice,
     this.pendingExportForTesting,
+    this.androidExportForTesting = false,
     this.systemEngine,
     this.replayPlayerForTesting,
     this.openReaderUi,
@@ -1747,6 +1750,11 @@ class ReadPage extends StatefulWidget {
   /// An Android export left to continue, as if found at start; it offers
   /// Continue export on any platform, so a test can run the Android path.
   final PendingBookExport? pendingExportForTesting;
+
+  /// Exports as on Android, on any platform: the book is picked, kept and
+  /// published through the app's platform channels.
+  @visibleForTesting
+  final bool androidExportForTesting;
 
   /// Android's text-to-speech side of the app; a test passes its own.
   @visibleForTesting
@@ -2226,20 +2234,138 @@ class _ReadPageState extends State<ReadPage>
         ? ReaderUiPreferences(open)
         : DisplayLanguageScope.maybeOf(context)?.ui ??
               ReaderUiPreferences(displaySettingsStore);
-    _loadPlayerCollapsed();
+    _readerUiLoad = _loadReaderUi();
   }
 
-  /// The play area's one-row choice (#1388), kept in the reader's UI preferences.
-  Future<void> _loadPlayerCollapsed() async {
+  /// The reader's UI preferences: the play area's one-row choice (#1388) and
+  /// the reading language (#1391).
+  Future<void> _loadReaderUi() async {
+    var ui = const <String, Object?>{};
     try {
-      final ui = await _readerUi!.load();
-      if (ui['player_collapsed'] == true && mounted) {
-        setState(() => _playerCollapsed = true);
-      }
+      ui = await _readerUi!.load();
     } catch (_) {
-      // Unreadable preferences leave the play area expanded.
+      // Unreadable preferences leave the play area expanded and no language
+      // chosen.
+    }
+    if (!mounted) return;
+    setState(() {
+      if (ui['player_collapsed'] == true) _playerCollapsed = true;
+      _languageChoice = storedReadLanguage(ui[readLanguagePreference]);
+      _languageKnown = true;
+    });
+  }
+
+  /// The language the person chose, for every read (#1391). Null: none chosen.
+  String? _languageChoice;
+
+  /// The stored choice has been looked for. A read waits for it, so one asked
+  /// for at once is not made in another language.
+  bool _languageKnown = false;
+  late Future<void> _readerUiLoad;
+
+  /// The catalogue on its way, or null: it names what a release speaks, so a
+  /// read or an export waits for it too.
+  Future<void>? _catalogLoad;
+
+  bool get _languageSettled => _languageKnown && _catalogLoad == null;
+  Future<void> _settleLanguage() async {
+    await _readerUiLoad;
+    await _catalogLoad;
+  }
+
+  /// The person chose Read anyway, with this model and for this choice: a
+  /// change of either ends it.
+  ({String? model})? _languageWaived;
+
+  /// The last read or export that did not start for its language, while its
+  /// message shows, and how to ask for it again.
+  ({LanguageStop stop, String error, VoidCallback again})? _languageRefusal;
+  final _languageControl = GlobalKey(), _languageActions = GlobalKey();
+  final _errorCard = GlobalKey();
+
+  ReadLanguage get _language => readLanguageOf(
+    schema: _schema,
+    capabilities: _caps,
+    published: _selectedPublishedModel?.languages,
+    saved: savedLoadLanguage(_settings),
+    choice: _languageChoice,
+  );
+
+  void _chooseLanguage(String? code) {
+    setState(() {
+      if (_shownLanguageRefusal != null) _error = null;
+      _languageChoice = code;
+      _languageWaived = null;
+    });
+    // A failed save leaves the choice for this session only.
+    _readerUi!.update({readLanguagePreference: code}).catchError((Object _) {});
+  }
+
+  /// [stop], unless the person chose to read with this model anyway.
+  LanguageStop? _standing(LanguageStop? stop) =>
+      stop != null && stop.mayGoOn && _languageWaived != null ? null : stop;
+
+  /// Says why a read or an export did not start. One the person cannot pass is
+  /// settled in the voice panel, by another language or another model: the panel
+  /// opens and focus mode ends.
+  void _refuseLanguage(LanguageStop stop, VoidCallback again) {
+    setState(() {
+      _error = stop.text(
+        lookupAppLocalizations(DisplayLanguage.english.locale),
+      );
+      _languageRefusal = (stop: stop, error: _error!, again: again);
+      if (!stop.mayGoOn) {
+        _modelExpanded = true;
+        _focusMode = false;
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (stop.mayGoOn) {
+        _bringIntoView(_languageActions);
+      } else {
+        _bringIntoView(_languageControl);
+        _bringIntoView(_errorCard);
+      }
+    });
+  }
+
+  /// Scrolls no further than it takes to show [key] whole or, where it is too
+  /// tall, from its start.
+  void _bringIntoView(GlobalKey key) {
+    for (final policy in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      final at = key.currentContext;
+      if (at != null) Scrollable.ensureVisible(at, alignmentPolicy: policy);
     }
   }
+
+  /// The language refusal on screen: another error since then replaces it.
+  LanguageStop? get _shownLanguageRefusal =>
+      _error != null && _languageRefusal?.error == _error
+      ? _languageRefusal!.stop
+      : null;
+
+  /// What went wrong, in the display language.
+  String _shownError(AppLocalizations strings) =>
+      _shownLanguageRefusal?.text(strings) ?? _readerMessage(strings, _error!);
+
+  /// Read anyway and Cancel, under a refusal the person may pass.
+  Widget? get _languageRefusalActions => _shownLanguageRefusal?.mayGoOn != true
+      ? null
+      : LanguageStopActions(
+          key: _languageActions,
+          onReadAnyway: () {
+            setState(() {
+              _error = null;
+              _languageWaived = (model: _pinModel);
+            });
+            _languageRefusal!.again();
+          },
+          onCancel: () => setState(() => _error = null),
+        );
 
   void _setPlayerCollapsed(bool collapsed) {
     // Expanding removes the row, and with it the slider a finger may hold.
@@ -2278,6 +2404,10 @@ class _ReadPageState extends State<ReadPage>
 
   /// The last Speak replayed saved audio; offers Render again.
   bool _replayed = false;
+
+  /// The language of the last read, made or replayed, and of the one that runs
+  /// now. Null: it names none.
+  String? _replayedLanguage, _readingLanguage;
   bool? _preparedOffline;
   String _status = 'Prepare the model to get started.';
 
@@ -2524,12 +2654,18 @@ class _ReadPageState extends State<ReadPage>
       hasSchemaOption(_schema!, 'render', 'max_read_s');
 
   /// Roll, then hear a few seconds of the new voice when nothing reads.
-  void _rollAndPreview() {
+  Future<void> _rollAndPreview() async {
     if (_busy) return;
     _rollSeed();
-    if (_previewAvailable) {
-      unawaited(_speak(previewText: appStrings(context).readerPreviewSentence));
-    }
+    if (!_previewAvailable) return;
+    if (!_languageSettled) await _settleLanguage();
+    if (!mounted) return;
+    final sentence = previewSentence(
+      _language,
+      choice: _languageChoice,
+      unchosen: appStrings(context).readerPreviewSentence,
+    );
+    if (sentence != null) await _speak(previewText: sentence);
   }
 
   void _choosePinned(PinnedVoice pin) => setState(() {
@@ -2816,11 +2952,13 @@ class _ReadPageState extends State<ReadPage>
   List<PublishedModel> _catalog = legacyModels;
   SavedReads? _library;
   String? _pendingToken;
-  ({String token, String path})? _completedRead;
+  ({String token, String path, String? language})? _completedRead;
   var _completedPlayer = GlobalKey<CompletedReadPlayerState>();
 
-  void _selectCompletedRead(String token, String path) {
-    final next = (token: token, path: path);
+  /// Shows the player of a finished read, made in [language]. A read that ends
+  /// early leaves the one before it here, so it does not follow the last read's.
+  void _selectCompletedRead(String token, String path, String? language) {
+    final next = (token: token, path: path, language: language);
     if (_completedRead == next) return;
     _completedPlayer = GlobalKey<CompletedReadPlayerState>();
     _completedRead = next;
@@ -3169,11 +3307,18 @@ class _ReadPageState extends State<ReadPage>
                     key: _completedPlayer,
                     createAudio: widget.completedAudioForTesting,
                     path: completed.path,
+                    language: completed.language,
                     enabled: showCompleted,
                     trailing: [if (!narrow) ...unsaved, expand],
                   ),
                 ),
-              if (!showCompleted) otherRow,
+              if (!showCompleted) ...[
+                // As above a finished read, so the row keeps its height when
+                // the read ends.
+                if (_readingLanguage case final language?)
+                  ReadInLanguage(language),
+                otherRow,
+              ],
               if (narrow && unsaved.isNotEmpty)
                 Row(
                   key: const Key('collapsed_unsaved_line'),
@@ -3205,13 +3350,21 @@ class _ReadPageState extends State<ReadPage>
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      _readerMessage(strings, _error!),
+                      _shownError(strings),
                       key: const Key('collapsed_error'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      // A language refusal says what to do: it is not cut.
+                      maxLines: _shownLanguageRefusal == null ? 2 : null,
+                      overflow: _shownLanguageRefusal == null
+                          ? TextOverflow.ellipsis
+                          : null,
                       style: small?.copyWith(color: colors.error),
                     ),
                   ),
+                ),
+              if (_languageRefusalActions case final actions?)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: actions,
                 ),
             ],
           ),
@@ -3345,24 +3498,28 @@ class _ReadPageState extends State<ReadPage>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_completedRead case (token: _, path: final path))
+                      if (_completedRead case final read?)
                         Offstage(
                           offstage: _busy || _benchmarking,
                           child: CompletedReadPlayer(
                             key: _completedPlayer,
                             createAudio: widget.completedAudioForTesting,
-                            path: path,
+                            path: read.path,
+                            language: read.language,
                             enabled: !_busy && !_benchmarking,
                           ),
                         ),
                       if (_error != null)
                         Text(
-                          _error!,
+                          _shownLanguageRefusal?.text(strings) ?? _error!,
                           key: const Key('focus_error'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: _shownLanguageRefusal == null ? 2 : null,
+                          overflow: _shownLanguageRefusal == null
+                              ? TextOverflow.ellipsis
+                              : null,
                           style: type.bodySmall?.copyWith(color: colors.error),
                         ),
+                      ?_languageRefusalActions,
                       Row(
                         children: [
                           bar,
@@ -3411,18 +3568,17 @@ class _ReadPageState extends State<ReadPage>
     _refreshPending();
     unawaited(_readKeptProfile());
     _pendingExport = widget.pendingExportForTesting;
-    if (Platform.isAndroid) unawaited(_loadPendingExport());
+    if (_exportsAsAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
-      unawaited(
-        (widget.loadCatalogOverride ?? loadPublishedModels)()
-            .then((models) {
-              if (mounted) setState(() => _catalog = models);
-            })
-            .catchError((Object _) {
-              /* keep the compatible default */
-            }),
-      );
+      _catalogLoad = (widget.loadCatalogOverride ?? loadPublishedModels)()
+          .then((models) {
+            if (mounted) setState(() => _catalog = models);
+          })
+          .catchError((Object _) {
+            /* keep the compatible default */
+          })
+          .whenComplete(() => _catalogLoad = null);
     }
     if (const bool.fromEnvironment('GGTTS_DIAGNOSTICS') &&
         (Platform.isLinux ||
@@ -4519,6 +4675,7 @@ class _ReadPageState extends State<ReadPage>
         final setAside = cloneChoice.setAside;
         final restored = cloneChoice.restored;
         if (_pinned != null && _pinned!.model != _pinModel) _pinned = null;
+        if (_languageWaived?.model != _pinModel) _languageWaived = null;
         _status = setAside != null
             ? 'Model ready. ${setAside.name} is a ${engineLabel(_cloneEngine)} voice, so this model reads with its default voice.'
             : restored != null
@@ -4732,6 +4889,7 @@ class _ReadPageState extends State<ReadPage>
     String? cache, {
     required String steering,
     required String? speaker,
+    required String? readLanguage,
   }) {
     final load = composeLoadDocument(
       _settings,
@@ -4755,6 +4913,7 @@ class _ReadPageState extends State<ReadPage>
           _schema != null && hasSchemaOption(_schema!, 'render', 'stream_unit'),
       readSeed: _seedAvailable ? _readSeed : null,
       instruction: _readDescription,
+      readLanguage: readLanguage,
     );
     matchPreparedOffline(load, render, _preparedOffline);
     return (load, render);
@@ -4767,13 +4926,14 @@ class _ReadPageState extends State<ReadPage>
         : await widget.readDirectory!(),
   );
 
-  /// The narrator the reader kept for [book] under its current settings
-  /// (#1328), or null: on an engine that anchors a read with no voice, an
-  /// export of the book starts from it (#1354).
+  /// The narrator the reader kept for [book] under its current settings and in
+  /// [language] (#1328), or null: on an engine that anchors a read with no
+  /// voice, an export of the book starts from it (#1354).
   Future<String?> _keptBookNarrator(
     String epubPath,
     String? cache,
     Map<String, Object?> exportRender,
+    String? language,
   ) async {
     if (!readAnchors(_caps, exportRender)) return null;
     final inspect =
@@ -4786,6 +4946,7 @@ class _ReadPageState extends State<ReadPage>
       cache,
       steering: _steering.text,
       speaker: _speaker,
+      readLanguage: language,
     );
     final path = await bookAnchorPath(
       library: await _readLibrary(),
@@ -4803,8 +4964,9 @@ class _ReadPageState extends State<ReadPage>
     String epubPath,
     String? cache,
     Map<String, Object?> render,
+    String? language,
   ) async {
-    final narrator = await _keptBookNarrator(epubPath, cache, render);
+    final narrator = await _keptBookNarrator(epubPath, cache, render, language);
     if (narrator == null) return render;
     return {
       ...render,
@@ -4815,9 +4977,14 @@ class _ReadPageState extends State<ReadPage>
   /// The load and render documents an offline book export uses, on every
   /// platform: the reader's settings, its model and voice, chunk streaming, no
   /// short opening chunk and the book's own seeds.
+  ///
+  /// [language] is what a read would send for the reading language (#1391). A
+  /// book has one language, its load's, so it is set there, over a saved one.
+  /// Null leaves the load as the saved settings make it.
   (Map<String, Object?>, Map<String, Object?>) _offlineExportDocuments(
-    String? cache,
-  ) {
+    String? cache, {
+    required String? language,
+  }) {
     final load = composeLoadDocument(
       _settings,
       cache,
@@ -4830,6 +4997,7 @@ class _ReadPageState extends State<ReadPage>
     } else if (_speaker == null) {
       (load['load'] as Map).remove('speaker');
     }
+    if (language != null) (load['load'] as Map)['language'] = language;
     _applyClone(load);
     final render = renderOptions(
       saved: _settings,
@@ -4889,10 +5057,15 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  bool get _exportsAsAndroid =>
+      Platform.isAndroid || widget.androidExportForTesting;
+
   /// Android (#1350): the same ggtts-book export as Windows, worked in private
   /// storage keyed by the book so Stop or a killed app resumes, and published
-  /// into a folder picked with the system picker.
-  Future<void> _exportAndroidBook() async {
+  /// into a folder picked with the system picker. [kept] is a book already
+  /// picked, which is not asked for again.
+  Future<void> _exportAndroidBook([AndroidBookExportPlace? kept]) async {
+    if (_busy) return;
     const picker = MethodChannel('ggtts/epub_picker');
     final before = _statusLine;
     setState(() {
@@ -4903,25 +5076,34 @@ class _ReadPageState extends State<ReadPage>
     });
     String? handle;
     PendingBookExport? chosen;
+    var place = kept;
     try {
-      final picked = await picker.invokeMapMethod<String, Object?>('pick');
-      if (picked == null || !mounted) return;
-      handle = picked['handle'] as String;
-      final root = _androidExportRoot(await readAppSupportDirectory());
-      final place = await keepEpubForExport(picked['path'] as String, root);
-      await picker.invokeMethod<bool>('release', {'handle': handle});
-      handle = null;
-      if (!mounted) return;
+      if (place == null) {
+        final picked = await picker.invokeMapMethod<String, Object?>('pick');
+        if (picked == null || !mounted) return;
+        handle = picked['handle'] as String;
+        final root = _androidExportRoot(await readAppSupportDirectory());
+        place = await keepEpubForExport(picked['path'] as String, root);
+        await picker.invokeMethod<bool>('release', {'handle': handle});
+        handle = null;
+        if (!mounted) return;
+      }
+      final language = await _exportLanguage(() => _exportAndroidBook(place));
+      if (language == null || !mounted) return;
       final format = await _chooseExportFormat();
       if (format == null || !mounted) return;
       final tree = await _pickSharedFolder();
       if (tree == null || !mounted) return;
-      final book = await AndroidEpubInspection().inspect(place.epub);
+      final inspect =
+          widget.offlineBookInspector ?? AndroidEpubInspection().inspect;
+      final book = await inspect(place.epub);
       chosen = PendingBookExport(
         place: place,
         tree: tree,
         title: book.title,
         format: format,
+        language: language.send,
+        readIn: language.shown,
       );
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -4932,6 +5114,10 @@ class _ReadPageState extends State<ReadPage>
         } catch (_) {
           // The snapshot is in the app's cache; it goes with it.
         }
+      }
+      // Read anyway goes on with the copy.
+      if (chosen == null && _shownLanguageRefusal?.mayGoOn != true) {
+        await place?.discardUnstarted();
       }
       if (mounted && chosen == null) {
         setState(() {
@@ -4944,16 +5130,33 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// Continue export (#1351): the export not yet published, with the book,
-  /// folder and format it was started with, from the chunks already rendered.
+  /// folder, format and language it was started with, from the chunks already
+  /// rendered. The reading language chosen since does not change it (#1391).
+  /// On a model that cannot go on in it nothing starts, and the reader keeps
+  /// its model.
   Future<void> _continueAndroidExport() async {
+    if (_busy) return;
+    if (!_languageSettled) await _settleLanguage();
     final pending = _pendingExport;
-    if (_busy || pending == null) return;
+    if (!mounted || _busy || pending == null) return;
+    final (:send, :stop) = continuedExport(
+      schema: _schema,
+      capabilities: _caps,
+      published: _selectedPublishedModel?.languages,
+      saved: savedLoadLanguage(_settings),
+      started: pending.language,
+      readIn: pending.readIn,
+    );
+    if (stop != null) {
+      _refuseLanguage(stop, () => unawaited(_continueAndroidExport()));
+      return;
+    }
     final before = _statusLine;
     setState(() {
       _busy = true;
       _error = null;
     });
-    await _runAndroidExport(pending, before);
+    await _runAndroidExport(pending.asking(send), before);
   }
 
   /// The status line and whether it is a work outcome, as one value.
@@ -4977,8 +5180,16 @@ class _ReadPageState extends State<ReadPage>
     try {
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, plain) = _offlineExportDocuments(cache);
-      final render = await _narratedExport(export.place.epub, cache, plain);
+      final (load, plain) = _offlineExportDocuments(
+        cache,
+        language: export.language,
+      );
+      final render = await _narratedExport(
+        export.place.epub,
+        cache,
+        plain,
+        export.language,
+      );
       if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
@@ -5015,6 +5226,8 @@ class _ReadPageState extends State<ReadPage>
               tree: export.tree,
               title: export.title,
               format: export.format,
+              language: export.language,
+              readIn: export.readIn,
               onProgress: (progress) {
                 unawaited(
                   notice.progress(
@@ -5076,9 +5289,32 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
-  Future<void> _exportOfflineBook() async {
+  /// The language of an export of the book just picked (#1391): what a read
+  /// would be made in, by the same answer. Null when a read would not start
+  /// either; the reader then says why, and [again] goes on after Read anyway.
+  Future<ReadLanguage?> _exportLanguage(Future<void> Function() again) async {
+    if (!_languageSettled) await _settleLanguage();
+    if (!mounted) return null;
+    final language = _language;
+    final stop = _standing(language.stop);
+    if (stop == null) return language;
+    _refuseLanguage(stop, () => unawaited(again()));
+    return null;
+  }
+
+  Future<String?> _pickExportBook() async => (await openFile(
+    acceptedTypeGroups: [
+      XTypeGroup(
+        label: appStrings(context).readerEpubFile,
+        extensions: ['epub'],
+      ),
+    ],
+  ))?.path;
+
+  /// [picked] is a book already picked, which is not asked for again.
+  Future<void> _exportOfflineBook([String? picked]) async {
     if (_busy) return;
-    if (Platform.isAndroid && widget.offlineBookPicker == null) {
+    if (_exportsAsAndroid && widget.offlineBookPicker == null) {
       return _exportAndroidBook();
     }
     final before = _statusLine;
@@ -5090,17 +5326,13 @@ class _ReadPageState extends State<ReadPage>
       _workStatus = false;
     });
     try {
-      final bookPath = widget.offlineBookPicker == null
-          ? (await openFile(
-              acceptedTypeGroups: [
-                XTypeGroup(
-                  label: appStrings(context).readerEpubFile,
-                  extensions: ['epub'],
-                ),
-              ],
-            ))?.path
-          : await widget.offlineBookPicker!();
+      final bookPath =
+          picked ?? await (widget.offlineBookPicker ?? _pickExportBook)();
       if (bookPath == null || !mounted) return;
+      final language = await _exportLanguage(
+        () => _exportOfflineBook(bookPath),
+      );
+      if (language == null || !mounted) return;
       final selected = widget.offlineSavePicker == null
           ? (await getSaveLocation(
               suggestedName: 'audiobook.flac',
@@ -5125,8 +5357,16 @@ class _ReadPageState extends State<ReadPage>
       }
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, plain) = _offlineExportDocuments(cache);
-      final render = await _narratedExport(bookPath, cache, plain);
+      final (load, plain) = _offlineExportDocuments(
+        cache,
+        language: language.send,
+      );
+      final render = await _narratedExport(
+        bookPath,
+        cache,
+        plain,
+        language.send,
+      );
       if (!mounted) return;
       // Release the resident reader before loading a second model for export.
       await _resident.invalidate();
@@ -5698,6 +5938,8 @@ class _ReadPageState extends State<ReadPage>
         }
         return;
       }
+      // The read is in the stored language, so it waits for that (#1391).
+      if (!_languageSettled && mounted) await _settleLanguage();
     } on PlatformException catch (error) {
       if (mounted) {
         setState(() {
@@ -5737,6 +5979,23 @@ class _ReadPageState extends State<ReadPage>
     if (_steeringPreset != null && !_presetsAvailable) {
       setState(
         () => _error = 'These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.',
+      );
+      return;
+    }
+    // A benchmark reads its own fixed text, in the language of the load.
+    final language = benchmarkText == null ? _language : const ReadLanguage();
+    final languageStop = _standing(language.stop);
+    if (languageStop != null) {
+      _refuseLanguage(
+        languageStop,
+        () => unawaited(
+          _speak(
+            observeEvidence: observeEvidence,
+            renderAgain: renderAgain,
+            silent: silent,
+            previewText: previewText,
+          ),
+        ),
       );
       return;
     }
@@ -5794,6 +6053,7 @@ class _ReadPageState extends State<ReadPage>
       _silentGenerationMs = _silentAudioMs = null;
       _silentPieces = 0;
       _replayed = false;
+      _replayedLanguage = _readingLanguage = language.shown;
       // Earlier completed reads remain in the library until explicitly managed.
       _pendingToken = null;
       _error = null;
@@ -5917,6 +6177,7 @@ class _ReadPageState extends State<ReadPage>
         cache,
         steering: steering,
         speaker: speaker,
+        readLanguage: language.send,
       );
       // A preview of a rolled voice (#1325) reads at most a few seconds.
       if (previewText != null) {
@@ -5932,6 +6193,7 @@ class _ReadPageState extends State<ReadPage>
         'load_document': load,
         'render_document': render,
         'playback_prebuffer_ms': prebufferMs,
+        readLanguageOption: ?language.shown,
         if (!silent && adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
         if (adaptive && _adaptiveOpening != null)
@@ -6037,7 +6299,11 @@ class _ReadPageState extends State<ReadPage>
                 _queueReadId == queueReadId &&
                 _readCompleted &&
                 benchmarkText == null) {
-              _selectCompletedRead(saved.token, saved.audioPath);
+              _selectCompletedRead(
+                saved.token,
+                saved.audioPath,
+                language.shown,
+              );
             }
             return;
           }
@@ -6927,7 +7193,9 @@ class _ReadPageState extends State<ReadPage>
                 completed: library.completedPending,
                 isCurrent: isCurrent,
               );
-              if (path != null && isCurrent()) _selectCompletedRead(kept, path);
+              if (path != null && isCurrent()) {
+                _selectCompletedRead(kept, path, language.shown);
+              }
               // A book keeps the first narrator one of its chapters set, for
               // every other chapter (#1328).
               final set = path == null ? null : await anchorBeside(path);
@@ -7002,6 +7270,7 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) {
         setState(() {
           _busy = false;
+          _readingLanguage = null;
           if (restart) _chapter = restartChapter;
           if (completedStatus != null) _status = completedStatus;
           _audioReady = false;
@@ -7951,8 +8220,8 @@ class _ReadPageState extends State<ReadPage>
       if (_diagnostics != null) _diagnosticSaved = published;
       if (mounted) {
         setState(() {
-          if (_completedRead?.token == token) {
-            _selectCompletedRead(token, published.audioPath);
+          if (_completedRead case final read? when read.token == token) {
+            _selectCompletedRead(token, published.audioPath, read.language);
           }
           _pendingToken = null;
           _status = 'Read saved.';
@@ -8053,7 +8322,13 @@ class _ReadPageState extends State<ReadPage>
     if (!mounted || _completedRead != source) return;
     for (final read in saved) {
       if (read.id == source.token && !read.invalid && !read.missing) {
-        setState(() => _selectCompletedRead(source.token, read.audioPath));
+        setState(
+          () => _selectCompletedRead(
+            source.token,
+            read.audioPath,
+            source.language,
+          ),
+        );
         return;
       }
     }
@@ -8282,6 +8557,8 @@ class _ReadPageState extends State<ReadPage>
         : _status == 'Model ready.'
         ? strings.readerReady
         : strings.readerModelReadyCompact;
+    final language = _language;
+    final renderAgainIn = language.renderAgainIn(_replayedLanguage);
     final canCollapseModel =
         widget.collapseModelWhenReady && _caps != null && !_preparing;
     final modelCollapsed = canCollapseModel && !_modelExpanded;
@@ -8290,28 +8567,27 @@ class _ReadPageState extends State<ReadPage>
       children: [
         Icon(Icons.check_circle_outline, color: colors.onSurfaceVariant),
         const SizedBox(width: 12),
-        Flexible(
-          child: Text(
-            [
-              if (_caps?['family'] case final String family) family,
-              _selectedPublishedModel?.title ?? strings.readerCustomModel,
-            ].join(' · '),
-            style: type.titleSmall,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+        Expanded(
+          child: FoldedModelText(
+            title: Text(
+              [
+                if (_caps?['family'] case final String family) family,
+                _selectedPublishedModel?.title ?? strings.readerCustomModel,
+              ].join(' · '),
+              style: type.titleSmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            state: Text(
+              modelStatus,
+              key: const Key('model_state'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            language: language.folded,
           ),
         ),
-        Text(' · ', style: type.bodyMedium),
-        Flexible(
-          child: Text(
-            modelStatus,
-            key: const Key('model_state'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ),
-        const Spacer(),
         IconButton(
           key: const Key('model_expand'),
           tooltip: strings.readerShowModel,
@@ -8622,7 +8898,15 @@ class _ReadPageState extends State<ReadPage>
                                                       )
                                                     : null,
                                                 child: Text(
-                                                  strings.readerRenderAgain,
+                                                  renderAgainIn == null
+                                                      ? strings
+                                                            .readerRenderAgain
+                                                      : strings.readerRenderAgainIn(
+                                                          strings
+                                                              .readerLanguageName(
+                                                                renderAgainIn,
+                                                              ),
+                                                        ),
                                                 ),
                                               ),
                                             if (_pendingToken != null &&
@@ -8789,17 +9073,15 @@ class _ReadPageState extends State<ReadPage>
                                           ],
                                         ),
                                       ),
-                                      if (_completedRead case (
-                                        token: _,
-                                        path: final path,
-                                      ))
+                                      if (_completedRead case final read?)
                                         Offstage(
                                           offstage: _busy || _benchmarking,
                                           child: CompletedReadPlayer(
                                             key: _completedPlayer,
                                             createAudio:
                                                 widget.completedAudioForTesting,
-                                            path: path,
+                                            path: read.path,
+                                            language: read.language,
                                             enabled: !_busy && !_benchmarking,
                                           ),
                                         ),
@@ -8930,6 +9212,7 @@ class _ReadPageState extends State<ReadPage>
                                       ],
                                       if (_error != null)
                                         Card(
+                                          key: _errorCard,
                                           color: Theme.of(context)
                                               .colorScheme
                                               .errorContainer,
@@ -8975,15 +9258,13 @@ class _ReadPageState extends State<ReadPage>
                                                         container: true,
                                                         liveRegion: true,
                                                         child: Text(
-                                                          _readerMessage(
-                                                            strings,
-                                                            _error!,
-                                                          ),
+                                                          _shownError(strings),
                                                           key: const Key(
                                                             'error',
                                                           ),
                                                         ),
                                                       ),
+                                                      ?_languageRefusalActions,
                                                       if (_errorDetails !=
                                                               null &&
                                                           _error ==
@@ -9093,34 +9374,20 @@ class _ReadPageState extends State<ReadPage>
                                     if (modelCollapsed)
                                       modelLine
                                     else ...[
-                                      LayoutBuilder(
-                                        builder: (context, constraints) {
-                                          if (constraints.maxWidth /
-                                                  MediaQuery.textScalerOf(
-                                                    context,
-                                                  ).scale(1) >=
-                                              650) {
-                                            return Row(
-                                              children: [
-                                                Expanded(child: modelSummary),
-                                                const SizedBox(width: 16),
-                                                SizedBox(
-                                                  width: 220,
-                                                  child: voiceControl,
-                                                ),
-                                              ],
-                                            );
-                                          }
-                                          return Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              modelSummary,
-                                              const SizedBox(height: 16),
-                                              voiceControl,
-                                            ],
-                                          );
-                                        },
+                                      ModelControls(
+                                        summary: modelSummary,
+                                        voice: voiceControl,
+                                        language: language.selectable
+                                            ? ReaderLanguagePicker(
+                                                key: _languageControl,
+                                                language: language,
+                                                enabled:
+                                                    _languageKnown &&
+                                                    !_busy &&
+                                                    !_benchmarking,
+                                                onChoose: _chooseLanguage,
+                                              )
+                                            : null,
                                       ),
                                       if (_caps != null && _seedAvailable)
                                         _seedRow(context),
@@ -9449,7 +9716,7 @@ class _ReadPageState extends State<ReadPage>
                                       ),
                                     if (_pendingExport != null &&
                                         _offlineExport == null &&
-                                        (Platform.isAndroid ||
+                                        (_exportsAsAndroid ||
                                             widget.pendingExportForTesting !=
                                                 null))
                                       OutlinedButton.icon(

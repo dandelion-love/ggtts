@@ -19,6 +19,7 @@ import 'package:ggtts_app/narrators.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/offline_book_export.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
@@ -4098,6 +4099,8 @@ void main() {
             tree: Uri.parse('content://test/tree'),
             title: 'Test book',
             format: 'flac',
+            language: null,
+            readIn: null,
           ),
         );
         try {
@@ -4166,6 +4169,9 @@ class Harness {
   final Directory root;
   late File readerUiFile;
 
+  /// The engine settings the page loads and saves.
+  late MemoryReaderSettings settings;
+
   /// Holds an online prepare until completed (see `whilePreparing`).
   Completer<void>? prepareGate;
   final ReceivePort inbox;
@@ -4225,6 +4231,10 @@ class Harness {
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
     PendingBookExport? pendingExport,
+
+    /// Exports as on Android; the test answers the platform's channels.
+    bool androidExport = false,
+    Future<Uri?> Function()? sharedFolderPicker,
     Future<String?> Function()? offlineSavePicker,
     OfflineBookExport Function()? offlineExportFactory,
     Future<ImportedBook> Function(String path)? offlineBookInspector,
@@ -4238,6 +4248,13 @@ class Harness {
     bool throughReadApp = false,
     Size? viewSize,
     double textScale = 1,
+
+    /// What a prepare of a load document states, in place of the stand-in's:
+    /// a `schema` and `capabilities`.
+    Map<String, Object?> Function(Map<String, Object?> document)? model,
+    Map<String, Object?>? savedSettings,
+    FutureOr<List<PublishedModel>>? catalog,
+    bool collapseModelWhenReady = false,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -4295,27 +4312,28 @@ class Harness {
                 anchoring: anchoring,
               )
             : makeFakeRender(eventPort));
-    final choiceStore = MemoryReaderSettings(
-      // A pin needs a model to belong to; a replay key needs model files
-      // that exist, so a read that replays names none.
-      seedSalt || pinnedVoices != null
-          ? {
-              'load': {'model': '/models/fixture'},
-            }
-          : playbackPrebufferMs != null
-          ? {
-              'output': {'playback_prebuffer_ms': playbackPrebufferMs},
-            }
-          : frameCapable
-          ? {
-              'render': {'seed': 42},
-              'output': {'stream': 'levelled', 'stream_level_seconds': 2},
-            }
-          : unsupportedSavedFrame
-          ? {
-              'render': {'stream_unit': 'frame'},
-            }
-          : {},
+    final choiceStore = harness.settings = MemoryReaderSettings(
+      savedSettings ??
+          // A pin needs a model to belong to; a replay key needs model files
+          // that exist, so a read that replays names none.
+          (seedSalt || pinnedVoices != null
+              ? {
+                  'load': {'model': '/models/fixture'},
+                }
+              : playbackPrebufferMs != null
+              ? {
+                  'output': {'playback_prebuffer_ms': playbackPrebufferMs},
+                }
+              : frameCapable
+              ? {
+                  'render': {'seed': 42},
+                  'output': {'stream': 'levelled', 'stream_level_seconds': 2},
+                }
+              : unsupportedSavedFrame
+              ? {
+                  'render': {'stream_unit': 'frame'},
+                }
+              : {}),
     );
     if (viewSize != null) {
       tester.view.physicalSize = viewSize;
@@ -4334,6 +4352,8 @@ class Harness {
           ? throw StateError(
               'ggtts error -3: talker test.gguf is not in the cache (/cache/test.gguf) and offline mode does not download it from https://example.test/test.gguf',
             )
+          : model != null
+          ? model(doc)
           : {
               'stream_evidence': follow || followGeneration || followHandoff,
               'schema':
@@ -4381,7 +4401,8 @@ class Harness {
             },
     ).$2;
     final page = ReadPage(
-      collapseModelWhenReady: false,
+      collapseModelWhenReady: collapseModelWhenReady,
+      loadCatalogOverride: catalog == null ? null : () async => catalog,
       completedAudioForTesting: completedAudio,
       // Through ReadApp the page finds the app's preferences itself.
       openReaderUi: throughReadApp
@@ -4402,6 +4423,8 @@ class Harness {
       offlineExportEnabledOverride: offlineExportEnabled,
       offlineBookPicker: offlineBookPicker,
       pendingExportForTesting: pendingExport,
+      androidExportForTesting: androidExport,
+      sharedFolderPicker: sharedFolderPicker,
       offlineSavePicker: offlineSavePicker,
       offlineExportFactory: offlineExportFactory,
       offlineBookInspector: offlineBookInspector,

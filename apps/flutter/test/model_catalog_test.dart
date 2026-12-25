@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/model_catalog.dart';
 
+import 'support/model_languages.dart';
+
 void main() {
   Map<String, Object?> row(String id, {bool isDefault = false}) => {
     'id': id,
@@ -222,4 +224,31 @@ void main() {
       );
     },
   );
+
+  test('reads the languages a release speaks, and offers it without them', () {
+    final models = parseModelCatalog(
+      catalog([
+        {...row('one', isDefault: true), ...released},
+        row('older'),
+        {
+          ...row('unreadable'),
+          'languages': [
+            {'code': 7},
+          ],
+        },
+        {...row('one-voice'), 'languages': <Object?>[]},
+      ]),
+    );
+    expect(models.map((m) => m.id), [
+      'one',
+      'older',
+      'unreadable',
+      'one-voice',
+    ]);
+    expect(models.first.languages!.spoken.first.code, 'yue');
+    expect(models.first.languages!.missing, {'cmn'});
+    expect(models[1].languages, isNull);
+    expect(models[2].languages, isNull);
+    expect(models[3].languages!.spoken, isEmpty);
+  });
 }

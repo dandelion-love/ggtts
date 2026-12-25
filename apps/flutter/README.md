@@ -4,7 +4,7 @@
 
 Install the Flutter APK on Android or extract the Flutter x64 ZIP on Windows. Model files are separate.
 In **Settings**, choose a model and save. Download its files or, on Android, select a folder that already contains them.
-Once the model is ready, expand the model row to see the voice controls.
+Once the model is ready, expand the model row to see the voice controls and the reading language.
 
 | Read a passage | Focus on a chapter |
 | --- | --- |

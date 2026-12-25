@@ -4,6 +4,8 @@ A Hong Kong Cantonese reader wants to check how a passage sounds. They can liste
 
 **Speak** starts audio as the reader generates it. With an eligible [saved or pending match](library.md), Speak replays the most recently completed take. Saving it keeps it eligible. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
 
+**Reading language**, beside the voice, lists the languages the model’s file declares. A file that declares none is listed with Chinese, and with a language you had already chosen or set that ggtts can still ask it for. ggtts has not checked how well a model reads each language. The choice stays when you change the model or restart the reader. If the model does not have the chosen language, the reader says so and makes no audio. If you have chosen a language and the model takes none, the reader asks before it reads. **Roll** plays its preview in Cantonese, Mandarin, English, or the Chinese of a file that does not say which one it speaks. If you have chosen another language, it changes the voice and plays nothing. Where the model takes a language, the finished read’s player and [Saved reads](library.md) name the one it was made in, and an [exported audiobook](export.md) is read in the chosen language too. The [language table](../options.md#what-each-language-value-means) shows what the downloadable models take.
+
 <!-- journey:start -->
 
 ## Journey through Reader
@@ -21,6 +23,9 @@ flowchart TD
   step_play["Play, pause, seek or skip 10 s"]
   step_failure["Generation failed"]
   step_language["Switch language while paused"]
+  step_readingLanguage["Choose the reading language"]
+  step_lacksLanguage["Told that the model cannot read it"]
+  step_readAnyway["Asked before reading"]
   step_input -->|Speak without a match| step_speak
   step_input -->|Speak with saved match| step_reuse
   step_reuse -->|Finish| step_completedSpeak
@@ -39,6 +44,14 @@ flowchart TD
   step_failure -->|Try again| step_input
   step_play -->|Pause and switch language| step_language
   step_language -->|Resume| step_play
+  step_input -->|Pick another language| step_readingLanguage
+  step_readingLanguage -->|Speak| step_speak
+  step_readingLanguage -->|Render| step_render
+  step_readingLanguage -->|The model lacks it| step_lacksLanguage
+  step_lacksLanguage -->|Choose another language or model| step_readingLanguage
+  step_readingLanguage -->|The model takes no language| step_readAnyway
+  step_readAnyway -->|Read anyway| step_speak
+  step_readAnyway -->|Cancel| step_input
 ```
 
 Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
@@ -47,8 +60,8 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | --- | --- | --- | --- | --- |
 | Choose how to listen | [Enter text](../../apps/widgetbook/lib/reader.g.dart#L7) | [Choose how to hear a passage](reader.feature#L10) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L84) | [Simulation](../images/reader.png) [origin](../../apps/flutter/test/support/capture_reader.dart) |
 | Hear speech as it arrives | [Speak live](../../apps/widgetbook/lib/reader.g.dart#L8) | [Listen to a new passage immediately](reader.feature#L15) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L137) | [Simulation](reader-speak-live.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
-| Replay matching saved audio | — | [Speak again after saving](reader.feature#L21) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1920) | — |
-| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a pending match](reader.feature#L28) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1883) — The app test seeds an exact pending match. The preview simulates generation. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
+| Replay matching saved audio | — | [Speak again after saving](reader.feature#L21) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1921) | — |
+| Generate without sound | [Render silently](../../apps/widgetbook/lib/reader.g.dart#L9) | [Prepare quietly even with a pending match](reader.feature#L28) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1884) — The app test seeds an exact pending match. The preview simulates generation. | [Simulation](reader-render-silently.png) [origin](../../apps/widgetbook/lib/reader_preview.dart) |
 | Live read finished | [Completed Speak](../../apps/widgetbook/lib/reader.g.dart#L10) | [Review a phrase after Speak](reader.feature#L57) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-speak-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
 | Recording ready | [Completed Render](../../apps/widgetbook/lib/reader.g.dart#L11) | [Review a phrase after Render](reader.feature#L58) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-idle.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
 | Discard partial audio | [Stop and recover](../../apps/widgetbook/lib/reader.g.dart#L12) | [Cancel an unfinished recording](reader.feature#L35) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L214) | — |
@@ -56,6 +69,9 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | Play, pause, seek or skip 10 s | — | [Return to the start of a paused recording](reader.feature#L61) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
 | Generation failed | — | [Recover from a failed generation](reader.feature#L40) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L323) | — |
 | Switch language while paused | — | [Change the interface language while paused](reader.feature#L74) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L54) | [Tab S9](../android/data/language-tabs9-v1.0.12/hong-kong-paused.png) [origin](../android/data/language-tabs9-v1.0.12/README.md) |
+| Choose the reading language | — | [Read in another language the model has](reader.feature#L82) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L243) — The app test uses a stand-in engine. | — |
+| Told that the model cannot read it | — | [The model cannot read the chosen language](reader.feature#L90) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L647) | — |
+| Asked before reading | — | [The model cannot be told a language](reader.feature#L98) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L472) | — |
 
 [Journey source](reader.json) · [How to update](README.md)
 
@@ -68,6 +84,8 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | <img src="../images/reader.png" width="300" alt="Speak and Render below a pasted passage"> | <img src="../images/reader-focus.png" width="300" alt="Chapter text and a simulated highlight in focus mode"> |
 
 These [reader previews](../../apps/flutter/README.md#refresh-the-reader-screenshots) use simulated model and book data. The full-screen control hides the model and settings panels. See [reading a book](books.md) to select chapters.
+
+The screenshots were taken before the reading language was added.
 
 The [Galaxy Z Fold5](../images/app-fold5.png) and [Galaxy Tab S9](../images/app-s9.png) story screenshots from December 2026 show an earlier reader layout. They document those individual reads.
 

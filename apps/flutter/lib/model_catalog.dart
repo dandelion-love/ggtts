@@ -127,9 +127,9 @@ PublishedModel? selectedPublishedModel(
   List<PublishedModel> models,
 ) {
   final model = namedRelease(settings, models);
+  if (model == null) return null;
   final load = settings['load'] as Map? ?? const {};
-  return model == null ||
-          load['codec'] != null ||
+  return load['codec'] != null ||
           (load['voice'] != null && !model.requiresVoice)
       ? null
       : model;

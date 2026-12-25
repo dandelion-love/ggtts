@@ -4705,9 +4705,10 @@ class _ReadPageState extends State<ReadPage>
   ///
   /// Where [document] names a release, and not files from a shared folder, the
   /// engine finds the release's files itself, so whether they are there is
-  /// learnt by asking it. A codec or a voice of the person's own stays as it is. A name that has moved to a newer release goes on
-  /// with the older one where only that is in the cache, or where the person had
-  /// it already (#1428). Nothing is downloaded but the release that is named.
+  /// learnt by asking it. A codec or a voice of the person's own stays as it is.
+  /// A name that has moved to a newer release goes on with the older one where
+  /// only that is in the cache, or where the person had it already (#1428).
+  /// Nothing is downloaded but the release that is named.
   Future<(Map<String, Object?>, Map<String, Object?>)> _loadRelease(
     Map<String, Object?> document,
     void Function(String) onProgress, {

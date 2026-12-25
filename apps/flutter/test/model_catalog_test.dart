@@ -74,6 +74,28 @@ void main() {
         }, models),
         isNull,
       );
+      expect(selectedPublishedModel({'load': 'damaged'}, models), isNull);
+      // Files beside the talker do not change which release is named.
+      for (final own in ['codec', 'voice']) {
+        expect(
+          namedRelease({
+            'load': {own: '/custom'},
+          }, models)?.id,
+          'one',
+        );
+        expect(
+          namedRelease({
+            'load': {'model': 'new-release', own: '/custom'},
+          }, models)?.id,
+          'new-release',
+        );
+        expect(
+          namedRelease({
+            'load': {'model': '/my/talker.gguf', own: '/custom'},
+          }, models),
+          isNull,
+        );
+      }
     },
   );
   test('lists a one-file release of another engine beside the default', () {

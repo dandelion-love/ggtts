@@ -1183,6 +1183,23 @@ void main() {
       }
     });
 
+    testWidgets('keeps a codec that was typed just before Update', (
+      tester,
+    ) async {
+      const own = '/mine/codec.gguf';
+      final store = FakeStore()
+        ..document = {
+          'load': {'model': newer},
+        };
+      final page = await open(tester, store);
+      await press(tester, find.byKey(const Key('model_source_manual')));
+      await tester.enterText(find.byKey(const Key('codec_path')), own);
+      await press(tester, find.byKey(const Key('model_update_button')));
+      expect(page.chosen, [(newer, true)]);
+      expect(page.closed, [true]);
+      expect((store.document['load'] as Map)['codec'], own);
+    });
+
     testWidgets('is not offered to someone who has it, or chose the older', (
       tester,
     ) async {

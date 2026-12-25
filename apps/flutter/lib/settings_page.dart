@@ -215,7 +215,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ? null
               : () {
                   setState(() {
-                    if (_modelSource != 'manual' || _openedWith != 'manual') {
+                    if (_modelSource != 'manual') {
                       _modelSource = newer.id;
                       return;
                     }

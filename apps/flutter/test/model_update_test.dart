@@ -445,6 +445,35 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('that took the update keeps it after a try with a codec of '
+        "the person's own", (tester) async {
+      final phone = Phone()
+        ..install(talker5)
+        ..put([talker6])
+        ..engineCache.add(talker5);
+      var harness = await phone.start(tester);
+      await _openSettings(harness);
+      await _pressUpdate(harness);
+      await _ready(harness, talker6, phone.loaded);
+      await phone.close();
+      final without = jsonDecode(jsonEncode(phone.settings)) as Map;
+      phone.settings = {
+        ...phone.settings,
+        'load': {
+          ...phone.settings['load'] as Map,
+          'codec': phone.own('mine.gguf'),
+        },
+      };
+      harness = await phone.start(tester);
+      expect(phone.loaded.last, talker5, reason: "all the app's cache has");
+      await phone.close();
+      phone.settings = without.cast();
+      harness = await phone.start(tester);
+      expect(phone.loaded.last, talker6);
+      expect(phone.fetched, isEmpty);
+      await phone.close();
+    });
+
     testWidgets('Optimize and the faster decoder do not fetch the newer '
         'talker', (tester) async {
       final phone = Phone()
@@ -1031,6 +1060,20 @@ void main() {
         textOf(tester, 'error')?.data,
         contains('but its newer version can'),
       );
+      await desktop.close();
+    });
+
+    testWidgets("with a codec of the person's own asks before the download "
+        'where the newer model is chosen by its card', (tester) async {
+      final desktop = Desktop()..cache.add(talker5);
+      desktop.settings = {
+        'load': {'codec': desktop.own('mine')},
+      };
+      final harness = await desktop.start(tester);
+      expect(desktop.loaded.last, talker5);
+      await _choose(harness, 'published');
+      await harness.waitText('Download missing model files');
+      expect(desktop.fetched, isEmpty);
       await desktop.close();
     });
 

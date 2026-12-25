@@ -4725,7 +4725,10 @@ class _ReadPageState extends State<ReadPage>
       setState(() => _standIn = (newer: newer, older: older));
       try {
         final loaded = await _loadDocument(asked, onProgress);
-        _toKeep = (newer, older);
+        // On a phone this came from the app's own cache, beside a codec or a
+        // voice of the person's own. The record is about the shared folder,
+        // which may have the newer release already.
+        if (!_sharedInstall) _toKeep = (newer, older);
         return (asked, loaded);
       } catch (error) {
         if (!isMissingCachedModel(error)) rethrow;

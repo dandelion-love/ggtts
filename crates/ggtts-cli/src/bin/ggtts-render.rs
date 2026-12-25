@@ -577,9 +577,10 @@ fn resolve_models_with(
             .collect());
     };
     let given = ggtts_load::given_for(defaults, &by_role);
+    // A language the release does not have is refused here, for the load and for the one read, before a download.
     ggtts_load::check_language(defaults, &given, a.language.as_deref())?;
-    // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
     ggtts_load::check_read_language(defaults, &given, read_language).map_err(|r| r.to_string())?;
+    // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
     // codec given as a path that is the release's takes it too.
     let litert = ggtts_load::default_codec_litert(
         defaults,
@@ -630,17 +631,22 @@ fn load_steering(a: &mut Options, log: LogSettings) -> Result<(), String> {
     a.read_steering().map_err(|r| format!("--steer: {}", r.message))
 }
 
-/// Where `--stream` writes: a file, or stdout for `-`. The table refuses the stream's other options without it.
-fn open_stream(a: &Options) -> Result<Option<StreamWriter<Box<dyn std::io::Write>>>, String> {
+/// The container `--stream` writes, or why its options contradict each other. The table refuses them without it.
+fn stream_container(a: &Options) -> Result<Container, String> {
     let a = &a.output;
-    let Some(dest) = a.stream.as_deref() else {
-        return Ok(None);
-    };
     if a.stream_raw && a.stream_level_seconds.is_some() {
         return Err("--stream-level-seconds levels the stream, and --stream-raw does not: give one".into());
     }
     let fmt = a.stream_format.as_deref().unwrap_or("wav");
-    let container = Container::parse(fmt).ok_or(format!("--stream-format must be wav or s16le, not {fmt}"))?;
+    Container::parse(fmt).ok_or(format!("--stream-format must be wav or s16le, not {fmt}"))
+}
+
+/// Where `--stream` writes: a file, or stdout for `-`.
+fn open_stream(a: &Options) -> Result<Option<StreamWriter<Box<dyn std::io::Write>>>, String> {
+    let Some(dest) = a.output.stream.as_deref() else {
+        return Ok(None);
+    };
+    let container = stream_container(a)?;
     let w: Box<dyn std::io::Write> = if dest == "-" {
         Box::new(std::io::stdout().lock())
     } else {
@@ -1006,10 +1012,15 @@ fn render_with_models(
     // Every check that needs no model has passed: only now is anything downloaded.
     let mut models = resolve(&mut a, &name, log)?;
     let model = a.load.model.clone().unwrap_or_default();
-    let mut stream = stream_opener(&a)?;
+    stream_container(&a)?;
     let t0 = Instant::now();
     let mut engine = loader(&name, &a, &model)?;
     let load_ms = t0.elapsed().as_millis();
+    // Only the loaded model knows the languages of a file given by path. The load has asked it for its own, and the
+    // read's is asked for here: opening an output file empties it, and a refused read leaves an earlier one's files as
+    // they were.
+    ggtts_core::pipeline::begin_read(engine.as_mut(), a.render.read_language.as_deref()).map_err(|e| e.to_string())?;
+    let mut stream = stream_opener(&a)?;
     // Every model file the render uses goes in every report it writes, by sha256: a cached file's is the pinned hash
     // it was verified against, a given file is hashed here, once (after loading, which has shown it exists).
     for m in &mut models {
@@ -2978,6 +2989,130 @@ mod tests {
             assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The latent engine as a model that has no Mandarin.
+    struct NoMandarin(ggtts_fake::latent::LatentFake);
+
+    const NO_MANDARIN: &str = "cmn (Mandarin) refused: this model has none.";
+
+    impl Engine for NoMandarin {
+        fn info(&self) -> &EngineInfo {
+            self.0.info()
+        }
+        fn profile(&self) -> &Profile {
+            self.0.profile()
+        }
+        fn unit_format(&self) -> Option<ggtts_core::engine::UnitFormat> {
+            self.0.unit_format()
+        }
+        fn read_in(&mut self, language: Option<&str>) -> Result<(), String> {
+            match language {
+                Some("cmn") => Err(NO_MANDARIN.into()),
+                other => self.0.read_in(other),
+            }
+        }
+        fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError> {
+            self.0.generate(req)
+        }
+        fn decode(&mut self, req: &ggtts_core::engine::DecodeRequest<'_>) -> Result<Pcm, EngineError> {
+            self.0.decode(req)
+        }
+    }
+
+    /// #1391 AC6: a language the loaded model refuses, for the load or for the read, leaves every file of an earlier run
+    /// as it was, and makes none that was not there. A read that is not refused writes them all.
+    #[test]
+    fn a_refused_language_leaves_the_files_of_an_earlier_run() {
+        let log = LogSettings {
+            level: LogLevel::Error,
+            format: LogFormat::Text,
+        };
+        let root = std::env::temp_dir().join(format!("ggtts-refused-language-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let outputs = [
+            ("--out", "out.flac"),
+            ("--stream", "stream.wav"),
+            ("--trace", "trace.jsonl"),
+            ("--codes", "codes.jsonl"),
+        ]
+        .map(|(flag, name)| (flag, root.join(name)));
+        const EARLIER: &[u8] = b"an earlier run";
+        let earlier = || {
+            for (_, path) in &outputs {
+                std::fs::write(path, EARLIER).unwrap();
+            }
+        };
+        let render = |flag: &str, language: &str| {
+            let mut line: Vec<String> = ["--engine", "fake-latent", "--text", "hello", flag, language]
+                .map(String::from)
+                .into();
+            for (flag, path) in &outputs {
+                line.extend([flag.to_string(), arg(path)]);
+            }
+            render_with_loader(opts(&line), log, |_, a, _| match a.load.language.as_deref() {
+                Some("cmn") => Err(format!("load.language: {NO_MANDARIN}")),
+                _ => Ok(Box::new(NoMandarin(Default::default())) as Box<dyn Engine>),
+            })
+        };
+        for (flag, key) in [
+            ("--language", "load.language"),
+            ("--read-language", "render.read_language"),
+        ] {
+            earlier();
+            assert_eq!(render(flag, "cmn"), Err(format!("{key}: {NO_MANDARIN}")));
+            for (output, path) in &outputs {
+                assert!(
+                    std::fs::read(path).unwrap() == EARLIER,
+                    "{flag} cmn changed the {output} file"
+                );
+                std::fs::remove_file(path).unwrap();
+            }
+            assert_eq!(render(flag, "cmn"), Err(format!("{key}: {NO_MANDARIN}")));
+            for (output, path) in &outputs {
+                assert!(!path.exists(), "{flag} cmn made the {output} file");
+            }
+            earlier();
+            assert_eq!(render(flag, "en"), Ok(0));
+            for (output, path) in &outputs {
+                let now = std::fs::read(path).unwrap();
+                assert!(now != EARLIER && !now.is_empty(), "{flag} en left the {output} file");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `--stream` options that contradict each other are refused before the model is loaded, and leave the file.
+    #[test]
+    fn contradicting_stream_options_are_refused_before_the_model_loads() {
+        let log = LogSettings {
+            level: LogLevel::Error,
+            format: LogFormat::Text,
+        };
+        let root = std::env::temp_dir().join(format!("ggtts-stream-options-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (story, stream) = (root.join("story.txt"), root.join("stream.wav"));
+        std::fs::write(&story, "Title\nA short sentence.\n").unwrap();
+        std::fs::write(&stream, b"an earlier run").unwrap();
+        let line = [
+            "--engine",
+            "fake",
+            "--story",
+            &arg(&story),
+            "--stream",
+            &arg(&stream),
+            "--stream-raw",
+            "--stream-level-seconds",
+            "2",
+        ]
+        .map(String::from);
+        let refused = render_with_loader(opts(&line), log, |_, _, _| panic!("the model was loaded"));
+        assert_eq!(
+            refused.unwrap_err(),
+            "--stream-level-seconds levels the stream, and --stream-raw does not: give one"
+        );
+        assert_eq!(std::fs::read(&stream).unwrap(), b"an earlier run");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Every engine `--version` can list reaches its own arm in `load_engine`, never the unknown-architecture refusal.

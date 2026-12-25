@@ -264,6 +264,8 @@ each release in the model catalogue carry four keys:
 
 A render with a refused `load.language` stops before the model's weights are read, and before a named or default release
 is downloaded. A refused `render.read_language` stops that read before anything is drawn, and the model stays loaded.
+`ggtts-render` loads a model for one read, so it refuses that too before a named or default release is downloaded. A
+render refused for either leaves the audio, trace and codes files of an earlier one as they were.
 
 ### What a reference clip must come with
 

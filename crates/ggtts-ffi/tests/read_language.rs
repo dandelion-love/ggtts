@@ -349,3 +349,32 @@ fn a_refused_language_names_the_option_and_leaves_the_handle_usable() {
     ggtts_free(h);
     ggtts_free(plain);
 }
+
+/// A read refused for its language leaves the trace file of an earlier one as it was. One that is not refused writes its
+/// own.
+#[test]
+fn a_refused_language_leaves_the_trace_of_an_earlier_read() {
+    let engine = Box::new(NoMandarin(LatentFake::default()));
+    let doc = r#"{"load": {"engine": "fake-latent"}}"#;
+    let h = kotlin::load_over(doc, &kotlin::LoadArgs::default(), engine).unwrap();
+    let trace = std::env::temp_dir().join(format!("ggtts-ffi-refused-language-{}.jsonl", std::process::id()));
+    std::fs::write(&trace, b"an earlier read").unwrap();
+    let read = |language: &str| {
+        let doc = c(&json!({"render": {"read_language": language}, "observe": {"trace": trace}}).to_string());
+        let (text, mut p, mut n, mut r) = (c(TEXT), ptr::null_mut(), 0usize, 0u32);
+        let null = ptr::null_mut();
+        let code = unsafe { ggtts_render_opts(h, text.as_ptr(), doc.as_ptr(), None, null, &mut p, &mut n, &mut r) };
+        if code == GGTTS_OK {
+            unsafe { ggtts_pcm_free(p, n) };
+        }
+        code
+    };
+    assert_eq!(read("cmn"), GGTTS_ERR_ARG);
+    assert_eq!(refusal().1, "render.read_language");
+    assert_eq!(std::fs::read(&trace).unwrap(), b"an earlier read");
+    assert_eq!(read("en"), GGTTS_OK, "{}", last_error());
+    let now = std::fs::read_to_string(&trace).unwrap();
+    assert!(now.contains(r#""read_language":"en""#), "{now}");
+    std::fs::remove_file(&trace).unwrap();
+    ggtts_free(h);
+}

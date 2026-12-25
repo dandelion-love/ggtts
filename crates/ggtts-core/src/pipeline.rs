@@ -1075,7 +1075,7 @@ pub fn render_chunk(
             "frame_all requires an ordered raw PCM stream",
         )));
     }
-    begin_read(engine, opts)?;
+    begin_read(engine, opts.read_language.as_deref())?;
     let profile = *engine.profile();
     let mut halves = Halves::of(engine);
     // A first chunk that streams by frame is drawn as render_plan would draw it; here nothing takes the pieces.
@@ -1100,12 +1100,13 @@ pub fn render_chunk(
     )
 }
 
-/// Tells the engine the language of the read about to start ([`Engine::read_in`]). Every way into a render calls it,
-/// after its own checks and before anything is drawn, whether or not the read gives a language: an engine keeps the
-/// last one it was told.
-pub(crate) fn begin_read(engine: &mut dyn Engine, opts: &RenderOptions) -> Result<(), RenderError> {
+/// Tells the engine the language of the read about to start ([`Engine::read_in`]): [`RenderOptions::read_language`].
+/// Every way into a render calls it, after its own checks and before anything is drawn, whether or not the read gives a
+/// language: an engine keeps the last one it was told. A front end that opens files for the read calls it before it
+/// opens them, so a read refused for its language leaves them as they were.
+pub fn begin_read(engine: &mut dyn Engine, language: Option<&str>) -> Result<(), RenderError> {
     engine
-        .read_in(opts.read_language.as_deref())
+        .read_in(language)
         .map_err(|why| RenderError::Refused(crate::options::Refusal::new("render.read_language", why)))
 }
 
@@ -1724,7 +1725,7 @@ pub fn render_kept_plan(
         .map_err(RenderError::Refused)?;
     check_contract(engine, opts)?;
     check_layer_hooks(engine, obs)?;
-    begin_read(engine, opts)?;
+    begin_read(engine, opts.read_language.as_deref())?;
     let profile = *engine.profile();
     let frame_next = std::cell::Cell::new(0usize);
     let frame_active = std::cell::Cell::new(false);
@@ -1902,7 +1903,7 @@ pub(crate) fn render_plan_with_offset(
     });
     let engine_anchors = engine.capabilities().chunk_reference;
     check_layer_hooks(engine, obs)?;
-    begin_read(engine, opts)?;
+    begin_read(engine, opts.read_language.as_deref())?;
     let n = chunks.len();
     // A live plan's streamed read holds the silence it cannot avoid at the marks between its chunks, planned again as
     // each piece arrives (#1003). A read returned whole, or streamed by frame, holds nothing, so its samples are

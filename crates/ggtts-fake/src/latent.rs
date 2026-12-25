@@ -219,7 +219,8 @@ pub struct LatentGenerator {
     pub flow_steps: Option<u32>,
     /// The flow's guidance scale (`load.flow_guidance`); none is the model's own.
     pub flow_guidance: Option<f64>,
-    /// The language's row (`load.language`): one of [`LANGUAGES`], or -1 for `auto`.
+    /// The language's row (`load.language`, or the read's `render.read_language`): one of [`LANGUAGES`], or -1 for
+    /// `auto`.
     pub language: i32,
     /// The component times since they were last taken.
     pub times: Option<ComponentTimings>,
@@ -562,6 +563,8 @@ pub struct LatentFake {
     profile: Profile,
     /// Whether it declares a step cost ([`paced`](Self::paced)).
     paced: bool,
+    /// The row of the load's own language, which a read that gives none is drawn in ([`Engine::read_in`]).
+    loaded_language: i32,
     pub generator: LatentGenerator,
     pub decoder: LatentDecoder,
 }
@@ -584,6 +587,7 @@ impl LatentFake {
             },
             profile: ggtts_qwen3_tts::PROFILE,
             paced: false,
+            loaded_language: LatentGenerator::default().language,
             generator: LatentGenerator {
                 rows,
                 ..LatentGenerator::default()
@@ -603,8 +607,9 @@ impl LatentFake {
     /// The same engine, prompted with a value of `load.language`; `None` is the default, `zh`.
     pub fn language(mut self, asked: Option<&str>) -> Self {
         let Languages { declared, identity } = languages();
-        self.generator.language = languages::resolve(asked.unwrap_or(languages::DEFAULT), &declared, &identity)
+        self.loaded_language = languages::resolve(asked.unwrap_or(languages::DEFAULT), &declared, &identity)
             .expect("the latent fake declares every language of the option");
+        self.generator.language = self.loaded_language;
         self
     }
 
@@ -701,6 +706,11 @@ impl Engine for LatentFake {
 
     fn languages(&self) -> languages::Listing {
         languages::listing(&languages())
+    }
+
+    fn read_in(&mut self, language: Option<&str>) -> Result<(), String> {
+        self.generator.language = languages::for_read(language, self.loaded_language, &languages())?;
+        Ok(())
     }
 
     /// Every scheduler and every stream unit; no instruction, steering, speaker, hook or sampler setting.

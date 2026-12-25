@@ -201,6 +201,8 @@ pub struct Qwen3Tts {
     profile: Profile,
     /// What the talker file declares and which release it is, as the load found them.
     languages: Languages,
+    /// The row of the load's own language, which a read that gives none is prompted with ([`Engine::read_in`]).
+    loaded_language_id: i32,
     generator: QwenGenerator,
     codec: QwenDecoder,
 }
@@ -210,6 +212,7 @@ pub struct Qwen3Tts {
 pub struct QwenGenerator {
     talker: Talker,
     voice: Voice,
+    /// The row the next chunk is prompted with: the load's, or the one the read in progress asked for.
     language_id: i32,
     trace: Option<StopTrace<BufWriter<File>>>,
 }
@@ -356,6 +359,7 @@ impl Qwen3Tts {
                 .into(),
             },
             languages,
+            loaded_language_id: language_id,
             codec: QwenDecoder { decoder },
             generator: QwenGenerator {
                 talker,
@@ -517,8 +521,8 @@ fn capabilities_of(talker: &Talker) -> Capabilities {
 }
 
 /// The talker at `path` with the row of the voice's language and what the file says of the others. A language it does not
-/// have is refused from the header, before the weights are read. This is the one place a language becomes a row: the
-/// whole, streamed and batched paths all prompt with it.
+/// have is refused from the header, before the weights are read. The whole, streamed and batched paths all prompt with
+/// this row, until a read asks for another ([`Engine::read_in`]).
 fn open_talker(
     path: &Path,
     threads: i32,
@@ -613,7 +617,8 @@ impl Qwen3Tts {
     /// as it is generated, and `sink` gets each batch of ready samples with the number of frames generated so far.
     /// `every` and `hold` are the decoder's (see [`crate::stream`]): at `hold = 32` the concatenated samples were
     /// measured bit-identical to [`decode`](Engine::decode) of the same codes on CPU. Returns the codes, as
-    /// [`generate`](Engine::generate) would.
+    /// [`generate`](Engine::generate) would. Like `generate`, it is prompted in the language [`Engine::read_in`] set
+    /// last, the load's until then.
     pub fn render_streamed(
         &mut self,
         req: &ChunkRequest<'_>,
@@ -698,6 +703,11 @@ impl Engine for Qwen3Tts {
     }
     fn languages(&self) -> languages::Listing {
         languages::listing(&self.languages)
+    }
+    /// The prompt is built from the row on every request, so nothing a read before it prepared has to be dropped.
+    fn read_in(&mut self, language: Option<&str>) -> Result<(), String> {
+        self.generator.language_id = languages::for_read(language, self.loaded_language_id, &self.languages)?;
+        Ok(())
     }
     fn info(&self) -> &EngineInfo {
         &self.info

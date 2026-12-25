@@ -4,7 +4,7 @@
 
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::EngineInfo;
-use ggtts_core::options::{check, descriptor, record, Options, LANGUAGES, SAMPLER};
+use ggtts_core::options::{check, descriptor, record, reported, Options, LANGUAGES, SAMPLER};
 
 fn flags(list: &[&str]) -> Options {
     let args: Vec<String> = list.iter().map(|s| s.to_string()).collect();
@@ -95,40 +95,118 @@ fn cantonese_and_mandarin_are_values_of_the_language_option() {
     }
 }
 
+/// #1391 AC6: `render.read_language` takes the values of `load.language`, by its flag and in either document. Given, the
+/// record, the reports and the trace header say so; not given, they are what they were before the option.
+#[test]
+fn a_reads_language_is_recorded_only_when_given() {
+    let engine = ggtts_fake::latent::LatentFake::new(1);
+    let info = ggtts_core::engine::Engine::info(&engine);
+    let header = |record: &serde_json::Value| {
+        let mut h = ggtts_core::trace::Header::for_engine(&engine, 1);
+        h.set_reported(record);
+        serde_json::Value::Object(ggtts_core::trace::Event::Trace(&h).to_json())
+    };
+    let profile = ggtts_core::engines::QWEN3_TTS_PROFILE;
+    for value in LANGUAGES {
+        let doc = format!(r#"{{"render": {{"read_language": "{value}"}}}}"#);
+        for o in [
+            flags(&["--read-language", value]),
+            Options::from_json(&doc).unwrap(),
+            Options::from_render_json(&doc).unwrap(),
+        ] {
+            assert_eq!(o.render.read_language.as_deref(), Some(*value));
+            // The load's own option is another one.
+            assert_eq!(o.load.language, None);
+            let opts = o.render_options(&profile).unwrap();
+            assert_eq!(opts.read_language.as_deref(), Some(*value));
+            let record = record(&o, info);
+            assert_eq!(record["read_language"], *value);
+            assert!(record.get("sampling").is_none(), "{record}");
+            assert_eq!(reported(&record)["read_language"], *value);
+            assert_eq!(header(&record)["read_language"], *value);
+        }
+    }
+    let unset = Options::default();
+    assert_eq!(unset.render_options(&profile).unwrap().read_language, None);
+    assert!(!unset.to_json().to_string().contains("read_language"));
+    let record = record(&unset, info);
+    assert!(record.get("read_language").is_none(), "{record}");
+    assert!(reported(&record).is_empty(), "{record}");
+    assert!(header(&record).get("read_language").is_none());
+
+    // A language ggtts has no name for is refused as a document is read, like the load's.
+    let r = Options::from_render_json(r#"{"render": {"read_language": "zh-HK"}}"#).unwrap_err();
+    assert_eq!(r.key, "render.read_language");
+    assert!(r.message.contains("cmn"), "{r}");
+}
+
+/// An engine that takes no language refuses it for a read as it does for a load, naming the option and who takes it.
+#[test]
+fn an_engine_without_a_language_refuses_one_for_a_read() {
+    for engine in ["kitten-tts-2", "fake", "voxcpm"] {
+        let caps = Capabilities::of(engine).unwrap();
+        let of_read = check(&flags(&["--read-language", "cmn"]), &caps).unwrap_err();
+        let of_load = check(&flags(&["--language", "cmn"]), &caps).unwrap_err();
+        assert_eq!(of_read.key, "render.read_language", "{engine}");
+        assert_eq!(of_read.message, of_load.message, "{engine}");
+        assert_eq!(
+            of_read.message,
+            format!("the {engine} engine does not take the language (supported only by the qwen3-tts engine)")
+        );
+        check(&Options::default(), &caps).unwrap();
+    }
+    for engine in ["qwen3-tts", "fake-latent"] {
+        check(&flags(&["--read-language", "cmn"]), &Capabilities::of(engine).unwrap()).unwrap();
+    }
+}
+
 /// #1391 AC1: every published schema that lists the languages lists the option's own, so a report of a `yue` read
-/// passes its schema.
+/// passes its schema. The formats that are written today carry a read's language too; the older ones do not.
 #[test]
 fn every_schema_lists_the_options_languages() {
-    fn lists<'a>(v: &'a serde_json::Value, found: &mut Vec<&'a serde_json::Value>) {
+    fn lists<'a>(v: &'a serde_json::Value, key: &str, found: &mut Vec<&'a serde_json::Value>) {
         match v {
             serde_json::Value::Object(m) => {
-                if let Some(e) = m.get("language").and_then(|l| l.get("enum")) {
+                if let Some(e) = m.get(key).and_then(|l| l.get("enum")) {
                     found.push(e);
                 }
-                m.values().for_each(|v| lists(v, found));
+                m.values().for_each(|v| lists(v, key, found));
             }
-            serde_json::Value::Array(a) => a.iter().for_each(|v| lists(v, found)),
+            serde_json::Value::Array(a) => a.iter().for_each(|v| lists(v, key, found)),
             _ => {}
         }
     }
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
-    let mut with = Vec::new();
+    let (mut with, mut with_a_reads) = (Vec::new(), Vec::new());
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
         let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let mut found = Vec::new();
-        lists(&schema, &mut found);
-        for list in &found {
-            assert_eq!(**list, serde_json::json!(LANGUAGES), "{}", path.display());
-        }
-        if !found.is_empty() {
-            with.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        for (key, with) in [("language", &mut with), ("read_language", &mut with_a_reads)] {
+            let mut found = Vec::new();
+            lists(&schema, key, &mut found);
+            for list in &found {
+                assert_eq!(**list, serde_json::json!(LANGUAGES), "{} {key}", path.display());
+            }
+            if !found.is_empty() {
+                with.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
         }
     }
     with.sort();
+    with_a_reads.sort();
+    assert_eq!(
+        with_a_reads,
+        [
+            "ggtts-duration-1.schema.json",
+            "ggtts-options-1.schema.json",
+            "ggtts-timing-2.schema.json",
+            "ggtts-timing-3.schema.json",
+            "ggtts-trace-3.schema.json",
+        ]
+    );
     assert_eq!(
         with,
         [

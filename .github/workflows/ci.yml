@@ -1490,6 +1490,11 @@ jobs:
           bash scripts/test_android_signing.sh dist/ggtts-v0.0.0-ci-flutter-android.apk
           ls -l dist
           apps/flutter/tool/build_app.sh linux
+      - name: Check the reader's languages against the packaged Linux library
+        if: matrix.platform == 'linux-android'
+        working-directory: apps/flutter
+        shell: bash
+        run: GGTTS_TEST_LIB="$PWD/native/linux-x64/libggtts_ffi.so" flutter test --no-pub test/read_language_native_test.dart
       - name: Build the release's Windows app
         if: matrix.platform == 'windows'
         shell: pwsh

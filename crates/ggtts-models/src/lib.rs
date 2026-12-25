@@ -115,21 +115,33 @@ impl Release {
     /// What a load of this release speaks, from its catalogue entry alone: the listing a loaded engine gives
     /// ([`ggtts_core::engine::Engine::languages`]). Empty for an engine that takes no language.
     pub fn listing(&self) -> languages::Listing {
-        self.languages.map_or_else(Default::default, |l| {
-            languages::listing(&Languages {
-                declared: Declared::of_release(&l),
-                identity: Identity::Release(self.known()),
-            })
+        self.spoken().as_ref().map(languages::listing).unwrap_or_default()
+    }
+
+    /// What a load of this release keeps of its languages. `None` for an engine that takes no language.
+    fn spoken(&self) -> Option<Languages> {
+        self.languages.map(|l| Languages {
+            declared: Declared::of_release(&l),
+            identity: Identity::Release(self.known()),
         })
     }
 
     /// Refuses a `load.language` this release does not have, in the words a load of it would use, so a front end that
     /// loads a named or default release can refuse before anything is downloaded. `None` is an unset option.
     pub fn check_language(&self, asked: Option<&str>) -> Result<(), String> {
-        match (asked, &self.languages) {
-            (Some(asked), Some(l)) => {
-                languages::resolve(asked, &Declared::of_release(l), &Identity::Release(self.known())).map(drop)
-            }
+        match (asked, self.spoken()) {
+            (Some(asked), Some(of)) => languages::resolve(asked, &of.declared, &of.identity).map(drop),
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses a `render.read_language` this release does not have, in the words its loaded model would use, so a front
+    /// end that loads a release for one read can refuse before anything is downloaded. The refusal names no option, as
+    /// [`languages::for_read`]'s does not. `None` is an unset option.
+    pub fn check_read_language(&self, asked: Option<&str>) -> Result<(), String> {
+        match (asked, self.spoken()) {
+            // The load's own row answers only a read that gives no language.
+            (Some(_), Some(of)) => languages::for_read(asked, -1, &of).map(drop),
             _ => Ok(()),
         }
     }

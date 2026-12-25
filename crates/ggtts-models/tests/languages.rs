@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ggtts_core::languages::{Identity, ReleaseLanguages};
+use ggtts_core::options::LANGUAGES;
 use ggtts_models::{check_pinned, identify, Cache, PinCheck, Pinned, Release, KITTEN_CANTONESE, QWEN3_TTS, RELEASES};
 use sha2::{Digest, Sha256};
 
@@ -256,6 +257,13 @@ fn the_catalogue_answers_for_a_release_before_a_download() {
         let why = r.check_language(Some("cmn")).unwrap_err();
         assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
         assert!(why.contains(r.name) && why.contains("in Cantonese"), "{why}");
+        // A read is answered as a load is, with the same sentence, which names no option.
+        for asked in LANGUAGES {
+            let of_load = r.check_language(Some(asked));
+            let of_load = of_load.map_err(|why| why.strip_prefix("load.language: ").unwrap().to_string());
+            assert_eq!(r.check_read_language(Some(asked)), of_load, "{} {asked}", r.name);
+        }
+        assert_eq!(r.check_read_language(None), Ok(()));
         let listing = r.listing();
         let spoken = &listing.languages[0];
         assert_eq!((spoken.code, spoken.default), ("yue", true));
@@ -269,6 +277,7 @@ fn the_catalogue_answers_for_a_release_before_a_download() {
         Ok(()),
         "its engine refuses the option"
     );
+    assert_eq!(KITTEN_CANTONESE.check_read_language(Some("cmn")), Ok(()));
     assert_eq!(KITTEN_CANTONESE.listing(), Default::default());
 }
 

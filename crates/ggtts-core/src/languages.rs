@@ -522,9 +522,9 @@ pub fn for_read(asked: Option<&str>, loaded: i32, of: &Languages) -> Result<i32,
             return why;
         };
         format!(
-            "{0} ({1}) refused: this model file does not declare it, and ggtts has not compared the file with {2}, \
-             which has its size and reads Chinese text in Cantonese. A read never makes that comparison, and a load \
-             with {OPTION} {0} does. {3}",
+            "{0} ({1}) refused: this model file does not declare it, and when this model was loaded ggtts had not \
+             compared the file with {2}, which has its size and reads Chinese text in Cantonese. A read never makes \
+             that comparison, and a load with {OPTION} {0} does. {3}",
             c.code,
             c.title,
             models(like),
@@ -976,6 +976,12 @@ mod tests {
         let d = table(&[("chinese", 2050), ("english", 2055), ("english", 7), ("cmn", 9999)]);
         assert!(refusal("zh", &d, &Identity::Unknown).contains("It puts \"chinese\" on row 2050"));
         assert!(refusal("en", &d, &Identity::Unknown).contains("It puts \"english\" on row 2055"));
+        // A name with no built-in row is not one of the moved ones, and its own row does not answer it.
+        assert_eq!(
+            refusal("cmn", &d, &Identity::Unknown),
+            "load.language: cmn (Mandarin) refused: this model file's language table is malformed: \"english\" and \
+             \"english\" name one language on two rows, 2055 and 7. These still work: ru, ja, ko, de, fr, es, it, pt."
+        );
         let twice = Declared::parse(
             Field::Is(vec!["Klingon".into(), "klingon".into()]),
             Field::Is(vec![5, 6]),
@@ -1202,10 +1208,10 @@ mod tests {
         let unchecked = Identity::Unchecked(vec![CANTONESE]);
         assert_eq!(
             why("yue", &ten_and(&[]), &unchecked),
-            "yue (Cantonese) refused: this model file does not declare it, and ggtts has not compared the file with \
-             hk-test, which has its size and reads Chinese text in Cantonese. A read never makes that comparison, and a \
-             load with load.language yue does. Use zh for the Chinese it was trained on, or load a model whose file \
-             declares yue."
+            "yue (Cantonese) refused: this model file does not declare it, and when this model was loaded ggtts had \
+             not compared the file with hk-test, which has its size and reads Chinese text in Cantonese. A read never \
+             makes that comparison, and a load with load.language yue does. Use zh for the Chinese it was trained on, \
+             or load a model whose file declares yue."
         );
         let of = kept(&ten_and(&[]), &unchecked);
         assert_eq!(for_read(Some("zh"), 7, &of), Ok(2055));

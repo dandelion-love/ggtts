@@ -120,12 +120,78 @@ fn progress(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
     })
 }
 
+// The clock's calls are exported to C and not public in Rust.
+extern "C" {
+    fn ggtts_adaptive_clock_new(out: *mut u64) -> i32;
+    fn ggtts_adaptive_clock_free(id: u64) -> i32;
+}
+
+extern "C" fn collect_boundary(user: *mut c_void, event: *const BoundaryEvent) -> i32 {
+    let event = unsafe { &*event };
+    if event.kind != 0 {
+        return 0;
+    }
+    collect(user, event.samples, event.len, event.rate)
+}
+
+extern "C" fn collect_evidence(user: *mut c_void, event: *const StreamEvidence) -> i32 {
+    let event = unsafe { &*event };
+    collect(user, event.samples, event.len, event.rate)
+}
+
+/// The raw stream with the events between its chunks.
+fn boundaries(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
+    let (text, doc, mut token) = (c(TEXT), document(language, true), 0);
+    assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+    let out = joined(|user| unsafe {
+        let (t, d) = (text.as_ptr(), doc.as_ptr());
+        ggtts_render_opts_boundaries_cancellable(h, t, d, token, Some(collect_boundary), user)
+    });
+    if out.is_ok() {
+        ggtts_cancel_free(token);
+    }
+    out
+}
+
+/// The raw stream that plans against the player's clock.
+fn adaptive(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
+    let (text, doc, mut token, mut clock) = (c(TEXT), document(language, true), 0, 0);
+    assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+    assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, GGTTS_OK);
+    let out = joined(|user| unsafe {
+        let (t, d) = (text.as_ptr(), doc.as_ptr());
+        ggtts_render_opts_adaptive_cancellable(h, t, d, token, clock, 0, Some(collect_boundary), user)
+    });
+    if out.is_ok() {
+        unsafe { ggtts_adaptive_clock_free(clock) };
+        ggtts_cancel_free(token);
+    }
+    out
+}
+
+/// The raw stream with each piece's kept draw.
+fn evidence(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
+    let (text, doc, mut token) = (c(TEXT), document(language, true), 0);
+    assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+    let out = joined(|user| unsafe {
+        let (t, d) = (text.as_ptr(), doc.as_ptr());
+        ggtts_render_document_evidence_cancellable(h, t, d, token, Some(collect_evidence), user)
+    });
+    if out.is_ok() {
+        ggtts_cancel_free(token);
+    }
+    out
+}
+
 type Call = fn(u64, Option<&str>) -> Result<Vec<f32>, i32>;
-const CALLS: [(&str, Call); 4] = [
+const CALLS: [(&str, Call); 7] = [
     ("whole", whole),
     ("streamed", streamed),
     ("stoppable", stoppable),
     ("progress", progress),
+    ("boundaries", boundaries),
+    ("adaptive", adaptive),
+    ("evidence", evidence),
 ];
 
 fn read(call: Call, h: u64, language: Option<&str>) -> Vec<f32> {
@@ -263,7 +329,7 @@ fn a_refused_language_names_the_option_and_leaves_the_handle_usable() {
         assert_eq!(key, "render.read_language", "{name}: {message}");
 
         // The plain fake engine has no cancellable read to refuse.
-        if name == "stoppable" {
+        if ["stoppable", "boundaries", "adaptive", "evidence"].contains(&name) {
             continue;
         }
         assert_eq!(call(plain, Some("cmn")), Err(GGTTS_ERR_ARG), "{name}");
@@ -282,4 +348,33 @@ fn a_refused_language_names_the_option_and_leaves_the_handle_usable() {
     }
     ggtts_free(h);
     ggtts_free(plain);
+}
+
+/// A read refused for its language leaves the trace file of an earlier one as it was. One that is not refused writes its
+/// own.
+#[test]
+fn a_refused_language_leaves_the_trace_of_an_earlier_read() {
+    let engine = Box::new(NoMandarin(LatentFake::default()));
+    let doc = r#"{"load": {"engine": "fake-latent"}}"#;
+    let h = kotlin::load_over(doc, &kotlin::LoadArgs::default(), engine).unwrap();
+    let trace = std::env::temp_dir().join(format!("ggtts-ffi-refused-language-{}.jsonl", std::process::id()));
+    std::fs::write(&trace, b"an earlier read").unwrap();
+    let read = |language: &str| {
+        let doc = c(&json!({"render": {"read_language": language}, "observe": {"trace": trace}}).to_string());
+        let (text, mut p, mut n, mut r) = (c(TEXT), ptr::null_mut(), 0usize, 0u32);
+        let null = ptr::null_mut();
+        let code = unsafe { ggtts_render_opts(h, text.as_ptr(), doc.as_ptr(), None, null, &mut p, &mut n, &mut r) };
+        if code == GGTTS_OK {
+            unsafe { ggtts_pcm_free(p, n) };
+        }
+        code
+    };
+    assert_eq!(read("cmn"), GGTTS_ERR_ARG);
+    assert_eq!(refusal().1, "render.read_language");
+    assert_eq!(std::fs::read(&trace).unwrap(), b"an earlier read");
+    assert_eq!(read("en"), GGTTS_OK, "{}", last_error());
+    let now = std::fs::read_to_string(&trace).unwrap();
+    assert!(now.contains(r#""read_language":"en""#), "{now}");
+    std::fs::remove_file(&trace).unwrap();
+    ggtts_free(h);
 }

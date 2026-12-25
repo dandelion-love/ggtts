@@ -69,7 +69,7 @@ pub fn render_incremental(
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
     crate::pipeline::check_contract(engine, opts)?;
-    crate::pipeline::begin_read(engine, opts)?;
+    crate::pipeline::begin_read(engine, opts.read_language.as_deref())?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
     planner.set_cancel(obs.cancel.cloned());
@@ -203,7 +203,7 @@ fn render_batched_incremental(
         .check_render(opts, obs.hooks.wants())
         .map_err(RenderError::Refused)?;
     crate::pipeline::check_contract(engine, opts)?;
-    crate::pipeline::begin_read(engine, opts)?;
+    crate::pipeline::begin_read(engine, opts.read_language.as_deref())?;
     let profile = *engine.profile();
     let mut planner = crate::rolling_text::RollingText::new(*planning_profile, text);
     planner.set_cancel(obs.cancel.cloned());

@@ -928,14 +928,15 @@ fn cantonese_release() -> Option<ggtts_qwen3_tts::engine::ReleaseLookup> {
 }
 
 /// The ways [`draw_every_way`] draws, in its order.
-const WAYS: [&str; 4] = ["whole", "stoppable", "streamed", "batched"];
+const WAYS: [&str; 5] = ["whole", "stoppable", "streamed", "batched", "render_streamed"];
 
 /// One text's tokens by each way an engine draws them: whole, whole with a stop signal nobody sends, frame by frame as
-/// they are handed out, and in a batch beside another text.
-fn draw_every_way(engine: &mut Qwen3Tts, text: &str) -> [Vec<u16>; 4] {
+/// they are handed out, in a batch beside another text, and by [`Qwen3Tts::render_streamed`], which no pipeline calls.
+fn draw_every_way(engine: &mut Qwen3Tts, text: &str) -> [Vec<u16>; 5] {
     use ggtts_core::cancel::{CancelOutcome, CancelSignal};
     use ggtts_core::engine::UnitsRef;
     use ggtts_core::{hooks::Hooks, trace::NullEvents};
+    use ggtts_qwen3_tts::stream::{DEFAULT_EVERY, DEFAULT_HOLD};
     let req = |text, chunk| ChunkRequest {
         text,
         seed: SEED,
@@ -969,8 +970,11 @@ fn draw_every_way(engine: &mut Qwen3Tts, text: &str) -> [Vec<u16>; 4] {
     else {
         panic!("nothing stops it")
     };
+    let itself = engine
+        .render_streamed(&req(text, 0), DEFAULT_EVERY, DEFAULT_HOLD, &mut |_, _| {})
+        .unwrap();
     let codes = |g: &ggtts_core::engine::Generated| g.expect_codes().frames.clone();
-    [whole, codes(&stoppable), streamed, codes(&batch[0])]
+    [whole, codes(&stoppable), streamed, codes(&batch[0]), codes(&itself)]
 }
 
 /// AC2: on a Cantonese release `zh`, `yue` and no language draw the same tokens in each of the [`WAYS`]. `en` draws others
@@ -1147,7 +1151,10 @@ fn a_read_never_compares_the_file_with_a_release_on_the_tiny_model() {
     let native = draw_every_way(&mut engine, text);
     let why = engine.read_in(Some("yue")).unwrap_err();
     assert!(
-        why.starts_with("yue (Cantonese) refused: this model file does not declare it, and ggtts has not compared"),
+        why.starts_with(
+            "yue (Cantonese) refused: this model file does not declare it, and when this model was loaded ggtts had not \
+             compared the file with a-cantonese-release, "
+        ),
         "{why}"
     );
     assert!(

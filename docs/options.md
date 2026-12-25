@@ -257,13 +257,15 @@ them. The capability statement of a loaded engine and each release in the model 
 
 | Key | What it holds |
 |---|---|
-| `languages` | the languages the model speaks: `code`, `id` (its row), `names` (as the file spells them), `asked_as` (every value that asks for it) and `default` (true for the one an unset option means) |
+| `languages` | the languages the model speaks: `code`, `id` (its row), `names` (as the file spells them), `asked_as` (every value that asks for it) and `default` (true for the one an unset `load.language` means; an unset `render.read_language` is the language of the load, which this list does not mark) |
 | `languages_missing` | the values it refuses, each with its reason (`why`) |
 | `languages_unchecked` | values the model may have. ggtts has not compared the file with the release of the same size yet, because that reads the whole file, and does it when `load.language` first asks for the value. Offer these: asking gives the language or the reason. `render.read_language` does not compare, so it refuses them |
 | `languages_defect` | why the file's table was not used, or null. A table that is malformed (its two lists differ in length, it has more names than the model has rows, a row is out of range, a name appears twice with two rows) is ignored as a whole, and the built-in rows answer. A language that the table puts on a row other than its built-in one is refused |
 
 A render with a refused `load.language` stops before the model's weights are read, and before a named or default release
 is downloaded. A refused `render.read_language` stops that read before anything is drawn, and the model stays loaded.
+`ggtts-render` loads a model for one read, so it refuses that too before a named or default release is downloaded. A
+render refused for either leaves the audio, trace and codes files of an earlier one as they were.
 
 ### What a reference clip must come with
 
@@ -349,9 +351,10 @@ write them; the read's language when one is given (`read_language`); the seed ke
 `kitten_full_head` when it is on; `sampling`, the sampler settings, frame cap and language given (an object of the keys
 given, by their name in the load section); the device; the trace level (0 when untraced); `scheduler`, the scheduler
 that ran with its identity class (`{"name": "sequential", "identity": "exact"}`); and the environment values the engine
-ignored. `options::reported(&record)` is the part every `ggtts-render` report (timing, duration, each instrument's
-inputs) and its trace header carry (`options::REPORTED`: the instruction, the steering, the read's language,
-`kitten_full_head` and `sampling`), so they are written from the record and cannot disagree with it.
+ignored. `options::reported(&record)` is the part the timing and duration reports and the trace header carry
+(`options::REPORTED`: the instruction, the steering, the read's language, `kitten_full_head` and `sampling`), so they
+are written from the record and cannot disagree with it. An instrument's inputs take only the instruction and the
+steering.
 
 ## Variants and their identity class
 
@@ -518,10 +521,10 @@ without loading the model again. [What each value means](#what-each-language-val
 whatever the read before it was in. A value the model does not have is refused under this key before anything is drawn,
 and the model stays loaded for the next read. A read never compares a file given by path with a release, because that
 reads the whole file. So such a file refuses `yue` for a read until it has been loaded once with `load.language` `yue`,
-and takes `zh`. It is recorded, when given, as `read_language` in the trace header and the reports, and a replay of the
-trace reads in it. Front ends: `ggtts-render` and every binding (C ABI, Kotlin, Python, and Dart through the C ABI)
-carry it, in the render document. A book refuses it, in `ggtts-book` and in the C ABI's book export: a book is read in
-one language, which is `load.language`.
+and takes `zh`. A model that is already loaded keeps refusing it; load it again. The option is recorded, when given, as
+`read_language` in the trace header and the reports, and a replay of the trace reads in it. Front ends: `ggtts-render`
+and every binding (C ABI, Kotlin, Python, and Dart through the C ABI) carry it, in the render document. A book refuses
+it, in `ggtts-book` and in the C ABI's book export: a book is read in one language, which is `load.language`.
 
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's

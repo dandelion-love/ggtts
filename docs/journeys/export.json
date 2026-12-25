@@ -84,6 +84,17 @@
       "limit": "App test with a stand-in engine and stand-in Android channels."
     },
     {
+      "id": "resumeLanguage",
+      "label": "Keep the original language on Android",
+      "example": "resumeLanguage",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/model_update_test.dart",
+        "anchor": "resumes the older release in $begun with $saved saved now"
+      },
+      "limit": "The widget test checks the language and model sent to the export using stand-in Android channels."
+    },
+    {
       "id": "changedLanguage",
       "label": "Export again in another language",
       "example": "changedLanguage",
@@ -127,6 +138,8 @@
     ["continue", "The model was updated", "updatedModel"],
     ["stop", "The model was updated", "updatedModel"],
     ["updatedModel", "Finish", "publish"],
+    ["updatedModel", "Saved language also changed", "resumeLanguage"],
+    ["resumeLanguage", "Finish", "publish"],
     ["stop", "Changed reading language", "changedLanguage"],
     ["changedLanguage", "Render again", "publish"],
     [

@@ -758,7 +758,12 @@ void main() {
   });
 
   group('an audiobook begun with the older model', () {
-    void leave(Phone phone, StandIn talker, {String? language}) {
+    void leave(
+      Phone phone,
+      StandIn talker, {
+      String? language,
+      String? readIn,
+    }) {
       final place = Directory('${phone.home.path}/audiobook_exports/one')
         ..createSync(recursive: true);
       File('${place.path}/book.epub').writeAsStringSync('epub');
@@ -768,6 +773,7 @@ void main() {
           'title': 'Outing',
           'format': 'm4b',
           'language': ?language,
+          'read_in': ?readIn,
         }),
       );
       beginBook('${place.path}/work', talker);
@@ -831,6 +837,38 @@ void main() {
         expect(load['model'], isNull);
         expect(phone.isOwn(load['codec']), isTrue);
         await phone.close();
+      });
+    }
+
+    for (final (begun, saved, expected) in [
+      ('en', 'zh', 'en'),
+      ('yue', 'en', 'yue'),
+      ('yue', null, null),
+      ('yue', 'zh', 'zh'),
+    ]) {
+      testWidgets('resumes the older release in $begun with $saved saved now', (
+        tester,
+      ) async {
+        final phone = Phone()
+          ..install(talker5, id: older)
+          ..install(talker6);
+        phone.settings = {
+          'load': {...phone.settings['load'] as Map, 'language': ?saved},
+        };
+        // Nothing was sent explicitly. The export inherited its language.
+        leave(phone, talker5, readIn: begun);
+        final harness = await phone.start(tester);
+        try {
+          expect(phone.loaded.last, talker6);
+          await goOn(harness, phone);
+          final (talker, load) = phone.exports.single;
+          expect(talker, talker5);
+          expect(load['language'], expected);
+          expect(phone.at((await readOnce(harness))['model']), talker6);
+          expect(phone.fetched, isEmpty);
+        } finally {
+          await phone.close();
+        }
       });
     }
 

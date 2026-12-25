@@ -45,6 +45,14 @@ Feature: Export an audiobook
     Then the book goes on with the version it was started with
     And the reader keeps the newer version
 
+  @resumeLanguage
+  Scenario: Continue a book after both the model and saved language change
+    Given I stopped an Android export that used my saved language of English
+    And I updated the model and changed my saved language to Cantonese
+    When I choose Continue export with the original model still installed
+    Then the book continues in English with its original model
+    And the reader keeps the newer model
+
   @changedLanguage
   Scenario: Export again in another language
     Given I stopped an export and then chose another reading language

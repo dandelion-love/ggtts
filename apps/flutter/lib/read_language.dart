@@ -240,7 +240,26 @@ ReadLanguage readLanguageOf({
           : LanguageStop(LanguageStopKind.cannotTell, choice),
     );
   }
-  final stated = ModelLanguages.parse(capabilities);
+  return _resolveLanguage(
+    stated: ModelLanguages.parse(capabilities),
+    values: values,
+    published: published,
+    newer: newer,
+    saved: saved,
+    choice: choice,
+  );
+}
+
+/// A resumed book may use a different release from the loaded reader. Its
+/// catalogue already names the rows, so it needs no hints from the reader.
+ReadLanguage _resolveLanguage({
+  required ModelLanguages? stated,
+  required String? saved,
+  required String? choice,
+  List<Object?> values = const [],
+  ModelLanguages? published,
+  ModelLanguages? newer,
+}) {
   final own = stated ?? const ModelLanguages();
   final rows = _rowsOf(own, published, [
     for (final asked in [saved, choice])
@@ -301,7 +320,8 @@ typedef ContinuedExport = ({String? send, LanguageStop? stop});
 
 /// How an audiobook begun in [readIn], the language the person was shown, goes
 /// on with the model [capabilities] and [schema] describe. [published] and
-/// [saved] are those of [readLanguageOf].
+/// [saved] are those of [readLanguageOf]. When [resuming] a different release,
+/// use its own languages instead of the reader's.
 ///
 /// [started] is the `load.language` its export set, or null for none. It is
 /// kept where it still means [readIn], since a chapter is rendered again when
@@ -319,17 +339,20 @@ ContinuedExport continuedExport({
   required String? saved,
   required String? started,
   required String? readIn,
+  ModelLanguages? resuming,
 }) {
-  if (readIn == null || capabilities == null) {
+  if (readIn == null || (resuming == null && capabilities == null)) {
     return (send: started, stop: null);
   }
-  ReadLanguage on(String? choice) => readLanguageOf(
-    schema: schema,
-    capabilities: capabilities,
-    published: published,
-    saved: saved,
-    choice: choice,
-  );
+  ReadLanguage on(String? choice) => resuming != null
+      ? _resolveLanguage(stated: resuming, saved: saved, choice: choice)
+      : readLanguageOf(
+          schema: schema,
+          capabilities: capabilities,
+          published: published,
+          saved: saved,
+          choice: choice,
+        );
   final asBegun = on(started);
   if (asBegun.stop == null &&
       asBegun.shown == readIn &&
@@ -346,7 +369,7 @@ ContinuedExport continuedExport({
   }
   // The export's load compares the file with the release it may be, as a read
   // does not, and then has the language or refuses it.
-  final unchecked = ModelLanguages.parse(capabilities)?.unchecked;
+  final unchecked = (resuming ?? ModelLanguages.parse(capabilities))?.unchecked;
   if (unchecked != null && unchecked.contains(readIn)) {
     return (send: readIn, stop: null);
   }

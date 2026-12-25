@@ -120,12 +120,78 @@ fn progress(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
     })
 }
 
+// The clock's calls are exported to C and not public in Rust.
+extern "C" {
+    fn ggtts_adaptive_clock_new(out: *mut u64) -> i32;
+    fn ggtts_adaptive_clock_free(id: u64) -> i32;
+}
+
+extern "C" fn collect_boundary(user: *mut c_void, event: *const BoundaryEvent) -> i32 {
+    let event = unsafe { &*event };
+    if event.kind != 0 {
+        return 0;
+    }
+    collect(user, event.samples, event.len, event.rate)
+}
+
+extern "C" fn collect_evidence(user: *mut c_void, event: *const StreamEvidence) -> i32 {
+    let event = unsafe { &*event };
+    collect(user, event.samples, event.len, event.rate)
+}
+
+/// The raw stream with the events between its chunks.
+fn boundaries(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
+    let (text, doc, mut token) = (c(TEXT), document(language, true), 0);
+    assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+    let out = joined(|user| unsafe {
+        let (t, d) = (text.as_ptr(), doc.as_ptr());
+        ggtts_render_opts_boundaries_cancellable(h, t, d, token, Some(collect_boundary), user)
+    });
+    if out.is_ok() {
+        ggtts_cancel_free(token);
+    }
+    out
+}
+
+/// The raw stream that plans against the player's clock.
+fn adaptive(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
+    let (text, doc, mut token, mut clock) = (c(TEXT), document(language, true), 0, 0);
+    assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+    assert_eq!(unsafe { ggtts_adaptive_clock_new(&mut clock) }, GGTTS_OK);
+    let out = joined(|user| unsafe {
+        let (t, d) = (text.as_ptr(), doc.as_ptr());
+        ggtts_render_opts_adaptive_cancellable(h, t, d, token, clock, 0, Some(collect_boundary), user)
+    });
+    if out.is_ok() {
+        unsafe { ggtts_adaptive_clock_free(clock) };
+        ggtts_cancel_free(token);
+    }
+    out
+}
+
+/// The raw stream with each piece's kept draw.
+fn evidence(h: u64, language: Option<&str>) -> Result<Vec<f32>, i32> {
+    let (text, doc, mut token) = (c(TEXT), document(language, true), 0);
+    assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
+    let out = joined(|user| unsafe {
+        let (t, d) = (text.as_ptr(), doc.as_ptr());
+        ggtts_render_document_evidence_cancellable(h, t, d, token, Some(collect_evidence), user)
+    });
+    if out.is_ok() {
+        ggtts_cancel_free(token);
+    }
+    out
+}
+
 type Call = fn(u64, Option<&str>) -> Result<Vec<f32>, i32>;
-const CALLS: [(&str, Call); 4] = [
+const CALLS: [(&str, Call); 7] = [
     ("whole", whole),
     ("streamed", streamed),
     ("stoppable", stoppable),
     ("progress", progress),
+    ("boundaries", boundaries),
+    ("adaptive", adaptive),
+    ("evidence", evidence),
 ];
 
 fn read(call: Call, h: u64, language: Option<&str>) -> Vec<f32> {
@@ -263,7 +329,7 @@ fn a_refused_language_names_the_option_and_leaves_the_handle_usable() {
         assert_eq!(key, "render.read_language", "{name}: {message}");
 
         // The plain fake engine has no cancellable read to refuse.
-        if name == "stoppable" {
+        if ["stoppable", "boundaries", "adaptive", "evidence"].contains(&name) {
             continue;
         }
         assert_eq!(call(plain, Some("cmn")), Err(GGTTS_ERR_ARG), "{name}");

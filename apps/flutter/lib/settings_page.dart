@@ -11,6 +11,7 @@ import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
 import 'model_catalog.dart';
+import 'model_update.dart';
 import 'licence_page.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -27,6 +28,8 @@ class SettingsPage extends StatefulWidget {
     this.pickedFilesAreOwned,
     this.loadModels = loadPublishedModels,
     this.settleDocumentGrants = settleModelDocumentGrants,
+    this.standIn,
+    this.onChosen,
   });
   final SettingsStore store;
   final List<String> devices;
@@ -54,6 +57,15 @@ class SettingsPage extends StatefulWidget {
   final Future<String?> Function(String) pickFile;
   final Future<List<PublishedModel>> Function() loadModels;
   final Future<void> Function(Set<String>) settleDocumentGrants;
+
+  /// The older release in use under the name of a newer one (#1428), which this
+  /// page offers as an update. Null: none.
+  final ReleaseStandIn? standIn;
+
+  /// Hears that the person chose a release that is an update of another, before
+  /// the page closes: that one is then meant, and not the older in its place.
+  /// With `update`, they pressed the offer's button.
+  final void Function(String id, {required bool update})? onChosen;
 
   /// Test seam: Android's picker returns freshly imported app-owned files.
   final bool? pickedFilesAreOwned;
@@ -142,6 +154,9 @@ class _SettingsPageState extends State<SettingsPage> {
   String _modelQuery = '';
   int _modelLimit = 12;
   String _modelSource = 'manual';
+
+  /// The choice the page opened with.
+  String? _openedWith;
   bool get _publishedSource => _modelSource != 'manual';
   bool _matchesModel(PublishedModel model) =>
       _modelQuery.isEmpty ||
@@ -162,6 +177,51 @@ class _SettingsPageState extends State<SettingsPage> {
   final Set<String> _uncommittedImports = {};
   Set<String> _retainedDocuments = {};
   bool get _ownsPicks => widget.pickedFilesAreOwned ?? Platform.isAndroid;
+
+  /// The release in use and the newer one its name now means, or null.
+  ({PublishedModel older, PublishedModel newer})? get _update {
+    final older = _models
+        .where((model) => model.id == widget.standIn?.older)
+        .firstOrNull;
+    final newer = _models
+        .where((model) => model.id == widget.standIn?.newer)
+        .firstOrNull;
+    return older == null || newer == null ? null : (older: older, newer: newer);
+  }
+
+  /// One line that offers the newer release, with its size, and a button (#1428).
+  /// Nothing is downloaded before the button is pressed.
+  Widget _updateOffer(PublishedModel older, PublishedModel newer) {
+    final strings = appStrings(context);
+    final added = [
+      for (final code in addedLanguages(newer, older))
+        strings.readerLanguageName(code),
+    ];
+    return Row(
+      key: const Key('model_update'),
+      children: [
+        Expanded(
+          child: Text(
+            strings.settingsModelUpdate(
+              added.isEmpty ? newer.updates?.adds ?? '' : added.join(' · '),
+              ((newer.updates?.sizeBytes ?? newer.sizeBytes) / 1000000000)
+                  .toStringAsFixed(2),
+            ),
+          ),
+        ),
+        TextButton(
+          key: const Key('model_update_button'),
+          onPressed: _picking || _saving
+              ? null
+              : () {
+                  setState(() => _modelSource = newer.id);
+                  unawaited(_save(update: true));
+                },
+          child: Text(strings.settingsUpdateModel),
+        ),
+      ],
+    );
+  }
 
   Widget _modelChoice(String value, String title, String description) {
     final selected = _modelSource == value;
@@ -263,6 +323,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 (_voice.text.isEmpty || matching.first.requiresVoice)
             ? matching.first.id
             : 'manual';
+        if (_update case (:final older, :final newer)?
+            when _modelSource == newer.id) {
+          _modelSource = older.id;
+        }
+        _openedWith = _modelSource;
         _threads.text = load['threads']?.toString() ?? '';
         _flowSteps.text = load['flow_steps']?.toString() ?? '';
         _flowGuidance.text = load['flow_guidance']?.toString() ?? '';
@@ -489,15 +554,25 @@ class _SettingsPageState extends State<SettingsPage> {
     decoration: InputDecoration(labelText: appStrings(context).settingsThreads),
   );
 
-  Future<void> _save() async {
+  Future<void> _save({bool update = false}) async {
     if (_saving || _picking) return;
     setState(() => _saving = true);
     try {
       final doc = Map<String, Object?>.from(_document!);
       final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
-      final selectedModel = _publishedSource
-          ? _models.firstWhere((m) => m.id == _modelSource)
-          : null;
+      final inUse = _update;
+      // The older release in a newer one's place is what the stored name means
+      // here, so that name stays.
+      final selectedModel = !_publishedSource
+          ? null
+          : _modelSource == inUse?.older.id
+          ? inUse!.newer
+          : _models.firstWhere((m) => m.id == _modelSource);
+      final chosen =
+          selectedModel != null &&
+          selectedModel.updates != null &&
+          _modelSource == selectedModel.id &&
+          _modelSource != _openedWith;
       if (selectedModel?.requiresVoice == true && _voice.text.trim().isEmpty) {
         throw FormatException(appStrings(context).settingsNeedVoice);
       }
@@ -656,7 +731,8 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       playbackPrebufferMs(doc);
       adaptiveBufferWait(doc);
-      if (mapEquals(previousLoad, load) &&
+      if (!chosen &&
+          mapEquals(previousLoad, load) &&
           mapEquals(previousOutput, output) &&
           jsonEncode(previousRender) == jsonEncode(render)) {
         _uncommittedImports.removeAll(
@@ -677,6 +753,7 @@ class _SettingsPageState extends State<SettingsPage> {
           .where((value) => value.startsWith('content://'))
           .toSet();
       await _settleDocumentGrants();
+      if (chosen) widget.onChosen?.call(selectedModel.id, update: update);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) {
@@ -815,6 +892,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           appStrings(context)
                               .settingsModelSelected(_selectedModel!.title),
                         ),
+                      if (_update case (:final older, :final newer)?)
+                        _updateOffer(older, newer),
                       for (final model in _shownModels)
                         _modelChoice(model.id, model.title, model.details),
                       if (_modelQuery.isNotEmpty && _matchingModels.isEmpty)

@@ -125,23 +125,31 @@ enum LanguageStopKind {
 
 /// Why nothing was read or exported, and the language it is about.
 class LanguageStop {
-  const LanguageStop(this.kind, this.code);
+  const LanguageStop(this.kind, this.code, {this.inNewer = false});
 
   final LanguageStopKind kind;
   final String code;
+
+  /// The model does not have the language, and the release that is an update of
+  /// it has (#1428).
+  final bool inNewer;
 
   /// Whether the person may go on all the same.
   bool get mayGoOn => kind == LanguageStopKind.cannotTell;
 
   @override
   bool operator ==(Object other) =>
-      other is LanguageStop && other.kind == kind && other.code == code;
+      other is LanguageStop &&
+      other.kind == kind &&
+      other.code == code &&
+      other.inNewer == inNewer;
 
   @override
-  int get hashCode => Object.hash(kind, code);
+  int get hashCode => Object.hash(kind, code, inNewer);
 
   @override
-  String toString() => 'LanguageStop(${kind.name}, $code)';
+  String toString() =>
+      'LanguageStop(${kind.name}, $code${inNewer ? ', in the newer' : ''})';
 }
 
 /// The reading language on the loaded model.
@@ -207,6 +215,7 @@ typedef _Row = ({String code, Set<String> asks, String send, bool isDefault});
 /// * [published] is the catalogue's statement of the selected release. It names
 ///   the rows, since a release opened by path does not yet know that its Chinese
 ///   is Cantonese. The code sent is always the loaded engine's own for the row.
+/// * [newer] is that of the release that is an update of it, or null.
 /// * [saved] is `load.language` in the saved settings, with which the model was
 ///   loaded.
 /// * [choice] is the language the person chose, or null.
@@ -218,6 +227,7 @@ ReadLanguage readLanguageOf({
   required Map<String, Object?>? schema,
   required Map<String, Object?>? capabilities,
   ModelLanguages? published,
+  ModelLanguages? newer,
   String? saved,
   String? choice,
 }) {
@@ -251,12 +261,19 @@ ReadLanguage readLanguageOf({
 
   final row = choice == null ? open : rowFor(choice);
   if (choice != null && row == null) {
+    final why = _lacks(choice, rows, unchecked);
     return ReadLanguage(
       selectable: true,
       entries: entries,
       shown: choice,
       unchosen: unchosen,
-      stop: LanguageStop(_lacks(choice, rows, unchecked), choice),
+      stop: LanguageStop(
+        why,
+        choice,
+        inNewer:
+            why == LanguageStopKind.missing &&
+            (newer?.spoken.any((row) => row.askedAs.contains(choice)) ?? false),
+      ),
       uncheckedFile: unchecked,
     );
   }

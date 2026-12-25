@@ -100,6 +100,80 @@ class SharedModelInventory {
     );
   }
 
+  /// Moves each installation whose name now means a newer release to its own
+  /// name (#1428). The app before the update recorded the older files under the
+  /// name they had then; the hash of the talker says whose they are. Answers
+  /// this inventory where there is nothing to move.
+  SharedModelInventory settleReleases(List<PublishedModel> models) {
+    var installs = _installs, retired = _retired;
+    for (final newer in models) {
+      final older = olderRelease(newer, models);
+      final files = older?.files;
+      if (older == null || files == null || newer.files == null) continue;
+      final own = files.where(
+        (file) => !newer.files!.any((other) => other.sha256 == file.sha256),
+      );
+      for (final row in installs.values.toList()) {
+        if (row.model != newer.id ||
+            !own.any((file) => row.files[file.role]?.sha256 == file.sha256)) {
+          continue;
+        }
+        final key = _key(row.tree, older.id);
+        installs = Map.of(installs)..remove(_key(row.tree, newer.id));
+        installs[key] = _Install(row.tree, older.id, {
+          ...row.files,
+          ...?installs[key]?.files,
+        });
+        retired = [
+          for (final r in retired)
+            r.tree == row.tree && r.model == newer.id
+                ? RetiredDecoder(
+                    r.tree,
+                    older.id,
+                    r.uri,
+                    r.size,
+                    r.sha256,
+                    r.replacement,
+                  )
+                : r,
+        ];
+      }
+    }
+    return identical(installs, _installs)
+        ? this
+        : SharedModelInventory._(preferredTree, installs, retired);
+  }
+
+  /// Records for [model] the files it shares with an installation of [other] in
+  /// [tree] (#1428), so an update does not look for them again or download
+  /// them. A decoder of an earlier version that still works is shared too.
+  SharedModelInventory shareFiles(
+    Uri tree,
+    PublishedModel model,
+    PublishedModel other,
+  ) {
+    final from = _installs[_key(tree, other.id)], files = model.files;
+    if (from == null || files == null) return this;
+    final key = _key(tree, model.id);
+    final entries = <String, _Entry>{...?_installs[key]?.files};
+    var shared = false;
+    for (final file in files) {
+      bool serves(_Entry? entry) =>
+          entry != null &&
+          ((entry.size == file.sizeBytes && entry.sha256 == file.sha256) ||
+              legacyDecoderFile(file, entry.size, entry.sha256) != null);
+      final entry = from.files[file.role];
+      if (serves(entries[file.role]) || !serves(entry)) continue;
+      entries[file.role] = entry!;
+      shared = true;
+    }
+    if (!shared) return this;
+    return SharedModelInventory._(preferredTree, {
+      ..._installs,
+      key: _Install(tree, model.id, entries),
+    }, List.of(_retired));
+  }
+
   /// Returns null for incomplete or outdated installations. Pins are compared
   /// with the current engine catalog; a stored URI alone never proves readiness.
   ///

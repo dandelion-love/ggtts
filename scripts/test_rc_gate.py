@@ -193,6 +193,48 @@ class GateTest(unittest.TestCase):
         self.assertIn("size 60 (59-60 characters): RTF 1.10, at or above the bar 1.00 (median of 3, range "
                       "0.60-1.30)", entry["reason"])
 
+    def test_live_tuning_checks_each_delivery_before_rtf(self):
+        root = Path(__file__).resolve().parents[1]
+        df = gate.device_speed_check(root).__globals__
+        path, _ = self.size_report(root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        reads = next(f["reads"] for f in data["flows"] if f["name"] == "size-ladder")
+        for read in reads:
+            read["engine"].update(family="voxcpm", pieces=2, reported_pieces=2,
+                                  piece_wall_s=[3.0, 4.8], piece_audio_s=[1.0, 1.0])
+            read["engine"]["silences_s"] = [0.8]
+        check = df["live_tuning"]
+        self.assertEqual(check(data)["status"], "pass")
+        # Repeated sub-threshold pauses must not hide behind a good longest gap.
+        for read in reads:
+            read["engine"].update(pieces=3, reported_pieces=3, piece_wall_s=[3.0, 4.6, 6.2],
+                                  piece_audio_s=[1.0, 1.0, 1.0])
+        self.assertEqual(check(data)["status"], "fail")
+        self.assertEqual(check(data)["long_gaps"], 0)
+        for read in reads:
+            read["engine"].update(pieces=2, reported_pieces=2, piece_wall_s=[3.0, 4.8],
+                                  piece_audio_s=[1.0, 1.0])
+        one = reads[0]
+        one["engine"]["piece_wall_s"][1] = 4.801
+        one["engine"]["silences_s"] = [0.801]
+        one["rtf_line"] = "RTF 0.10"
+        verdict = df["check_speed"](data, baselines={"devices": {}})
+        self.assertEqual(verdict["gaps"]["status"], "pass")
+        self.assertEqual(verdict["live_tuning"]["status"], "fail")
+        self.assertEqual(verdict["live_tuning"]["long_gaps"], 1)
+        self.assertIn(one["label"], verdict["live_tuning"]["problems"][0])
+        self.assertIn("live tuning: fail", df["speed_table"](verdict))
+        one["engine"]["piece_wall_s"][1] = 4.0
+        one["first_audio_s"] = 10.001
+        self.assertEqual(check(data)["status"], "fail")
+        one["first_audio_s"] = 10.0
+        self.assertEqual(check(data)["status"], "pass")
+        one["engine"]["reported_pieces"] = 3
+        self.assertEqual(check(data)["status"], "incomplete")
+        one["engine"]["reported_pieces"] = 2
+        reads.pop()
+        self.assertEqual(check(data)["status"], "incomplete")
+
     def test_a_planted_4_s_gap_is_found_and_reported_and_fails_once_gaps_block(self):
         root = Path(__file__).resolve().parents[1]
         speed = gate.device_speed_check(root)
@@ -268,7 +310,7 @@ class GateTest(unittest.TestCase):
             line(15.0, 'piece 3: 7.00 s of audio, handed over after 15.00 s of engine time (19.00 s of audio so far)'
                        'component="render"event="piece"fields_json={"index":3,"audio_s":7.0,"at_s":15.0}'),
             line(15.1, "read done: 3 pieces, 19.00 s of audio in 15.10 s of engine time (RTF 0.795; 15.10 s wall)"
-                       'component="render"event="end"fields_json=' + json.dumps({"rtf": 0.795, "steps": steps})),
+                       'component="render"event="end"fields_json=' + json.dumps({"rtf": 0.795, "steps": steps, "pieces": 3})),
             "--------- beginning of main",
         ]
         reads = df["engine_reads"](log)
@@ -281,6 +323,7 @@ class GateTest(unittest.TestCase):
             {"label": "replayed", "started_epoch_ms": (start + 60) * 1000, "ended_epoch_ms": (start + 61) * 1000}]}]
         self.assertEqual(df["attach_engine"](flows, reads), 1)
         got = flows[0]["reads"][0]["engine"]
+        self.assertEqual(got["reported_pieces"], 3)
         self.assertEqual((got["silences_s"], got["steps"], got["pieces"]), ([2.0, 0.0], steps, 3))
         self.assertNotIn("engine", flows[0]["reads"][1])
         self.assertEqual(df["silence_s"](flows[0]["reads"][0]), 2.0)

@@ -70,7 +70,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2108) | — |
 | Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1921) | — |
 | Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L66) — Playback call only. Audible output unverified. | — |
-| See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L294) — The app test uses a stand-in engine and player. | — |
+| See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L296) — The app test uses a stand-in engine and player. | — |
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L13) | — |
 | Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L188) — Control visibility only. No deletion observation here. | — |
 | Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1970) | — |

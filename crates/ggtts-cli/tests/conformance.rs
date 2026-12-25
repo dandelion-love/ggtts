@@ -3954,7 +3954,9 @@ fn the_docs_say_what_each_language_means_on_each_release() {
         .collect();
     let releases = ggtts_models::RELEASES.iter().filter(|r| r.languages.is_some());
     let mut columns: Vec<_> = releases.map(|r| (format!("`{}`", r.name), r.listing())).collect();
-    let table_of_a_release = Declared::of_release(&ggtts_models::RELEASES[0].languages.unwrap());
+    // The last column is a file that declares the ten names every one of them has, and no `cmn`.
+    let ten_names = ggtts_models::QWEN3_TTS_V005.languages.unwrap();
+    let table_of_a_release = Declared::of_release(&ten_names);
     let unknown = listing(&Languages {
         declared: table_of_a_release,
         identity: Identity::Unknown,
@@ -3998,6 +4000,51 @@ fn the_docs_say_what_each_language_means_on_each_release() {
                 (_, Some(other)) => panic!("{other} has no name here"),
             };
             assert_eq!(*cell, means, "docs/options.md: {value} on {column}");
+        }
+    }
+}
+
+/// #1428: two places outside the catalogue repeat the 1.7B releases' files: the Android demo, which checks a file it
+/// imports by its name, and the download page. Both hold the catalogue's pins, so a release added or repinned fails here
+/// until they do.
+#[test]
+fn the_android_demo_and_the_download_page_hold_the_catalogues_pins() {
+    let demo = read("android/demo/src/main/kotlin/ggtts/demo/ModelImport.kt");
+    let demo = demo.split_whitespace().collect::<Vec<_>>().join(" ");
+    let page = read("docs/model-downloads.md");
+    let commas = |n: u64| {
+        let digits = n.to_string();
+        let groups: Vec<&str> = digits
+            .as_bytes()
+            .rchunks(3)
+            .rev()
+            .map(|g| std::str::from_utf8(g).unwrap())
+            .collect();
+        groups.join(",")
+    };
+    let of_the_1_7b = ggtts_models::RELEASES
+        .iter()
+        .filter(|r| r.name.starts_with("hk-cantonese-1.7b"));
+    for release in of_the_1_7b {
+        for p in release.files {
+            let known = format!("\"{}\" to \"{}\"", p.file_name, p.sha256);
+            assert!(demo.contains(&known), "the demo does not know {known}");
+        }
+        let talker = &release.files[0];
+        let named = page.lines().find(|l| l.starts_with(&format!("| `{}` |", release.name)));
+        let named = named.unwrap_or_else(|| panic!("docs/model-downloads.md does not list {}", release.name));
+        let (row, hash) = if ggtts_models::is_default(release) {
+            // The default's files have a table of their own, with the whole hash.
+            let row = page
+                .lines()
+                .find(|l| l.starts_with("| talker |"))
+                .expect("the default's talker");
+            (row, talker.sha256.to_string())
+        } else {
+            (named, format!("{}…{}", &talker.sha256[..8], &talker.sha256[56..]))
+        };
+        for want in [talker.file_name, &format!("{} bytes", commas(talker.size)), &hash] {
+            assert!(row.contains(want), "{}: {want} is not in {row}", release.name);
         }
     }
 }

@@ -117,15 +117,23 @@ void main() {
         for (final model in models)
           if (model.languages!.spoken.isNotEmpty) model,
       ];
+      const mandarin = {'hk-cantonese-1.7b', 'hk-cantonese-1.7b-q8'};
       expect(speaking.map((model) => model.id).toSet(), {
-        'hk-cantonese-1.7b',
-        'hk-cantonese-1.7b-q8',
+        ...mandarin,
+        'hk-cantonese-1.7b-v0.0.5',
+        'hk-cantonese-1.7b-v0.0.5-q8',
         'hk-cantonese-0.6b',
       });
       for (final model in speaking) {
         expect(
           rows(model.languages),
-          rows(ModelLanguages.parse(stated.released)),
+          rows(
+            ModelLanguages.parse(
+              mandarin.contains(model.id)
+                  ? stated.releasedWithMandarin
+                  : stated.released,
+            ),
+          ),
           reason: model.id,
         );
       }

@@ -108,7 +108,7 @@ carries it.
 ### The default model (Qwen3-TTS)
 
 With engine `"qwen3-tts"` and no `model` or no `codec`, ggtts uses the same default files as `ggtts-render`: the
-v0.0.5 talker and codec of
+v0.0.6 talker and codec of
 [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other. Read
 the model's card before you use its voice; its licence is the model's, not this repository's.
@@ -116,13 +116,16 @@ the model's card before you use its voice; its licence is the model's, not this 
 * **Python downloads by default.** A default file missing from the cache is downloaded inside `ggtts.load`, which
   blocks until it is verified. `offline=True` turns that off. (The C and Kotlin bindings are the other way round:
   they download only when asked.)
+* **After an update of ggtts.** The default was v0.0.5 before, so the first load downloads the new talker, 1.30 GB. To
+  stay on v0.0.5, load `model="hk-cantonese-1.7b-v0.0.5"`
+  ([what changed](../model-downloads.md#moving-from-v005-to-v006)).
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. Set the environment variable `GGTTS_CACHE_DIR` to move it; `load` has no
   argument for it. The [model download guide](../model-downloads.md) lists the files,
   their hashes and how a download is checked.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
-  the first of its speakers in alphabetical order (`hk_voice_343` for the v0.0.5 talker). An unknown speaker is `ERR_ENGINE`, and the message lists the model's speakers.
+  the first of its speakers in alphabetical order (`hk_voice_343` for the v0.0.5 and v0.0.6 talkers). An unknown speaker is `ERR_ENGINE`, and the message lists the model's speakers.
 
 ### Kitten-TTS 2
 

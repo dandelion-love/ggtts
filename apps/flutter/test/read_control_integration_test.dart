@@ -23,6 +23,8 @@ import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/offline_book_export.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/settings_store.dart';
+import 'package:ggtts_app/shared_model_inventory.dart';
+import 'package:ggtts_app/system_engine.dart';
 import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/android_book_export.dart';
@@ -4255,6 +4257,16 @@ class Harness {
     Map<String, Object?>? savedSettings,
     FutureOr<List<PublishedModel>>? catalog,
     bool collapseModelWhenReady = false,
+
+    /// Keeps the models in a shared folder as on Android, with what the app
+    /// has recorded of it; the test answers the platform's channels.
+    SharedModelInventoryStore? sharedInstall,
+    SystemEngine? systemEngine,
+    Future<Map<String, Object?>> Function(Map<String, Object?>)? configure,
+    File? deviceProfile,
+
+    /// The text that shows the reader has started.
+    String? until,
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
@@ -4412,6 +4424,15 @@ class Harness {
       openVoiceStore: openVoiceStore,
       openPinnedVoices: () async => pinnedVoices ?? MemoryPinnedVoiceStore(),
       sharedDocumentOverride: sharedDocument,
+      sharedInstallForTesting: sharedInstall != null,
+      sharedInventoryStore: sharedInstall == null
+          ? null
+          : () async => sharedInstall,
+      systemEngine: systemEngine,
+      configureOverride: configure,
+      deviceProfileFile: deviceProfile == null
+          ? null
+          : () async => deviceProfile,
       libraryBuildOverride: () => '0.0.0-test abc1234',
       replayPlayerForTesting: replayTesting || replayPlay != null
           ? () => ReplayPlayerFake(
@@ -4524,9 +4545,10 @@ class Harness {
       }
     }
     await harness.waitText(
-      locale == null
-          ? 'Model ready.'
-          : lookupAppLocalizations(locale).readerReady,
+      until ??
+          (locale == null
+              ? 'Model ready.'
+              : lookupAppLocalizations(locale).readerReady),
     );
     return harness;
   }
@@ -4538,10 +4560,14 @@ class Harness {
     await tester.pump();
   }
 
+  // A wait ends as soon as it is met. A busy host may need far longer than a
+  // free one for the files and isolates of a read or of a model's preparation.
+  static const _waitTicks = 1500;
+
   Future<void> waitFor(String event, {int count = 1}) async {
     for (
       var i = 0;
-      i < 100 && events.where((e) => e == event).length < count;
+      i < _waitTicks && events.where((e) => e == event).length < count;
       i++
     ) {
       await tick();
@@ -4555,7 +4581,7 @@ class Harness {
   }
 
   Future<void> waitText(String text) async {
-    for (var i = 0; i < 100 && find.text(text).evaluate().isEmpty; i++) {
+    for (var i = 0; i < _waitTicks && find.text(text).evaluate().isEmpty; i++) {
       await tick();
     }
     expect(find.text(text), findsOneWidget);

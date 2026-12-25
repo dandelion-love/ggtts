@@ -74,6 +74,28 @@ void main() {
         }, models),
         isNull,
       );
+      expect(selectedPublishedModel({'load': 'damaged'}, models), isNull);
+      // Files beside the talker do not change which release is named.
+      for (final own in ['codec', 'voice']) {
+        expect(
+          namedRelease({
+            'load': {own: '/custom'},
+          }, models)?.id,
+          'one',
+        );
+        expect(
+          namedRelease({
+            'load': {'model': 'new-release', own: '/custom'},
+          }, models)?.id,
+          'new-release',
+        );
+        expect(
+          namedRelease({
+            'load': {'model': '/my/talker.gguf', own: '/custom'},
+          }, models),
+          isNull,
+        );
+      }
     },
   );
   test('lists a one-file release of another engine beside the default', () {
@@ -250,5 +272,56 @@ void main() {
     expect(models[1].languages, isNull);
     expect(models[2].languages, isNull);
     expect(models[3].languages!.spoken, isEmpty);
+  });
+
+  test('reads which release a newer one updates, and offers it without', () {
+    const update = {
+      'id': 'one-v1',
+      'adds': 'Mandarin',
+      'files': ['talker.gguf'],
+      'size_bytes': 70,
+    };
+    final models = parseModelCatalog(
+      catalog([
+        {...row('one', isDefault: true), 'updates': update},
+        row('one-v1'),
+        {
+          ...row('gone'),
+          'updates': {...update, 'id': 'not-listed'},
+        },
+        {
+          ...row('itself'),
+          'updates': {...update, 'id': 'itself'},
+        },
+        {...row('other-engine'), 'engine': 'kitten-tts-2', 'updates': update},
+        for (final (i, bad) in [
+          'one-v1',
+          <String, Object?>{},
+          {...update, 'id': ''},
+          {...update, 'adds': null},
+          {...update, 'size_bytes': 0},
+          {...update, 'size_bytes': '70'},
+        ].indexed)
+          {...row('unreadable-$i'), 'updates': bad},
+      ]),
+    );
+    expect(models, hasLength(11));
+    final [one, older, ...others] = models;
+    expect(one.updates!.id, 'one-v1');
+    expect(one.updates!.adds, 'Mandarin');
+    expect(one.updates!.sizeBytes, 70);
+    expect(olderRelease(one, models), same(older));
+    expect(newerRelease(older, models), same(one));
+    expect(olderRelease(older, models), isNull);
+    expect(newerRelease(one, models), isNull);
+    expect(olderRelease(null, models), isNull);
+    expect(newerRelease(null, models), isNull);
+    // A release this app cannot pair is one like any other.
+    for (final model in others) {
+      expect(olderRelease(model, models), isNull, reason: model.id);
+    }
+    for (final model in others.skip(3)) {
+      expect(model.updates, isNull, reason: model.id);
+    }
   });
 }

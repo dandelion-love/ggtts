@@ -100,7 +100,7 @@ target/release/ggtts-render --model "$GGTTS_TALKER" --codec "$GGTTS_CODEC" --out
 `ggtts-render` picks the engine from the model's `general.architecture`; `--engine` overrides it.
 Without `--speaker`, the speaker is the model's default: `hk_cantonese_speaker` when the model has it (the v0.0.1
 talker, which renders as before), otherwise the first of its speakers in alphabetical order. For the published
-Cantonese v0.0.5 talker that is `hk_voice_343`, the speaker the pinned default model is given, so the same file
+Cantonese v0.0.5 and v0.0.6 talkers that is `hk_voice_343`, the speaker the pinned default model is given, so the same file
 speaks with the same voice whether it is the default or given by path. Name another with `--speaker`. An unknown
 speaker fails, and the error lists the model's speaker names.
 

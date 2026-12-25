@@ -32,7 +32,7 @@ private fun samplesOf(g: Ggtts, text: String): FloatArray =
 
 /**
  * Speaker and instruction on Qwen3-TTS, when -Dggtts.talker and -Dggtts.codec name a custom_voice 1.7B talker with
- * more than one speaker (for example the v0.0.5 GGUF: hk_voice_343, hk_voice_777) and its codec. Skipped otherwise.
+ * more than one speaker (for example the v0.0.6 GGUF: hk_voice_343, hk_voice_777) and its codec. Skipped otherwise.
  */
 private fun qwenSettings() {
     val talker = System.getProperty("ggtts.talker")
@@ -62,7 +62,7 @@ private fun qwenSettings() {
     check(!first.contentEquals(spoken(speakers[0], "Speak slowly and softly.")), "qwen3-tts: an instruction changes the render")
     check(first.contentEquals(spoken(speakers[0], "")), "qwen3-tts: an empty instruction is no instruction")
 
-    // The default model, when -Dggtts.cachedir names a cache already holding the pinned v0.0.5 files: no paths and no
+    // The default model, when -Dggtts.cachedir names a cache already holding the pinned v0.0.6 files: no paths and no
     // speaker render as those files with hk_voice_343, and nothing is downloaded.
     val cacheDir = System.getProperty("ggtts.cachedir")
     if (cacheDir == null) {
@@ -206,7 +206,7 @@ private fun defaultModel() {
                 // A build with engines names the missing file and its URL; one without says it has no engine.
                 check(
                     said.contains("no qwen3-tts engine") ||
-                        (said.contains("qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf") && said.contains("https://huggingface.co/")),
+                        (said.contains("qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf") && said.contains("https://huggingface.co/")),
                     "the refusal names the missing file and its URL, or the missing engine: $said",
                 )
                 throw e

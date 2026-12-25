@@ -64,20 +64,24 @@ fn open(
     (key, message)
 }
 
-/// AC3: with only the released models, `cmn` is refused from the catalogue: the cache is not opened and nothing is
-/// fetched, whether the release is the default or named, for a tool and for a binding alike.
+/// AC3: a released model with no Mandarin refuses `cmn` from the catalogue: the cache is not opened and nothing is
+/// fetched, for a tool and for a binding alike.
 #[test]
 fn a_release_refuses_mandarin_before_a_download() {
-    for name in [None, Some("hk-cantonese-1.7b-q8"), Some("hk-cantonese-0.6b")] {
+    for name in [
+        "hk-cantonese-1.7b-v0.0.5",
+        "hk-cantonese-1.7b-v0.0.5-q8",
+        "hk-cantonese-0.6b",
+    ] {
         let mut req = Request {
             engine: "qwen3-tts".into(),
-            model: name.map(PathBuf::from),
+            model: Some(name.into()),
             language: Some("cmn".into()),
             ..Default::default()
         };
         let why = resolve(&mut req, &|| panic!("the cache is not opened"), &NoNetwork, &mut |_| {}).unwrap_err();
         assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
-        assert!(why.contains(name.unwrap_or("hk-cantonese-1.7b")), "{why}");
+        assert!(why.contains(&format!("this model ({name}) ")), "{why}");
         assert!(
             why.contains("reads Chinese text in Cantonese and has no Mandarin"),
             "{why}"
@@ -85,7 +89,7 @@ fn a_release_refuses_mandarin_before_a_download() {
 
         // The bindings refuse it in the same words, under the option's key.
         let refused = open(
-            name.map(Path::new),
+            Some(Path::new(name)),
             None,
             "cmn",
             &|| panic!("the cache is not opened"),
@@ -95,18 +99,28 @@ fn a_release_refuses_mandarin_before_a_download() {
     }
 }
 
-/// `yue` on a release passes the catalogue, and the load goes on to the files.
+/// `yue` on a release passes the catalogue, and the load goes on to the files. So does `cmn` on the default and on the
+/// 8-bit talker of the same release, which have Mandarin (#1428).
 #[test]
-fn a_release_takes_cantonese() {
-    for language in ["yue", "zh", "auto", "en"] {
+fn a_release_takes_cantonese_and_the_newest_one_mandarin() {
+    let refused = |model: Option<&str>, language: &str| {
         let mut req = Request {
             engine: "qwen3-tts".into(),
+            model: model.map(PathBuf::from),
             language: Some(language.into()),
             offline: true,
             ..Default::default()
         };
         let why = resolve(&mut req, &|| Err("the cache".into()), &NoNetwork, &mut |_| {}).unwrap_err();
-        assert!(!why.contains("load.language"), "{language}: {why}");
+        why.contains("load.language")
+    };
+    for language in ["yue", "zh", "auto", "en"] {
+        for model in [None, Some("hk-cantonese-1.7b-v0.0.5")] {
+            assert!(!refused(model, language), "{model:?} {language}");
+        }
+    }
+    for model in [None, Some("hk-cantonese-1.7b"), Some("hk-cantonese-1.7b-q8")] {
+        assert!(!refused(model, "cmn"), "{model:?}");
     }
 }
 
@@ -127,16 +141,18 @@ fn a_talker_given_by_path_is_not_judged_by_the_release() {
     let files = ask(Some("my-talker.gguf")).unwrap();
     let paths: Vec<_> = files.iter().map(|f| f.path.to_str().unwrap()).collect();
     assert_eq!(paths, ["my-talker.gguf", "my-codec.gguf"]);
-    let why = ask(None).unwrap_err();
+    let why = ask(Some("hk-cantonese-0.6b")).unwrap_err();
     assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
 }
 
 #[cfg(feature = "ggml")]
 mod header {
     use super::*;
+    #[cfg(unix)]
+    use ggtts_core::engine::Engine;
     use ggtts_core::gguf_meta::{rewrite_keys, Kv};
     use ggtts_core::languages::{IDS_KEY, NAMES_KEY};
-    use ggtts_models::QWEN3_TTS;
+    use ggtts_models::QWEN3_TTS_V005;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ggtts-load-languages-{}-{name}", std::process::id()));
@@ -177,7 +193,7 @@ mod header {
         open(Some(model), Some(model), language, &root, Some(cache))
     }
 
-    const TEN: &[(&str, i32)] = QWEN3_TTS.languages.unwrap().declares;
+    const TEN: &[(&str, i32)] = QWEN3_TTS_V005.languages.unwrap().declares;
 
     /// AC5, through a whole load: a file that declares `cmn` takes it. One that does not refuses it by key, says what
     /// the file declares, and is not compared with a release it cannot be.
@@ -274,49 +290,67 @@ mod header {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The file an environment variable names, for the tests on real files.
+    #[cfg(unix)]
+    fn real_file(name: &str) -> PathBuf {
+        PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name}")))
+    }
+
+    /// A load of a real talker on the CPU, with a cache of the test's own.
+    #[cfg(unix)]
+    fn load_real(talker: &Path, dir: &Path, language: Option<&str>) -> Result<Box<dyn Engine>, String> {
+        ggtts_load::load(&Request {
+            engine: "qwen3-tts".into(),
+            model: Some(talker.to_path_buf()),
+            codec: Some(real_file("GGTTS_CODEC")),
+            language: language.map(String::from),
+            max_frames: Some(48),
+            cache_dir: Some(dir.join("cache")),
+            device: Some("cpu".into()),
+            ..Default::default()
+        })
+    }
+
+    /// The one line and the one seed every draw on a real file is made with.
+    #[cfg(unix)]
+    const LINE: ggtts_core::engine::ChunkRequest = ggtts_core::engine::ChunkRequest {
+        text: "今日天氣好好，我哋去海邊行下。",
+        seed: 3,
+        chunk: 0,
+        draw: 0,
+        instruction: None,
+        steer: None,
+        reference: None,
+    };
+
+    /// The release a real talker is, by its content. It reads the file whole.
+    #[cfg(unix)]
+    fn release_of(talker: &Path) -> &'static ggtts_models::Release {
+        match ggtts_models::identify(talker, ggtts_models::RELEASES, None, true) {
+            ggtts_core::languages::Identity::Release(known) => ggtts_models::named(known.model).unwrap(),
+            other => panic!("{} is no released talker: {other:?}", talker.display()),
+        }
+    }
+
     /// AC2 and AC3 on a real file, where this machine has one: a released talker, known by its content alone, draws the
-    /// same tokens for `zh`, `yue` and no language, draws others for `en`, and refuses `cmn`.
+    /// same tokens for `zh`, `yue` and no language, and draws others for `en`. One whose file declares `cmn` draws others
+    /// again for that, in a read as in a load (#1428); any other refuses it.
     #[test]
     #[cfg(unix)]
     #[ignore = "needs GGTTS_RELEASED_TALKER, a released Qwen3-TTS talker, and GGTTS_CODEC; reads the talker whole"]
     fn a_released_talker_draws_the_same_tokens_for_zh_yue_and_no_language() {
-        let given = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name}")));
-        let (model, codec) = (given("GGTTS_RELEASED_TALKER"), given("GGTTS_CODEC"));
         let dir = scratch("real");
         // Named by a link elsewhere, so neither its folder nor its name says what it is.
         let talker = dir.join("a-model.gguf");
-        std::os::unix::fs::symlink(&model, &talker).unwrap();
-        let load = |language: Option<&str>| {
-            ggtts_load::load(&Request {
-                engine: "qwen3-tts".into(),
-                model: Some(talker.clone()),
-                codec: Some(codec.clone()),
-                language: language.map(String::from),
-                max_frames: Some(48),
-                cache_dir: Some(dir.join("cache")),
-                device: Some("cpu".into()),
-                ..Default::default()
-            })
-        };
-        let request = ggtts_core::engine::ChunkRequest {
-            text: "今日天氣好好，我哋去海邊行下。",
-            seed: 3,
-            chunk: 0,
-            draw: 0,
-            instruction: None,
-            steer: None,
-            reference: None,
-        };
-        let draw = |language: Option<&str>| {
-            let mut engine = load(language).unwrap();
-            engine.generate(&request).unwrap().expect_codes().clone()
-        };
+        std::os::unix::fs::symlink(real_file("GGTTS_RELEASED_TALKER"), &talker).unwrap();
+        let load = |language: Option<&str>| load_real(&talker, &dir, language);
+        let draw = |language: Option<&str>| load(language).unwrap().generate(&LINE).unwrap().expect_codes().clone();
         let unset = draw(None);
         // One loaded engine, read by read. It has not been compared with a release, and a read does not compare it.
         let mut engine = load(None).unwrap();
         let mut read = |language: Option<&str>| {
             engine.read_in(language)?;
-            Ok::<_, String>(engine.generate(&request).unwrap().expect_codes().clone())
+            Ok::<_, String>(engine.generate(&LINE).unwrap().expect_codes().clone())
         };
         assert!(read(None).unwrap() == unset && read(Some("zh")).unwrap() == unset);
         let english = read(Some("en")).unwrap();
@@ -339,26 +373,65 @@ mod header {
         let mut engine = load(None).unwrap();
         for language in ["yue", "zh"] {
             engine.read_in(Some(language)).unwrap();
+            assert!(engine.generate(&LINE).unwrap().expect_codes() == &unset, "{language}");
+        }
+        let release = release_of(&talker);
+        if release.check_language(Some("cmn")).is_ok() {
+            engine.read_in(Some("cmn")).unwrap();
+            let mandarin = engine.generate(&LINE).unwrap().expect_codes().clone();
+            assert!(mandarin != unset, "cmn drew the tokens of Cantonese");
+            assert!(mandarin != english, "cmn drew the tokens of en");
+            assert!(draw(Some("cmn")) == mandarin, "a read in cmn is not a load in cmn");
+        } else {
+            let why = engine.read_in(Some("cmn")).unwrap_err();
+            let says = format!("this model ({}) ", release.name);
             assert!(
-                engine.generate(&request).unwrap().expect_codes() == &unset,
-                "{language}"
+                why.contains(&says) && why.contains("has no Mandarin. Use yue or zh for Cantonese"),
+                "{why}"
+            );
+            let why = load(Some("cmn")).err().expect("cmn is refused");
+            assert!(
+                why.contains("reads Chinese text in Cantonese and has no Mandarin"),
+                "{why}"
             );
         }
-        let why = engine.read_in(Some("cmn")).unwrap_err();
-        assert!(
-            why.contains("this model (hk-cantonese-") && why.contains("has no Mandarin. Use yue or zh for Cantonese"),
-            "{why}"
-        );
         engine.read_in(None).unwrap();
         assert!(
-            engine.generate(&request).unwrap().expect_codes() == &unset,
-            "after a refused read"
+            engine.generate(&LINE).unwrap().expect_codes() == &unset,
+            "after a read in cmn, or a refused one"
         );
-        let why = load(Some("cmn")).err().expect("cmn is refused");
-        assert!(
-            why.contains("reads Chinese text in Cantonese and has no Mandarin"),
-            "{why}"
-        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #1428 AC1 on two real files: a release and the one it updates draw the same tokens with no language, so an update
+    /// does not change how the text of an unset language is read. They do in `en` too, one row of the ones both have.
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "needs GGTTS_RELEASED_TALKER, GGTTS_OLDER_TALKER (the release it updates) and GGTTS_CODEC"]
+    fn a_release_draws_the_tokens_of_the_one_it_updates() {
+        let dir = scratch("real-update");
+        let (newer, older) = (real_file("GGTTS_RELEASED_TALKER"), real_file("GGTTS_OLDER_TALKER"));
+        // Known by their sizes, which no two releases share. Reading them whole would tell the engine, for the rest of
+        // this process, which release each is, and the test above is about a file that it does not know yet.
+        let by_size = |path: &Path| {
+            let size = std::fs::metadata(path).unwrap().len();
+            let mut of_that_size = ggtts_models::RELEASES.iter().filter(|r| r.files[0].size == size);
+            let release = of_that_size.next().expect("a released talker");
+            assert!(of_that_size.next().is_none(), "two releases of {size} bytes");
+            release
+        };
+        let update = by_size(&newer).updates.expect("a release that updates another");
+        assert_eq!(update.from, by_size(&older).name);
+        for language in [None, Some("en")] {
+            let draw = |talker: &Path| {
+                let mut engine = load_real(talker, &dir, language).unwrap();
+                engine.generate(&LINE).unwrap().expect_codes().clone()
+            };
+            assert!(
+                draw(&newer) == draw(&older),
+                "{language:?}: the update drew other tokens"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -368,7 +441,7 @@ mod header {
     #[test]
     fn a_load_asks_the_catalogue_which_release_a_file_is() {
         let dir = scratch("release");
-        let pin = QWEN3_TTS.files.iter().find(|p| p.role == "talker").unwrap();
+        let pin = QWEN3_TTS_V005.files.iter().find(|p| p.role == "talker").unwrap();
         let cache = Cache::new(dir.join("cache"));
         let place = cache.path_for(pin);
         std::fs::create_dir_all(place.parent().unwrap()).unwrap();
@@ -380,7 +453,7 @@ mod header {
         grown(&place);
         let (key, why) = open_file(&place, "cmn", cache.root());
         assert_eq!(key.as_deref(), Some("load.language"), "{why}");
-        assert!(why.contains("It has the size of hk-cantonese-1.7b"), "{why}");
+        assert!(why.contains("It has the size of hk-cantonese-1.7b-v0.0.5"), "{why}");
         assert!(!cache.root().join("pinned-checks").exists(), "it was not read");
 
         let mtime = std::fs::metadata(&place).unwrap().modified().unwrap();
@@ -393,7 +466,7 @@ mod header {
         assert_eq!(key, None, "yue goes on past the language: {why}");
         let (_, why) = open_file(&place, "cmn", cache.root());
         assert!(
-            why.contains("this model (hk-cantonese-1.7b) reads Chinese text in Cantonese"),
+            why.contains("this model (hk-cantonese-1.7b-v0.0.5) reads Chinese text in Cantonese"),
             "{why}"
         );
         std::fs::remove_dir_all(dir).unwrap();

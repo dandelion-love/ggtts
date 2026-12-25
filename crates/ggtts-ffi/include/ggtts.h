@@ -83,7 +83,7 @@ int32_t ggtts_load(const char *engine, const char *model, const char *codec, con
  *                   per-user cache directory). An Android app passes its own (for example under Context.getFilesDir()).
  *   allow_download  1: download a default model file missing from the cache; 0 (the default): never download.
  * Default model files (version 3, engine "qwen3-tts"): a NULL model or codec is the pinned default ggtts-render uses
- * with no --model or --codec (the v0.0.5 talker and codec, 2.33 GB), from its cache and verified against the same
+ * with no --model or --codec (the v0.0.6 4-bit talker and codec, 1.59 GB), from its cache and verified against the same
  * sha256; a path given is used as it is. With no model and no speaker, the speaker is the default model's
  * ("hk_voice_343"). A file missing from the cache with allow_download 0 is GGTTS_ERR_ENGINE naming the file and its
  * URL; with 1 it is downloaded over HTTPS inside the call, which blocks until it is verified. */
@@ -115,7 +115,10 @@ uint32_t ggtts_abi_version(void);
 /* Version 14: this library's build, "<version> <commit>", the value a ggtts_configure report records as
  * "ggtts_build"; a host that kept a report configures again when they differ. Static UTF-8; do not free. */
 const char *ggtts_version(void);
-/* Static UTF-8 JSON listing verified installable releases; do not free. */
+/* Static UTF-8 JSON listing verified installable releases; do not free. A release that is a newer version of another
+ * one says so, for an app to offer the update:
+ *   "updates": {"id": "<the older one>", "adds": "Mandarin", "files": ["<filename>", ...], "size_bytes": 1298869504}
+ * files are the ones the update downloads, by their filename in the release's own "files". */
 const char *ggtts_model_catalog(void);
 /* Fetch a steering URL independently of a model. cache_dir may be NULL for
  * the standard cache; offline must be 0 or 1. Free *path with ggtts_string_free. */

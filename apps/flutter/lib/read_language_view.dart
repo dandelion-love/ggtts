@@ -7,9 +7,10 @@ import 'read_language.dart';
 extension LanguageStopText on LanguageStop {
   /// The stop in the display language, with what to do about it.
   String text(AppLocalizations strings) => switch (kind) {
-    LanguageStopKind.missing => strings.readerLanguageMissing(
-      strings.readerLanguageName(code),
-    ),
+    LanguageStopKind.missing =>
+      inNewer
+          ? strings.readerLanguageInNewer(strings.readerLanguageName(code))
+          : strings.readerLanguageMissing(strings.readerLanguageName(code)),
     LanguageStopKind.unsaid => strings.readerLanguageUnsaidStop,
     LanguageStopKind.unchecked => strings.readerLanguageUnchecked,
     LanguageStopKind.cannotTell => strings.readerLanguageCannotTell(

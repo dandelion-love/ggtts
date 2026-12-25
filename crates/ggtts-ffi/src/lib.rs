@@ -1859,7 +1859,10 @@ pub fn options_schema_text() -> String {
 /// marked `"optional": true` and left out of `size_bytes`: an install without it loads, decoding on ggml. A release
 /// whose load memory is measured states it as `memory_bytes`, beside `size_bytes`. Its languages are the four keys
 /// [`ggtts_capabilities`] states for a loaded engine (`languages`, `languages_missing`, `languages_unchecked`,
-/// `languages_defect`), so a front end can offer them before it installs anything.
+/// `languages_defect`), so a front end can offer them before it installs anything. A release that is a newer version of
+/// another one says so as `updates` ([`ggtts_models::Release::updates`]): the older one's `id`, what the newer one
+/// `adds`, and the `files` (by `filename`) that the update fetches with their `size_bytes`. A front end that has the
+/// older release offers the update from it. The key is absent for any other release.
 #[no_mangle]
 pub extern "C" fn ggtts_model_catalog() -> *const c_char {
     static CATALOG: OnceLock<CString> = OnceLock::new();
@@ -1870,6 +1873,11 @@ pub extern "C" fn ggtts_model_catalog() -> *const c_char {
 
 /// The text [`ggtts_model_catalog`] returns, for a build that is (`android_litert`) or is not for Android with LiteRT.
 pub fn model_catalog_text(android_litert: bool) -> String {
+    // An optional file is left out of a size: the release loads without it.
+    let size = |files: &[&ggtts_models::Pinned]| -> u64 {
+        let required = files.iter().filter(|f| !ggtts_models::is_optional_install(f));
+        required.map(|f| f.size).sum()
+    };
     let releases: Vec<_> = ggtts_models::RELEASES
         .iter()
         .map(|r| {
@@ -1879,11 +1887,7 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                 "title": r.title,
                 "description": r.description,
                 "engine": r.engine,
-                "size_bytes": files
-                    .iter()
-                    .filter(|f| !ggtts_models::is_optional_install(f))
-                    .map(|f| f.size)
-                    .sum::<u64>(),
+                "size_bytes": size(&files),
                 "voices": r.speakers.len(),
                 "default_speaker": r.default_speaker,
                 // One release only: the one a load naming no engine and no model uses. An engine's own default
@@ -1916,6 +1920,16 @@ pub fn model_catalog_text(android_litert: bool) -> String {
             // The memory a load needs, where it is measured (`Release::memory`); the key is absent where it is not.
             if let Some(memory) = r.memory {
                 entry["memory_bytes"] = serde_json::json!(memory);
+            }
+            // The release it is a newer version of, and what that update fetches; the key is absent where it is none.
+            if let Some(update) = r.updates {
+                let fetched = ggtts_models::update_files(r, android_litert);
+                entry["updates"] = serde_json::json!({
+                    "id": update.from,
+                    "adds": update.adds,
+                    "files": fetched.iter().map(|f| f.file_name).collect::<Vec<_>>(),
+                    "size_bytes": size(&fetched),
+                });
             }
             entry
         })
@@ -2414,9 +2428,14 @@ mod default_model_tests {
     /// A cache already holding the default files, as ggtts-render's tests make one: each a sparse file of the pinned
     /// size with the record of an earlier check, so nothing is downloaded or hashed.
     fn prepared_cache(name: &str) -> PathBuf {
+        prepared_cache_of(name, &ggtts_models::QWEN3_TTS)
+    }
+
+    /// [`prepared_cache`] with the files of `release`.
+    fn prepared_cache_of(name: &str, release: &ggtts_models::Release) -> PathBuf {
         let root = empty_cache(name);
         let cache = ggtts_models::Cache::new(root.clone());
-        for p in ggtts_models::QWEN3_TTS.files {
+        for p in release.files {
             let path = cache.path_for(p);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::File::create(&path).unwrap().set_len(p.size).unwrap();
@@ -2543,6 +2562,24 @@ mod default_model_tests {
             msg.contains("no network in this test") && msg.contains(talker.url),
             "{msg}"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// #1428: with downloading off, a cache that holds only the release the default updates is refused by naming that one,
+    /// beside the missing file and the setting that allows a download.
+    #[test]
+    fn the_refusal_names_the_older_release_that_is_in_the_cache() {
+        let root = prepared_cache_of("older-release", &ggtts_models::QWEN3_TTS_V005);
+        let fetch = Recording::default();
+        let (code, msg) = resolve(&root, None, None, false, &fetch).unwrap_err();
+        assert_eq!(code, GGTTS_ERR_ENGINE);
+        assert!(
+            msg.starts_with("hk-cantonese-1.7b-v0.0.5 is in the cache and can be loaded now; "),
+            "{msg}"
+        );
+        let talker = &ggtts_models::QWEN3_TTS.files[0];
+        assert!(msg.contains(talker.url) && msg.contains("allow_download"), "{msg}");
+        assert!(fetch.0.borrow().is_empty(), "fetched {:?}", fetch.0.borrow());
         let _ = std::fs::remove_dir_all(root);
     }
 

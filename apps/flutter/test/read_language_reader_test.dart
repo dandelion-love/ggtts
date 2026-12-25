@@ -78,13 +78,16 @@ Future<Map<String, Object?>> _stored(Harness harness) async => (await harness
     .runAsync(() => SettingsStore(harness.readerUiFile).load()))!;
 
 void main() {
-  for (final id in [
-    'hk-cantonese-1.7b',
-    'hk-cantonese-1.7b-q8',
-    'hk-cantonese-0.6b',
+  for (final (id, mandarin) in [
+    ('hk-cantonese-1.7b', true),
+    ('hk-cantonese-1.7b-q8', true),
+    ('hk-cantonese-1.7b-v0.0.5', false),
+    ('hk-cantonese-1.7b-v0.0.5-q8', false),
+    ('hk-cantonese-0.6b', false),
   ]) {
     for (final compared in [true, false]) {
-      testWidgets('$id lists its ten languages, Cantonese first'
+      testWidgets('$id lists its ${mandarin ? 'eleven' : 'ten'} languages, '
+          'Cantonese first'
           '${compared ? '' : ', before the engine has compared its file'}', (
         tester,
       ) async {
@@ -94,22 +97,34 @@ void main() {
           savedSettings: {
             'load': {'model': id},
           },
-          model: (_) =>
-              modelStatement(speaking(compared ? released : releasedUnchecked)),
+          model: (_) => modelStatement(
+            speaking(switch ((mandarin, compared)) {
+              (true, true) => releasedWithMandarin,
+              (true, false) => withMandarinUnchecked,
+              (false, true) => released,
+              (false, false) => releasedUnchecked,
+            }),
+          ),
         );
         try {
           expect(_shows('Cantonese'), findsOneWidget);
           expect(find.byKey(const Key('language_note')), findsNothing);
           await openLanguages(tester);
           expect(_listed(tester), [
-            'yue', 'en', 'de', 'it', 'pt', 'es', 'ja', 'ko', 'fr', 'ru', //
+            'yue', if (mandarin) 'cmn', //
+            'en', 'de', 'it', 'pt', 'es', 'ja', 'ko', 'fr', 'ru', //
           ]);
           for (final name in ['English', 'German', 'Italian', 'Portuguese']) {
             expect(find.text(name), findsWidgets);
           }
-          for (final name in ['Mandarin', 'Chinese']) {
-            expect(find.text(name), findsNothing);
-          }
+          expect(find.text('Mandarin'), mandarin ? findsWidgets : findsNothing);
+          expect(find.text('Chinese'), findsNothing);
+          // The longer list is scrolled to its end.
+          await tester.drag(
+            find.byKey(const Key('reading_language_de')).last,
+            const Offset(0, -400),
+          );
+          await tester.pumpAndSettle();
           expect(
             find.text(
               'ggtts has not checked how well this model reads each language.',

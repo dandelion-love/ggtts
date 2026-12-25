@@ -6,6 +6,26 @@ Feature: Install and prepare a voice
     When I select a compatible release in Settings and save
     Then Reader uses the saved release selection
 
+  @offer
+  Scenario: See that a newer version is available
+    Given my model has a newer version and I have the files of the older one
+    When I open Settings after an update of the app
+    Then one line says what the newer version adds and how much it downloads
+    And the reader keeps the model I have and downloads nothing
+
+  @update
+  Scenario: Update the model
+    Given Settings offers a newer version of my model
+    When I press Update
+    Then only the files that changed are downloaded and the reader uses the newer version
+    And the older version stays in the list and in my folder
+
+  @keep
+  Scenario: Go on after an update that did not finish
+    Given I pressed Update
+    When the download is stopped or fails
+    Then the reader uses the model I had, also after a restart
+
   @download
   Scenario: Grant a folder and download
     Given Android has no installed model

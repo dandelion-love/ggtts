@@ -1,7 +1,9 @@
 # Options
 
 For the default model files, cache, offline use and their complete download table, see [Model downloads](model-downloads.md).
-Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`.
+Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`. That name is
+v0.0.6. To stay on v0.0.5, use `--model hk-cantonese-1.7b-v0.0.5`
+([more](model-downloads.md#moving-from-v005-to-v006)).
 The detailed renderer and engine guide is in the [technical reference](rc-technical-reference.md).
 Current trace output is `ggtts-trace/3`; readers also accept `/2`, while `/1` is no longer read.
 
@@ -129,7 +131,7 @@ with whether it is present, its size and whether this run fetched it. On a deskt
 ```
 $ ggtts-render --configure
 profile desktop-cpu (auto): threads 8
-  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869472 bytes): present
+  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869504 bytes): present
   codec    qwen3-tts-...-codec.gguf, 291.15 MB (291150624 bytes): present
 saved C:\Users\me\AppData\Local\ggtts\cache\profile.json
 ```
@@ -222,26 +224,28 @@ Most files name only `chinese`, and that does not say which Chinese the model sp
 only by a file that declares them, or by a release whose language ggtts knows. ggtts never answers one with another
 model's Chinese: it refuses, and the message says why and what to use instead.
 
-| Value | `hk-cantonese-1.7b` | `hk-cantonese-1.7b-q8` | `hk-cantonese-0.6b` | a file ggtts does not know |
-|---|---|---|---|---|
-| unset | Cantonese | Cantonese | Cantonese | its Chinese |
-| `zh` | Cantonese | Cantonese | Cantonese | its Chinese |
-| `yue` | Cantonese | Cantonese | Cantonese | refused |
-| `cmn` | refused | refused | refused | refused |
-| `auto` | no language named | no language named | no language named | no language named |
-| `en` | English | English | English | English |
-| `ru` | Russian | Russian | Russian | Russian |
-| `ja` | Japanese | Japanese | Japanese | Japanese |
-| `ko` | Korean | Korean | Korean | Korean |
-| `de` | German | German | German | German |
-| `fr` | French | French | French | French |
-| `es` | Spanish | Spanish | Spanish | Spanish |
-| `it` | Italian | Italian | Italian | Italian |
-| `pt` | Portuguese | Portuguese | Portuguese | Portuguese |
+| Value | `hk-cantonese-1.7b` | `hk-cantonese-1.7b-q8` | `hk-cantonese-1.7b-v0.0.5` | `hk-cantonese-1.7b-v0.0.5-q8` | `hk-cantonese-0.6b` | a file ggtts does not know |
+|---|---|---|---|---|---|---|
+| unset | Cantonese | Cantonese | Cantonese | Cantonese | Cantonese | its Chinese |
+| `zh` | Cantonese | Cantonese | Cantonese | Cantonese | Cantonese | its Chinese |
+| `yue` | Cantonese | Cantonese | Cantonese | Cantonese | Cantonese | refused |
+| `cmn` | Mandarin | Mandarin | refused | refused | refused | refused |
+| `auto` | no language named | no language named | no language named | no language named | no language named | no language named |
+| `en` | English | English | English | English | English | English |
+| `ru` | Russian | Russian | Russian | Russian | Russian | Russian |
+| `ja` | Japanese | Japanese | Japanese | Japanese | Japanese | Japanese |
+| `ko` | Korean | Korean | Korean | Korean | Korean | Korean |
+| `de` | German | German | German | German | German | German |
+| `fr` | French | French | French | French | French | French |
+| `es` | Spanish | Spanish | Spanish | Spanish | Spanish | Spanish |
+| `it` | Italian | Italian | Italian | Italian | Italian | Italian |
+| `pt` | Portuguese | Portuguese | Portuguese | Portuguese | Portuguese | Portuguese |
 
 * The last column is a Qwen3-TTS file that declares neither `yue` nor `cmn`. A file that declares one of them speaks it
   with no new version of ggtts.
-* On the three releases, `yue`, `zh` and an unset option ask for the same row and draw the same tokens.
+* On each of these releases, `yue`, `zh` and an unset option ask for the same row and draw the same tokens.
+* `cmn` is on the 1.7B from v0.0.6. The [model card](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF) says how
+  its languages were checked.
 * A release is recognised by its content, not its name. A copy under another name counts, and a converted or
   re-quantised copy does not. A file given as a path is read whole once, the first time a load asks for `yue`, and the
   answer is remembered.

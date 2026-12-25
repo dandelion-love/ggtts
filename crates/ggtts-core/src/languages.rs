@@ -976,6 +976,12 @@ mod tests {
         let d = table(&[("chinese", 2050), ("english", 2055), ("english", 7), ("cmn", 9999)]);
         assert!(refusal("zh", &d, &Identity::Unknown).contains("It puts \"chinese\" on row 2050"));
         assert!(refusal("en", &d, &Identity::Unknown).contains("It puts \"english\" on row 2055"));
+        // A name with no built-in row is not one of the moved ones, and its own row does not answer it.
+        assert_eq!(
+            refusal("cmn", &d, &Identity::Unknown),
+            "load.language: cmn (Mandarin) refused: this model file's language table is malformed: \"english\" and \
+             \"english\" name one language on two rows, 2055 and 7. These still work: ru, ja, ko, de, fr, es, it, pt."
+        );
         let twice = Declared::parse(
             Field::Is(vec!["Klingon".into(), "klingon".into()]),
             Field::Is(vec![5, 6]),

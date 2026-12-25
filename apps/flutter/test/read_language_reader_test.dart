@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/main.dart' show ReadPage;
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/read_language.dart';
 import 'package:ggtts_app/reader_ui_preferences.dart';
@@ -537,7 +538,14 @@ void main() {
     var harness = await open();
     try {
       await chooseLanguage(tester, 'en');
-      await settle(harness);
+      // The write is a real one, so wait for the page to say that it is done.
+      final page = tester.state(find.byType(ReadPage)) as dynamic;
+      var settled = false;
+      (page.readerUiSettled as Future<void>).whenComplete(() => settled = true);
+      for (var i = 0; i < 300 && !settled; i++) {
+        await harness.tick();
+      }
+      expect(settled, isTrue, reason: 'the preference writes settled');
     } finally {
       await harness.close();
     }

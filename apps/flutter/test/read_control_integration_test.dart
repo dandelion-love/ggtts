@@ -4252,7 +4252,7 @@ class Harness {
     /// a `schema` and `capabilities`.
     Map<String, Object?> Function(Map<String, Object?> document)? model,
     Map<String, Object?>? savedSettings,
-    List<PublishedModel>? catalog,
+    FutureOr<List<PublishedModel>>? catalog,
     bool collapseModelWhenReady = false,
   }) async {
     var readDirectoryCalls = 0;

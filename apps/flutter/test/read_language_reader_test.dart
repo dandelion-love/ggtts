@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/read_language.dart';
 import 'package:ggtts_app/reader_ui_preferences.dart';
 import 'package:ggtts_app/settings_store.dart';
@@ -151,6 +152,35 @@ void main() {
       }
     });
   }
+
+  testWidgets('a read asked for before the catalogue is known waits for it', (
+    tester,
+  ) async {
+    final catalog = Completer<List<PublishedModel>>();
+    final harness = await Harness.start(
+      tester,
+      catalog: catalog.future,
+      savedSettings: {
+        'load': {'model': 'hk-cantonese-1.7b'},
+      },
+      readerUi: () async => MemoryUi({'read_language': 'yue'}),
+      // Only the catalogue knows that its Chinese is Cantonese.
+      model: (_) => modelStatement(speaking(releasedUnchecked)),
+    );
+    try {
+      await harness.tap('Speak');
+      await settle(harness);
+      expect(find.byKey(const Key('error')), findsNothing);
+      expect(_reads(harness), isEmpty);
+      catalog.complete(releases);
+      await harness.waitFor('worker');
+      expect(_shows('Cantonese'), findsOneWidget);
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+    } finally {
+      await harness.close();
+    }
+  });
 
   testWidgets(
     'a model that takes no language has no control, and one with none '

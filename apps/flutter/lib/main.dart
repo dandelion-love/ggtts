@@ -2263,6 +2263,16 @@ class _ReadPageState extends State<ReadPage>
   bool _languageKnown = false;
   late Future<void> _readerUiLoad;
 
+  /// The catalogue on its way, or null: it names what a release speaks, so a
+  /// read or an export waits for it too.
+  Future<void>? _catalogLoad;
+
+  bool get _languageSettled => _languageKnown && _catalogLoad == null;
+  Future<void> _settleLanguage() async {
+    await _readerUiLoad;
+    await _catalogLoad;
+  }
+
   /// The person chose Read anyway, with this model and for this choice: a
   /// change of either ends it.
   ({String? model})? _languageWaived;
@@ -2648,7 +2658,7 @@ class _ReadPageState extends State<ReadPage>
     if (_busy) return;
     _rollSeed();
     if (!_previewAvailable) return;
-    if (!_languageKnown) await _readerUiLoad;
+    if (!_languageSettled) await _settleLanguage();
     if (!mounted) return;
     final sentence = previewSentence(
       _language,
@@ -3561,15 +3571,14 @@ class _ReadPageState extends State<ReadPage>
     if (_exportsAsAndroid) unawaited(_loadPendingExport());
     if (widget.loadCatalogOverride != null ||
         (widget.prepare == null && widget.prepareWithProgress == null)) {
-      unawaited(
-        (widget.loadCatalogOverride ?? loadPublishedModels)()
-            .then((models) {
-              if (mounted) setState(() => _catalog = models);
-            })
-            .catchError((Object _) {
-              /* keep the compatible default */
-            }),
-      );
+      _catalogLoad = (widget.loadCatalogOverride ?? loadPublishedModels)()
+          .then((models) {
+            if (mounted) setState(() => _catalog = models);
+          })
+          .catchError((Object _) {
+            /* keep the compatible default */
+          })
+          .whenComplete(() => _catalogLoad = null);
     }
     if (const bool.fromEnvironment('GGTTS_DIAGNOSTICS') &&
         (Platform.isLinux ||
@@ -5273,7 +5282,7 @@ class _ReadPageState extends State<ReadPage>
   /// would be made in, by the same answer. Null when a read would not start
   /// either; the reader then says why, and [again] goes on after Read anyway.
   Future<ReadLanguage?> _exportLanguage(Future<void> Function() again) async {
-    if (!_languageKnown) await _readerUiLoad;
+    if (!_languageSettled) await _settleLanguage();
     if (!mounted) return null;
     final language = _language;
     final stop = _standing(language.stop);
@@ -5919,7 +5928,7 @@ class _ReadPageState extends State<ReadPage>
         return;
       }
       // The read is in the stored language, so it waits for that (#1391).
-      if (!_languageKnown && mounted) await _readerUiLoad;
+      if (!_languageSettled && mounted) await _settleLanguage();
     } on PlatformException catch (error) {
       if (mounted) {
         setState(() {

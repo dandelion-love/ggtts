@@ -1065,14 +1065,21 @@ void main() {
 
     testWidgets("with a codec of the person's own asks before the download "
         'where the newer model is chosen by its card', (tester) async {
-      final desktop = Desktop()..cache.add(talker5);
+      final desktop = Desktop()..cache.addAll([talker5, codec]);
       desktop.settings = {
         'load': {'codec': desktop.own('mine')},
       };
       final harness = await desktop.start(tester);
-      expect(desktop.loaded.last, talker5);
+      expect(desktop.loaded, [talker5]);
       await _choose(harness, 'published');
-      await harness.waitText('Download missing model files');
+      // The button is there for a moment before any load, so wait for the end.
+      await _until(
+        harness,
+        () => find.text('Model not downloaded yet.').evaluate().isNotEmpty,
+        'the newer model is not asked for',
+      );
+      expect(find.text('Download missing model files'), findsOneWidget);
+      expect(desktop.loaded, [talker5]);
       expect(desktop.fetched, isEmpty);
       await desktop.close();
     });

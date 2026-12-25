@@ -4,7 +4,7 @@ A Hong Kong Cantonese reader wants to check how a passage sounds. They can liste
 
 **Speak** starts audio as the reader generates it. With an eligible [saved or pending match](library.md), Speak replays the most recently completed take. Saving it keeps it eligible. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
 
-**Reading language**, beside the voice, lists the languages the model’s file declares. ggtts has not checked how well a model reads each one. The choice stays when you change the model or restart the reader. If the model does not have the chosen language, the reader says so and makes no audio. If the model takes no language at all, the reader asks before it reads. The finished read’s player and [Saved reads](library.md) name the language it was made in, and an [exported audiobook](export.md) is read in the chosen language too. The [language table](../options.md#what-each-language-value-means) shows what the downloadable models take.
+**Reading language**, beside the voice, lists the languages the model’s file declares. A file that declares none is listed with Chinese, and with a language you had already chosen or set that ggtts can still ask it for. ggtts has not checked how well a model reads each language. The choice stays when you change the model or restart the reader. If the model does not have the chosen language, the reader says so and makes no audio. If you have chosen a language and the model takes none, the reader asks before it reads. **Roll** plays its preview in Cantonese, Mandarin or English. If you have chosen another language, it changes the voice and plays nothing. Where the model takes a language, the finished read’s player and [Saved reads](library.md) name the one it was made in, and an [exported audiobook](export.md) is read in the chosen language too. The [language table](../options.md#what-each-language-value-means) shows what the downloadable models take.
 
 <!-- journey:start -->
 
@@ -69,9 +69,9 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | Play, pause, seek or skip 10 s | — | [Return to the start of a paused recording](reader.feature#L61) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L216) | [Tab S9](../android/data/playback-tabs9-v1.0.12/completed-render-paused-seek.png) [origin](../android/data/playback-tabs9-v1.0.12/README.md) |
 | Generation failed | — | [Recover from a failed generation](reader.feature#L40) | [Flutter](../../apps/flutter/test/silent_render_test.dart#L323) | — |
 | Switch language while paused | — | [Change the interface language while paused](reader.feature#L74) | [Flutter](../../apps/widgetbook/test/reader_catalog_test.dart#L54) | [Tab S9](../android/data/language-tabs9-v1.0.12/hong-kong-paused.png) [origin](../android/data/language-tabs9-v1.0.12/README.md) |
-| Choose the reading language | — | [Read in another language the model has](reader.feature#L82) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L151) — The app test uses a stand-in engine. | — |
-| Told that the model cannot read it | — | [The model cannot read the chosen language](reader.feature#L90) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L531) | — |
-| Asked before reading | — | [The model cannot be told a language](reader.feature#L98) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L363) | — |
+| Choose the reading language | — | [Read in another language the model has](reader.feature#L82) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L211) — The app test uses a stand-in engine. | — |
+| Told that the model cannot read it | — | [The model cannot read the chosen language](reader.feature#L90) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L608) | — |
+| Asked before reading | — | [The model cannot be told a language](reader.feature#L98) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L440) | — |
 
 [Journey source](reader.json) · [How to update](README.md)
 

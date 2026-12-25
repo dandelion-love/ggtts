@@ -8,7 +8,7 @@ After [Speak or Render](reader.md), play the finished recording, **Save read** t
 | Eligible saved match | Reuse the file | Generate silently |
 | No eligible match | Generate and play | Generate silently |
 
-To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in, except one made before the app recorded it, which shows only its date. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
+To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
 <!-- journey:start -->
 
@@ -72,7 +72,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L66) — Playback call only. Audible output unverified. | — |
 | See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L296) — The app test uses a stand-in engine and player. | — |
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L13) | — |
-| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L188) — Control visibility only. No deletion observation here. | — |
+| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L194) — Control visibility only. No deletion observation here. | — |
 | Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1970) | — |
 | Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L266) | — |
 | Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L90) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2026) | — |

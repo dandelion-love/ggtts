@@ -203,7 +203,7 @@ impl StreamTiming {
 const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--offline] --out x.flac \
 [--engine auto|qwen3-tts|kitten-tts-2|voxcpm|fake] [--threads N (capped at the CPUs allowed)] [--profile auto|android-gpu|android-cpu|desktop-cuda|desktop-cpu] [--device cpu|cuda] [--trace FILE [--trace-level 1|2]] [--codes FILE] [--feedback-page FILE] [--voice REF] [--kitten-full-head] [--speaker NAME] [--instruction TEXT] \
 [--temperature X] [--top-k N] [--top-p X] [--repetition-penalty X] [--subtalker-temperature X] [--subtalker-top-k N] \
-[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] [--file ROLE=PATH]... \
+[--subtalker-top-p X] [--subtalker-speculate 1|2|4|8] [--subtalker-draft-offsets FILE] [--subtalker-draft-tree FILE] [--subtalker-threads N] [--decoder-threads N] [--cpu-threadpool per_compute|persistent] [--max-frames N | --max-audio-s S] [--flow-steps N] [--flow-guidance X] [--language auto|en|ru|zh|ja|ko|de|fr|es|it|pt|yue|cmn] [--codec-runtime ggml|litert-cpu|litert-gpu|litert-gpu-fp16 [--codec-litert FILE]] [--file ROLE=PATH]... \
 [--steer FILE [--steer-scale X] [--steer-layers LIST [--steer-scales LIST]]] [--layer-stats FILE [--layer-stats-layers LIST]] \
 [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--live-plan | --no-live-plan] [--pause-holds | --no-pause-holds] [--anchor | --no-anchor] [--anchor-clip FILE] [--anchor-out FILE] [--max-read-s S] [--max-gap-s S] [--max-first-audio-s S] [--rtf-tie F] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
@@ -493,35 +493,7 @@ fn load_engine(name: &str, a: &Options, model: &Path) -> Result<Box<dyn Engine>,
         // VoxCPM 1.5 and VoxCPM2: --model is the one GGUF, which holds the language models, the flow head and the VAE.
         // --codec, when given, is a second VoxCPM GGUF whose audio decoder is used in place of that file's.
         #[cfg(feature = "ggml")]
-        "voxcpm" => {
-            let settings = ggtts_voxcpm::engine::Settings {
-                flow_steps: a.load.flow_steps.and_then(|n| u32::try_from(n).ok()),
-                flow_guidance: a.load.flow_guidance,
-                temperature: a.load.temperature,
-                max_frames: a.load.max_frames,
-                max_audio_s: a.load.max_audio_s,
-                decoder_threads: a.load.decoder_threads,
-                device: match a.load.device.as_deref().unwrap_or("cpu") {
-                    "cuda" => ggtts_voxcpm::backend::Device::Cuda,
-                    _ => ggtts_voxcpm::backend::Device::Cpu,
-                },
-            };
-            let runtime = ggtts_voxcpm::engine::DecoderChoice {
-                runtime: a.load.codec_runtime.clone(),
-                litert: a.load.codec_litert.clone(),
-                flow_litert: ggtts_voxcpm::engine::role_file(&a.load.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
-                litert_cache: ggtts_load::litert_cache(a.load.cache_dir.as_deref()),
-            };
-            ggtts_voxcpm::engine::VoxCpm::open_decoding(
-                model,
-                a.load.codec.as_deref(),
-                a.load.voice.as_deref(),
-                threads as usize,
-                settings,
-                &runtime,
-            )
-            .map(|e| Box::new(e) as Box<dyn Engine>)
-        }
+        "voxcpm" => ggtts_load::load_voxcpm(&a.load, model),
         #[cfg(not(feature = "ggml"))]
         name if ggtts_core::engines::row(name).is_some_and(|r| !r.scripted) => {
             let _ = (threads, model, &a.load.voice);
@@ -605,6 +577,7 @@ fn resolve_models_with(
             .collect());
     };
     let given = ggtts_load::given_for(defaults, &by_role);
+    ggtts_load::check_language(defaults, &given, a.language.as_deref())?;
     // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
     // codec given as a path that is the release's takes it too.
     let litert = ggtts_load::default_codec_litert(
@@ -1381,6 +1354,17 @@ fn render_with_models(
                     read.seconds()
                 ),
             );
+            for c in read.not_spoken() {
+                log.stderr(
+                    LogLevel::Warn,
+                    BINARY,
+                    "story",
+                    format_args!(
+                        "chunk {} was not spoken: its kept draw is silent (--duration-report marks it not_spoken)",
+                        c.i
+                    ),
+                );
+            }
             if a.observe.duration_report.is_some() || instruments.is_some() {
                 duration_chunks = Some(
                     read.chunks
@@ -1393,7 +1377,8 @@ fn render_with_models(
                         "decoded_samples": c.decoded_samples,
                         "decoded_seconds": (sr > 0).then(|| c.decoded_samples as f64 / f64::from(sr)),
                         "trimmed_samples": trimmed,
-                        "trimmed_seconds": (sr > 0).then(|| trimmed as f64 / f64::from(sr))})
+                        "trimmed_seconds": (sr > 0).then(|| trimmed as f64 / f64::from(sr)),
+                        "not_spoken": c.final_defect == Some(ggtts_core::audio::Verdict::Silent)})
                         })
                         .collect::<Vec<_>>(),
                 );
@@ -2385,7 +2370,8 @@ mod tests {
         assert!(
             err.contains(
                 "render.instruction: the fake engine takes no style instruction, which is only supported by the \
-                 qwen3-tts engine"
+                 qwen3-tts engine's custom_voice (1.7B) and voice_design checkpoints and the voxcpm engine's VoxCPM2 \
+                 checkpoints"
             ),
             "{err}"
         );
@@ -2942,6 +2928,40 @@ mod tests {
         assert_eq!(a.load.speaker, None);
         assert_eq!(files[0].source, ggtts_models::Source::Path);
         assert_eq!(files[1].source, ggtts_models::Source::Cache);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// #1391 AC3: with the default release, or a release by name, `cmn` is refused with its reason before the cache is
+    /// opened or anything is fetched. `yue` goes on to the files.
+    #[test]
+    fn a_release_refuses_mandarin_before_a_download() {
+        let log = LogSettings {
+            level: LogLevel::Error,
+            format: LogFormat::Text,
+        };
+        let resolve = |args: &[&str], cache: &dyn Fn() -> Result<ggtts_models::Cache, String>| {
+            let mut a = opts(args);
+            resolve_models_with(&mut a, "qwen3-tts", log, true, cache, &NoNetwork, &mut Vec::new())
+        };
+        for model in [&[][..], &["--model", "hk-cantonese-0.6b"]] {
+            let refused = resolve(&[&["--language", "cmn"][..], model].concat(), &|| {
+                panic!("the cache was opened")
+            });
+            let why = refused.unwrap_err();
+            assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
+            assert!(why.contains("has no Mandarin"), "{why}");
+        }
+        let (root, cache) = prepared_cache("language");
+        let files = resolve(&["--language", "yue"], &|| Ok(cache.clone())).unwrap();
+        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
+        // A talker given by path may speak Mandarin, whatever the release its codec comes from speaks: its own file is
+        // asked when it opens.
+        let files = resolve(&["--model", "my-talker.gguf", "--language", "cmn"], &|| {
+            Ok(cache.clone())
+        })
+        .unwrap();
+        assert_eq!(files[0].path, Path::new("my-talker.gguf"));
+        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -15,6 +15,61 @@ VoxCPM now requires at least two flow solver steps. A one-step setting returned 
 because the first step is idle. In timing reports, `flow_solve.calls` now counts evaluated estimator rows
 across live draws. At the default ten steps and guidance 2, each patch counts 18 rows. Guidance 1 counts nine.
 
+`load.language` (`--language`) takes two more values: `yue` (Cantonese) and `cmn` (Mandarin) ([#1391](https://github.com/dandelion-love/ggtts/issues/1391)). On the three Qwen3-TTS models ggtts downloads, `yue`, `zh` and no language are all Cantonese and render the same audio. They have no Mandarin, so `cmn` is refused, and the message says why. An older talker file given by path still reads Cantonese with `zh`, and refuses `yue` because ggtts does not know that file. [What each language value means](docs/options.md#what-each-language-value-means) lists every value for every release.
+
+A Qwen3-TTS file's own language table now decides which row each value uses. A file that declares `cmn` speaks Mandarin with no new version of ggtts. The released models declare the rows ggtts already used, so their audio does not change. A file whose table gives a language another row than before now renders with the file's row. A language the file does not name is refused when the file gives that language's built-in row to another language of this option. A malformed table is ignored with a warning in the log, and a language it puts on another row is refused.
+
+An audiobook export through the C ABI, which the reader app uses, now records the language and the sampler settings its model was loaded with. An export stopped under one language and continued under another starts its chapters again. Before, it mixed the two. The number of threads is not recorded, so changing it does not start the book again.
+
+On Android, the released codec is now recognised when the app gives it as a file chosen in the system picker. Before, ggtts could not read it to check, and decoded on the CPU. Such a load now takes the codec's LiteRT export like any other: it is downloaded unless `load.offline` is set, and decodes on the GPU on phones with a driver for it. Set `load.codec_runtime` to `ggml` to keep the old decoder.
+
+Correction to the v1.1.3 notes: their Galaxy Z Fold3 speed figures came from an earlier build. On the released build, Qwen3-TTS texts of 15, 20 and 25 characters missed the limits set for them in the release check (median real-time factors of 1.49, 1.59 and 1.30), and texts of 30, 60, 100, 150 and 240 characters met theirs (1.45, 0.99, 0.64, 0.73 and 0.67). The [release page](https://github.com/dandelion-love/ggtts/releases/tag/v1.1.3) has the corrected figures.
+
+- **C ABI, Python and Kotlin:** the capability statement and each release in the model catalogue gain `languages`, `languages_missing`, `languages_unchecked` and `languages_defect`. A refused language is an argument error that names `load.language`. The ABI version stays 22.
+- **Rust:** `ggtts_core::languages` holds the rule. `Engine` gains `languages`, with an empty default. `ggtts_models::Release` gains `languages`, `ggtts_qwen3_tts::engine::Voice` gains `release`, and `ggtts_fake::Settings` gains `language`, so code that builds one in full must name the new field. `ggtts_load::Tuning::language` is now a `String`, and a name outside the option's list reaches the engine, which refuses it. `ggtts_qwen3_tts::talker::language_id` still knows only the built-in names.
+
+## v1.1.3 (2026-12-24)
+
+The reader's play area can shrink to one row, and it stays that way across reads and restarts until you expand it. The row and focus mode share one compact player: play and pause, back 10 s, forward 10 s, a position you can drag, and the time. Moving between the row, the full play area and focus mode does not interrupt playback. Stop, progress, an unsaved read and an error stay in view, and the text takes the room the play area frees. The Restart button is gone: drag the position to 0:00 instead. Quick skips add up, and Play at the very end starts again from 0:00.
+
+With the play area shrunk to one row, back 10 s, forward 10 s and dragging also work while a read is still being made, within the part already made ([#1397](https://github.com/dandelion-love/ggtts/issues/1397)). The full play area and focus mode show them once the read is finished. Forward stops at the newest audio, the position bar shows how much is ready, and the highlighted sentence follows the move. A screen reader names the ready range. These controls are off with adaptive buffering or a playback prebuffer on. If playback itself fails after such a move while audio is still being made, the read ends and has to be started again.
+
+On Android, pausing a read while it is still being made no longer ends it. Before, the read failed after about 30 seconds ([#1407](https://github.com/dandelion-love/ggtts/issues/1407)), or sometimes at once, when 20 s of audio was queued ([#1415](https://github.com/dandelion-love/ggtts/issues/1415)). A paused read now waits until you resume or stop it, the app leaves the screen (the screen turning off counts), or another app takes the audio. With adaptive buffering on, a long pause can still end a read once all its audio is made. When a call or another app's audio ends a read just after its last piece, the reader now gives the cause.
+
+After a read is made, dragging the position straight after Pause is no longer ignored. If playback gets stuck near the end of a live read, after all its audio is made, the read now ends with an error after 60 seconds instead of 30, and its audio is not kept ([#1418](https://github.com/dandelion-love/ggtts/issues/1418)). If you had moved within the read, it ends after 30 seconds, and the audio is kept for you to save. With adaptive buffering or a playback prebuffer on, the limit has not changed.
+
+VoxCPM2 and VoxCPM 1.5 redraw a chunk that comes out silent, up to twice at new seeds, instead of keeping it ([#1399](https://github.com/dandelion-love/ggtts/issues/1399)). This covers stories, books and every chunk of a live read that is rendered ahead of playback. A chunk heard as it is generated, such as the first under `render.stream_unit` `frame`, is drawn once. A runaway chunk, one far too long for its text, is still kept, and a render that sets `render.redraw` (`--redraw`) itself still redraws every rejection. In a live read forced to the batched scheduler (`--scheduler batched`), a silent chunk that comes after the narrator is set is redrawn only after the rest of the read has been generated, and every chunk after it waits with it.
+
+VoxCPM's silence check now finds a chunk that is quiet from end to end. A chunk is now also silent when it has under 0.01 s a character louder than -60 dBFS, before the read is levelled. Other engines are checked as before. With VoxCPM2 and no chosen voice, a silent chunk no longer sets the narrator; the next spoken chunk of at least 1 s does.
+
+A chunk that is still silent when it is kept is reported as not spoken, for every engine. `ggtts-render` warns with the chunk's index, and its duration report gains `not_spoken` per chunk. The reader does not show them yet ([#1400](https://github.com/dandelion-love/ggtts/issues/1400)), and the C book render does not return them.
+
+As with every update, a book begun with an earlier build renders again from the start when resumed. Finish an audiobook export before updating, or it starts over. Cancelling an export, or one that fails, no longer leaves its old status on screen ([#1402](https://github.com/dandelion-love/ggtts/issues/1402)).
+
+Correction to the v1.0.7 notes: on Android, the spoken sentence in a book is highlighted without adaptive buffering.
+
+- **Rust:** `Profile` gains `redraw_on`, the verdicts it redraws, and `silence_floor`, the -60 dBFS rule above. `RenderOptions` and `ggtts-book`'s `ChapterPlan` gain `redraw_on`, and `BoundaryStreamEvent::ChunkComplete` and `ggtts-book`'s `ChapterOutcome::Written` gain `not_spoken`. Code that builds or fully matches these must name the new fields. `ggtts_book::manifest::Draws::holds_at` takes a third argument, `redraw_on`. The report returned by `ggtts-book`'s render functions lists each chapter's `not_spoken` chunks with their text. The new silence rule does not stop a trace recorded before this release from replaying.
+
+- **C ABI 22** sets flag 16 on a boundary stream's chunk completion when the chunk was not spoken. Ignore completion flags you do not know. The Flutter binding exposes this one as `PlannedAudioBoundary.notSpoken`; the binding before this release refuses flag 16, so update it with the library. See the [binding notes](https://github.com/dandelion-love/ggtts/blob/v1.1.3/docs/bindings/c.md).
+
+### Measured speed
+
+No speed work ships in this release and no speedup is claimed. On the Galaxy Z Fold3, Qwen3-TTS texts of 15, 20, 30 and 60 characters did not get under the limits set for them in the release check (real-time factors of 1.00 to 1.69), much as in v1.1.1. A VoxCPM chunk that comes out silent takes up to two more draws. See the attached `benchmark-waiver.md` for coverage and limitations.
+
+## v1.1.2 (2026-12-22)
+
+The Android reader can export a chaptered audiobook in the background. A notification shows progress. The export keeps the book’s narrator and seed. If Android’s daily background limit interrupts the export, restarting with the same settings reuses completed chapters.
+
+With VoxCPM2 you can describe the voice in the reader, with or without a reference voice. The description applies to every chunk.
+
+The CLI can reuse CPU workers across VoxCPM graphs with `--cpu-threadpool persistent` (#1375). The default stays `per_compute`.
+
+### Measured speed
+
+In eight paired Fold3 CLI runs the opt-in setting reduced total render time by 17.3%. One text had a slower start and a longer gap. The Fold8 comparison is deferred. No speedup is claimed for default Android playback. See the attached `benchmark-waiver.md` for coverage and limitations.
+
+## v1.1.1 (2026-12-22)
+
 In the Android reader, a VoxCPM2 read with no voice chosen keeps one narrator. The first chunk of at least a second sets the voice, and every later chunk clones it. A book keeps that narrator across chapters and resumes. Saved reads and pinned voices keep it too, and deleting a pinned voice deletes the narrator it kept. In the CLI and every binding, `render.anchor` (`--anchor`) turns this on or off, and `render.anchor_out` (`--anchor-out`) writes a read's narrator to a file and `render.anchor_clip` (`--anchor-clip`) starts a read from one. An engine that cannot clone from a chunk, which is every engine but VoxCPM2, refuses a chunk reference rather than ignoring it.
 
 The reader's voice selector lists every voice the loaded model can use: its speakers, the saved clip voices, and the generated voice where the model has no speakers. A seed row beside it shows the read's seed. Roll draws a new seed and plays a short preview in the new voice, and Pin keeps it. The seed is `render.seed_salt`, which the CLI and bindings already carried. A new option, `render.max_read_s` (`--max-read-s`), ends a read at that many seconds of audio. Roll's preview uses it.
@@ -35,7 +90,11 @@ VoxCPM runs on NVIDIA GPUs when ggtts is built with the `cuda` feature. On an RT
 
 ### Measured speed
 
-No speed work ships in this release, and phone speed was not measured again. The v1.1.0 figures are the latest. One change can affect it: a VoxCPM2 read with no voice chosen now clones every chunk after the first from up to 10 seconds of the first chunk's audio, so each of those chunks has a reference clip to process. Its cost on a phone was not measured. The desktop CUDA figures above come from one RTX 3080 Ti.
+No speed work ships in this release. On the Galaxy Z Fold3, the release check read the Qwen3-TTS short texts (15 to 60 characters) more slowly than v1.1.0 did, at real-time factors of 1.05 to 1.74 against 1.00 to 1.54. That run did not let the phone cool between reads. In a run that let the phone cool before each build, every v1.1.1 median fell within v1.1.0's range at every size, so the difference is put down to the phone's temperature. Even then v1.1.0 started at about 23 °C and v1.1.1 at 33 °C, cooled from 40.5 °C, which favours v1.1.0. With three reads a size, a slowdown in the code of up to about 15% is not ruled out ([#1296](https://github.com/dandelion-love/ggtts/issues/1296); further runs: [#1295](https://github.com/dandelion-love/ggtts/issues/1295)). No speed figure is claimed for any phone but the Fold3. One change can affect it: a VoxCPM2 read with no voice chosen now clones every chunk after the first from up to 10 seconds of the first chunk's audio, so each of those chunks has a reference clip to process. Its cost on a phone was not measured. The desktop CUDA figures above come from one RTX 3080 Ti.
+
+### Not checked in this release
+
+Two reader checks on the Fold3 were not run, because each needs a person at the phone: a read continuing with the screen off ([#1283](https://github.com/dandelion-love/ggtts/issues/1283)) and a read with the phone folded ([#1300](https://github.com/dandelion-love/ggtts/issues/1300)).
 
 ## v1.1.0 (2026-12-20)
 

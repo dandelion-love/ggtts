@@ -96,11 +96,32 @@ FLOWS = [
 ]
 # Run only when named in --flows, and never part of a gate: the app's live-read benchmark profile (#1017), whose
 # report and details screenshots are written to DIR/live-benchmark.json and DIR/live-details-N.png.
-OPT_IN_FLOWS = ["live-benchmark"]
+OPT_IN_FLOWS = [
+    "live-benchmark",
+    "live-move",
+    "live-controls",
+    "live-move-end",
+    "compact-player-shots",
+    "plain-read-save",
+    "live-stop-at-end",
+    "live-leave-app",
+    "pause-while-generating",
+]
 # Functional flows whose reads are never speed: every-engine reads with every engine in the catalog, one after another,
 # so its reads are neither one engine's speed nor comparable with a baseline. check_speed leaves them out; they pass or
 # fail on what they check.
-FUNCTIONAL_FLOWS = {"every-engine", "clip-import"}
+FUNCTIONAL_FLOWS = {
+    "every-engine",
+    "clip-import",
+    "live-move",
+    "live-controls",
+    "live-move-end",
+    "compact-player-shots",
+    "plain-read-save",
+    "live-stop-at-end",
+    "live-leave-app",
+    "pause-while-generating",
+}
 PROFILE = APP / "assets/benchmark/live-read-1.json"
 PICKERS = ("com.google.android.documentsui", "com.android.documentsui")
 SCROLLS_EACH_WAY = 6  # picker swipes toward one end of a long file list before turning back
@@ -288,6 +309,54 @@ class CoolHelper(threading.Thread):
         self.app(f"rm -f files/{COOL_WAIT}")
         self.app(f"touch files/{COOL_GO}")
         return wait
+
+
+AWAY, BACK = "ui-flows/leave-app.txt", "ui-flows/left-app.txt"  # under the app's files folder
+ACTIVITY = "dev.ggtts.ggtts_app.MainActivity"
+
+
+class AwayHelper(threading.Thread):
+    """A flow that needs the app to lose the foreground writes AWAY (the seconds to stay away). This presses Home,
+    which neither sleeps nor locks the phone, waits, brings the test app back with `am start`, and writes BACK. Each
+    trip records the resumed activity before, while away and after."""
+
+    def __init__(self, adb: Adb):
+        super().__init__(daemon=True)
+        self.adb = adb
+        self.stop = threading.Event()
+        self.trips: list[dict[str, object]] = []
+
+    def app(self, cmd: str) -> str:
+        return self.adb.shell(f"run-as {PACKAGE} {cmd}", check=False)
+
+    def resumed(self) -> str:
+        out = self.adb.shell("dumpsys activity activities", check=False)
+        m = re.search(r"(?:mResumedActivity|topResumedActivity)[=:].*?\{[^}]*?\s(\S+/\S+)", out)
+        return m.group(1) if m else "unknown"
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            try:
+                away = self.app(f"cat files/{AWAY}").strip()
+                if away and "No such file" not in away:
+                    self.trip(float(away) if re.fullmatch(r"[\d.]+", away) else 5.0)
+            except Exception as e:  # a failed poll is retried; the flow's own wait limit ends a stuck run
+                say(f"away: poll failed: {e}")
+            self.stop.wait(0.5)
+
+    def trip(self, seconds: float) -> None:
+        before = self.resumed()
+        self.adb.shell("input keyevent KEYCODE_HOME", check=False)
+        self.stop.wait(1)
+        away = self.resumed()
+        self.stop.wait(max(0.0, seconds - 1))
+        self.adb.shell(f"am start -n {PACKAGE}/{ACTIVITY}", check=False)
+        self.stop.wait(1)
+        after = self.resumed()
+        self.trips.append({"seconds": seconds, "before": before, "away": away, "after": after})
+        say(f"away: {seconds} s; resumed {before} -> {away} -> {after}")
+        self.app(f"rm -f files/{AWAY}")
+        self.app(f"touch files/{BACK}")
 
 
 class PickerHelper(threading.Thread):
@@ -798,7 +867,7 @@ def engine_reads(lines) -> list[dict[str, object]]:
     return reads
 
 
-def silences(pieces: list[dict[str, object]]) -> list[float] | None:
+def silences(pieces: list[dict[str, object]], *, digits: int = 2) -> list[float] | None:
     """The silence before each piece after the first, as a listener hears it: playback starts when piece 1 arrives and
     each later piece plays at its arrival or when the one before it ends, whichever is later. Arrival is the piece's
     wall time on the phone (logcat), so time the engine spent waiting for playback counts as it did for the listener."""
@@ -807,7 +876,7 @@ def silences(pieces: list[dict[str, object]]) -> list[float] | None:
     end = pieces[0]["wall_s"] + pieces[0]["audio_s"]
     gaps = []
     for p in pieces[1:]:
-        gaps.append(round(max(0.0, p["wall_s"] - end), 2))
+        gaps.append(round(max(0.0, p["wall_s"] - end), digits))
         end = max(end, p["wall_s"]) + p["audio_s"]
     return gaps
 
@@ -864,6 +933,7 @@ def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
         read["engine"] = {
             "chunk_chars": plan,
             "pieces": len(r["pieces"]),
+            "reported_pieces": end.get("pieces"),
             "piece_wall_s": [p["wall_s"] for p in r["pieces"]],
             "piece_audio_s": [p["audio_s"] for p in r["pieces"]],
             "silences_s": silences(r["pieces"]),
@@ -873,6 +943,29 @@ def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
         }
         attached += 1
     return attached
+
+
+def check_leave_app(flows: list[dict]) -> None:
+    """Fails a passed live-leave-app flow unless the engine log shows its read stopped generating early: fewer pieces
+    than its chunk plan. Leaving the app interrupts the output, so a read that generated everything did so for nobody.
+    Needs the engine record attach_engine() gave the read; without one the flow cannot be judged and fails."""
+    for flow in flows:
+        if flow.get("name") != "live-leave-app" or not flow.get("passed"):
+            continue
+        reads = [r for r in flow.get("reads") or [] if isinstance(r, dict)]
+        engine = reads[0].get("engine") if reads else None
+        plan = engine.get("chunk_chars") if isinstance(engine, dict) else None
+        pieces = engine.get("pieces") if isinstance(engine, dict) else None
+        if not isinstance(plan, list) or not isinstance(pieces, int):
+            why = "no engine record for its read, so early stopping could not be checked"
+        elif pieces >= len(plan):
+            why = f"the engine made {pieces} of {len(plan)} planned pieces after the app left the screen"
+        else:
+            flow.setdefault("notes", []).append(f"leave the app: {pieces} of {len(plan)} planned pieces made")
+            continue
+        flow["passed"] = False
+        flow.setdefault("notes", []).append(f"leave the app: {why}")
+        say(f"FAIL live-leave-app: {why}")
 
 
 def flow_reads(report: dict) -> dict[tuple[str, str], dict[str, object]]:
@@ -1041,6 +1134,61 @@ def rtf_bar(size: int) -> float:
     return SHORT_RTF_BARS[max([n for n in listed if n <= size] or listed[:1])]
 
 
+# Playback objectives (#1003). Keep the existing release bars separate from tuning eligibility.
+LIVE_GAP_S = 0.8
+LIVE_START_S = 10.0
+
+
+def live_tuning(report: dict) -> dict:
+    """Screen a candidate before comparing throughput. One late piece can be invisible in a size median."""
+    expected = {r["label"]: (r["source"], r["size"]) for r in ladder()}
+    declared = ladder_entries(report)
+    flows = [f for f in report.get("flows", []) if isinstance(f, dict) and f.get("name") == LADDER_FLOW]
+    reads = [r for f in flows for r in f.get("reads", []) if isinstance(r, dict)]
+    problems, missing, gaps, starts = [], [], [], []
+    totals = {}
+    if len(flows) != 1 or flows[0].get("passed") is not True:
+        missing.append("expected one successful size-ladder flow")
+    sources = {r.get("label"): (r.get("source"), r["size"]) for r in declared}
+    if (len(declared) != len(expected) or sources != expected
+            or len(reads) != len(expected) or {r.get("label") for r in reads} != expected.keys()):
+        missing.append("expected one completed read of each size fixture")
+    if report_engine(report)[0] is None:
+        missing.append("mixed engine families")
+    for read in reads:
+        label = read.get("label")
+        engine = read.get("engine") or {}
+        n = engine.get("pieces")
+        walls, audio = engine.get("piece_wall_s"), engine.get("piece_audio_s")
+        first = read.get("first_audio_s")
+        if (read.get("ended") != "completed" or not engine.get("family")
+                or parse_rtf(read.get("rtf_line")) is None
+                or type(n) is not int or n < 1 or engine.get("reported_pieces") != n
+                or not isinstance(walls, list) or not isinstance(audio, list) or len(walls) != n or len(audio) != n
+                or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0 for x in [first, *walls, *audio])
+                or any(x == 0 for x in audio) or walls != sorted(walls)):
+            missing.append(f"{label}: missing or inconsistent live delivery timing")
+            continue
+        waits = silences([{"wall_s": w, "audio_s": a} for w, a in zip(walls, audio)], digits=6)
+        if label in expected:
+            totals.setdefault(expected[label][1], []).append(sum(waits))
+        gaps.extend(waits)
+        starts.append(first)
+        if max(waits, default=0) > LIVE_GAP_S:
+            problems.append(f"{label}: longest gap {max(waits):.3f} s")
+        if first > LIVE_START_S:
+            problems.append(f"{label}: first audio {first:.3f} s")
+    for size, values in sorted(totals.items()):
+        if len(values) == TEXTS_PER_SIZE and _median(values) > GAP_BAR_S:
+            problems.append(f"size {size}: median total silence {_median(values):.3f} s")
+    return {"status": "fail" if problems else "incomplete" if missing else "pass",
+            "measured": len(starts), "expected": len(expected),
+            "median_total_limit_s": GAP_BAR_S, "long_gaps": sum(g > LIVE_GAP_S for g in gaps), "max_gap_s": LIVE_GAP_S,
+            "longest_gap_s": max(gaps, default=0.0) if starts else None,
+            "max_first_audio_s": LIVE_START_S, "latest_start_s": max(starts, default=None),
+            "problems": problems + missing}
+
+
 def check_gaps(rows: list[dict[str, object]]) -> dict[str, object]:
     """The silence bar (#991): `fail` when a ladder size's median read has more than GAP_BAR_S of silence after first
     audio, summed over every gap; `incomplete` when a completed read carries no gap measurement. Blocking only when
@@ -1111,6 +1259,7 @@ def check_speed(report: dict, baselines: dict | None = None, sizes: bool = True)
                  "gap_bar_s": GAP_BAR_S, "gaps_block": GAPS_BLOCK, "sizes_fixture": SIZES_FIXTURE_NAME},
         "problems": (size_part["problems"] if size_part else []) + regress["problems"],
         "sizes": size_part["sizes"] if size_part else None,
+        "live_tuning": live_tuning(report) if sizes else None,
         "gaps": size_part["gaps"] if size_part else None,
         "order": size_part["order"] if size_part else None,
         "regressions": regress,
@@ -1131,6 +1280,13 @@ def speed_table(verdict: dict) -> str:
              f"and first audio by {b['first_audio_rise_s']:.1f} s; engine "
              f"{verdict['regressions'].get('engine') or 'not one'}; baseline: "
              f"{base or 'none stored for this phone and engine'})"]
+    tuning = verdict.get("live_tuning")
+    if tuning:
+        lines.insert(0, f"live tuning: {tuning['status']} ({tuning['measured']}/{tuning['expected']} reads, "
+                     f"{tuning['long_gaps']} gaps over {tuning['max_gap_s']} s, "
+                     f"median total silence limit {tuning['median_total_limit_s']} s per size, "
+                     f"first audio limit {tuning['max_first_audio_s']} s)")
+        lines[1:1] = [f"  tuning: {problem}" for problem in tuning["problems"]]
     def num(v, unit="", fmt="{:.2f}"):
         return "-" if v is None else fmt.format(v) + unit
 
@@ -1469,6 +1625,9 @@ def main(argv: list[str] | None = None) -> int:
             adb.shell(f"am force-stop {picker}", check=False)
         helper = PickerHelper(adb)
         helper.start()
+        adb.shell(f"run-as {PACKAGE} rm -f files/{AWAY} files/{BACK}", check=False)
+        away = AwayHelper(adb)
+        away.start()
         cooler = None
         if args.cool_to is not None:
             adb.shell(f"run-as {PACKAGE} rm -f files/{COOL_WAIT} files/{COOL_GO}", check=False)
@@ -1498,6 +1657,7 @@ def main(argv: list[str] | None = None) -> int:
             except subprocess.TimeoutExpired:
                 code = "timeout"
         helper.stop.set()
+        away.stop.set()
         helper.join(5)
         if cooler:
             cooler.stop.set()
@@ -1549,6 +1709,7 @@ def main(argv: list[str] | None = None) -> int:
     missing = [f for f in chosen if f not in {x.get("name") for x in flows}]
     engine = engine_reads(engine_path.read_text(encoding="utf-8", errors="replace").splitlines())
     attached = attach_engine(flows, engine)
+    check_leave_app(flows)
     report = {
         "schema": "ggtts-device-flows/1",
         "run_id": run_id,
@@ -1579,6 +1740,7 @@ def main(argv: list[str] | None = None) -> int:
         "engine_log": {"file": engine_path.name, "reads": len(engine), "attached": attached},
         "flows": flows,
         "picker_steps": helper.log,
+        "away_trips": away.trips,
         "cool_to": args.cool_to,
         "cool_downs": cooler.waits if cooler else [],
         "log": log_path.name,

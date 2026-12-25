@@ -4,7 +4,7 @@
 
 use ggtts_core::capabilities::Capabilities;
 use ggtts_core::engine::EngineInfo;
-use ggtts_core::options::{check, descriptor, record, Options, SAMPLER};
+use ggtts_core::options::{check, descriptor, record, Options, LANGUAGES, SAMPLER};
 
 fn flags(list: &[&str]) -> Options {
     let args: Vec<String> = list.iter().map(|s| s.to_string()).collect();
@@ -71,12 +71,76 @@ fn each_setting_is_read_from_its_flag_and_from_a_document() {
         let o = Options::from_json(&doc).unwrap_or_else(|e| panic!("{doc}: {e}"));
         assert!(o.load.sampling().contains_key(row.name), "{doc}");
     }
-    // A language the reference CLI does not take is refused by the table.
-    let args: Vec<String> = ["--language", "yue"].iter().map(|s| s.to_string()).collect();
-    assert!(Options::from_args(&args)
-        .unwrap_err()
-        .to_string()
-        .contains("load.language"));
+    // A value the list does not have is refused by the table. A regional tag is one: it is never shortened to `zh`.
+    for value in ["zh-HK", "yue-HK", "Cantonese", "zh-yue", ""] {
+        let args: Vec<String> = ["--language", value].iter().map(|s| s.to_string()).collect();
+        let e = Options::from_args(&args).unwrap_err().to_string();
+        assert!(e.contains("load.language"), "{value:?}: {e}");
+        let doc = serde_json::json!({"load": {"language": value}}).to_string();
+        let e = Options::from_json(&doc).unwrap_err().to_string();
+        assert!(e.contains("load.language"), "{value:?}: {e}");
+    }
+}
+
+/// #1391 AC1: `yue` and `cmn` are values of the one option, by its flag and in a document, and reach the record of what
+/// a render was asked to do.
+#[test]
+fn cantonese_and_mandarin_are_values_of_the_language_option() {
+    for value in ["yue", "cmn"] {
+        let doc = format!(r#"{{"load": {{"language": "{value}"}}}}"#);
+        for o in [flags(&["--language", value]), Options::from_json(&doc).unwrap()] {
+            assert_eq!(o.load.language.as_deref(), Some(value));
+            assert_eq!(o.load.sampling()["language"], value);
+        }
+    }
+}
+
+/// #1391 AC1: every published schema that lists the languages lists the option's own, so a report of a `yue` read
+/// passes its schema.
+#[test]
+fn every_schema_lists_the_options_languages() {
+    fn lists<'a>(v: &'a serde_json::Value, found: &mut Vec<&'a serde_json::Value>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(e) = m.get("language").and_then(|l| l.get("enum")) {
+                    found.push(e);
+                }
+                m.values().for_each(|v| lists(v, found));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| lists(v, found)),
+            _ => {}
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let mut with = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut found = Vec::new();
+        lists(&schema, &mut found);
+        for list in &found {
+            assert_eq!(**list, serde_json::json!(LANGUAGES), "{}", path.display());
+        }
+        if !found.is_empty() {
+            with.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    with.sort();
+    assert_eq!(
+        with,
+        [
+            "ggtts-duration-1.schema.json",
+            "ggtts-options-1.schema.json",
+            "ggtts-timing-1.schema.json",
+            "ggtts-timing-2.schema.json",
+            "ggtts-timing-3.schema.json",
+            "ggtts-trace-2.schema.json",
+            "ggtts-trace-3.schema.json",
+        ]
+    );
 }
 
 /// AC3: an engine without them refuses each one given, naming its key.

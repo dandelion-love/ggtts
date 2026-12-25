@@ -1,4 +1,14 @@
 {
+  "../images/reader.png": {
+    "kind": "Simulation",
+    "source": "apps/flutter/test/support/capture_reader.dart",
+    "sha256": "f298fde17fcc27f64ee37b1724e2963604d28509599c51ba2be42d9642b12770"
+  },
+  "../images/reader-focus.png": {
+    "kind": "Simulation",
+    "source": "apps/flutter/test/support/capture_reader.dart",
+    "sha256": "eec0dfd79085b5b779eb3fa6fcc9199d3950877be58088525068bc5599cc5183"
+  },
   "reader-speak-live.png": {
     "kind": "Simulation",
     "source": "apps/widgetbook/lib/reader_preview.dart",
@@ -31,12 +41,12 @@
   },
   "../images/systts-engine.png": {
     "kind": "Fold5",
-    "source": "README.md",
+    "source": "docs/journeys/system.md",
     "sha256": "c56d7379cad11aada9890b8ce7be59bc33ffff63ad553aa238b3dd21e7367e43"
   },
   "../images/systts-settings.png": {
     "kind": "Fold5",
-    "source": "README.md",
+    "source": "docs/journeys/system.md",
     "sha256": "b95376a3591552ae3cf3b7bb7dfffd4d14b475179ba288fb86e6b38b825522ab"
   }
 }

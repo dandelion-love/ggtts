@@ -90,22 +90,32 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
     assert_eq!(
         registered.declared(),
         [
+            "instruction",
             "sampler.temperature",
             "length_cap",
             "codec_runtime",
             "decoder_threads",
+            "threadpool",
             "flow"
         ]
     );
     assert!(registered.unhandled().is_empty());
-    assert!(!registered.instruction && !registered.steering && !registered.speakers);
+    // VoxCPM2 takes a voice description; a loaded VoxCPM 1.5 says it does not (`a_description_is_*`).
+    assert!(registered.instruction && !registered.steering && !registered.speakers);
     assert_eq!(registered.devices, ["cpu", "cuda"]);
     assert!(registered.carried_blocks);
     assert_eq!(registered.flow, Some(FLOW));
     for version in VERSIONS {
         let e = open(version, quick());
         let loaded = e.capabilities();
-        assert_eq!(loaded.declared(), registered.declared());
+        // A loaded VoxCPM 1.5 takes no description, and says why; VoxCPM2 with no voice takes one.
+        let mut declared = registered.declared();
+        if version == Version::One {
+            declared.retain(|k| *k != "instruction");
+        }
+        assert_eq!(loaded.declared(), declared);
+        assert_eq!(loaded.instruction, version == Version::Two);
+        assert_eq!(loaded.no_instruction_why.is_some(), version == Version::One);
         assert_eq!(
             loaded.devices,
             if cfg!(feature = "cuda") {
@@ -135,6 +145,8 @@ fn the_engine_declares_exactly_the_keys_its_row_does() {
             ggtts_core::capabilities::Capabilities {
                 reference: registered.reference,
                 chunk_reference: registered.chunk_reference,
+                instruction: registered.instruction,
+                no_instruction_why: None,
                 ..loaded
             },
             // A build without LiteRT runs its decoder on ggml alone, and one without CUDA on the CPU alone.
@@ -264,9 +276,8 @@ fn the_flow_and_the_temperature_change_the_draw_and_guidance_off_halves_the_work
             (latents(&g).frames.clone(), times)
         };
         let (base, times) = draw(quick());
-        // The first of two intervals is idle. Each patch evaluates one steered and one unsteered row.
-        // The encoder and language models run between patches.
-        assert_eq!(calls(&times), [1, 6, 2, 2]);
+        // The first interval is idle; each patch evaluates two rows.
+        assert_eq!(calls(&times), [1, 6, 2, 2, 0, 0, 0, 0]);
         let names: Vec<&str> = times.components().iter().map(|c| c.name).collect();
         assert_eq!(names, COMPONENTS);
 
@@ -402,6 +413,59 @@ fn a_cancelled_draw_stops_and_an_uncancelled_one_is_the_plain_draw() {
     }
 }
 
+#[test]
+fn a_persistent_cpu_pool_matches_the_default_and_can_restart_after_cancellation() {
+    for version in VERSIONS {
+        let settings = Settings {
+            max_frames: Some(6),
+            ..quick()
+        };
+        let request = req(TEXT, 9);
+        let mut baseline = open(version, settings);
+        let expected = baseline.generate(&request).unwrap();
+        assert_eq!(latents(&expected).n_frames(), 6);
+        let expected_audio = baseline.decode(&DecodeRequest::new(&expected.units, 9)).unwrap();
+
+        let mut pooled = open(
+            version,
+            Settings {
+                persistent_pool: true,
+                ..settings
+            },
+        );
+        let signal = CancelSignal::new();
+        let mut patches = 0;
+        let cancelled = pooled
+            .split()
+            .unwrap()
+            .generator
+            .generate_framed(&request, &mut NullEvents, &mut Hooks::new(), Some(&signal), &mut |_| {
+                patches += 1;
+                signal.cancel();
+            })
+            .unwrap();
+        assert!(matches!(cancelled, CancelOutcome::Stopped));
+        assert_eq!(patches, 1);
+
+        let drawn = pooled.generate(&request).unwrap();
+        assert_eq!(drawn, expected);
+        let decoder = pooled.split().unwrap().decoder.sendable().unwrap();
+        let audio = std::thread::scope(|scope| {
+            scope
+                .spawn(|| decoder.decode(&DecodeRequest::new(&drawn.units, 9)).unwrap())
+                .join()
+                .unwrap()
+        });
+        assert_eq!(audio.sample_rate, expected_audio.sample_rate);
+        assert_eq!(audio.samples.len(), expected_audio.samples.len());
+        assert!(audio
+            .samples
+            .iter()
+            .zip(&expected_audio.samples)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+}
+
 struct Steps(Vec<(u32, f64, f64)>);
 
 impl Events for Steps {
@@ -457,7 +521,7 @@ fn what_the_engine_does_not_take_is_refused_by_name() {
         ..req(TEXT, 1)
     };
     let err = e.generate(&instructed).unwrap_err().0;
-    assert!(err.contains("the voxcpm engine takes no style instruction"), "{err}");
+    assert!(err.contains("on VoxCPM2 only, and this is VoxCPM 1.5"), "{err}");
     // An empty instruction is none.
     let empty = ChunkRequest {
         instruction: Some(""),

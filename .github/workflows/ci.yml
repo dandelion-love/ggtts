@@ -1390,15 +1390,25 @@ jobs:
       - name: Live benchmark tests
         working-directory: apps/flutter
         run: |
+          # The player tests lay text out with Roboto from the SDK's material fonts.
+          flutter precache --universal
           flutter pub get
           flutter gen-l10n
           python3 ../../scripts/test_reader_acceptance.py
           python3 ../../scripts/reader_acceptance.py
-          flutter test --no-pub test/completed_read_player_test.dart test/flac_test.dart test/reader_start_test.dart
+          flutter test --no-pub test/completed_read_player_test.dart test/reader_ui_preferences_test.dart test/flac_test.dart test/reader_start_test.dart test/completion_flags_test.dart
           flutter test --no-pub test/live_benchmark_test.dart test/paired_native_hold_test.dart test/translated_views_test.dart test/licence_page_test.dart
           flutter test --no-pub test/shared_model_install_test.dart test/android_shared_model_storage_test.dart test/shared_model_recovery_ui_test.dart
-          flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart
+          flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart test/replay_test.dart
+          # Android output waits: a pause never counts as a stall, at a push or at the end of a read.
+          flutter test --no-pub test/android_push_test.dart test/presentation_tracker_test.dart test/audio_drain_test.dart
           flutter test --no-pub test/read_control_integration_test.dart --plain-name EPUB
+          flutter test --no-pub test/read_control_integration_test.dart --plain-name "compact player"
+          # Moves inside a live read: the feeder, the queue's refusal, and the worker, feeder isolate and output together.
+          flutter test --no-pub test/live_read_feeder_test.dart test/pcm_queue_test.dart test/live_read_worker_e2e_test.dart
+          # How a live read ends on the page, and its move controls (#1397).
+          flutter test --no-pub test/live_read_status_test.dart test/live_seek_test.dart
+          flutter test --no-pub test/read_control_integration_test.dart --plain-name "#1397"
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook

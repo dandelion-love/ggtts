@@ -15,23 +15,22 @@ one on every change that could break it, so the examples match the code.
 
 ## The ideas they share
 
-* **An engine** is one model architecture: `qwen3-tts` (Qwen3-TTS), `kitten-tts-2` (Kitten-TTS 2), or `fake`, a test
-  engine that needs no files and makes a tone instead of speech. You load an engine once and render with it many
-  times.
-* **Model files** are GGUF files: a model (Qwen3-TTS's talker, Kitten-TTS 2's LM) and an audio decoder, called the
-  codec. Kitten-TTS 2 also needs a prepared reference voice. Releases do not include model files.
-* **The default model.** Qwen3-TTS has one: given no model, every binding uses the same files `ggtts-render` uses (a
-  Hong Kong Cantonese model, 1.59 GB), from the same per-user cache, checked against the same sha256. Kitten-TTS 2
-  has none: you pass its files.
+* **An engine** runs one model family. Use `qwen3-tts`, `kitten-tts-2` or `voxcpm` in builds with those engines. The
+  `fake` test engine makes a tone. Load once and reuse the engine for successive reads.
+* **Model files** are separate from the application. Qwen uses a talker and codec. Kitten uses an LM,
+  S3Gen decoder and prepared JSON voice. A VoxCPM GGUF includes its audio decoder.
+* **The default model** for Qwen is the Hong Kong Cantonese 1.7B release. The two desktop files total
+  1.59 GB. [Download rules and file roles](../model-downloads.md) vary by engine and build.
 * **A named model.** The model argument (`load.model` in an options document) also takes a released model's name,
   such as `hk-cantonese-1.7b`: the binding downloads, verifies and loads its files as it does the default's, unless
   downloads are off. `ggtts-render --models` lists the names this build knows; an unknown name is refused
   (`GGTTS_ERR_ARG`, key `load.model`), listing them. A file named like a model is given as `./NAME`.
 * **Text** is UTF-8, one paragraph per line. A render splits it into chunks, renders, checks and trims each, joins
   them and levels the whole read, as `ggtts-render --story` does.
-* **The seed** fixes the random draws: the same engine, model, text and seed give the same samples on the same
-  platform.
-* **The result** is mono 32-bit float samples and a sample rate (24000 Hz for the models here).
+* **The seed** controls sampling. For comparisons record the engine, model files, settings and backend as well.
+  See [parity](../parity.md) for the limits of reproducibility.
+* **The result** includes mono floating-point PCM and a sample rate. Use the rate returned by the binding.
+  For example, VoxCPM2 produces 48 kHz audio.
 * **Streaming** hands you each chunk as soon as it is ready, so playback can start early. You can stop it at any
   chunk.
 * **One render at a time per engine.** A second call on a busy engine fails at once with `ERR_BUSY`; it never waits
@@ -41,15 +40,15 @@ one on every change that could break it, so the examples match the code.
 
 | | C | Kotlin / Android | Python |
 |---|---|---|---|
-| How you get it | Release archives (after v0.1.0-rc.10): `lib/` and `include/ggtts.h`. Or build from source. | From source only: copy `Ggtts.kt`, build `libggtts_ffi.so` with `jni`. No AAR is published. | Release wheels (after v0.1.0-rc.10). Or build with maturin. |
-| Platforms of the released files | Linux x86-64 (glibc 2.35+), Windows x86-64 | None released. Android arm64-v8a from source; a desktop JVM for tests | Linux x86-64 (`manylinux_2_35`), Windows x86-64 (`win_amd64`) |
+| [Release packages](https://github.com/dandelion-love/ggtts/releases/latest) | Desktop archive with `lib/` and `include/ggtts.h` | Android arm64 AAR with the Kotlin class and JNI libraries | Platform wheel |
+| Platforms of the released files | Linux x86-64 (glibc 2.35+), Windows x86-64 | Android arm64-v8a. Build JNI locally for desktop JVM tests. | Linux x86-64 (`manylinux_2_35`), Windows x86-64 (`win_amd64`) |
 | Load | `ggtts_load_with(...)` | `Ggtts.load(...)` | `ggtts.load(...)` |
-| Engines | `qwen3-tts`, `kitten-tts-2`, `fake` | the same | the same |
+| Engines | `qwen3-tts`, `kitten-tts-2`, `voxcpm`, `fake` subject to build features | the same | the same |
 | No model given (Qwen3-TTS) | The default model | The default model | The default model |
 | Downloads a missing default file | **Only if asked**: `allow_download = 1` | **Only if asked**: `allowDownload = true` | **By default**; `offline=True` turns it off |
 | Cache location | `cache_dir` setting, else `GGTTS_CACHE_DIR`, else the per-user cache | `cacheDir` (an app passes its own) | `GGTTS_CACHE_DIR`, else the per-user cache |
 | Speaker, style instruction (Qwen3-TTS) | `settings.speaker`, `settings.instruction` | `speaker =`, `instruction =` | `speaker=`, `instruction=` |
-| Device | `settings.device`: `"cpu"` (default) or `"cuda"`, in a library built with CUDA. The archives' library is CPU only. | None: CPU only (no GPU backend on Android) | `device=`: `"cpu"` (default) or `"cuda"`, in a build with CUDA. The wheels are CPU only. |
+| Device | `settings.device`: `"cpu"` (default) or `"cuda"`, in a library built with CUDA. The archives' library is CPU only. | No CUDA device selector. Android builds can use LiteRT for supported decoder work. | `device=`: `"cpu"` (default) or `"cuda"`, in a build with CUDA. The wheels are CPU only. |
 | Threads | `threads` argument; 0 or less is 4 | `threads = 4` | `threads=None` is 4 |
 | Seed | You pass one | Default 20260905 | Default 20260905 |
 | Result | `float *` and its length and rate; free with `ggtts_pcm_free` | `Pcm(samples: FloatArray, sampleRate)` | `Audio`: numpy or `array` samples, `sample_rate`, `write_flac()` |

@@ -35,6 +35,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ggtts_core::languages::{self, Declared, Identity, Known, Languages, ReleaseLanguages};
 use sha2::{Digest, Sha256};
 
 /// Overrides the cache root.
@@ -87,12 +88,50 @@ pub struct Release {
     /// The LiteRT export of this release's codec that an Android LiteRT build takes by default (#818,
     /// [`codec_litert_default`]), or `None` where its codec has none.
     pub codec_litert: Option<&'static Pinned>,
+    /// What its talker's language table declares, and which language its Chinese is. `None` for an engine that takes no
+    /// language.
+    pub languages: Option<ReleaseLanguages>,
 }
 
 impl Release {
     /// The size of every file, in bytes.
     pub fn size(&self) -> u64 {
         self.files.iter().map(|p| p.size).sum()
+    }
+
+    /// The file its language table is in, for a release that has one.
+    fn talker(&self) -> Option<&'static Pinned> {
+        self.languages
+            .and_then(|_| self.files.iter().find(|p| p.role == "talker"))
+    }
+
+    fn known(&self) -> Known {
+        Known {
+            model: self.name,
+            reads: self.languages.map_or(&[][..], |l| l.reads),
+        }
+    }
+
+    /// What a load of this release speaks, from its catalogue entry alone: the listing a loaded engine gives
+    /// ([`ggtts_core::engine::Engine::languages`]). Empty for an engine that takes no language.
+    pub fn listing(&self) -> languages::Listing {
+        self.languages.map_or_else(Default::default, |l| {
+            languages::listing(&Languages {
+                declared: Declared::of_release(&l),
+                identity: Identity::Release(self.known()),
+            })
+        })
+    }
+
+    /// Refuses a `load.language` this release does not have, in the words a load of it would use, so a front end that
+    /// loads a named or default release can refuse before anything is downloaded. `None` is an unset option.
+    pub fn check_language(&self, asked: Option<&str>) -> Result<(), String> {
+        match (asked, &self.languages) {
+            (Some(asked), Some(l)) => {
+                languages::resolve(asked, &Declared::of_release(l), &Identity::Release(self.known())).map(drop)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The files' licences, each once, in file order, joined with `, `.
@@ -109,6 +148,26 @@ impl Release {
 
 /// An engine's default files are a release: the one [`defaults_for`] gives.
 pub type Defaults = Release;
+
+/// The languages of a Hong Kong Cantonese Qwen3-TTS release whose talker declares the ten names of the model it was made
+/// from. They do not say which Chinese its `chinese` row speaks, and the file of the model it was made from has the same
+/// ten, so its publisher's statement stands here: the row speaks Cantonese. A release whose file declares other names
+/// gets an entry of its own.
+const HK_CANTONESE: ReleaseLanguages = ReleaseLanguages {
+    declares: &[
+        ("chinese", 2055),
+        ("english", 2050),
+        ("german", 2053),
+        ("italian", 2070),
+        ("portuguese", 2071),
+        ("spanish", 2054),
+        ("japanese", 2058),
+        ("korean", 2064),
+        ("french", 2061),
+        ("russian", 2069),
+    ],
+    reads: &[("yue", "chinese")],
+};
 
 /// Qwen3-TTS, `hk-cantonese-1.7b`: the 4-bit talker and the 12 Hz codec of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF`
 /// v0.0.5 (commit `3fc8293176c9208354759510817cfccc161dabbb`), on `Qwen3-TTS-12Hz-1.7B-Base`. The talker is the
@@ -146,6 +205,7 @@ pub const QWEN3_TTS: Release = Release {
     default_speaker: Some("hk_voice_343"),
     memory: Some(2_304_970_752),
     codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE),
 };
 
 /// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT with carried state (#820). Its `b16` signature
@@ -211,6 +271,15 @@ pub fn is_optional_install(file: &Pinned) -> bool {
     file.sha256 == QWEN3_TTS_CODEC_LITERT.sha256 && file.url == QWEN3_TTS_CODEC_LITERT.url
 }
 
+/// What comparing a file's content with a pin found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinCheck {
+    Match,
+    NoMatch,
+    /// The file could not be read, and why. It says nothing about the content, so it is never remembered.
+    Unreadable(String),
+}
+
 /// Whether the file at `path` is `pinned`'s: its size, then its sha256 (#818). For a codec given as a path (the
 /// Android app binds its release files as descriptors), which is the release's codec when its bytes are. A file that
 /// cannot be read is not.
@@ -219,63 +288,143 @@ pub fn is_pinned(path: &Path, pinned: &Pinned) -> bool {
         && hash_file(path).is_ok_and(|(size, hash)| size == pinned.size && hash == pinned.sha256)
 }
 
-/// [`is_pinned`], hashed once per file (#827). The verdict is remembered against the file's identity (its size,
-/// modified time and, on Unix, device and inode, so an Android descriptor path like `/proc/self/fd/N` still matches)
-/// for this process, and in a small record under `memo_dir` across runs. A changed file, or a record that is
-/// missing, unreadable or for another identity, is hashed again; a file whose size is not the pin's is never hashed.
+/// [`is_pinned`], hashed once per file (#827), in [`check_pinned`]'s memory.
 pub fn is_pinned_remembered(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static SEEN: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-    let key = match pin_key(path, pinned) {
-        Ok(k) => k,
-        Err(v) => return v,
-    };
-    let seen = SEEN.get_or_init(Default::default);
-    if let Some(&v) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return v;
-    }
-    let matches = is_pinned_on_record(path, pinned, memo_dir);
-    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, matches);
-    matches
+    check_pinned(path, pinned, memo_dir) == PinCheck::Match
 }
 
 /// [`is_pinned_remembered`] without its in-process memory: only the record under `memo_dir` (none: always hashed).
 #[doc(hidden)]
 pub fn is_pinned_on_record(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> bool {
-    let key = match pin_key(path, pinned) {
-        Ok(k) => k,
-        Err(v) => return v,
-    };
-    let record = memo_dir.map(|d| {
-        let mut h = Sha256::new();
-        h.update(key.as_bytes());
-        d.join("pinned-checks").join(format!("{:x}.json", h.finalize()))
-    });
-    let remembered = record
-        .as_deref()
-        .and_then(|r| std::fs::read(r).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .filter(|v| v["key"].as_str() == Some(key.as_str()))
-        .and_then(|v| v["matches"].as_bool());
-    remembered.unwrap_or_else(|| {
-        let m = is_pinned(path, pinned);
-        if let Some(r) = record.as_deref() {
-            let _ = write_record(r, &serde_json::json!({ "key": key, "matches": m }));
-        }
-        m
-    })
+    compare(path, pinned, |meta| hash_on_record(path, meta, memo_dir, true)) == PinCheck::Match
 }
 
-/// The identity a verdict is remembered against: `Err(false)` for a file that is missing or not the pin's size
-/// (never the pin's, so never hashed), `Err(hashed)` when its identity cannot be read (then nothing is remembered).
-fn pin_key(path: &Path, pinned: &Pinned) -> Result<String, bool> {
-    let meta = std::fs::metadata(path)
-        .ok()
-        .filter(|m| m.len() == pinned.size)
-        .ok_or(false)?;
-    let id = file_identity(path, &meta).ok_or_else(|| is_pinned(path, pinned))?;
-    Ok(format!("{id} {}", pinned.sha256))
+/// Compares the file at `path` with `pinned`, hashing it once per file (#827). The hash is remembered against the file's
+/// identity (its size, modified time and, on Unix, device and inode, so an Android descriptor path like
+/// `/proc/self/fd/N` still matches) for this process, and in a small record under `memo_dir` across runs. A changed
+/// file, or a record that is missing, unreadable or for another identity, is hashed again; a file whose size is not the
+/// pin's is never hashed.
+pub fn check_pinned(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> PinCheck {
+    compare(path, pinned, |meta| hash_remembered(path, meta, memo_dir, true))
+}
+
+fn compare(
+    path: &Path,
+    pinned: &Pinned,
+    hash: impl FnOnce(&fs::Metadata) -> Option<Result<String, String>>,
+) -> PinCheck {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return PinCheck::Unreadable(format!("{}: {e}", path.display())),
+    };
+    if meta.len() != pinned.size {
+        return PinCheck::NoMatch;
+    }
+    match hash(&meta) {
+        Some(Ok(sha256)) if sha256 == pinned.sha256 => PinCheck::Match,
+        Some(Err(why)) => PinCheck::Unreadable(why),
+        _ => PinCheck::NoMatch,
+    }
+}
+
+/// The sha256 of the file at `path`, from this process's memory or [`hash_on_record`]. `None` when it is not remembered
+/// and `may_hash` is false.
+fn hash_remembered(
+    path: &Path,
+    meta: &fs::Metadata,
+    memo_dir: Option<&Path>,
+    may_hash: bool,
+) -> Option<Result<String, String>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let seen = || {
+        SEEN.get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    };
+    let id = file_identity(path, meta);
+    if let Some(hash) = id.as_ref().and_then(|id| seen().get(id).cloned()) {
+        return Some(Ok(hash));
+    }
+    let found = hash_on_record(path, meta, memo_dir, may_hash);
+    if let (Some(id), Some(Ok(hash))) = (id, &found) {
+        seen().insert(id, hash.clone());
+    }
+    found
+}
+
+/// The record's format. It is part of the record's name too, so a record of another format is never found: earlier
+/// builds recorded a yes or a no for each pin, and a file they could not open was recorded as a no.
+const HASH_RECORD: &str = "ggtts-file-hash/1";
+
+/// [`hash_remembered`] from the record under `memo_dir` alone. A hash that could not be made is not recorded.
+fn hash_on_record(
+    path: &Path,
+    meta: &fs::Metadata,
+    memo_dir: Option<&Path>,
+    may_hash: bool,
+) -> Option<Result<String, String>> {
+    let id = file_identity(path, meta);
+    let record = memo_dir.zip(id.as_deref()).map(|(dir, id)| {
+        let name = Sha256::digest(format!("{HASH_RECORD} {id}").as_bytes());
+        dir.join("pinned-checks").join(format!("{name:x}.json"))
+    });
+    let recorded = record
+        .as_deref()
+        .and_then(|r| fs::read(r).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .filter(|v| v["format"] == HASH_RECORD && v["file"].as_str() == id.as_deref())
+        .and_then(|v| v["sha256"].as_str().map(String::from));
+    if let Some(hash) = recorded {
+        return Some(Ok(hash));
+    }
+    if !may_hash {
+        return None;
+    }
+    let hashed = hash_file(path).map(|(_, hash)| hash);
+    if let (Some(record), Ok(hash)) = (record.as_deref(), &hashed) {
+        let _ = write_record(
+            record,
+            &serde_json::json!({"format": HASH_RECORD, "file": id, "sha256": hash}),
+        );
+    }
+    Some(hashed)
+}
+
+/// Which of `releases` the talker at `path` is, for what the catalogue says of its languages. Its size picks the
+/// releases it could be, and its content decides: a file in the cache under `cache_root` was verified when it arrived, a
+/// file compared before is remembered ([`check_pinned`]), and any other is read whole only when `may_hash` is true.
+pub fn identify(path: &Path, releases: &[&'static Release], cache_root: Option<&Path>, may_hash: bool) -> Identity {
+    let Ok(meta) = fs::metadata(path) else {
+        return Identity::Unknown;
+    };
+    let like: Vec<(Known, &Pinned)> = releases
+        .iter()
+        .filter_map(|r| Some((r.known(), r.talker()?)))
+        .filter(|(_, talker)| talker.size == meta.len())
+        .collect();
+    if like.is_empty() {
+        return Identity::Unknown;
+    }
+    let cache = cache_root.map(|root| Cache::new(root.to_path_buf()));
+    let verified = like.iter().find(|(_, talker)| {
+        cache
+            .as_ref()
+            .is_some_and(|c| c.path_for(talker) == path && Cache::sidecar_matches(path, &meta, talker))
+    });
+    if let Some((known, _)) = verified {
+        return Identity::Release(*known);
+    }
+    let all = || like.iter().map(|(known, _)| *known).collect();
+    match hash_remembered(path, &meta, cache_root, may_hash) {
+        None => Identity::Unchecked(all()),
+        Some(Err(why)) => Identity::Unreadable { like: all(), why },
+        Some(Ok(hash)) => like
+            .iter()
+            .find(|(_, talker)| talker.sha256 == hash)
+            .map_or(Identity::Unknown, |(known, _)| Identity::Release(*known)),
+    }
 }
 
 fn file_identity(path: &Path, meta: &std::fs::Metadata) -> Option<String> {
@@ -397,6 +546,7 @@ pub const QWEN3_TTS_Q8: Release = Release {
     default_speaker: Some("hk_voice_343"),
     memory: Some(3_043_393_536),
     codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE),
 };
 
 /// Smaller pre-release Cantonese model, v0.0.1. It has a single baked speaker and has not passed the 1.7B
@@ -430,6 +580,7 @@ pub const QWEN3_TTS_06: Release = Release {
     default_speaker: Some("hk_voice_343"),
     memory: Some(2_022_322_176),
     codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE),
 };
 
 /// Every named release this build can download, by [`Release::name`]. A new release is one more entry here, pinned
@@ -464,6 +615,7 @@ pub const KITTEN_CANTONESE: Release = Release {
     default_speaker: None,
     memory: Some(3_632_164_864),
     codec_litert: None,
+    languages: None,
 };
 
 /// VoxCPM2 (2B), 4-bit: one file of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit
@@ -489,6 +641,7 @@ pub const VOXCPM2: Release = Release {
     default_speaker: None,
     memory: Some(1_601_155_072),
     codec_litert: None,
+    languages: None,
 };
 
 /// VoxCPM 1.5 (0.8B), 4-bit, from the same repository and commit as [`VOXCPM2`], converted from
@@ -513,6 +666,7 @@ pub const VOXCPM_1_5: Release = Release {
     default_speaker: None,
     memory: Some(691_400_704),
     codec_litert: None,
+    languages: None,
 };
 
 pub const RELEASES: &[&Release] = &[
@@ -737,7 +891,8 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
-    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // A path that names an open descriptor is read through it: reopening one can be refused where reading is not.
+    let mut file = ggtts_core::fdpath::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut n = 0u64;

@@ -86,7 +86,7 @@
           "x-ggtts-phase": "load"
         },
         "cpu_threadpool": {
-          "description": "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+          "description": "CPU workers for Qwen3-TTS and VoxCPM. per_compute creates a pool per graph. persistent reuses one pool per CPU backend. VoxCPM requires CPU for persistent. Its native ggml workers sleep between graphs on Android. OpenMP builds manage their own workers. Only Qwen3-TTS on Android defaults to persistent. Other loads default to per_compute (identity class exact).",
           "enum": [
             "per_compute",
             "persistent"
@@ -303,7 +303,7 @@
           "x-ggtts-phase": "load"
         },
         "language": {
-          "description": "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it (auto prompts with none); unset is zh.",
+          "description": "Qwen3-TTS only: the language the talker is prompted with; auto prompts with none, and unset is zh, the Chinese the model was trained on. The model file's own table says which languages it has. yue (Cantonese) and cmn (Mandarin) are refused by a model that does not say it speaks them; a loaded model lists its languages.",
           "enum": [
             "auto",
             "en",
@@ -315,7 +315,9 @@
             "fr",
             "es",
             "it",
-            "pt"
+            "pt",
+            "yue",
+            "cmn"
           ],
           "x-ggtts-flags": [
             "--language"

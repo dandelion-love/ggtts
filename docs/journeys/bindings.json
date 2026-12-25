@@ -13,7 +13,7 @@
       "evidence": {
         "kind": "source",
         "path": "README.md",
-        "anchor": "an Android AAR, and the app for Android"
+        "anchor": "[Android arm64 AAR](docs/bindings/kotlin-android.md)"
       },
       "limit": "Release inventory. Package availability alone does not establish runtime parity."
     },

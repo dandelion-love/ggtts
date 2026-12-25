@@ -409,7 +409,7 @@ mod tests {
         assert!(e.0.starts_with(OPTION) && e.0.contains("load.codec_litert"), "{}", e.0);
     }
 
-    /// The binding keys a load failure to `load.codec_runtime` by this prefix (`ggtts-load`'s `codec_runtime_err`),
+    /// The binding keys a load failure to `load.codec_runtime` by this prefix (`ggtts-load`'s `qwen_load_err`),
     /// which the app's decoder picker needs to offer ggml instead (#758).
     #[test]
     fn a_gpu_error_names_the_gpu_option() {

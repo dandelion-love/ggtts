@@ -140,7 +140,9 @@ A **load** option is fixed when the engine is opened; a **render** option is cho
 (`Options::from_render_json`: the options of one render on an engine already loaded) refuses a load option, for
 example `load.device`, by name.
 
-The style instruction is a render option. The bindings take it at load today, as the default for every render, and
+The style instruction is a render option. On VoxCPM2 it is a voice description: the engine puts it in front of each
+chunk's text in brackets, as upstream VoxCPM2's `(control)text`, with no voice or a reference voice (including a read's
+`render.anchor`). A load that continues a clip with its transcript, and VoxCPM 1.5, refuse one and say why. The bindings take it at load today, as the default for every render, and
 the engine checks it there; moving it is a later step, and this table only records its phase.
 
 ## Sampler settings, frame cap and language
@@ -162,12 +164,12 @@ unset is the value every render had before these options existed, so a render th
 | `load.subtalker_draft_tree` | `--subtalker-draft-tree` | none | a tree of drafted codebooks to verify per code-predictor pass, a JSON file (`draft_tree measure` writes one per node budget), checked in one pass whose mask lets a node see only its ancestors. `{"nodes": [[0], [1], [0, 0], ...]}` ([#724](https://github.com/dandelion-love/ggtts/issues/724)) lists candidate-rank paths and draws every code with the default predictor's own uniform, so the codes are the default's (identity class exact). `{"branching": [4, 1, 1]}` ([#728](https://github.com/dandelion-love/ggtts/issues/728)) samples that many drafts per node at each depth and accepts by multi-round speculative sampling against the residual (identity class distribution, as the chain). Needs `load.subtalker_speculate` above 1, and replaces its chain. |
 | `load.subtalker_threads` | `--subtalker-threads` | 2 on Android, `load.threads` elsewhere | CPU threads for the default code predictor, at most `load.threads`. Its step is about 190 small nodes, so on a phone a few threads beat four ([#585](https://github.com/dandelion-love/ggtts/issues/585)); on Android's persistent pool two beat one ([#984](https://github.com/dandelion-love/ggtts/issues/984)). The talker step and the decoder keep `load.threads`. |
 | `load.decoder_threads` | `--decoder-threads` | `load.threads` | CPU threads for the decoder: Qwen3-TTS's codec decoder ([#595](https://github.com/dandelion-love/ggtts/issues/595)) or VoxCPM's audio decoder. Given or not, the decoder's threads are capped so that they and generation's (on Qwen3-TTS the larger of `load.threads` and `load.subtalker_threads`; on VoxCPM `load.threads`) fit the CPUs the process may use, since under `render.scheduler` `overlapped` they run at once; at the defaults (4 and 4) the cap bites only below 8 CPUs. The decoded samples do not depend on the count. Zero or a negative count is refused. |
-| `load.cpu_threadpool` | `--cpu-threadpool` | `persistent` on Android ([#984](https://github.com/dandelion-love/ggtts/issues/984)), `per_compute` elsewhere | the CPU threads a graph runs on ([#593](https://github.com/dandelion-love/ggtts/issues/593)). `per_compute` is ggml's default: a disposable pool started and joined for every compute, sixteen a frame. `persistent` keeps one pool per CPU backend (the talker and code predictor, and ggml's codec decoder) for the engine's lifetime, sized to its threads; a compute asking for fewer runs on that many, and the pool never grows. A variant option, identity class `exact`: the codes and samples do not depend on it. Qwen3-TTS only. |
+| `load.cpu_threadpool` | `--cpu-threadpool` | `persistent` for Qwen3-TTS on Android, `per_compute` elsewhere | Qwen3-TTS and VoxCPM. `per_compute` creates a pool per graph. `persistent` keeps one pool per CPU backend for the engine lifetime. VoxCPM requires CPU for this option. Its native ggml workers sleep between graphs on Android. OpenMP builds manage their own workers. Both have identity class `exact`. |
 | `load.max_frames` | `--max-frames` | the engine's own cap | the frame cap of one chunk, in the engine's own frames. Qwen3-TTS: 12.5 frames a second, unset 1200. VoxCPM: 25 latent frames a second, capped at the last whole patch of four; unset is six patches for each text token and ten more |
 | `load.max_audio_s` | `--max-audio-s` | the engine's own cap | the cap of one chunk's draw in seconds of audio, above 0: the draw stops at the last whole frame within it. Works on every engine that caps a draw's length. Refused with `load.max_frames`, which caps the same draw in frames |
 | `load.flow_steps` | `--flow-steps` | the model's own | on an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within the range the engine declares. Fewer steps are faster and coarser |
 | `load.flow_guidance` | `--flow-guidance` | the model's own | the guidance scale of that solve, within the range the engine declares. The low end of that range turns guidance off, which halves the solver's work (1 on VoxCPM) |
-| `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
+| `load.language` | `--language` | `zh` | the language the talker is prompted with: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt`, `yue` (Cantonese) or `cmn` (Mandarin). The model decides what each one means: see [below](#what-each-language-value-means) |
 | `load.codec_runtime` | `--codec-runtime` | the fastest that loads | the runtime the codec decoder runs on ([#583](https://github.com/dandelion-love/ggtts/issues/583)). Unset ([#800](https://github.com/dandelion-love/ggtts/issues/800)), it is the fastest that loads: with `load.codec_litert` given and a CPU talker, `litert-gpu-fp16`, then `litert-gpu`, then `ggml`, each tried when the one before fails to load (`litert-cpu` only when named, [#818](https://github.com/dandelion-love/ggtts/issues/818)); without a LiteRT file, `ggml`. On Android builds with LiteRT the default model's codec brings its LiteRT export as `load.codec_litert` when none is given, so an unset runtime decodes there on the GPU. That holds only where the process can load an OpenCL driver (`libOpenCL.so`, `libOpenCL-pixel.so` or `libOpenCL-car.so`; an app must declare it with `<uses-native-library>`). Without one, LiteRT's GPU would run on OpenGL, which is unchecked against ggml and whose memory grew over a long read until the app was killed. So an unset or `auto` runtime decodes with `ggml`, with a load notice saying why, and a named GPU runtime is used with a warning ([#853](https://github.com/dandelion-love/ggtts/issues/853)). The check only asks whether a driver library opens: a stub `libOpenCL.so`, or a driver whose context creation fails, still lets LiteRT fall back to OpenGL, and this rule does not catch that. The engine's `backend` (in the capabilities statement and every record) names the one that loaded, for example `ggml-cpu+litert-gpu-fp16`. A runtime named here is used or refused, never swapped, except for a chunk longer than a LiteRT file holds (below). The values: `ggml`, ggtts's own; `litert-cpu`, Google's LiteRT on the CPU, in builds with the `litert` feature (capabilities list it), from the file `load.codec_litert` names. A file with stateful blocks carries the earlier context across blocks; a whole-window file pads a chunk to the smallest window that holds it. A chunk longer than a whole-window-only file decodes on ggml's decoder instead, loaded the first time one comes and kept, with one `tracing` warning (target `ggtts`, event `long_chunk_fallback`) ([#869](https://github.com/dandelion-love/ggtts/issues/869)); windows of the file's size would not match, since the codec reaches back about 45 s. It decodes through ggml's carried stream, 12 frames at a time with every earlier frame's context kept, so its memory stays flat in the chunk's length (a 416-frame chunk peaked at 0.50 GB resident on a desktop CPU, against 2.73 GB decoded in one graph, which ran a Galaxy Z Fold5 out of memory). Its samples differ from a one-graph ggml decode by at most 670 in 32,767 on two real 410- and 416-frame chunks (4 to 5 on average), from the attention's reduction length. On the Fold5 it is slow: a story chunked at `render.chunk_ceiling` 120 gave first audio after 121 s (the stateful decoder in [#820](https://github.com/dandelion-love/ggtts/issues/820) moves these chunks to the GPU). Never exact (fp16 weights; parity `unmeasured`). `litert-gpu`, LiteRT on the GPU at fp32 precision ([#758](https://github.com/dandelion-love/ggtts/issues/758)), from the same file, which must be exported with the GPU fixes (`codec_export_shared.py` marks it with a `gpufix1` signature; without it LiteRT 2.4.1's GPU decodes wrong with no error, [#747](https://github.com/dandelion-love/ggtts/issues/747)); it needs LiteRT's GPU accelerator `libLiteRtClGlAccelerator.so` beside `libLiteRt.so`, and is refused at load when no GPU accelerator registers, never run on the CPU alone; the CPU runs only the ops the GPU delegate cannot (the codebook lookup and the weights' dequantize, about 170 of each decode size's 1,160). `litert-gpu-fp16`, the same GPU decode at fp16 precision ([#759](https://github.com/dandelion-love/ggtts/issues/759)): the first an unset runtime tries, never what `litert-gpu` runs, with the same file, library and refusals as `litert-gpu`. On a Galaxy Z Fold5 it took about 119 ms per second of audio against fp32's 262, with about half the GPU memory. Its output is measurably different from fp32's (log-mel L1 about 10x the distance between two equivalent decoders, with no rise in ASR errors; `docs/android/knowledge/research/litert-gpu-fp16-decode.md`), and a blind A/B listen of the earlier whole-window decoder heard no difference on 6 of 6 pairs (6 pairs, one voice, one phone GPU, Adreno 740). For the stateful decoder, the owner found one FP16 clip acceptable in an informal unblinded check; broader quality and other GPUs remain unmeasured. Named, a missing library or file is an error naming the option, never a fallback to ggml. VoxCPM2 ([#1232](https://github.com/dandelion-love/ggtts/issues/1232)): the runtime its audio decoder runs on, from its stateful export (`scripts/litert/voxcpm_vae_export.py`) given as `load.codec_litert`, with the same values and the same rule: unset, `litert-gpu-fp16`, then `litert-gpu`, then `ggml`, and `litert-cpu` only when named. Before a LiteRT decoder is used it decodes three fixed blocks beside the ggml decoder and must come within 1e-2 of it on every sample; one that does not is passed over when unset and refused when named. The engine's `backend` names the decoder's runtime when it is not ggml, for example `ggml-cpu+litert-gpu-fp16`, as for Qwen3-TTS. VoxCPM2's flow head follows the same runtime when its export (`scripts/litert/voxcpm_flow_export.py`) is given as `load.file` `flow_litert=PATH` ([#1236](https://github.com/dandelion-love/ggtts/issues/1236)): it is chosen apart from the decoder by the same rule, must answer fixed inputs for one row and four within 1e-1 of the ggml flow head before it is used (set between the largest correct export's distance, 2.05e-2 on a Galaxy Z Fold3, and the smallest planted fault's, 0.77), and is named in `backend` as `+flow-<runtime>`. Given only the flow head's file, a named LiteRT runtime is the flow head's and the decoder stays on ggml. The export must come from the model's own flow weights: the f16 export against the 4-bit release answers 0.54 from its ggml flow head and is refused at load. |
 | `load.codec_litert` | `--codec-litert` | none; on Android builds with LiteRT, the default model's export when the codec is the release's | A LiteRT codec decoder file. Whole-window signatures `t<N>` decode N frames, while an optional `b<N>` signature carries context between blocks, including longer chunks. The default Android export contains a stateful `b16` signature; it is downloaded and verified like the model files. A file without a stateful signature falls back to ggml for chunks longer than its largest whole window. The selected LiteRT runtime must be built and available; `load.codec` still names the codec GGUF. A file explicitly given by the caller is used instead of the default. VoxCPM2: its audio decoder's stateful export, with a `b<N>` signature for each block size (`scripts/litert/voxcpm_vae_export.py` writes `b4` and `b16`); there is no default file. |
 | `load.file` | `--file ROLE=PATH` (repeatable) | none | a model file by its role in the engine ([file roles](model-downloads.md#file-roles-what-each-engine-is-loaded-from)), for a role that no option of its own names. `load.model`, `load.codec` and `load.voice` give an engine's first three roles in order. A role the engine does not have is refused, naming the engine's roles |
@@ -186,13 +188,13 @@ from the engine registry:
 | `sampler.tokens` | `load.top_k`, `load.top_p`, `load.repetition_penalty` | yes | no | no | no | no |
 | `sampler.temperature` | `load.temperature` | yes | no | yes | no | no |
 | `sampler.subtalker` | the seven `load.subtalker_*` options | yes | no | no | no | no |
-| `language` | `load.language` | yes | no | no | no | no |
+| `language` | `load.language` | yes | no | no | no | yes |
 | `length_cap` | `load.max_frames`, `load.max_audio_s` | yes | no | yes | no | yes |
 | `codec_runtime` | `load.codec_runtime`, `load.codec_litert` | yes | no | yes | no | no |
 | `decoder_threads` | `load.decoder_threads` | yes | no | yes | no | no |
-| `threadpool` | `load.cpu_threadpool` | yes | no | no | no | no |
+| `threadpool` | `load.cpu_threadpool` | yes | no | yes | no | no |
 | `flow` | `load.flow_steps`, `load.flow_guidance` | no | no | yes | no | yes |
-| `instruction` | `render.instruction` | some checkpoints | no | no | no | no |
+| `instruction` | `render.instruction` | some checkpoints | no | VoxCPM2 | no | no |
 | `steering` | `render.steer` | yes | no | no | no | no |
 | `speakers` | `load.speaker` | yes | no | no | no | no |
 | `full_head` | `load.kitten_full_head` | no | yes | no | no | no |
@@ -207,6 +209,61 @@ Kitten-TTS 2's decoder solves a fixed two-step flow, which is not a setting. The
 end's handling of the two options is tested. The C ABI, Python (`options=`) and Kotlin
 (`options`) take them in a load document, and the Android app through the Kotlin binding.
 `crates/ggtts-qwen3-tts/scripts/sampler_parity.sh` checks each against the reference CLI on CPU.
+
+### What each language value means
+
+`load.language` names a language, and the loaded model decides which row of its own table answers it. The file's table
+wins (`qwen3-tts.codec.language_names` and `language_ids`). A name the file lacks keeps the built-in row it has always
+had. It is refused when the file gives that row to another language of this option. If the file gives the row to a name
+ggtts does not know, ggtts does not notice, and uses the row. `yue` (Cantonese) and `cmn` (Mandarin) have no built-in
+row.
+
+Most files name only `chinese`, and that does not say which Chinese the model speaks. So `yue` and `cmn` are answered
+only by a file that declares them, or by a release whose language ggtts knows. ggtts never answers one with another
+model's Chinese: it refuses, and the message says why and what to use instead.
+
+| Value | `hk-cantonese-1.7b` | `hk-cantonese-1.7b-q8` | `hk-cantonese-0.6b` | a file ggtts does not know |
+|---|---|---|---|---|
+| unset | Cantonese | Cantonese | Cantonese | its Chinese |
+| `zh` | Cantonese | Cantonese | Cantonese | its Chinese |
+| `yue` | Cantonese | Cantonese | Cantonese | refused |
+| `cmn` | refused | refused | refused | refused |
+| `auto` | no language named | no language named | no language named | no language named |
+| `en` | English | English | English | English |
+| `ru` | Russian | Russian | Russian | Russian |
+| `ja` | Japanese | Japanese | Japanese | Japanese |
+| `ko` | Korean | Korean | Korean | Korean |
+| `de` | German | German | German | German |
+| `fr` | French | French | French | French |
+| `es` | Spanish | Spanish | Spanish | Spanish |
+| `it` | Italian | Italian | Italian | Italian |
+| `pt` | Portuguese | Portuguese | Portuguese | Portuguese |
+
+* The last column is a Qwen3-TTS file that declares neither `yue` nor `cmn`. A file that declares one of them speaks it
+  with no new version of ggtts.
+* On the three releases, `yue`, `zh` and an unset option ask for the same row and draw the same tokens.
+* A release is recognised by its content, not its name. A copy under another name counts, and a converted or
+  re-quantised copy does not. A file given as a path is read whole once, the first time `yue` is asked for, and the
+  answer is remembered.
+* `auto` names no language to the model, which goes by the text alone.
+* The other languages are the ones the release's file declares. ggtts does not say how well a release speaks them.
+* A name with a region, such as `zh-HK`, is not a value of this option.
+* `hk-cantonese-kitten-tq1`, `voxcpm2-2b-q4k` and `voxcpm-1.5-0.8b-q4k` take no language, so they refuse the option.
+
+A front end reads the same answers instead of repeating this table. The capability statement of a loaded engine and
+each release in the model catalogue carry four keys:
+
+| Key | What it holds |
+|---|---|
+| `languages` | the languages the model speaks: `code`, `id` (its row), `names` (as the file spells them), `asked_as` (every value that asks for it) and `default` (true for the one an unset option means) |
+| `languages_missing` | the values it refuses, each with its reason (`why`) |
+| `languages_unchecked` | values the model may have. ggtts has not compared the file with the release of the same size yet, because that reads the whole file, and does it when the value is first asked for. Offer these: asking gives the language or the reason |
+| `languages_defect` | why the file's table was not used, or null. A table that is malformed (its two lists differ in length, it has more names than the model has rows, a row is out of range, a name appears twice with two rows) is ignored as a whole, and the built-in rows answer. A language that the table puts on a row other than its built-in one is refused |
+
+A render with a refused language stops before the model's weights are read, and before a named or default release is
+downloaded.
+
+### What a reference clip must come with
 
 An engine that clones a voice from a recorded clip (`load.voice`) declares what the clip must come with
 (`Capabilities::reference`, the capability statement's `reference`; `null` on an engine that takes no clip):
@@ -317,7 +374,7 @@ while chunk k+1 generates, with the same tokens and samples; named, an engine th
 `batched` (distribution, qwen3-tts and voxcpm, [#814](https://github.com/dandelion-love/ggtts/issues/814)) draws the first
 chunk alone, then the following chunks through one batched pass of the engine's `batch_rows` rows
 ([#353](https://github.com/dandelion-love/ggtts/issues/353)) while the earlier ones decode on a worker thread, and
-keeps them in order. On qwen3-tts and voxcpm a chunk that stops hands its row to the next chunk
+keeps them in order. A chunk the judge redraws is redrawn in a later pass, so on a live read forced to `batched` a redrawn chunk, and every chunk after it, waits for that pass before it plays. On qwen3-tts and voxcpm a chunk that stops hands its row to the next chunk
 ([#811](https://github.com/dandelion-love/ggtts/issues/811)), so every chunk after the first is one pass and no row
 runs empty while a chunk waits; `GGTTS_BATCH_REFILL=0` draws batches of `batch_rows` instead, each as long as its
 longest chunk. A chunk's tokens are the same either way. On a Galaxy Z Fold5 (1.7B q4_0 story, three alternating
@@ -419,16 +476,17 @@ the option on or off. Front ends: as `render.live_plan`.
 `render.anchor`. On an engine that clones a chunk from audio given with its request (capability `chunk_reference`:
 VoxCPM2 loaded with no voice), the first chunk whose kept audio is at least 1 s long sets the read's voice, and every
 later chunk is cloned from that chunk's first 10 s, so a long read keeps one narrator instead of a new voice a chunk.
-A shorter first chunk (a chapter title, say) is kept as it is and the next chunk is tried. The chunks up to the one that
+A shorter first chunk (a chapter title, say), or one whose kept draw is judged silent, is kept as it is and the next
+chunk is tried. The chunks up to the one that
 sets the voice are drawn in order, so no chunk is generated before the audio it is cloned from: `overlapped` and
 `batched` start drawing ahead after it. With the option off, or on an engine without the capability (every engine with
 speakers, VoxCPM 1.5, and VoxCPM2 loaded with a voice), each chunk is drawn as before. Front ends: as
 `render.pause_holds`, and a book takes it too. A book keeps the narrator for the whole book: the first chunk long enough
 sets it, it is stored in the work directory (`anchor.f32` and `anchor.json`) the moment it is set, and every later
 chapter, and a resumed render, is cloned from it. A stored anchor is dropped, and set again, when the chunk that set it
-is drawn again (a new plan, or a kill before that chunk was saved). A resume with `--no-anchor` starts a chapter again;
-with it on, a manifest from before the option existed still matches, so a VoxCPM2 book begun on an older build and
-resumed on this one anchors only its new chunks. On the core API a read returns the anchor it used (`Read::anchor`,
+is drawn again (a new plan, or a kill before that chunk was saved). A resume with `--no-anchor` starts a chapter again.
+A book begun on another build starts over when resumed, because its render identity includes the ggtts build, so it
+is anchored from its first chunk again. On the core API a read returns the anchor it used (`Read::anchor`,
 and `render_kept_plan`'s result), hands it to `Observers::on_anchor` the moment a chunk sets it, and takes a given one
 as `RenderOptions::anchor_clip`.
 

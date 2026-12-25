@@ -6,6 +6,112 @@ tags: [android, performance, planning]
 status: draft
 generated: { by: claude-code/opus-5.5, at: 2026-12-10T12:00:00-08:00 }
 ---
+# Fold3 VoxCPM calibration (#1383)
+
+The [Fold3 measurements](../../data/voxcpm-fold3-calibration.json) exercise the sequential
+`frame_all` path. The [fit](../../../../scripts/fit_voxcpm_cost.py) reuses Qwen's
+`hk-sizes.json`, spoken-character rule, text holdouts and device-flow gap accounting.
+[The admission test](../../../../crates/ggtts-core/tests/cost_model_fit.rs) feeds the measured
+costs through `flow_step_s` and `frame_stream_fits` for a single opener. Even before the first
+narrator handoff, this configuration falls behind. No automatic scheduling defaults change.
+
+The recorded calibration predates the corrected `flow_solve.calls` counter: its units are nominal solver
+rows, including the idle first step (20 per patch at ten steps and guidance 2). New reports count evaluated
+rows (18 at those settings). The fitter rejects captures with different calls per patch; keep captures from
+one counting convention together. The historical fit remains in its recorded units.
+## Fold3 observations
+
+This timing screen used 12 of the 24 size texts, one fresh process each. The 15, 30 and 60
+character rungs were interleaved, followed by the three 100-character reads. Battery readings
+during the run rose from 24.4 to 32.0 °C. The phone was USB powered. Temperature and text
+length are confounded. These numbers apply to this build and setting only.
+
+| Target characters | Total wait | Longest wait | RTF | First PCM |
+| ---: | ---: | ---: | ---: | ---: |
+| 15 | 11.17 s | 0.57 s | 4.55 | 912 ms |
+| 30 | 24.85 s | 0.67 s | 4.82 | 1273 ms |
+| 60 | 51.21 s | 6.51 s | 4.98 | 1464 ms |
+| 100 | 91.14 s | 6.79 s | 5.84 | 1685 ms |
+
+Each cell is the median of the three texts. First PCM starts at render entry, after load.
+Waits replay the CLI's engine-time arrivals through the same silence calculation as the
+device ladder. They exclude sink stalls and assume immediate consumption. Actual Android
+playback, taps and audible silence were outside this measurement. The 0.8 s planner objective
+concerns a single gap. The device ladder separately flags a median total over 1 s.
+On the 15-character rung every individual wait stayed below 0.8 s, yet the median total
+was over 11 seconds. Both measures matter.
+
+One patch supplies 160 ms of audio. Recurring generation averaged
+711.2 ms, including 625.0 ms for the flow solve. Inline decode took
+another 87.7 ms per patch. Across the three held-out suffixes, median absolute
+relative error for recurring work ranged from 5.5% to 13.6%. The error covers recurring compute only.
+
+The 6 cold handoffs cost approximately 495 ms to prepare and encode plus
+208 ms to prime per second of capped opener. Held-out median absolute errors
+for this one-off cost ranged from 282 to 582 ms across folds. The 3 later cache hits
+averaged 1.96 ms for lookup. Reducing the recurring flow cost has the most leverage
+across the whole read. Making the cache faster cannot remove the first miss.
+
+## What the timers mean
+
+```mermaid
+sequenceDiagram
+    participant P as Pipeline
+    participant V as VoxCPM
+    participant C as Reference cache
+    P->>V: First chunk
+    V-->>P: PCM patches
+    P->>V: Next chunk with opener reference
+    V->>C: Look up reference
+    alt Cache miss
+        V->>V: Prepare samples and encode
+        V->>V: Prime language model state
+        V->>C: Retain primed reference
+    else Cache hit
+        C-->>V: Reuse primed reference
+    end
+    V->>V: Text prefill and patch generation
+    V-->>P: PCM patches
+```
+
+For a fresh story the first chunk sets the narrator. A miss pays encoding and priming once.
+A hit measures the cache lookup and promotion. Separate counters distinguish an unused stage
+from a lookup that rounds to zero milliseconds. Load-time voice preparation is outside this fit.
+The opener length estimate uses generated frames times frame duration capped at the pipeline's
+10 seconds. This path streams raw frames and bypasses edge trimming. The estimate excludes the
+punctuation pause. A path that trims needs the kept duration.
+
+Recurring work sums the flow solve, local encoder and language model step. The held-out estimate
+uses spoken characters times training patches per character times training milliseconds per patch.
+Cold predictions use measured opener length times training encode and prime milliseconds per opener
+second. They are conditional on having the opener. Miss lookup, prefill, decode and output writes
+stay separate. The trace's `decode_in_generate` timer is inside generation. Adding it to render
+time would count it twice. The standalone decode timer is zero on this path.
+
+## Reproduce the screen
+
+Use a Galaxy Z Fold3 (SM-F926W), four CPU threads, the armv8.2_2 ggml variant and the model hash
+in the capture. The Android arm64 CLI used the code in #1383 over `8487b97b`, NDK 27.2.12479018,
+API 28, ggml and bindgen. Its SHA-256 was
+`71313f3c98fbb495e65b104f59c19d4c1689f7232587752bbdcfc95cb2954330`.
+
+Run one process per label in a fresh directory. Use the fixture ID as the first line of
+`story.txt` and the matching fixture text on the second. Use the same build, device, model
+and thread count throughout. The CLI logs cannot establish the phone identity or thread count.
+
+```sh
+ggtts-render --engine voxcpm --model "$MODEL" --offline --threads 4 \
+  --flow-steps 10 --flow-guidance 2 --story story.txt --scheduler sequential \
+  --stream-unit frame_all --stream-raw --stream stream.wav --out read.flac \
+  --timing-report timing.json --timing-version 3 --log-level info --log-format json \
+  --trace trace.jsonl --trace-level 1 >render.log 2>&1
+```
+
+Collect `timing.json`, `trace.jsonl` and `render.log` under each label. From the checkout run
+`python3 scripts/fit_voxcpm_cost.py CAPTURES --allow-partial --summary`.
+Omit `--allow-partial` to require all 24 texts. Omit `--summary` to inspect exact piece arrivals.
+Run `python3 scripts/test_fit_voxcpm_cost.py` to refit the committed measurements without a phone.
+
 # Status, 2026-12-18: the model is stated in generation steps, and gains a decode term (#1158)
 
 The model counted one model step as one 80 ms codec frame at a fixed cost, and left decoding out. Both fit Qwen3-TTS
@@ -40,7 +146,7 @@ that follow. On the Fold5 a Qwen3-TTS step costs 85 ms and plays 80 ms: a frame-
 then left 4.4 s of silence. The prediction counts the steps that fall behind in the first chunk as one silence, and
 each later chunk's wait as another. At the Fold5 rate it refuses frame streaming for Qwen3-TTS.
 
-**What is not measured.** No flow engine has been fitted: `flow_step_s` is the shape its terms take, and the latent
+**At the time of #1158** no flow engine had been fitted. `flow_step_s` is the shape its terms take, and the latent
 test engine's numbers are stand-ins. The decode term is a model of a decoder that blocks generation, not of one that
 slows it by sharing cores.
 

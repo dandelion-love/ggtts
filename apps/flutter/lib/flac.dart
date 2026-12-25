@@ -189,6 +189,135 @@ class FlacWriter {
   }
 }
 
+/// Reads a [FlacWriter] stream while it is still being written (#1396),
+/// through its own read-only handle; the writer keeps its own.
+///
+/// Only whole frames are read. The writer writes each frame in one call, so a
+/// frame is whole once the file reaches its end; every frame but the last is
+/// 4096 samples, so its offset follows from its index with no seek table. The
+/// last frame may be shorter, and is written only by [FlacWriter.finish],
+/// which also records the total in STREAMINFO: that total is what says a
+/// short frame belongs to the stream. Every frame read is checked against
+/// its CRC-16, so a read never returns bytes the writer has not finished.
+class GrowingFlacReader {
+  GrowingFlacReader(File file) : _file = file.openSync();
+  final RandomAccessFile _file;
+  int? _rate;
+  int _frames = 0, _samples = 0;
+  bool _ended = false;
+
+  static const _infoEnd = 42, _block = 4096;
+
+  /// Sample rate, once the writer has written its header; else null.
+  int? get rate {
+    if (_rate == null) available;
+    return _rate;
+  }
+
+  /// Whether the writer has finished: [available] is then the whole read.
+  bool get finished => _ended;
+
+  /// Samples on file in whole frames, counted from the start of the read.
+  int get available {
+    if (_ended) return _samples;
+    final length = _file.lengthSync();
+    if (_rate == null) {
+      if (length < _infoEnd) return 0;
+      final info = _readAt(0, _infoEnd);
+      final head = ByteData.sublistView(info);
+      if (head.getUint32(0) != 0x664c6143 ||
+          head.getUint32(4) & 0x7fffffff != 34) {
+        throw const FormatException('not a ggtts FLAC stream');
+      }
+      _rate = head.getUint32(18) >> 12;
+    }
+    while (_frameOffset(_frames + 1) <= length) {
+      _frames++;
+      _samples += _block;
+    }
+    // STREAMINFO's total is written by finish() alone.
+    final total = _total();
+    if (total > 0) {
+      final rest = total - _samples;
+      if (rest < 0 || rest >= _block) {
+        throw const FormatException('FLAC total does not match its frames');
+      }
+      if (rest > 0) {
+        if (_frameOffset(_frames) + _frameSize(_frames, rest) > length) {
+          return _samples;
+        }
+        _frames++;
+        _samples += rest;
+      }
+      _ended = true;
+    }
+    return _samples;
+  }
+
+  /// Up to [count] samples from sample [from], never past [available].
+  Int16List read(int from, int count) {
+    if (from < 0 || count < 0) throw RangeError('negative read');
+    final end = math.min(from + count, available);
+    if (from >= end) return Int16List(0);
+    final out = Int16List(end - from);
+    var at = from;
+    while (at < end) {
+      final frame = at ~/ _block;
+      final frameCount = math.min(_block, _samples - frame * _block);
+      final size = _frameSize(frame, frameCount);
+      final bytes = _readAt(_frameOffset(frame), size);
+      final sum = _crc(Uint8List.sublistView(bytes, 0, size - 2), 16, 0x8005);
+      if (sum != (bytes[size - 2] << 8 | bytes[size - 1])) {
+        throw const FormatException('FLAC frame fails its CRC');
+      }
+      final data = ByteData.sublistView(bytes, size - 2 - 2 * frameCount);
+      final first = at - frame * _block;
+      final last = math.min(frameCount, end - frame * _block);
+      for (var i = first; i < last; i++) {
+        out[at - from + i - first] = data.getInt16(2 * i);
+      }
+      at = frame * _block + last;
+    }
+    return out;
+  }
+
+  void close() => _file.closeSync();
+
+  int _total() {
+    final info = ByteData.sublistView(_readAt(18, 8));
+    return ((info.getUint32(0) & 0xf) << 32) | info.getUint32(4);
+  }
+
+  Uint8List _readAt(int position, int count) {
+    _file.setPositionSync(position);
+    final bytes = _file.readSync(count);
+    if (bytes.length != count) throw StateError('FLAC file shrank');
+    return bytes;
+  }
+
+  /// Header, frame index, block size if short, CRC-8, subframe header,
+  /// samples and CRC-16, as [FlacWriter] writes them.
+  static int _frameSize(int frame, int count) =>
+      4 +
+      _utf8Number(frame).length +
+      (count == _block ? 0 : 2) +
+      2 +
+      2 * count +
+      2;
+
+  /// Offset of whole frame [frame]: each full frame is 8200 bytes plus its
+  /// index's UTF-8 width.
+  static int _frameOffset(int frame) {
+    var widths = 0, low = 0;
+    for (var width = 1; low < frame; width++) {
+      final high = width == 1 ? 0x80 : 1 << (5 * width + 1);
+      widths += (math.min(frame, high) - low) * width;
+      low = high;
+    }
+    return _infoEnd + 8200 * frame + widths;
+  }
+}
+
 /// What [upgradeFlacLayout] did with a file.
 enum FlacUpgrade {
   /// Rewritten in the current layout, samples unchanged.

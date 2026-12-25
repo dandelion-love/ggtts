@@ -165,8 +165,11 @@ impl Descriptor {
 
 const NONE: &[&str] = &[];
 
-/// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`).
-pub const LANGUAGES: &[&str] = &["auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt"];
+/// The languages `load.language` takes: the reference CLI's `-l` short names (`src/main.cpp:679-689`), then `yue`
+/// (Cantonese) and `cmn` (Mandarin), which a model answers only when it says it speaks them ([`crate::languages`]).
+pub const LANGUAGES: &[&str] = &[
+    "auto", "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt", "yue", "cmn",
+];
 
 /// `load.profile`'s values (#830): `auto` picks one from the platform; each other names a device profile, whose files
 /// and settings `ggtts_models::profiles` holds and `ggtts_load::profile` applies.
@@ -470,9 +473,7 @@ pub const TABLE: &[Descriptor] = &[
     Descriptor {
         flags: &["--cpu-threadpool"],
         variants: Some(crate::variants::CPU_THREADPOOLS),
-        help: "Qwen3-TTS only: the CPU threads a graph runs on (#593). Unset is persistent on Android (#984) and per_compute elsewhere. per_compute is ggml's default, a disposable pool started for every compute, sixteen a frame; \
-               persistent keeps one pool per CPU backend (talker and code predictor, and ggml's codec decoder) \
-               for the engine's lifetime, sized to its threads, and never grows it. The codes and samples do not depend on it (identity class exact).",
+        help: "CPU workers for Qwen3-TTS and VoxCPM. per_compute creates a pool per graph. persistent reuses one pool per CPU backend. VoxCPM requires CPU for persistent. Its native ggml workers sleep between graphs on Android. OpenMP builds manage their own workers. Only Qwen3-TTS on Android defaults to persistent. Other loads default to per_compute (identity class exact).",
         needs: Some("threadpool"),
         ..row(
             "cpu_threadpool",
@@ -540,8 +541,10 @@ pub const TABLE: &[Descriptor] = &[
     },
     Descriptor {
         flags: &["--language"],
-        help: "Qwen3-TTS only: the language token the talker is prompted with, as the reference CLI's -l takes it \
-               (auto prompts with none); unset is zh.",
+        help: "Qwen3-TTS only: the language the talker is prompted with; auto prompts with none, and unset is zh, the \
+               Chinese the model was trained on. The model file's own table says which languages it has. yue \
+               (Cantonese) and cmn (Mandarin) are refused by a model that does not say it speaks them; a loaded \
+               model lists its languages.",
         needs: Some("language"),
         ..row("language", SL, L, Kind::Choice(LANGUAGES), "null")
     },
@@ -1130,8 +1133,7 @@ pub struct Load {
     /// Qwen3-TTS's codec decoder CPU threads (#595); `threads` when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoder_threads: Option<i32>,
-    /// Qwen3-TTS's CPU threadpool (#593), one of [`crate::variants::CPU_THREADPOOL_NAMES`]; `per_compute` when not
-    /// given.
+    /// CPU worker lifetime for Qwen3-TTS and VoxCPM. See [`crate::variants::CPU_THREADPOOL_NAMES`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_threadpool: Option<String>,
     /// Qwen3-TTS's frame cap per chunk; 1200 when not given.
@@ -1146,7 +1148,7 @@ pub struct Load {
     /// The guidance scale of a flow-matching engine's solve; the model's own when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow_guidance: Option<f64>,
-    /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh` when not given.
+    /// Qwen3-TTS's prompt language ([`LANGUAGES`]); `zh`, the Chinese the model was trained on, when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     /// The decoder's runtime ([`CODEC_RUNTIMES`]): Qwen3-TTS's codec decoder, VoxCPM's audio decoder.
@@ -2012,6 +2014,7 @@ impl Options {
         let mut o = RenderOptions::for_profile(profile);
         if let Some(n) = r.redraw {
             o.redraw = n;
+            o.redraw_on = None;
         }
         if let Some(salt) = &r.seed_salt {
             o.seed_salt.clone_from(salt);

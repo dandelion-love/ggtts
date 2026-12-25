@@ -29,6 +29,7 @@ pub mod flac;
 pub mod gguf_meta;
 pub mod hooks;
 pub mod incremental;
+pub mod languages;
 pub mod layer_stats;
 pub mod logging;
 pub mod numeric;

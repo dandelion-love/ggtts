@@ -24,6 +24,9 @@
 #[path = "../../ggtts-core/tests/surfaces/mod.rs"]
 mod surfaces;
 
+#[path = "../../ggtts-book/tests/common/mod.rs"]
+mod book_fixtures;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
 use std::io::Write as _;
@@ -151,8 +154,8 @@ const BOOK_REPORTS: &str = "a book writes no timing or duration report";
 const BOOK_LOG: &str = "a book writes no log";
 const BOOK_CODES: &str = "a book writes no codes file: render a chapter's text with ggtts-render --codes";
 const BOOK_TIMINGS: &str = "a book does not take it";
-const BOOK_ANCHOR_FILES: &str =
-    "a book keeps its narrator in its work directory (anchor.f32), so it takes no anchor file";
+const BOOK_ANCHOR_OUT: &str =
+    "a book keeps its narrator in its work directory (anchor.f32), so it writes no anchor file";
 const BOOK_PREVIEW: &str = "a book renders whole chapters: cap a preview with ggtts-render or a binding";
 const BOOK_CHUNK: &str =
     "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
@@ -309,7 +312,9 @@ const FRONT_ENDS: &[FrontEnd] = &[
             ),
             // Declared here, not probed, as edge_s: the book's own test renders two chapters and a resume with it.
             (&["render.anchor"], Carried),
-            (&["render.anchor_clip", "render.anchor_out"], Refused(BOOK_ANCHOR_FILES)),
+            // Declared here, not probed, as edge_s: the book's own test gives a clip, resumes under another and none.
+            (&["render.anchor_clip"], Carried),
+            (&["render.anchor_out"], Refused(BOOK_ANCHOR_OUT)),
             (&["render.max_read_s"], Refused(BOOK_PREVIEW)),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
@@ -3867,6 +3872,96 @@ fn every_codec_runtime_is_in_the_table_schema_docs_and_capabilities() {
     );
 }
 
+/// #1391: the language values are one list. The committed schema, the CLI's usage line and the options reference name
+/// every one.
+#[test]
+fn every_language_is_in_the_schema_docs_and_usage() {
+    use ggtts_core::options::LANGUAGES;
+    let committed: serde_json::Value = serde_json::from_str(&read("schemas/ggtts-options-1.schema.json")).unwrap();
+    assert_eq!(
+        committed["properties"]["load"]["properties"]["language"]["enum"],
+        serde_json::json!(LANGUAGES)
+    );
+    let usage = format!("[--language {}]", LANGUAGES.join("|"));
+    assert!(
+        read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
+        "ggtts-render's usage does not list {usage:?}"
+    );
+    let docs = read("docs/options.md");
+    let row = docs
+        .lines()
+        .find(|l| l.starts_with("| `load.language` |"))
+        .expect("docs/options.md has a load.language row");
+    for l in LANGUAGES {
+        assert!(row.contains(&format!("`{l}`")), "docs/options.md does not name {l}");
+    }
+}
+
+/// #1391 AC4: `docs/options.md` says what each language value means on each released model, and what it says is what the
+/// catalogue answers. Its table has one row per value and one column per Qwen3-TTS release, and a last one for a file
+/// ggtts does not know, so a release added, or one whose languages change, fails here until the table is written.
+#[test]
+fn the_docs_say_what_each_language_means_on_each_release() {
+    use ggtts_core::languages::{listing, Declared, Identity, Languages};
+    let docs = read("docs/options.md");
+    let section = docs.split("### What each language value means").nth(1);
+    let table: Vec<Vec<&str>> = section
+        .expect("docs/options.md has the section")
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .map(|l| l.trim_matches('|').split('|').map(str::trim).collect())
+        .collect();
+    let releases = ggtts_models::RELEASES.iter().filter(|r| r.languages.is_some());
+    let mut columns: Vec<_> = releases.map(|r| (format!("`{}`", r.name), r.listing())).collect();
+    let table_of_a_release = Declared::of_release(&ggtts_models::RELEASES[0].languages.unwrap());
+    let unknown = listing(&Languages {
+        declared: table_of_a_release,
+        identity: Identity::Unknown,
+    });
+    columns.push(("a file ggtts does not know".into(), unknown));
+    let heads: Vec<&str> = columns.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(table[0][0], "Value");
+    assert_eq!(table[0][1..], heads[..], "one column per release");
+
+    let mut rows: Vec<String> = vec!["unset".into()];
+    rows.extend(ggtts_core::options::LANGUAGES.iter().map(|l| format!("`{l}`")));
+    rows.sort_unstable();
+    let mut written: Vec<&str> = table[2..].iter().map(|r| r[0]).collect();
+    written.sort_unstable();
+    assert_eq!(written, rows, "one row per value, and one for none");
+    for row in &table[2..] {
+        let value = row[0].trim_matches('`');
+        for ((column, listing), cell) in columns.iter().zip(&row[1..]) {
+            let spoken = listing.languages.iter().find(|l| match value {
+                "unset" => l.default,
+                _ => l.asked_as.contains(&value),
+            });
+            let means = match (value, spoken.map(|l| l.code)) {
+                ("auto", None) => "no language named",
+                (_, None) => {
+                    assert!(listing.missing.iter().any(|m| m.code == value), "{value} on {column}");
+                    "refused"
+                }
+                (_, Some("zh")) => "its Chinese",
+                (_, Some("yue")) => "Cantonese",
+                (_, Some("cmn")) => "Mandarin",
+                (_, Some("en")) => "English",
+                (_, Some("ru")) => "Russian",
+                (_, Some("ja")) => "Japanese",
+                (_, Some("ko")) => "Korean",
+                (_, Some("de")) => "German",
+                (_, Some("fr")) => "French",
+                (_, Some("es")) => "Spanish",
+                (_, Some("it")) => "Italian",
+                (_, Some("pt")) => "Portuguese",
+                (_, Some(other)) => panic!("{other} has no name here"),
+            };
+            assert_eq!(*cell, means, "docs/options.md: {value} on {column}");
+        }
+    }
+}
+
 // ── plants: each check shown red ───────────────────────────────────────────────────────────────────────────────────
 
 /// AC2: an option the front ends do not list fails, naming it.
@@ -5099,6 +5194,260 @@ fn every_front_end_renders_an_engine_of_latent_frames() {
         assert_eq!(*samples, n, "{front} and c-abi rendered different lengths");
     }
     eprintln!("conformance: the latent engine renders on {} front ends", rows.len());
+}
+
+// ── every language value ──
+
+/// One front end's audio of [`STREAM_TEXT`] on the latent engine, loaded with a language (`None`: the option unset), as
+/// 16-bit samples.
+type Speaks<'a> = &'a dyn Fn(Option<&str>) -> Vec<i16>;
+
+fn at_16_bits(samples: &[f32]) -> Vec<i16> {
+    samples.iter().map(|&x| ggtts_core::flac::to_i16(x)).collect()
+}
+
+/// The latent engine loaded by the core alone, with no front end between.
+fn latent_speaking(language: Option<&str>) -> Box<dyn ggtts_core::engine::Engine> {
+    let settings = ggtts_fake::Settings {
+        language: ggtts_fake::listed_language(language),
+        ..Default::default()
+    };
+    ggtts_fake::scripted_with("fake-latent", &settings).unwrap()
+}
+
+/// What the core says in a language: the bindings' story `id` at an empty salt.
+fn core_speaks(id: &str, language: Option<&str>) -> Vec<i16> {
+    let mut engine = latent_speaking(language);
+    let profile = *engine.profile();
+    let paragraphs: Vec<String> = STREAM_TEXT.lines().map(String::from).collect();
+    let chunks = ggtts_core::pipeline::plan_story(&profile, &paragraphs).unwrap();
+    let opts = ggtts_core::pipeline::RenderOptions::for_profile(&profile);
+    at_16_bits(
+        &ggtts_core::pipeline::render_story(engine.as_mut(), id, &chunks, &opts)
+            .unwrap()
+            .samples,
+    )
+}
+
+/// Whether a front end delivers every language: each value sounds as the core's own render in that language does. The
+/// first that does not is named. No two languages of the latent engine sound alike, so a value that is dropped, or
+/// changed for another, is one of these.
+fn delivers_every_language(front: &str, speaks: Speaks<'_>, core: Speaks<'_>) -> Result<(), String> {
+    for language in std::iter::once(None).chain(ggtts_core::options::LANGUAGES.iter().copied().map(Some)) {
+        if speaks(language) != core(language) {
+            return Err(format!("{front}: load.language {language:?} did not reach the engine"));
+        }
+    }
+    Ok(())
+}
+
+/// A load document for the latent engine in a language.
+fn latent_document(language: Option<&str>) -> String {
+    let mut doc = serde_json::json!({"load": {"engine": "fake-latent"}});
+    if let Some(l) = language {
+        doc["load"]["language"] = l.into();
+    }
+    doc.to_string()
+}
+
+const EMPTY_SALT: &str = r#"{"render": {"seed_salt": ""}}"#;
+
+fn c_abi_speaks(language: Option<&str>) -> Vec<i16> {
+    let (load, text, doc) = (
+        CString::new(latent_document(language)).unwrap(),
+        CString::new(STREAM_TEXT).unwrap(),
+        CString::new(EMPTY_SALT).unwrap(),
+    );
+    let mut h = 0u64;
+    let code = unsafe { ggtts_ffi::ggtts_load_opts(load.as_ptr(), &mut h) };
+    assert_eq!(code, 0, "c-abi {language:?}: {}", last_error());
+    let _freed = Freed(h);
+    let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
+    let null = std::ptr::null_mut();
+    let code =
+        unsafe { ggtts_ffi::ggtts_render_opts(h, text.as_ptr(), doc.as_ptr(), None, null, &mut p, &mut n, &mut r) };
+    assert_eq!(code, 0, "c-abi {language:?}: {}", last_error());
+    let samples = at_16_bits(unsafe { std::slice::from_raw_parts(p, n) });
+    unsafe { ggtts_ffi::ggtts_pcm_free(p, n) };
+    samples
+}
+
+fn python_speaks(language: Option<&str>) -> Vec<i16> {
+    use ggtts_py::core::{load, LoadRequest};
+    let req = LoadRequest {
+        options: Some(latent_document(language)),
+        ..Default::default()
+    };
+    let (handle, _) = load(&req, &mut |_| {}).map_err(|e| e.1).unwrap();
+    at_16_bits(
+        &handle
+            .render_with(STREAM_TEXT, None, Some(EMPTY_SALT))
+            .map_err(|e| e.1)
+            .unwrap()
+            .0,
+    )
+}
+
+fn kotlin_speaks(language: Option<&str>) -> Vec<i16> {
+    use ggtts_ffi::kotlin;
+    let h = Freed(kotlin::load(&latent_document(language), &kotlin::LoadArgs::default()).unwrap());
+    at_16_bits(&kotlin::render_opts(h.0, STREAM_TEXT, Some(EMPTY_SALT), None).unwrap().0)
+}
+
+/// `ggtts-render` in story mode, or its one-chunk mode at a seed.
+fn render_speaks(story: bool, language: Option<&str>) -> Vec<i16> {
+    let dir = scratch("language");
+    let story_text = format!("{}\n{STREAM_TEXT}\n", ggtts_load::binding::STORY);
+    std::fs::write(dir.join("b.txt"), story_text).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ggtts-render"));
+    cmd.args(["--engine", "fake-latent", "--log-level", "error", "--out", "o.flac"]);
+    match story {
+        true => cmd.args(["--story", "b.txt"]),
+        false => cmd.args(["--text", STREAM_TEXT, "--seed", "3"]),
+    };
+    if let Some(l) = language {
+        cmd.args(["--language", l]);
+    }
+    let out = cmd
+        .current_dir(&dir)
+        .env_remove("GGTTS_LOG_LEVEL")
+        .env_remove("GGTTS_LOG_FORMAT")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let mut flac = claxon::FlacReader::open(dir.join("o.flac")).unwrap();
+    let samples = flac.samples().map(|s| s.unwrap() as i16).collect();
+    let _ = std::fs::remove_dir_all(dir);
+    samples
+}
+
+/// The core's one chunk at that seed.
+fn core_speaks_one_chunk(language: Option<&str>) -> Vec<i16> {
+    use ggtts_core::pipeline::{exact, render_plan, DurationJudge, Observers, Output, RenderOptions};
+    let mut engine = latent_speaking(language);
+    let mut opts = RenderOptions::for_profile(engine.profile());
+    exact::options(&mut opts);
+    let chunks = exact::chunks(STREAM_TEXT).unwrap();
+    let (mut events, mut hooks) = (ggtts_core::trace::NullEvents, ggtts_core::hooks::Hooks::new());
+    let obs = &mut Observers::new(&mut events, &mut hooks);
+    let judge = &mut DurationJudge;
+    let read = render_plan(
+        engine.as_mut(),
+        &chunks,
+        &exact::seeds(3),
+        judge,
+        &opts,
+        obs,
+        Output::Whole,
+    );
+    at_16_bits(&read.unwrap().samples)
+}
+
+/// A book rendered by `ggtts-book render`'s parser and command, on the engine `loaded` gives for the parsed options.
+fn book_speaks(
+    args: &[&str],
+    loaded: impl FnOnce(&ggtts_core::options::Load) -> Box<dyn ggtts_core::engine::Engine>,
+) -> Vec<i16> {
+    use ggtts_book::render::{render_command_options, LoadedEngine};
+    let dir = scratch("book-language");
+    let (book, out) = (dir.join("b.epub"), dir.join("out"));
+    std::fs::write(&book, book_fixtures::nested().bytes()).unwrap();
+    let mut all = vec![book.to_string_lossy().into_owned()];
+    all.extend(["--out", out.to_str().unwrap(), "--engine", "fake-latent"].map(String::from));
+    all.extend(args.iter().map(|a| a.to_string()));
+    let (path, options) = ggtts_book::options::parse("render", &all, &|_| None).unwrap();
+    render_command_options(&path, &options, || {
+        Ok(LoadedEngine {
+            engine: loaded(&options.load),
+            files: Vec::new(),
+            speaker: None,
+        })
+    })
+    .unwrap();
+    let mut chapters: Vec<PathBuf> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "flac"))
+        .collect();
+    chapters.sort();
+    assert!(!chapters.is_empty());
+    let mut samples = Vec::new();
+    for c in chapters {
+        let mut flac = claxon::FlacReader::open(c).unwrap();
+        samples.extend(flac.samples().map(|s| s.unwrap() as i16));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    samples
+}
+
+/// #1391 AC1: every front end that carries `load.language` delivers each of its values, `yue` and `cmn` among them, and
+/// the one that does not refuses it with its reason. The front ends are the table's, so a new one fails here until it is
+/// one or the other. The option's own probe gives one value to an engine that refuses it; this one is heard.
+#[test]
+fn every_front_end_carries_every_language() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    let mut checked = Vec::new();
+    for front in FRONT_ENDS.iter().map(|f| f.id) {
+        let cell = cells[&(front.to_string(), "load.language".to_string())];
+        if let Refused(why) = cell {
+            assert!(!why.is_empty(), "{front}: load.language is refused with no reason");
+            continue;
+        }
+        assert_eq!(cell, Carried, "{front}");
+        let story = |l: Option<&str>| core_speaks(ggtts_load::binding::STORY, l);
+        let heard = match front {
+            "render-story" => delivers_every_language(front, &|l| render_speaks(true, l), &story),
+            "render-text" => delivers_every_language(front, &|l| render_speaks(false, l), &core_speaks_one_chunk),
+            "c-abi" => delivers_every_language(front, &c_abi_speaks, &story),
+            "python" => delivers_every_language(front, &python_speaks, &story),
+            "kotlin" => delivers_every_language(front, &kotlin_speaks, &story),
+            // The app runs on a phone: it hands its load document to the Kotlin binding whole, or it carries nothing.
+            "android" => {
+                let hands_over = code_only(&read(ANDROID_SEAM)).contains(ANDROID_HANDOVER[0]);
+                delivers_every_language(front, &|l| kotlin_speaks(l.filter(|_| hands_over)), &story)
+            }
+            "book" => delivers_every_language(
+                front,
+                &|l| {
+                    let args = l.map_or(vec![], |l| vec!["--language", l]);
+                    book_speaks(&args, |load| {
+                        ggtts_fake::scripted_with("fake-latent", &ggtts_fake::Settings::of(load)).unwrap()
+                    })
+                },
+                &|l| book_speaks(&[], |_| latent_speaking(l)),
+            ),
+            new => panic!("{new}: load.language is Carried and no front end here renders with it"),
+        };
+        heard.unwrap();
+        checked.push(front);
+    }
+    report(&format!(
+        "languages: {} values heard on {}",
+        ggtts_core::options::LANGUAGES.len(),
+        checked.join(", ")
+    ));
+}
+
+/// Planted front ends: one that drops one value, one that takes `cmn` for `zh`, and one that swaps two. Each is caught
+/// at the value it loses.
+#[test]
+fn a_front_end_that_loses_a_language_fails() {
+    let core = |l: Option<&str>| core_speaks(ggtts_load::binding::STORY, l);
+    type Loses = fn(&str) -> Option<&str>;
+    let drops: Loses = |l| (l != "yue").then_some(l);
+    let takes_for_zh: Loses = |l| Some(if l == "cmn" { "zh" } else { l });
+    let swaps: Loses = |l| match l {
+        "yue" => Some("cmn"),
+        "cmn" => Some("yue"),
+        _ => Some(l),
+    };
+    for (loses, value) in [(drops, "yue"), (takes_for_zh, "cmn"), (swaps, "yue")] {
+        let e = delivers_every_language("planted", &|l| c_abi_speaks(l.and_then(loses)), &core).unwrap_err();
+        assert_eq!(
+            e,
+            format!("planted: load.language Some({value:?}) did not reach the engine")
+        );
+    }
 }
 
 /// The engine registry (`ggtts_core::engines`) is the one list every front end loads from: a registered scripted

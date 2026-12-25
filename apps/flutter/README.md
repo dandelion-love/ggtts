@@ -1,10 +1,23 @@
-# ggtts Flutter app (spike)
+# ggtts reader for Android and Windows
 
-A thin Flutter shell over the ggtts C ABI (`crates/ggtts-ffi/include/ggtts.h`) through `dart:ffi`. It loads the
-library, renders one line through an options document (`ggtts_load_opts`, `ggtts_render_opts`), and plays it. It
-never fills `ggtts_settings`: every setting travels in the options document, so the app carries what the shared
-options table carries. This is the spike that decides the stack for the cross-platform demo app; see
-[the finding](../../docs/app/flutter-spike.md).
+[Download the reader](https://github.com/dandelion-love/ggtts/releases/latest) · [Prepare a model](../../docs/journeys/setup.md) · [Open an EPUB](../../docs/journeys/books.md) · [Export an audiobook](../../docs/journeys/export.md)
+
+Install the Flutter APK on Android or extract the Flutter x64 ZIP on Windows. Model files are separate.
+In **Settings**, choose a model and save. Download its files or, on Android, select a folder that already contains them.
+Once the model is ready, expand the model row to see the voice controls.
+
+| Read a passage | Focus on a chapter |
+| --- | --- |
+| <img src="../../docs/images/reader.png" width="300" alt="Reader with Speak and Render available"> | <img src="../../docs/images/reader-focus.png" width="300" alt="A highlighted paragraph in focus mode with the Hong Kong Chinese interface"> |
+
+**Speak** plays audio as it becomes available and can replay a matching take. **Render** makes a fresh recording
+silently. [Save a read](../../docs/journeys/library.md) to keep it. For an EPUB, select a chapter or turn on
+**Read to end of book**. **Export audiobook** creates a FLAC or a chaptered M4B. Android can continue exporting
+in the background. The [Android system speech service](../../docs/journeys/system.md) lets other apps use a prepared voice.
+
+Flutter calls the [C API](../../crates/ggtts-ffi/include/ggtts.h) through `dart:ffi`. The reader sends load and
+render options as [documents](../../docs/options.md). The [original prototype](../../docs/app/flutter-spike.md)
+records the choice of framework.
 
 ## Voice references
 
@@ -15,15 +28,18 @@ transcript and name the voice. Only use recordings you have permission to use.
 
 The app stores the pair locally. Select a saved reference to replay or delete
 the app's copy. The original imported file stays in place. Saving leaves the reader voice unchanged.
-In an [Android build with the Qwen encoder](tool/icl/README.md), tap **Use** to
-prepare and select the voice. Standard builds omit the encoder.
+For Qwen3-TTS, tap **Use** to prepare and select a reference. The [Android release recipe](../../scripts/release_android.sh)
+uses [android-icl](tool/icl/README.md) to include the encoder. A plain local `android` build omits that step.
+Kitten-TTS 2 requires a [prepared JSON voice](../../crates/ggtts-kitten/README.md#convert-prepare-render).
+VoxCPM2 can use a clip or a generated voice. Expand the model row to describe the voice, roll a new seed or pin a choice.
 
 ## Build
 
 Flutter stable (tested with 3.50.0; the Windows build with 3.50.1) and the toolchains below. The native library is built first and is never
 committed (`.gitignore`).
 
-Linux x86_64 and Android arm64-v8a plus x86_64 use a single command each from the repository root:
+Initialize the native dependency from the repository root with `git submodule update --init crates/ggtts-ggml-sys/ggml`.
+For Linux x86_64 or Android arm64-v8a and x86_64, choose the matching command.
 
 ```bash
 apps/flutter/tool/build_app.sh linux
@@ -71,7 +87,7 @@ from a short drive mapping after a longer checkout failed.
 
 **Windows setup without administrator rights** (verified 2026-11-29 on Windows 11):
 
-- **Flutter:** unzip the official stable SDK into the user profile (for example `%USERPROFILE%lutter`) and add its
+- **Flutter:** unzip the official stable SDK into the user profile (for example `%USERPROFILE%\flutter`) and add its
   `bin` folder to the *user* `PATH`. The zip comes from `storage.googleapis.com/flutter_infra_release`, and its
   sha256 is listed in `releases/releases_windows.json`.
   - `flutter doctor` then passes for Windows desktop with Visual Studio 2022 Community 17.7 (Desktop development with
@@ -80,7 +96,7 @@ from a short drive mapping after a longer checkout failed.
     Windows.
 - **Rust:** install with `winget install Rustlang.Rustup`. The pinned toolchain installs itself on the first `cargo`
   run.
-- **libclang:** install with `winget install LLVM.LLVM`, then set `LIBCLANG_PATH=C:\Program Files\LLVMin`.
+- **libclang:** install with `winget install LLVM.LLVM`, then set `LIBCLANG_PATH=C:\Program Files\LLVM\bin`.
 
 Two pitfalls when scripting a build or a test run:
 
@@ -90,8 +106,7 @@ Two pitfalls when scripting a build or a test run:
 - **Do not start the app from the Microsoft Store build of Python.** Processes it starts see a virtualized
   `%LOCALAPPDATA%`, so the app looks for its model cache in the wrong place and reports the cached model as missing.
   Start the app from PowerShell or cmd, and use Python only for the diagnostics requests.
-Initialize the repository's ggml submodule before building on any platform. Hosted Flutter packaging is opt-in via
-`GGTTS_FLUTTER_CI=enabled`; local builds are the evidence while hosted minutes are unavailable.
+See [the CI workflow](../../.github/workflows/ci.yml) for the checks selected for each change.
 
 ## Playback
 
@@ -147,8 +162,27 @@ the option unset), `ggml`, and the runtimes the loaded engine lists in `capabili
 full list once a model has been prepared. The default and a LiteRT runtime take the LiteRT decoder file
 (`load.codec_litert`) as an app-readable path; the system picker does not offer it. With a file and the default, the
 engine decodes on the fastest LiteRT runtime that loads, the GPU at fp16 first; without one, on ggml. Saving a new runtime prepares the model again. If the engine refuses the runtime, the app shows the engine's
-error, which names the option, and offers **Use the ggml decoder**. The model summary shows the decoder in use, as the
+error, which names the option, and offers **Use the default decoder**. The model summary shows the decoder in use, as the
 engine's `backend` names it.
+
+## Refresh the reader screenshots
+
+The two previews above use the production `ReadApp` and `ReadPage` widgets with an original passage, simulated
+model preparation and an in-memory EPUB. The highlight is a simulated position. They demonstrate layout
+and controls. They provide no playback or timing measurements.
+
+Run the [capture test](test/support/capture_reader.dart) from `apps/flutter` with a local Noto Sans HK font.
+Replace the example font path with yours. The test writes both PNGs directly to `docs/images`.
+
+```sh
+flutter pub get
+flutter gen-l10n
+flutter test --no-pub --dart-define=HK_FONT=/path/to/NotoSansHK-VF.ttf test/support/capture_reader.dart
+```
+
+Inspect both images for missing glyphs and clipped controls. Update the two SHA-256 values in
+[the capture register](../../docs/journeys/captures.json) and [check the generated journeys](../../docs/journeys/README.md#edit-and-verify).
+Keep instrumented device captures with their original build records.
 
 ## Checks
 

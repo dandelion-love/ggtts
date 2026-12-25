@@ -576,6 +576,11 @@ pub trait Engine {
     fn speakers(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The languages the loaded model speaks, as `load.language` names them, and why it lacks the rest; empty for an
+    /// engine that takes no language (the default). [`crate::capabilities::statement`] reports them. It reads no file.
+    fn languages(&self) -> crate::languages::Listing {
+        crate::languages::Listing::default()
+    }
     /// Text to units for one chunk.
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError>;
     /// Whether this loaded engine can poll a cancellation signal during generation.

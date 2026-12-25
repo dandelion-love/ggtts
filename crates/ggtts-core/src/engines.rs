@@ -217,8 +217,16 @@ pub const VOXCPM_FLOW: crate::capabilities::FlowRange = crate::capabilities::Flo
 /// LiteRT, on LiteRT from the decoder's export (`load.codec_litert`).
 fn voxcpm() -> Capabilities {
     Capabilities {
+        // VoxCPM2 takes a voice description; a loaded VoxCPM 1.5, or a load that continues a clip, says it does not.
+        instruction: true,
         devices: vec!["cpu", "cuda"],
-        keys: vec!["sampler.temperature", "length_cap", "codec_runtime", "decoder_threads"],
+        keys: vec![
+            "sampler.temperature",
+            "length_cap",
+            "codec_runtime",
+            "decoder_threads",
+            "threadpool",
+        ],
         codec_runtimes: vec!["ggml", "litert-cpu", "litert-gpu", "litert-gpu-fp16"],
         flow: Some(VOXCPM_FLOW),
         carried_blocks: true,
@@ -249,10 +257,11 @@ pub const FAKE_LATENT_FLOW: crate::capabilities::FlowRange = crate::capabilities
     default_guidance: 2.0,
 };
 
-/// The stand-in for an engine of continuous latents: it caps a draw's length, in frames or in seconds of audio.
+/// The stand-in for an engine of continuous latents: it caps a draw's length, in frames or in seconds of audio, and
+/// takes a language.
 fn fake_latent() -> Capabilities {
     Capabilities {
-        keys: vec!["length_cap"],
+        keys: vec!["language", "length_cap"],
         flow: Some(FAKE_LATENT_FLOW),
         ..Capabilities::none("fake-latent")
     }
@@ -384,8 +393,15 @@ pub const REGISTRY: &[EngineRow] = &[
         device_profiles: None,
         capabilities: voxcpm,
         profile: &VOXCPM_PROFILE,
-        variants: SPLIT,
-        qualifiers: &[],
+        variants: &[
+            ("render.scheduler", &["overlapped", "batched"]),
+            ("render.stream_unit", &["frame", "frame_all"]),
+            ("load.cpu_threadpool", &["persistent"]),
+        ],
+        qualifiers: &[(
+            "instruction",
+            "'s VoxCPM2 checkpoints, with no voice or a reference voice",
+        )],
     },
     // The token fake renders on the Qwen3-TTS profile, joined: the default of every variant option.
     EngineRow {
@@ -547,10 +563,12 @@ pub const QWEN3_TTS_PROFILE: Profile = Profile {
     stream_rate: crate::planning::StreamRate::UNKNOWN,
     // Zero: every chunk is its first draw, defects and all.
     redraw: 0,
+    redraw_on: None,
     edge_s: 0.12,
     top_db: 40.0,
     runaway_spc: 0.60,
     silent_spc: 0.07,
+    silence_floor: None,
     pauses: &[
         ("，", 0.20),
         ("、", 0.16),
@@ -591,10 +609,12 @@ pub const KITTEN_TTS_2_PROFILE: Profile = Profile {
     balance_opening: 0,
     stream_rate: crate::planning::StreamRate::UNKNOWN,
     redraw: 0,
+    redraw_on: None,
     edge_s: 0.12,
     top_db: 40.0,
     runaway_spc: 0.60,
     silent_spc: 0.01,
+    silence_floor: None,
     pauses: &[(".", 0.30), ("!", 0.30), ("?", 0.30)],
     default_pause_s: 0.2,
     para_extra_s: 0.4,
@@ -630,11 +650,13 @@ pub const VOXCPM_PROFILE: Profile = Profile {
     balance_rows: 0,
     balance_opening: 0,
     stream_rate: crate::planning::StreamRate::UNKNOWN,
-    redraw: 0,
+    redraw: 2,
+    redraw_on: Some(&[crate::audio::Verdict::Silent]),
     edge_s: 0.12,
     top_db: 40.0,
     runaway_spc: 0.60,
     silent_spc: 0.07,
+    silence_floor: Some(crate::audio::SilenceFloor { dbfs: -60.0, spc: 0.01 }),
     pauses: &[
         ("，", 0.20),
         ("、", 0.16),

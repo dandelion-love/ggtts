@@ -39,6 +39,8 @@ pub fn gap_samples(profile: &Profile, punct: &str, last_in_para: bool, sample_ra
 pub struct RenderOptions {
     /// Redraws allowed for a chunk the judge rejects.
     pub redraw: u32,
+    /// The verdicts [`redraw`](Self::redraw) applies to; `None` for every rejection ([`Profile::redraw_on`]).
+    pub redraw_on: Option<&'static [Verdict]>,
     /// Appended to every seed key when not empty.
     pub seed_salt: String,
     /// Silence kept at each edge of a chunk.
@@ -121,6 +123,7 @@ impl RenderOptions {
     pub fn for_profile(profile: &Profile) -> Self {
         Self {
             redraw: profile.redraw,
+            redraw_on: profile.redraw_on,
             seed_salt: String::new(),
             edge_s: profile.edge_s,
             measure_timings: false,
@@ -140,6 +143,12 @@ impl RenderOptions {
             objectives: profile.objectives,
             clock: ReadClock::default(),
         }
+    }
+
+    /// Whether a draw judged `verdict` is drawn again while redraws are left: it was rejected, and its verdict is one
+    /// [`redraw_on`](Self::redraw_on) names (any, when that is `None`).
+    pub fn redraws(&self, verdict: Option<Verdict>) -> bool {
+        verdict.is_some_and(|v| self.redraw_on.is_none_or(|on| on.contains(&v)))
     }
 
     /// Whether any chunk streams by frame (`render.stream_unit` `frame` or `frame_all`).
@@ -325,6 +334,10 @@ impl Read {
     }
     pub fn final_defects(&self) -> usize {
         self.chunks.iter().filter(|c| c.final_defect.is_some()).count()
+    }
+    /// The chunks whose kept draw is silent: their text was not spoken.
+    pub fn not_spoken(&self) -> impl Iterator<Item = &ChunkRecord> {
+        self.chunks.iter().filter(|c| c.final_defect == Some(Verdict::Silent))
     }
 }
 
@@ -583,6 +596,8 @@ pub enum BoundaryStreamEvent<'a> {
         sentence_end: bool,
         paragraph_end: bool,
         end_of_input: bool,
+        /// The kept draw was judged silent: `text` was not spoken, and no redraw was left or allowed to speak it.
+        not_spoken: bool,
     },
 }
 
@@ -754,6 +769,10 @@ pub const ANCHOR_MIN_S: f64 = 1.0;
 /// that draws chunks one at a time ([`render_chunk`]) asks this, so the rule stays here.
 pub fn anchor_of(kept: &KeptChunk) -> Option<Anchor> {
     let rate = kept.sample_rate;
+    // A chunk kept silent has no voice to clone; the next spoken chunk sets the anchor instead.
+    if kept.kept().judgement.verdict == Some(Verdict::Silent) {
+        return None;
+    }
     if rate == 0 || (kept.samples.len() as f64) < ANCHOR_MIN_S * f64::from(rate) {
         return None;
     }
@@ -1185,6 +1204,8 @@ struct ChunkDraws {
     boundaries: PieceBoundaries,
     /// The last judged draw's samples and units: the kept one once the chunk is done.
     kept: Option<(Pcm, Units)>,
+    /// The verdicts a draw is redrawn for ([`RenderOptions::redraw_on`]).
+    redraw_on: Option<&'static [Verdict]>,
 }
 
 impl ChunkDraws {
@@ -1196,6 +1217,7 @@ impl ChunkDraws {
             shared_generate_timing: false,
             boundaries: PieceBoundaries::default(),
             kept: None,
+            redraw_on: opts.redraw_on,
         }
     }
 }
@@ -1480,20 +1502,24 @@ fn judge_draw(
         frames,
         stop: generated.stop,
     });
-    let clean = j.verdict.is_none();
+    // Settled: passed, rejected for a verdict this render does not redraw, or out of redraws.
+    let settled = !j
+        .verdict
+        .is_some_and(|v| acc.redraw_on.is_none_or(|on| on.contains(&v)))
+        || k == redraws;
     if let Some(stats) = &obs.layer_stats {
         if !obs.hooks.failures().is_empty() {
             return Err(EngineError("layer hook failed".into()).into());
         }
         stats
-            .end_draw(chunk, k, seed, generated.stop, clean || k == redraws)
+            .end_draw(chunk, k, seed, generated.stop, settled)
             .map_err(|e| RenderError::Engine(EngineError(e)))?;
     }
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err(RenderError::Stopped);
     }
     acc.kept = Some((pcm, generated.units));
-    Ok(clean || k == redraws)
+    Ok(settled)
 }
 
 /// The chunk's kept draw, handed to the codes observer and trimmed (unless streamed by frame or `opts.trim` is off).
@@ -1512,6 +1538,7 @@ fn finish_chunk(
         shared_generate_timing,
         mut boundaries,
         kept,
+        redraw_on: _,
     } = acc;
     let (pcm, units) = kept.expect("at least one draw");
     if obs.cancel.is_some_and(|signal| signal.is_cancelled()) {
@@ -2088,6 +2115,7 @@ pub(crate) fn render_plan_with_offset(
                 boundary.sentence_end,
                 boundary.paragraph_end,
                 is_last,
+                last.judgement.verdict == Some(Verdict::Silent),
             )?;
         }
         if opts.all_frame_streams() {
@@ -2281,6 +2309,7 @@ impl<'a> Streamer<'a> {
         }
         .map_err(RenderError::Sink)
     }
+    #[allow(clippy::too_many_arguments)]
     fn complete(
         &mut self,
         chunk: usize,
@@ -2289,6 +2318,7 @@ impl<'a> Streamer<'a> {
         sentence_end: bool,
         paragraph_end: bool,
         end_of_input: bool,
+        not_spoken: bool,
     ) -> Result<(), RenderError> {
         if let StreamSink::Boundaries(sink) = &mut self.sink {
             sink(BoundaryStreamEvent::ChunkComplete {
@@ -2299,6 +2329,7 @@ impl<'a> Streamer<'a> {
                 sentence_end,
                 paragraph_end,
                 end_of_input,
+                not_spoken,
             })
             .map_err(RenderError::Sink)?;
         }

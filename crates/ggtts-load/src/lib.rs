@@ -7,7 +7,7 @@
 //!
 //! The rules are `ggtts-render`'s (`resolve_models_with` and `load_engine` in `crates/ggtts-cli/src/bin/ggtts-render.rs`),
 //! kept the same so a tool built on this crate loads exactly what `ggtts-render` would for the same flags.
-//! `ggtts-render` keeps its own copy for now; moving it onto this crate is a separate change.
+//! The CLI shares the VoxCPM opener with this crate and keeps its own Qwen and Kitten loading paths.
 //!
 //! Without the `ggml` feature only the fake engine loads; `qwen3-tts` and `kitten-tts-2` are refused with a named
 //! reason, and nothing is downloaded for a build that cannot render it.
@@ -97,6 +97,7 @@ pub fn resolve(
     };
     // The path given for each of the release's files, by the file's role.
     let given = given_for(defaults, &by_role);
+    check_language(defaults, &given, req.language.as_deref())?;
     // The default codec's LiteRT export (#818), before the default files, so a codec given as a path that is the
     // release's takes it too.
     let litert = default_codec_litert(
@@ -148,6 +149,20 @@ pub fn given_for(defaults: &Defaults, by_role: &[(String, PathBuf)]) -> Vec<Opti
                 .map(|(_, path)| path.clone())
         })
         .collect()
+}
+
+/// Refuses a `load.language` the release `defaults` does not have, from its catalogue entry, before any of its files is
+/// fetched. `given` is [`given_for`]: a load that gives its own talker is checked against that file when it opens.
+pub fn check_language(defaults: &Defaults, given: &[Option<PathBuf>], asked: Option<&str>) -> Result<(), String> {
+    let own_talker = defaults
+        .files
+        .iter()
+        .zip(given)
+        .any(|(p, path)| p.role == "talker" && path.is_some());
+    if own_talker {
+        return Ok(());
+    }
+    defaults.check_language(asked)
 }
 
 /// Names each resolved file in `req`, under the option its role is given by in `row`: the talker a release
@@ -358,42 +373,23 @@ fn load_model_engine(req: &Request) -> Result<Box<dyn Engine>, String> {
                 Box::new(e) as Box<dyn Engine>
             })
         }
-        "voxcpm" => {
-            let device = match req.device.as_deref().unwrap_or("cpu") {
-                "cpu" => ggtts_voxcpm::backend::Device::Cpu,
-                "cuda" => ggtts_voxcpm::backend::Device::Cuda,
-                other => return Err(format!("--device must be cpu or cuda, not {other}")),
-            };
-            let settings = ggtts_voxcpm::engine::Settings {
-                flow_steps: req.flow_steps.and_then(|n| u32::try_from(n).ok()),
-                flow_guidance: req.flow_guidance,
-                temperature: req.temperature,
-                max_frames: req.max_frames,
-                max_audio_s: req.max_audio_s,
-                decoder_threads: req.decoder_threads,
-                device,
-            };
-            let runtime = ggtts_voxcpm::engine::DecoderChoice {
-                runtime: req.codec_runtime.clone(),
-                litert: req.codec_litert.clone(),
-                flow_litert: ggtts_voxcpm::engine::role_file(&req.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
-                litert_cache: litert_cache(req.cache_dir.as_deref()),
-            };
-            ggtts_voxcpm::engine::VoxCpm::open_decoding(
-                model,
-                req.codec.as_deref(),
-                req.voice.as_deref(),
-                threads as usize,
-                settings,
-                &runtime,
-            )
-            .map(|e| Box::new(e) as Box<dyn Engine>)
-        }
+        "voxcpm" => load_voxcpm(req, model),
         // A registered model engine with no arm here: the registry and this loader disagree.
         other => Err(format!(
             "the {other} engine is registered and this loader cannot open it"
         )),
     }
+}
+
+/// The CLI may resolve the model separately from the other load options.
+#[cfg(feature = "ggml")]
+pub fn load_voxcpm(req: &Request, model: &Path) -> Result<Box<dyn Engine>, String> {
+    let name = req.device.as_deref().unwrap_or("cpu");
+    let device = binding::Device::from_name(name).ok_or_else(|| format!("--device must be cpu or cuda, not {name}"))?;
+    let threads = req.threads.unwrap_or(4);
+    Tuning::of(req)
+        .open_voxcpm(model, req.codec.as_deref(), req.voice.as_deref(), threads, device)
+        .map(|e| Box::new(e) as Box<dyn Engine>)
 }
 
 #[cfg(not(feature = "ggml"))]
@@ -557,8 +553,9 @@ pub struct Tuning {
     pub flow_steps: Option<i32>,
     /// A flow engine's guidance scale (`load.flow_guidance`); unset is the model's own.
     pub flow_guidance: Option<f64>,
-    /// One of [`ggtts_core::options::LANGUAGES`].
-    pub language: Option<&'static str>,
+    /// `load.language` as given: one of [`ggtts_core::options::LANGUAGES`], or any name the talker file declares. The
+    /// options table refuses a value outside its list, and the engine one its file does not have.
+    pub language: Option<String>,
     /// The codec decoder's runtime ([`ggtts_core::options::CODEC_RUNTIMES`]); unset is ggml.
     pub codec_runtime: Option<String>,
     /// The codec decoder exported to LiteRT, for a LiteRT `codec_runtime`.
@@ -579,6 +576,38 @@ pub struct Tuning {
 }
 
 impl Tuning {
+    /// Open either VoxCPM generation with the same solver and decoder settings on every front end.
+    #[cfg(feature = "ggml")]
+    fn open_voxcpm(
+        &self,
+        model: &Path,
+        decoder: Option<&Path>,
+        voice: Option<&Path>,
+        threads: i32,
+        device: binding::Device,
+    ) -> Result<ggtts_voxcpm::engine::VoxCpm, String> {
+        let settings = ggtts_voxcpm::engine::Settings {
+            persistent_pool: self.persistent_pool.unwrap_or(false),
+            flow_steps: self.flow_steps.and_then(|n| u32::try_from(n).ok()),
+            flow_guidance: self.flow_guidance,
+            temperature: self.temperature,
+            max_frames: self.max_frames,
+            max_audio_s: self.max_audio_s,
+            decoder_threads: self.decoder_threads,
+            device: match device {
+                binding::Device::Cpu => ggtts_voxcpm::backend::Device::Cpu,
+                binding::Device::Cuda => ggtts_voxcpm::backend::Device::Cuda,
+            },
+        };
+        let runtime = ggtts_voxcpm::engine::DecoderChoice {
+            runtime: self.codec_runtime.clone(),
+            litert: self.codec_litert.clone(),
+            flow_litert: ggtts_voxcpm::engine::role_file(&self.file, ggtts_voxcpm::engine::FLOW_LITERT_ROLE),
+            litert_cache: self.codec_litert_cache.clone(),
+        };
+        ggtts_voxcpm::engine::VoxCpm::open_decoding(model, decoder, voice, threads as usize, settings, &runtime)
+    }
+
     /// Whether the device profile this load resolved to asks `render.scheduler` `auto` to batch (#885,
     /// [`ggtts_models::profiles::Profile::auto_batches`]); `false` for no profile or one that does not.
     pub fn auto_batches(&self) -> bool {
@@ -588,8 +617,7 @@ impl Tuning {
             .is_some_and(|p| p.auto_batches)
     }
 
-    /// The settings `load` gives. A language the table does not list is left unset here: the table refuses it when
-    /// the options are read.
+    /// The settings `load` gives.
     pub fn of(load: &ggtts_core::options::Load) -> Self {
         Tuning {
             temperature: load.temperature,
@@ -609,10 +637,7 @@ impl Tuning {
             max_audio_s: load.max_audio_s,
             flow_steps: load.flow_steps,
             flow_guidance: load.flow_guidance,
-            language: load
-                .language
-                .as_deref()
-                .and_then(|l| ggtts_core::options::LANGUAGES.iter().copied().find(|k| *k == l)),
+            language: load.language.clone(),
             codec_runtime: load.codec_runtime.clone(),
             codec_litert: load.codec_litert.clone(),
             file: load.file.clone(),
@@ -661,9 +686,16 @@ impl Tuning {
         if let Some(n) = ggtts_core::options::frame_cap(self.max_frames, self.max_audio_s, 12.5) {
             voice.max_frames = i32::try_from(n).unwrap_or(i32::MAX);
         }
-        if let Some(l) = self.language {
-            voice.language = l.to_string();
+        if let Some(l) = &self.language {
+            voice.language.clone_from(l);
         }
+        // What a released file speaks beyond its own table is in the catalogue, which the engine does not know.
+        voice.release = Some(ggtts_qwen3_tts::engine::ReleaseLookup {
+            identify: |path, cache_root, may_hash| {
+                ggtts_models::identify(path, ggtts_models::RELEASES, cache_root, may_hash)
+            },
+            cache_root: cache_root(self.cache_dir.as_deref()).ok(),
+        });
         if let Some(r) = &self.codec_runtime {
             voice.codec_runtime.clone_from(r);
         }

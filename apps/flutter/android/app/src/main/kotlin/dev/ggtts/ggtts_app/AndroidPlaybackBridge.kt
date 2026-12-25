@@ -66,6 +66,12 @@ internal object AndroidPlaybackBridge {
     @JvmStatic fun recoveryFence(id: Long): Long = coordinator?.recoveryFence(id) ?: -1
     @JvmStatic fun recoveryFrame(id: Long): Long = coordinator?.recoveryFrame(id) ?: -1
     @JvmStatic fun recoverySubmitted(id: Long): Long = coordinator?.recoverySubmitted(id) ?: -1
+    @JvmStatic fun flush(id: Long): Long = coordinator?.flush(id) ?: -1
+    @JvmStatic fun takeProducer(id: Long): Long = coordinator?.takeProducer(id) ?: -1
+    @JvmStatic fun startFrames(id: Long): Long = coordinator?.startFrames(id) ?: -1
+    @JvmStatic fun lastHead(id: Long): Long = coordinator?.lastHead(id) ?: -1
+    @JvmStatic fun pushAs(id: Long, producer: Long, samples: FloatArray): Int =
+        coordinator?.push(id, samples, producer) ?: -3
     @JvmStatic fun pause(id: Long): Int = coordinator?.pause(id) ?: -1
     @JvmStatic fun resume(id: Long): Int = coordinator?.resume(id) ?: -1
     @JvmStatic fun stop(id: Long): Int = coordinator?.stop(id) ?: -1

@@ -826,6 +826,51 @@
   "readerAudiobookExported": "Audiobook exported.",
   "readerExportStopped": "Export stopped. Progress is kept for resuming.",
   "readerStoppingExport": "Stopping export…",
+  "readerExportFormat": "Export as",
+  "readerExportM4b": "M4B audiobook, with chapters",
+  "readerExportFlac": "FLAC, lossless",
+  "readerExportingAndroid": "Exporting audiobook. Progress is kept for resuming.",
+  "readerExportProgress": "Exporting audiobook: {ready} of {total} chapters ready.",
+  "@readerExportProgress": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerExportSaving": "Saving the audiobook to the chosen folder…",
+  "readerBookExportsChannel": "Audiobook exports",
+  "readerExportPaused": "Export paused at Android's background limit. Rendered chapters are kept: Continue export to finish.",
+  "readerExportPausedNotice": "Paused at Android's background limit ({ready} of {total} chapters ready). Open ggtts to continue.",
+  "@readerExportPausedNotice": {
+    "placeholders": {
+      "ready": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "readerContinueExport": "Continue export: {title}",
+  "@readerContinueExport": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "readerAudiobookSavedAs": "Audiobook saved as {name}.",
+  "@readerAudiobookSavedAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "readerReadUnavailable": "Read unavailable.",
   "readerPreparingRender": "Preparing render…",
   "readerPreparingRead": "Preparing read…",
@@ -836,6 +881,10 @@
   "readerReadStopped": "Read stopped.",
   "readerRenderComplete": "Render complete",
   "readerReadyToSave": "Ready to save",
+  "readerPlaybackEndedShort": "Playback stopped before the end. The read is ready to save.",
+  "@readerPlaybackEndedShort": {
+    "description": "Status when a read is kept although playback stopped before its end, after the listener moved within it."
+  },
   "readerFinishing": "Finishing read...",
   "readerReadFailed": "Read failed.",
   "readerPlayingSaved": "Playing the saved read…",
@@ -857,13 +906,57 @@
   "readerInterruptedAppLeft": "The read stopped when the app left the screen. Continue reading starts it again.",
   "readerContinueReading": "Continue reading",
   "readerReadCouldNotComplete": "The read could not be completed. Check your settings and try again.",
+  "readerLivePlaybackFailed": "Playback stopped working, so the read ended. Start it again.",
+  "@readerLivePlaybackFailed": {
+    "description": "Shown when playback failed or stuck after the listener moved within a read being made, so the read ended."
+  },
   "readerPresetNeedsModel": "These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.",
   "readerStreamingUnavailable": "Selected streaming mode is unavailable for this model. Choose another mode to continue.",
   "readerRawRequired": "All-chunk frame streaming requires raw output. Change output settings to continue.",
   "playerPlay": "Play completed read",
   "playerPause": "Pause completed read",
   "playerResume": "Resume completed read",
-  "playerRestart": "Restart completed read",
+  "playerBack": "Back 10 seconds",
+  "playerForward": "Forward 10 seconds",
+  "playerCollapse": "Shrink the player to one row",
+  "playerExpand": "Show all reading controls",
+  "playerUnsaved": "Not saved",
+  "playerLivePosition": "Progress of the read being made",
+  "playerLiveSeek": "Move within the read being made",
+  "playerLiveSeekValue": "{elapsed}, ready to {ready}",
+  "@playerLiveSeekValue": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      }
+    }
+  },
+  "playerLiveTimeSemantics": "Elapsed {elapsed}, ready to {ready}",
+  "@playerLiveTimeSemantics": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "ready": {
+        "type": "String"
+      }
+    }
+  },
+  "playerNothingPlaying": "No read is playing",
+  "playerLiveProgress": "{done} of {total}",
+  "@playerLiveProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "playerSeek": "Seek completed read",
   "playerUnavailable": "Unavailable",
   "playerError": "Completed audio could not play.",
@@ -1648,7 +1741,7 @@
   },
   "readerRenamePin": "Rename",
   "readerDeletePin": "Delete pin",
-  "readerSeedExportNote": "Audiobook export reads with the default seed.",
+  "readerSeedExportNote": "Audiobook export draws the book from this seed.",
   "readerGeneratedSeed": "Generated · seed {seed}",
   "@readerGeneratedSeed": {
     "placeholders": {
@@ -1657,5 +1750,8 @@
       }
     }
   },
-  "readerGeneratedDefault": "Generated · default seed"
+  "readerGeneratedDefault": "Generated · default seed",
+  "readerVoiceDescription": "Voice description",
+  "readerVoiceDescriptionHint": "e.g. a calm, slow-speaking middle-aged man",
+  "readerNoVoiceDescription": "This model does not take a voice description, so it is not used."
 }

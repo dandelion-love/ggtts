@@ -16,6 +16,9 @@
 //! dimension, so a seed change is visible in the latents. A frame decodes to [`SAMPLES_PER_FRAME`] samples of a
 //! [`TONE_HZ`] sine, which is a whole number of cycles, so frames join without a step.
 //!
+//! It takes a language: each name of [`LANGUAGES`] has a row of its own, which is drawn into the seed, so a front end
+//! that drops or changes the value is heard. The default, `zh`, is row 0 and changes nothing.
+//!
 //! The decoder refuses codec tokens, and latent frames of another dimension, by name.
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
@@ -26,6 +29,7 @@ use ggtts_core::engine::{
     EngineInfo, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
+use ggtts_core::languages::{self, Declared, Identity, Languages, ReleaseLanguages};
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{Event, Events};
 
@@ -60,6 +64,41 @@ pub const TAIL_FRAMES: usize = 12;
 pub const TONE_HZ: f64 = 225.0;
 
 const DECODER: &str = "the fake latent decoder";
+
+/// The languages this engine declares, as a model file would, with a row each. Every value of `load.language` but `auto`
+/// is here, and no two share a row.
+pub const LANGUAGES: &[(&str, i32)] = &[
+    ("chinese", 0),
+    ("english", 1),
+    ("german", 2),
+    ("italian", 3),
+    ("portuguese", 4),
+    ("spanish", 5),
+    ("japanese", 6),
+    ("korean", 7),
+    ("french", 8),
+    ("russian", 9),
+    ("cantonese", 10),
+    ("mandarin", 11),
+];
+
+/// This engine's languages, in the shape a model file's are.
+fn languages() -> Languages {
+    Languages {
+        declared: Declared::of_release(&ReleaseLanguages {
+            declares: LANGUAGES,
+            reads: &[],
+        }),
+        identity: Identity::Unknown,
+    }
+}
+
+/// What a language's row does to a draw's seed: nothing for row 0, the default's.
+fn row_seed(row: i32) -> u64 {
+    u64::from(row.unsigned_abs())
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .rotate_left(u32::from(row < 0))
+}
 
 /// What a paced engine ([`LatentFake::paced`]) says a generation step costs: stand-in numbers, not a measurement.
 /// A language-model step, each of the flow solver's network evaluations in a step, what each further live row adds
@@ -103,7 +142,23 @@ pub fn latent_value(seed: u64, frame: u64, dim: u64) -> f32 {
 
 /// The draw's latents for `text` at `seed`: whole steps of [`FRAMES_PER_STEP`] frames.
 pub fn latents_of(text: &str, seed: u64) -> Latents {
-    let speech = (FakeEngine::default_speech_s(text) * FRAME_RATE).ceil() as usize;
+    latents_spoken(text, seed, 1.0)
+}
+
+/// What a planted draw comes out as ([`LatentFake::planted`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plant {
+    /// As [`latents_of`] draws it.
+    Clean,
+    /// Every frame silent: no speech at all, at the length a clean draw has.
+    Silent,
+    /// Speech five times as long as a clean draw's.
+    Runaway,
+}
+
+/// [`latents_of`] with the speech `scale` times as long.
+fn latents_spoken(text: &str, seed: u64, scale: f64) -> Latents {
+    let speech = (FakeEngine::default_speech_s(text) * scale * FRAME_RATE).ceil() as usize;
     let step = usize::from(FRAMES_PER_STEP);
     let n = (LEAD_FRAMES + speech + TAIL_FRAMES).div_ceil(step) * step;
     let level = 0.5 + f32::from(fake_token(seed, 0, 4095)) / 4096.0;
@@ -164,6 +219,8 @@ pub struct LatentGenerator {
     pub flow_steps: Option<u32>,
     /// The flow's guidance scale (`load.flow_guidance`); none is the model's own.
     pub flow_guidance: Option<f64>,
+    /// The language's row (`load.language`): one of [`LANGUAGES`], or -1 for `auto`.
+    pub language: i32,
     /// The component times since they were last taken.
     pub times: Option<ComponentTimings>,
     /// Every draw, in order: its text and seed.
@@ -175,6 +232,10 @@ pub struct LatentGenerator {
     pub takes_reference: bool,
     /// The reference each draw carried, in the order of [`calls`](Self::calls): its samples and rate, or none.
     pub references: Vec<Option<(Vec<f32>, u32)>>,
+    /// Planted draws by chunk text: what its first, second and later draws come out as (the last repeats).
+    pub plants: std::collections::HashMap<String, Vec<Plant>>,
+    /// Draws made so far of each planted text.
+    pub planted_drawn: std::collections::HashMap<String, usize>,
 }
 
 /// A chunk reference's fingerprint: its rate and every sample's bits.
@@ -249,8 +310,22 @@ impl LatentGenerator {
         let seed = req
             .reference
             .as_ref()
-            .map_or(req.seed, |r| req.seed ^ reference_hash(r));
-        let mut latents = latents_of(req.text, seed);
+            .map_or(req.seed, |r| req.seed ^ reference_hash(r))
+            ^ row_seed(self.language);
+        let plant = self.plants.get(req.text).map(|plan| {
+            let n = self.planted_drawn.entry(req.text.to_string()).or_insert(0);
+            *n += 1;
+            plan[(*n - 1).min(plan.len() - 1)]
+        });
+        let mut latents = match plant {
+            Some(Plant::Runaway) => latents_spoken(req.text, seed, 5.0),
+            _ => latents_of(req.text, seed),
+        };
+        if plant == Some(Plant::Silent) {
+            for frame in latents.frames.chunks_exact_mut(usize::from(DIM)) {
+                frame[0] = 0.0;
+            }
+        }
         // The solve shapes the latents: at the model's own steps and guidance they are `latents_of` exactly.
         let shaping = self.flow_shaping();
         if shaping != 1.0 {
@@ -525,6 +600,14 @@ impl LatentFake {
         self
     }
 
+    /// The same engine, prompted with a value of `load.language`; `None` is the default, `zh`.
+    pub fn language(mut self, asked: Option<&str>) -> Self {
+        let Languages { declared, identity } = languages();
+        self.generator.language = languages::resolve(asked.unwrap_or(languages::DEFAULT), &declared, &identity)
+            .expect("the latent fake declares every language of the option");
+        self
+    }
+
     /// The same engine, declaring what a generation step costs at its flow settings ([`stream_rate`]), so a read
     /// someone hears as it is made is planned against it (#1158): batched passes of its rows, with Qwen3-TTS's holds
     /// at the marks. Without this it declares no rate, and every read gets the balanced plan.
@@ -556,6 +639,18 @@ impl LatentFake {
     /// its seed and the reference together, so the voice it was cloned from is heard.
     pub fn anchored(mut self) -> Self {
         self.generator.takes_reference = true;
+        self
+    }
+
+    /// The same engine declaring `profile` (its judge's bars, redraws and silence floor) in place of its own.
+    pub fn with_profile(mut self, profile: Profile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The same engine, each listed text's draws coming out as planted, in order (the last repeats).
+    pub fn planted(mut self, plants: &[(&str, &[Plant])]) -> Self {
+        self.generator.plants = plants.iter().map(|(t, p)| (t.to_string(), p.to_vec())).collect();
         self
     }
 
@@ -602,6 +697,10 @@ impl Engine for LatentFake {
 
     fn profile(&self) -> &Profile {
         &self.profile
+    }
+
+    fn languages(&self) -> languages::Listing {
+        languages::listing(&languages())
     }
 
     /// Every scheduler and every stream unit; no instruction, steering, speaker, hook or sampler setting.

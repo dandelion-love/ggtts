@@ -633,8 +633,8 @@ jobs:
           [ -s "$inventory" ] || { echo "missing SHA256SUMS.txt in $evidence" >&2; exit 1; }
           mkdir -p dist sums-release-evidence
           assets=(benchmark-fold5.json benchmark-tabs9.json benchmark-screens.zip timing-replay.zip)
-          # Verify and attest the tag-specific exceptions in #1180, #1203 and #1248.
-          if [ "$TAG" = v1.0.13 ] || [ "$TAG" = v1.0.14 ] || [ "$TAG" = v1.1.0 ]; then
+          # Verify and attest the tag-specific exceptions in #1180, #1203, #1248, #1296, #1349 and #1421.
+          if [ "$TAG" = v1.0.13 ] || [ "$TAG" = v1.0.14 ] || [ "$TAG" = v1.1.0 ] || [ "$TAG" = v1.1.1 ] || [ "$TAG" = v1.1.2 ] || [ "$TAG" = v1.1.3 ]; then
             assets=(benchmark-waiver.md)
           fi
           for name in "${assets[@]}"; do

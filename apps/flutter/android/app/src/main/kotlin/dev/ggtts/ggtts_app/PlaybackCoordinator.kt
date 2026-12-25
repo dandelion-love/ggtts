@@ -41,6 +41,7 @@ internal class PlaybackCoordinator(
     private var recoveryFence = -1L
     private var recoveryFrame = -1L
     private var recoverySubmitted = -1L
+    private var producer = 0L
 
     @Synchronized fun reserve(): Long {
         if (id != 0L || next == 0L) return 0
@@ -56,6 +57,7 @@ internal class PlaybackCoordinator(
         recoveryFence = -1L
         recoveryFrame = -1L
         recoverySubmitted = -1L
+        producer = 0L
         return id
     }
 
@@ -82,12 +84,57 @@ internal class PlaybackCoordinator(
         }
     }
 
-    @Synchronized fun push(session: Long, samples: FloatArray): Int {
+    /** [from] is who pushes: 0 is the read itself, and each [takeProducer] names a later one. A push from any other
+     *  producer is refused with -10 and writes nothing. */
+    @Synchronized fun push(session: Long, samples: FloatArray, from: Long = 0L): Int {
         // A successful stop of this exact session is distinct from failure.
         if (session != 0L && session == id && state == 3 && !failed) return -5
         if (!valid(session)) return -3
+        if (from != producer) return -10
         if (state == 2) return -2
         return try { bridge!!.write(inner, samples) } catch (error: Throwable) { trace("write failed: ${error.javaClass.simpleName}"); failed = true; -3 }
+    }
+
+    /** Drops queued audio and keeps the session paused or playing ([ControlledPcmSession.flush]). Returns the frames
+     *  presented so far, where the next push plays from, or -1, after which the session has failed as on any output
+     *  error. A route recovery in progress is dropped, since its fence counted frames that will now never play, and a
+     *  new one starts at the flush position, so following can come back after a move (#1396). */
+    @Synchronized fun flush(session: Long): Long {
+        if (!valid(session)) return -1
+        return try {
+            val played = bridge!!.flush(inner)
+            if (recovery != null || recoveryFence >= 0) {
+                recovery = null
+                recoveryReported = false
+                recoveryFence = -1
+                recoveryFrame = -1
+                recoverySubmitted = -1
+                if (recoveryGeneration < Long.MAX_VALUE) recoveryGeneration++
+                startRecovery(session)
+            }
+            played
+        } catch (error: Throwable) { trace("flush failed: ${error.javaClass.simpleName}"); failed = true; -1 }
+    }
+
+    /** Frames the output must hold after a flush before it starts, or -1 (#1397). */
+    @Synchronized fun startFrames(session: Long): Long {
+        if (!valid(session)) return -1
+        return runCatching { bridge!!.startFrames(inner) }.getOrDefault(-1)
+    }
+
+    /** Where the read's own position checks last found playback, or -1. It never asks the device, so it cannot end
+     *  the read when the device has just changed: the live read's controls ask it four times a second (#1397). */
+    @Synchronized fun lastHead(session: Long): Long {
+        if (!valid(session)) return -1
+        return runCatching { bridge!!.lastHead(inner) }.getOrDefault(-1)
+    }
+
+    /** Hands the output to a new producer for a move (#1396) and returns its number, or -1. Writes are admitted under
+     *  this same lock, so once it returns no write from an earlier producer can land: a [flush] after it drops all of
+     *  theirs. */
+    @Synchronized fun takeProducer(session: Long): Long {
+        if (!valid(session) || producer == Long.MAX_VALUE) return -1
+        return ++producer
     }
 
     /** Coherent, bounded AudioTrack observation, not audible presentation.
@@ -221,17 +268,22 @@ internal class PlaybackCoordinator(
         recoverySubmitted = -1
         recoveryFence = -1
         if (recoveryGeneration < Long.MAX_VALUE) recoveryGeneration++
-        if (enableRecovery && valid(session)) {
-            runCatching {
-                val current = bridge!!.snapshot(inner)
-                val route = bridge!!.recoveryRoute(inner) ?: return@runCatching
-                val revision = bridge!!.routeRevision(inner)
-                if (revision == Long.MAX_VALUE || recoveryGeneration == Long.MAX_VALUE) return@runCatching
-                recoveryRevision = revision
-                recoveryFence = current.submitted
-                recovery = PresentationRecovery(route, current.submitted)
-                trace("post-route recovery fence established")
-            }
+        startRecovery(session)
+    }
+
+    /** Fences every frame submitted so far on the current route: following returns once frames after it are seen
+     *  presented there. */
+    private fun startRecovery(session: Long) {
+        if (!enableRecovery || !valid(session)) return
+        runCatching {
+            val current = bridge!!.snapshot(inner)
+            val route = bridge!!.recoveryRoute(inner) ?: return@runCatching
+            val revision = bridge!!.routeRevision(inner)
+            if (revision == Long.MAX_VALUE || recoveryGeneration == Long.MAX_VALUE) return@runCatching
+            recoveryRevision = revision
+            recoveryFence = current.submitted
+            recovery = PresentationRecovery(route, current.submitted)
+            trace("post-route recovery fence established")
         }
     }
 

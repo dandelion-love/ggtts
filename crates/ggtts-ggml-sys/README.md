@@ -1,7 +1,7 @@
 # ggtts-ggml-sys
 
 Raw, unsafe bindings to [ggml](https://github.com/ggml-org/ggml) at `af97976c7810cdabb1863172f31c432dab767de7`,
-with ggml built from source by CMake, CPU only, statically linked. Promoted from the layer-0 spike, which showed
+with ggml built from source by CMake. The CPU backend is available with `ggml`. Use `cuda` to add NVIDIA support. Promoted from the layer-0 spike, which showed
 Rust over these bindings reproduces a Qwen3-TTS talker layer byte for byte against the reference on CPU.
 
 ## Using it
@@ -19,6 +19,7 @@ cargo build -p ggtts-ggml-sys --features ggml   # needs cmake and a C/C++ compil
 |---|---|
 | (none, the default) | Nothing is built or linked. The crate holds only the pin, `pad_to` and the rope mode numbers |
 | `ggml` | Builds ggml from the submodule with CMake (Release, static, `-fPIC`, `GGML_NATIVE` at ggml's default) and links `ggml`, `ggml-cpu`, `ggml-base` and, on Linux, `stdc++`, `gomp`, `m`. Uses the committed bindings |
+| `cuda` | Enables `ggml` and the CUDA backend. Requires the CUDA toolkit and nvcc. Set `GGML_CUDA_ARCH` for the target GPU (default 86). |
 | `bindgen` | Implies `ggml`, and generates the bindings at build time from `wrapper.h`. Needs libclang |
 
 | Variable | Effect |

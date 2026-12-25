@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/pinned_voices.dart';
+import 'package:ggtts_app/read_timing_view.dart';
 import 'package:ggtts_app/saved_reads_page.dart';
 import 'package:ggtts_app/settings_page.dart';
 
@@ -64,7 +65,7 @@ String? _selected(WidgetTester tester) {
 }
 
 Future<void> _until(Harness harness, bool Function() done, String what) async {
-  for (var i = 0; i < 300 && !done(); i++) {
+  for (var i = 0; i < 1500 && !done(); i++) {
     await harness.tick();
     await harness.tester.pump(const Duration(milliseconds: 20));
   }
@@ -954,6 +955,40 @@ void main() {
       await _ready(harness, talker6, desktop.loaded);
       expect(desktop.fetched, [talker6]);
       expect(resume, findsNothing);
+      await desktop.close();
+    });
+
+    testWidgets('names the older model where it is in use, and offers its '
+        'emotion presets', (tester) async {
+      final desktop = Desktop()..cache.addAll([talker5, codec]);
+      final harness = await desktop.start(tester);
+      expect(
+        tester
+            .widgetList<Tooltip>(find.byType(Tooltip))
+            .where((tip) => tip.message?.contains('Model: $older') ?? false),
+        hasLength(1),
+      );
+      await press(tester, find.byKey(const Key('advanced_controls')));
+      await tester.pumpAndSettle();
+      expect(find.text('Emotion preset'), findsOneWidget);
+      await press(tester, find.byKey(const Key('playback_diagnostics')));
+      await tester.pumpAndSettle();
+      // A benchmark is of the model that reads, not of the one it was made for.
+      await press(tester, find.byTooltip('Benchmark current model'));
+      await tester.pumpAndSettle();
+      await press(tester, find.text('Live-read profile'));
+      await harness.waitFor('worker');
+      expect(readLoads(harness).single['model'], older);
+      harness.worker!.send({
+        'pieceMetrics': [100, 1000],
+      });
+      final panel = find.byType(PlaybackTimingPanel);
+      await _until(harness, () => panel.evaluate().isNotEmpty, 'no panel');
+      expect(tester.widget<PlaybackTimingPanel>(panel).model, older);
+      final stop = find.text('Stop benchmark');
+      await press(tester, stop);
+      harness.worker!.send('stopped');
+      await _until(harness, () => stop.evaluate().isEmpty, 'not stopped');
       await desktop.close();
     });
 

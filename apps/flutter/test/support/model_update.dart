@@ -146,12 +146,18 @@ List<PublishedModel> earlierCatalog({bool android = false}) =>
 
 /// What the engine states about the model whose talker is [file].
 Map<String, Object?> _loaded(StandIn file) => modelStatement(
-  speaking(
-    identical(file, talker6) || identical(file, talker6q8)
-        ? releasedWithMandarin
-        : released,
-  ),
-  optionsSchema(['read_language', 'max_read_s', 'seed_salt']),
+  {
+    ...speaking(
+      identical(file, talker6) || identical(file, talker6q8)
+          ? releasedWithMandarin
+          : released,
+    ),
+    'steering': true,
+  },
+  optionsSchema([
+    'read_language', 'max_read_s', 'seed_salt', //
+    'steer', 'steer_scale', 'steer_layers',
+  ]),
 );
 
 /// Files the app keeps between two starts, and the reader's settings.

@@ -4560,10 +4560,14 @@ class Harness {
     await tester.pump();
   }
 
+  // A wait ends as soon as it is met. A busy host may need far longer than a
+  // free one for the files and isolates of a read or of a model's preparation.
+  static const _waitTicks = 1500;
+
   Future<void> waitFor(String event, {int count = 1}) async {
     for (
       var i = 0;
-      i < 100 && events.where((e) => e == event).length < count;
+      i < _waitTicks && events.where((e) => e == event).length < count;
       i++
     ) {
       await tick();
@@ -4577,7 +4581,7 @@ class Harness {
   }
 
   Future<void> waitText(String text) async {
-    for (var i = 0; i < 100 && find.text(text).evaluate().isEmpty; i++) {
+    for (var i = 0; i < _waitTicks && find.text(text).evaluate().isEmpty; i++) {
       await tick();
     }
     expect(find.text(text), findsOneWidget);

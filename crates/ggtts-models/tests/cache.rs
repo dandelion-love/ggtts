@@ -124,6 +124,7 @@ fn defaults(files: Vec<Pinned>) -> &'static Defaults {
         memory: None,
         codec_litert: None,
         languages: None,
+        updates: None,
     }))
 }
 

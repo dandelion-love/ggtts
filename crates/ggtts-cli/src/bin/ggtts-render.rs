@@ -2852,7 +2852,7 @@ mod tests {
         (root, cache)
     }
 
-    /// `--instruction` with no `--model`: the default talker (the v0.0.5 custom_voice export at 1.7B, which takes an
+    /// `--instruction` with no `--model`: the default talker (a custom_voice export at 1.7B, which takes an
     /// instruction) is resolved from the cache, and the instruction reaches the loader and the request, and is
     /// recorded beside the model files in the timing and duration reports. Nothing is downloaded.
     #[test]
@@ -2943,9 +2943,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// #1391 AC3, AC6: with the default release, or a release by name, `cmn` is refused with its reason before the cache
-    /// is opened or anything is fetched, for the load and for the one read, each under its own option. `yue` goes on to
-    /// the files.
+    /// #1391 AC3, AC6: with a release that has no Mandarin, `cmn` is refused with its reason before the cache is opened or
+    /// anything is fetched, for the load and for the one read, each under its own option. The default release takes every
+    /// language of the option, and goes on to the files (#1428).
     #[test]
     fn a_release_refuses_mandarin_before_a_download() {
         let log = LogSettings {
@@ -2956,17 +2956,12 @@ mod tests {
             let mut a = opts(args);
             resolve_models_with(&mut a, "qwen3-tts", log, true, cache, &NoNetwork, &mut Vec::new())
         };
-        for (model, name) in [
-            (&[][..], "hk-cantonese-1.7b"),
-            (&["--model", "hk-cantonese-0.6b"], "hk-cantonese-0.6b"),
-        ] {
+        for name in ["hk-cantonese-1.7b-v0.0.5", "hk-cantonese-0.6b"] {
             for (flag, key) in [
                 ("--language", "load.language"),
                 ("--read-language", "render.read_language"),
             ] {
-                let refused = resolve(&[&[flag, "cmn"][..], model].concat(), &|| {
-                    panic!("the cache was opened")
-                });
+                let refused = resolve(&[flag, "cmn", "--model", name], &|| panic!("the cache was opened"));
                 assert_eq!(
                     refused.unwrap_err(),
                     format!(
@@ -2978,7 +2973,7 @@ mod tests {
         }
         let (root, cache) = prepared_cache("language");
         for flag in ["--language", "--read-language"] {
-            for language in options::LANGUAGES.iter().filter(|l| **l != "cmn") {
+            for language in options::LANGUAGES {
                 let files = resolve(&[flag, language], &|| Ok(cache.clone())).unwrap();
                 assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len(), "{flag} {language}");
             }

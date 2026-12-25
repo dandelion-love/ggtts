@@ -3954,7 +3954,9 @@ fn the_docs_say_what_each_language_means_on_each_release() {
         .collect();
     let releases = ggtts_models::RELEASES.iter().filter(|r| r.languages.is_some());
     let mut columns: Vec<_> = releases.map(|r| (format!("`{}`", r.name), r.listing())).collect();
-    let table_of_a_release = Declared::of_release(&ggtts_models::RELEASES[0].languages.unwrap());
+    // The last column is a file that declares the ten names every one of them has, and no `cmn`.
+    let ten_names = ggtts_models::QWEN3_TTS_V005.languages.unwrap();
+    let table_of_a_release = Declared::of_release(&ten_names);
     let unknown = listing(&Languages {
         declared: table_of_a_release,
         identity: Identity::Unknown,

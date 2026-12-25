@@ -240,23 +240,35 @@ mod descriptor {
     }
 }
 
-/// The three Cantonese releases of Qwen3-TTS answer `yue`, `zh` and no language with one row, from the catalogue alone,
-/// and refuse `cmn` with the reason. A release that takes no language has nothing to say of one.
+/// The Cantonese releases of Qwen3-TTS answer `yue`, `zh` and no language with one row, from the catalogue alone. The
+/// ones whose file declares `cmn` take it, on a row of its own, and the others refuse it with the reason. A release that
+/// takes no language has nothing to say of one.
 #[test]
 fn the_catalogue_answers_for_a_release_before_a_download() {
     let speak: Vec<&Release> = RELEASES.iter().copied().filter(|r| r.languages.is_some()).collect();
-    let names: Vec<&str> = speak.iter().map(|r| r.name).collect();
+    let mandarin: Vec<(&str, bool)> = speak
+        .iter()
+        .map(|r| (r.name, r.check_language(Some("cmn")).is_ok()))
+        .collect();
     assert_eq!(
-        names,
-        ["hk-cantonese-1.7b", "hk-cantonese-1.7b-q8", "hk-cantonese-0.6b"]
+        mandarin,
+        [
+            ("hk-cantonese-1.7b", true),
+            ("hk-cantonese-1.7b-q8", true),
+            ("hk-cantonese-1.7b-v0.0.5", false),
+            ("hk-cantonese-1.7b-v0.0.5-q8", false),
+            ("hk-cantonese-0.6b", false),
+        ]
     );
-    for r in speak {
+    for (r, (_, mandarin)) in speak.into_iter().zip(mandarin) {
         for ok in [None, Some("auto"), Some("zh"), Some("yue"), Some("en")] {
             assert_eq!(r.check_language(ok), Ok(()), "{} {ok:?}", r.name);
         }
-        let why = r.check_language(Some("cmn")).unwrap_err();
-        assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
-        assert!(why.contains(r.name) && why.contains("in Cantonese"), "{why}");
+        if !mandarin {
+            let why = r.check_language(Some("cmn")).unwrap_err();
+            assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
+            assert!(why.contains(r.name) && why.contains("in Cantonese"), "{why}");
+        }
         // A read is answered as a load is, with the same sentence, which names no option.
         for asked in LANGUAGES {
             let of_load = r.check_language(Some(asked));
@@ -267,9 +279,23 @@ fn the_catalogue_answers_for_a_release_before_a_download() {
         let listing = r.listing();
         let spoken = &listing.languages[0];
         assert_eq!((spoken.code, spoken.default), ("yue", true));
-        assert_eq!(spoken.asked_as, ["yue", "zh"]);
-        assert_eq!(listing.languages.len(), 10, "{}", r.name);
-        assert_eq!(listing.missing.iter().map(|m| m.code).collect::<Vec<_>>(), ["cmn"]);
+        assert_eq!((spoken.id, &spoken.asked_as[..]), (2055, &["yue", "zh"][..]));
+        let missing: Vec<&str> = listing.missing.iter().map(|m| m.code).collect();
+        let cmn: Vec<_> = listing.languages.iter().filter(|l| l.code == "cmn").collect();
+        if mandarin {
+            assert_eq!((listing.languages.len(), &missing[..]), (11, &[][..]), "{}", r.name);
+            assert_eq!((cmn[0].id, cmn[0].default), (2087, false), "{}", r.name);
+            assert_eq!(cmn[0].names, ["cmn", "mandarin"], "{}", r.name);
+            assert_eq!(cmn[0].asked_as, ["cmn"], "{}", r.name);
+        } else {
+            assert_eq!(
+                (listing.languages.len(), &missing[..]),
+                (10, &["cmn"][..]),
+                "{}",
+                r.name
+            );
+            assert!(cmn.is_empty(), "{}", r.name);
+        }
         assert!(listing.unchecked.is_empty() && listing.defect.is_none());
     }
     assert_eq!(

@@ -151,6 +151,7 @@ fn a_release_of_one_file_resolves_to_that_file() {
         memory: None,
         codec_litert: None,
         languages: None,
+        updates: None,
     }));
     let root = cache.clone();
     let found = binding::resolve_defaults(

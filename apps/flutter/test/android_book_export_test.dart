@@ -351,6 +351,25 @@ void main() {
     }
   });
 
+  test('the copy of a book goes with an export that did not start, unless an '
+      'unfinished one has it', () async {
+    final root = Directory('${temp.path}/exports');
+    final place = await keepEpubForExport(epub.path, root);
+    final record = File('${place.directory.path}/${PendingBookExport.file}');
+    record.writeAsStringSync('{}');
+    await place.discardUnstarted();
+    expect(File(place.epub).existsSync(), isTrue);
+    record.deleteSync();
+    Directory(place.work).createSync();
+    await place.discardUnstarted();
+    expect(File(place.epub).existsSync(), isTrue);
+    Directory(place.work).deleteSync();
+    await place.discardUnstarted();
+    expect(place.directory.existsSync(), isFalse);
+    // Already gone.
+    await place.discardUnstarted();
+  });
+
   test('a damaged or incomplete record is not offered', () async {
     final root = Directory('${temp.path}/exports');
     final place = await keepEpubForExport(epub.path, root);

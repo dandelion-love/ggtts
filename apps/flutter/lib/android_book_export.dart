@@ -27,6 +27,20 @@ class AndroidBookExportPlace {
   String get epub => '${directory.path}/book.epub';
   String get work => '${directory.path}/work';
   String output(String format) => '${directory.path}/out/audiobook.$format';
+
+  /// Removes the copy of a book whose export did not start. One with a record
+  /// or rendered chapters belongs to an unfinished export, and stays.
+  Future<void> discardUnstarted() async {
+    try {
+      if (await File('${directory.path}/${PendingBookExport.file}').exists() ||
+          await Directory(work).exists()) {
+        return;
+      }
+      await directory.delete(recursive: true);
+    } on FileSystemException {
+      // The next export of the same book uses the copy.
+    }
+  }
 }
 
 /// Where an export of the EPUB at [snapshot] works: `<root>/<sha256 prefix>/`.

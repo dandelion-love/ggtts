@@ -5076,8 +5076,8 @@ class _ReadPageState extends State<ReadPage>
     });
     String? handle;
     PendingBookExport? chosen;
+    var place = kept;
     try {
-      var place = kept;
       if (place == null) {
         final picked = await picker.invokeMapMethod<String, Object?>('pick');
         if (picked == null || !mounted) return;
@@ -5114,6 +5114,10 @@ class _ReadPageState extends State<ReadPage>
         } catch (_) {
           // The snapshot is in the app's cache; it goes with it.
         }
+      }
+      // Read anyway goes on with the copy.
+      if (chosen == null && _shownLanguageRefusal?.mayGoOn != true) {
+        await place?.discardUnstarted();
       }
       if (mounted && chosen == null) {
         setState(() {

@@ -124,6 +124,16 @@ class _Phone {
       }),
     );
   }
+
+  /// The books kept for an export, with their unfinished work.
+  List<String> get kept {
+    final root = Directory('${support.path}/audiobook_exports');
+    if (!root.existsSync()) return const [];
+    return [
+      for (final file in root.listSync(recursive: true).whereType<File>())
+        file.uri.pathSegments.last,
+    ]..sort();
+  }
 }
 
 final _export = find.byKey(const Key('export_book'));
@@ -144,6 +154,16 @@ Future<void> _chooseFormat(Harness harness) async {
   await harness.tester.pump(const Duration(milliseconds: 400));
   await harness.tester.tap(_format);
   await harness.tester.pump();
+}
+
+/// Closes that question without an answer, and waits for the reader.
+Future<void> _chooseNoFormat(Harness harness) async {
+  await _until(harness, () => _format.evaluate().isNotEmpty);
+  await harness.tester.pump(const Duration(milliseconds: 400));
+  Navigator.of(harness.tester.element(_format)).pop();
+  await harness.tester.pump();
+  await harness.tester.pump(const Duration(milliseconds: 400));
+  await harness.waitSpeakReady();
 }
 
 /// The reader, exporting as on Android or, with [phone] null, as on a desktop.
@@ -786,6 +806,44 @@ void main() {
       // The load it was begun with, so its finished chapters are kept.
       expect(exports.language, '-');
       await _stop(harness);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('an export that does not start keeps no copy of its book', (
+    tester,
+  ) async {
+    final phone = _Phone();
+    final exports = _Exports();
+    final harness = await _reader(
+      tester,
+      exports,
+      phone: phone,
+      file: released,
+      choice: 'cmn',
+      settings: {
+        'load': {'model': 'hk-cantonese-1.7b'},
+      },
+    );
+    try {
+      await press(tester, _export);
+      await _until(harness, () => textOf(tester, 'error') != null);
+      await harness.waitSpeakReady();
+      expect(phone.kept, isEmpty);
+      // Nor one whose format is not chosen.
+      await chooseLanguage(tester, 'en');
+      await press(tester, _export);
+      await _chooseNoFormat(harness);
+      expect(phone.kept, isEmpty);
+      // The copy of an unfinished export is that export's.
+      await _exportAndStop(harness, exports, android: true);
+      expect(phone.kept, ['book.epub', PendingBookExport.file]);
+      // Its question has closed.
+      await tester.pump(const Duration(milliseconds: 400));
+      await press(tester, _export);
+      await _chooseNoFormat(harness);
+      expect(phone.kept, ['book.epub', PendingBookExport.file]);
     } finally {
       await harness.close();
     }

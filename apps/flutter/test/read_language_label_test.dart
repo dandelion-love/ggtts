@@ -59,12 +59,14 @@ Future<Harness> _reader(
   double textScale = 1,
   bool folded = false,
   Future<void> Function(String)? replayPlay,
+  Stream<void>? replayEnds,
 }) => Harness.start(
   tester,
   realPending: true,
   // So a read keeps its options.
   replayTesting: true,
   replayPlay: replayPlay ?? (_) async {},
+  replayEnds: replayEnds,
   completedAudio: _Audio.new,
   // A read replays only with model files that exist, so this names none.
   catalog: const [],
@@ -334,6 +336,64 @@ void main() {
     }
   });
 
+  testWidgets('a read that Speak plays again is named in its own language', (
+    tester,
+  ) async {
+    final ends = StreamController<void>.broadcast();
+    final harness = await _reader(tester, replayEnds: ends.stream);
+    try {
+      await harness.speak();
+      await _finish(harness, 1);
+      await chooseLanguage(tester, 'cmn');
+      await harness.speak();
+      await _finish(harness, 2);
+      await _wait(harness, () => _named(tester) == 'Read in Mandarin');
+      // Back in Cantonese, the first read is played to its end.
+      await chooseLanguage(tester, 'yue');
+      await harness.speak();
+      await harness.waitText('Playing the saved read…');
+      ends.add(null);
+      await harness.waitText('Ready to save');
+      await harness.waitSpeakReady();
+      expect(harness.events.where((event) => event == 'worker'), hasLength(2));
+      expect(_named(tester), 'Read in Cantonese');
+    } finally {
+      await harness.close();
+      await ends.close();
+    }
+  });
+
+  testWidgets('a read kept from the list of unsaved reads still has its '
+      'language', (tester) async {
+    final harness = await _reader(tester, choice: 'cmn');
+    try {
+      await harness.speak();
+      await _finish(harness, 1);
+      final player = find.byType(CompletedReadPlayer);
+      final before = tester.widget<CompletedReadPlayer>(player).path;
+      await harness.waitText('1 unsaved read on this device — manage');
+      await harness.tap('1 unsaved read on this device — manage');
+      await harness.waitText('Completed reads to recover');
+      await tester.tap(find.byTooltip('Recover'));
+      final library = SavedReads(harness.root);
+      for (var i = 0; i < 300; i++) {
+        if ((await tester.runAsync(library.list))!.isNotEmpty) break;
+        await harness.tick();
+      }
+      await tester.pageBack();
+      await tester.pump();
+      await _wait(
+        harness,
+        () =>
+            player.evaluate().isNotEmpty &&
+            tester.widget<CompletedReadPlayer>(player).path != before,
+      );
+      expect(tester.widget<CompletedReadPlayer>(player).language, 'cmn');
+    } finally {
+      await harness.close();
+    }
+  });
+
   group('layout', () {
     setUpAll(loadRoboto);
 
@@ -360,6 +420,35 @@ void main() {
         );
         expect(_named(tester), 'Read in Mandarin');
         expect(tester.getSize(row).height, reading);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('the folded row names no language once a read is stopped', (
+      tester,
+    ) async {
+      final harness = await _reader(tester, choice: 'cmn', folded: true);
+      try {
+        await _wait(
+          harness,
+          () => find
+              .byKey(const Key('player_play'))
+              .hitTestable()
+              .evaluate()
+              .isNotEmpty,
+        );
+        await tester.tap(find.byKey(const Key('player_play')).hitTestable());
+        await harness.waitFor('worker');
+        await harness.tick();
+        expect(_named(tester), 'Read in Mandarin');
+        harness.worker!.send('stopped');
+        await _wait(harness, () => _named(tester) == null);
+        // It is the row that names none, not a row that is gone.
+        expect(
+          find.byKey(const Key('collapsed_play_area')).hitTestable(),
+          findsOneWidget,
+        );
       } finally {
         await harness.close();
       }

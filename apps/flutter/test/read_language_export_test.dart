@@ -473,6 +473,77 @@ void main() {
     });
   }
 
+  // A narrator is kept for each language a book was read in, so the export of
+  // one language does not speak with the clip of another.
+  for (final android in [false, true]) {
+    testWidgets('an export ${android ? 'on Android' : 'on a desktop'} has the '
+        "narrator of its own language${android ? ', also continued' : ''}", (
+      tester,
+    ) async {
+      final phone = android ? _Phone() : null;
+      final folder = Directory.systemTemp.createTempSync('ggtts-out-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final exports = _Exports();
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        anchoring: true,
+        book: true,
+        catalog: const [],
+        readerUi: () async => MemoryUi({'read_language': 'cmn'}),
+        model: (_) => modelStatement({
+          ...speaking(withMandarin),
+          'chunk_reference': true,
+        }),
+        offlineExportEnabled: true,
+        offlineExportFactory: exports.start,
+        androidExport: android,
+        offlineBookPicker: android ? null : () async => 'picked.epub',
+        offlineSavePicker: () async => '${folder.path}/book.flac',
+        sharedFolderPicker: () async => Uri.parse('content://test/tree'),
+        // The book the reader opens below.
+        offlineBookInspector: (_) async => ImportedBook.fromJson(
+          '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"Second words"}],"chunks":[{"paragraph":0}]}]}',
+        ),
+      );
+      try {
+        await tester.ensureVisible(find.byTooltip('Open EPUB'));
+        await tester.tap(find.byTooltip('Open EPUB'));
+        await tester.pumpAndSettle();
+        final narrators = Directory('${harness.root.path}/narrators');
+        for (final (index, language) in ['cmn', 'yue'].indexed) {
+          await chooseLanguage(tester, language);
+          await harness.tap('Render');
+          await harness.waitFor('worker', count: index + 1);
+          harness.worker!.send('done:narrator-$language');
+          await harness.waitSpeakReady();
+          await _until(
+            harness,
+            () =>
+                narrators.existsSync() &&
+                narrators.listSync().whereType<File>().length == index + 1,
+          );
+        }
+        String narrator() {
+          final render = exports.runs.last.render['render'] as Map;
+          return File(render['anchor_clip'] as String).readAsStringSync();
+        }
+
+        await _exportAndStop(harness, exports, android: android);
+        expect(narrator(), 'narrator-yue');
+        await chooseLanguage(tester, 'cmn');
+        if (android) {
+          await _continueAndStop(harness, exports);
+          expect(narrator(), 'narrator-yue');
+        }
+        await _exportAndStop(harness, exports, android: android);
+        expect(narrator(), 'narrator-cmn');
+      } finally {
+        await harness.close();
+      }
+    });
+  }
+
   testWidgets('Continue export keeps the code the export was begun with', (
     tester,
   ) async {

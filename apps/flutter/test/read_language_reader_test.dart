@@ -907,6 +907,43 @@ void main() {
       }
     }
 
+    // Half a phone's screen, and a phone on its side.
+    for (final size in const [Size(317, 600), Size(700, 500)]) {
+      for (final language in DisplayLanguage.values) {
+        for (final folded in [false, true]) {
+          testWidgets('${language.tag}: large text in a window '
+              '${size.width.round()} by ${size.height.round()}: a refusal '
+              'brings the list on screen${folded ? ', unfolded' : ''}', (
+            tester,
+          ) async {
+            final harness = await show(
+              tester,
+              size,
+              textScale: 2,
+              locale: language.locale,
+              folded: folded,
+            );
+            try {
+              final list = find.descendant(
+                of: find.byKey(languageControl),
+                matching: find.byType(DropdownButton<String>),
+              );
+              await press(
+                tester,
+                find.text(lookupAppLocalizations(language.locale).readerSpeak),
+              );
+              await settle(harness);
+              await tester.pumpAndSettle();
+              expect(list.hitTestable(), findsOneWidget);
+              expect(_reads(harness), isEmpty);
+            } finally {
+              await harness.close();
+            }
+          });
+        }
+      }
+    }
+
     for (final language in DisplayLanguage.values) {
       for (final place in ['card', 'folded play area', 'focus mode']) {
         testWidgets('${language.tag}: with large text in a narrow reader, the '

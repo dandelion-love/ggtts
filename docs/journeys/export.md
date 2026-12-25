@@ -57,7 +57,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Stop and resume | — | [Stop and resume](export.feature#L30) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2499) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
 | Reject incompatible resume data | — | [Reject incompatible resume data](export.feature#L36) | [Rust](../../crates/ggtts-book/tests/engine.rs#L125) — Native fixture checks model identity with a fake engine. | — |
 | Export again in another language | — | [Export again in another language](export.feature#L42) | [Rust](../../crates/ggtts-ffi/tests/book_language.rs#L144) — Native fixture with a test engine that draws other audio for each language. | — |
-| Told that the model cannot continue it | — | [The model cannot continue the audiobook](export.feature#L48) | [Flutter](../../apps/flutter/test/read_language_export_test.dart#L975) — App test with a stand-in engine and stand-in Android channels. | — |
+| Told that the model cannot continue it | — | [The model cannot continue the audiobook](export.feature#L48) | [Flutter](../../apps/flutter/test/read_language_export_test.dart#L1016) — App test with a stand-in engine and stand-in Android channels. | — |
 | Protect the destination | — | [Protect the destination](export.feature#L55) | [Rust](../../crates/ggtts-book/tests/export.rs#L426) — Native no-clobber check. OS-protected or read-only folder handling was not directly observed. | — |
 
 [Journey source](export.json) · [How to update](README.md)

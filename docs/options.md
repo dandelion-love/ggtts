@@ -353,8 +353,8 @@ given, by their name in the load section); the device; the trace level (0 when u
 that ran with its identity class (`{"name": "sequential", "identity": "exact"}`); and the environment values the engine
 ignored. `options::reported(&record)` is the part the timing and duration reports and the trace header carry
 (`options::REPORTED`: the instruction, the steering, the read's language, `kitten_full_head` and `sampling`), so they
-are written from the record and cannot disagree with it. An instrument's inputs take only the instruction and the
-steering.
+are written from the record and cannot disagree with it. Of these, an instrument's inputs take only the instruction and
+the steering.
 
 ## Variants and their identity class
 

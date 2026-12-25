@@ -1994,7 +1994,17 @@ mod tests {
             assert!(pin.url.contains(&format!("/resolve/{commit}/")), "{}", pin.url);
             assert!(pin.url.ends_with(pin.file_name), "{}", pin.url);
             // One codec for all of them, by one pin, and one LiteRT export of it.
-            assert_eq!(codec(r), codec(default), "{name}");
+            let shared = codec(r);
+            assert_eq!(shared, codec(default), "{name}");
+            assert_eq!(
+                (shared.url, shared.size, shared.sha256),
+                (
+                    "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-tokenizer-12hz-q8_0.gguf",
+                    291_150_624,
+                    "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824"
+                ),
+                "{name}"
+            );
             assert_eq!(r.codec_litert, default.codec_litert, "{name}");
             assert_eq!(
                 (r.speakers, r.default_speaker),

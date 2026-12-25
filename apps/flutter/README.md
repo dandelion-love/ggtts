@@ -149,6 +149,8 @@ Settings offers the published models from the engine catalog and a manual file o
 can be downloaded explicitly; rebuild the packaged engine with the app so its catalog includes the pinned file metadata.
 Stop requests cooperative cancellation; a blocked provider or model load may delay stopping. A fully verified file may
 remain if publication wins a cancellation race.
+When a release name moves to a newer release, the reader goes on with the installed one, and Settings offers the update
+([how](../../docs/flutter-reader-design.md#model-selection), [what a person sees](../../docs/journeys/setup.md#when-a-model-has-a-newer-version)).
 On Linux and Windows the picker returns a filesystem path. On Android the system picker retains read access to the
 selected document; the engine opens a seekable descriptor without copying it into private storage. The engine validates
 the file when preparing the model. Picker cancellation leaves the previous setting unchanged.

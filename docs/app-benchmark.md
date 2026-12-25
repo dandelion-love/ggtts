@@ -67,6 +67,9 @@ default model has downloaded. It names:
 
 Each text is read through the normal live read with the current settings. Results are comparable only under the
 same profile id, with the default model, voice and settings; the report records the render settings it ran with.
+A report names the release it ran on. The default was v0.0.5 before it was v0.0.6 (#1428), and a reader that still uses
+the v0.0.5 files after an update of the app is reported as `hk-cantonese-1.7b-v0.0.5`. An older report names v0.0.5 as
+`hk-cantonese-1.7b`; on Android the hashes in its `shared_install_pins` tell the two apart.
 Changing anything in the profile needs a new id. `apps/flutter/tool/device_flows.py` reads the same file and
 refuses one whose texts differ from the fixture (`load_profile`); the app's test
 (`apps/flutter/test/live_benchmark_test.dart`) checks it against the same fixture.

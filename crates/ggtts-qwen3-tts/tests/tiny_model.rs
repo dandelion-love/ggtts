@@ -1147,7 +1147,10 @@ fn a_read_never_compares_the_file_with_a_release_on_the_tiny_model() {
     let native = draw_every_way(&mut engine, text);
     let why = engine.read_in(Some("yue")).unwrap_err();
     assert!(
-        why.starts_with("yue (Cantonese) refused: this model file does not declare it, and ggtts has not compared"),
+        why.starts_with(
+            "yue (Cantonese) refused: this model file does not declare it, and when this model was loaded ggtts had not \
+             compared the file with a-cantonese-release, "
+        ),
         "{why}"
     );
     assert!(

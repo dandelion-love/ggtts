@@ -518,10 +518,10 @@ without loading the model again. [What each value means](#what-each-language-val
 whatever the read before it was in. A value the model does not have is refused under this key before anything is drawn,
 and the model stays loaded for the next read. A read never compares a file given by path with a release, because that
 reads the whole file. So such a file refuses `yue` for a read until it has been loaded once with `load.language` `yue`,
-and takes `zh`. It is recorded, when given, as `read_language` in the trace header and the reports, and a replay of the
-trace reads in it. Front ends: `ggtts-render` and every binding (C ABI, Kotlin, Python, and Dart through the C ABI)
-carry it, in the render document. A book refuses it, in `ggtts-book` and in the C ABI's book export: a book is read in
-one language, which is `load.language`.
+and takes `zh`. A model that is already loaded keeps refusing it; load it again. The option is recorded, when given, as
+`read_language` in the trace header and the reports, and a replay of the trace reads in it. Front ends: `ggtts-render`
+and every binding (C ABI, Kotlin, Python, and Dart through the C ABI) carry it, in the render document. A book refuses
+it, in `ggtts-book` and in the C ABI's book export: a book is read in one language, which is `load.language`.
 
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's

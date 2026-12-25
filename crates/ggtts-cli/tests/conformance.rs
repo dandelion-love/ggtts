@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ggtts_core::options::{Descriptor, Kind, TABLE};
+use ggtts_core::options::{Descriptor, Kind, LANGUAGES, TABLE};
 use surfaces::{known, read, root, Entry, Surface};
 
 // ── the table ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -157,6 +157,7 @@ const BOOK_TIMINGS: &str = "a book does not take it";
 const BOOK_ANCHOR_OUT: &str =
     "a book keeps its narrator in its work directory (anchor.f32), so it writes no anchor file";
 const BOOK_PREVIEW: &str = "a book renders whole chapters: cap a preview with ggtts-render or a binding";
+const BOOK_LANGUAGE: &str = "a book is read in one language, fixed when its engine loads: use --language";
 const BOOK_CHUNK: &str =
     "a book is chunked by its model's profile, recorded in its plan so a resume reads the same chunks";
 const TEXT_CHUNK: &str = "--text renders its text as one chunk, unplanned";
@@ -197,6 +198,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -259,6 +261,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -316,6 +319,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
             (&["render.anchor_clip"], Carried),
             (&["render.anchor_out"], Refused(BOOK_ANCHOR_OUT)),
             (&["render.max_read_s"], Refused(BOOK_PREVIEW)),
+            (&["render.read_language"], Refused(BOOK_LANGUAGE)),
             (&["render.measure_timings"], Refused(BOOK_TIMINGS)),
             (TRACE, Carried),
             (CODES, Refused(BOOK_CODES)),
@@ -359,6 +363,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -423,6 +428,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -492,6 +498,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -561,6 +568,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -617,6 +625,7 @@ const FRONT_ENDS: &[FrontEnd] = &[
                     "render.anchor_clip",
                     "render.anchor_out",
                     "render.max_read_s",
+                    "render.read_language",
                     "render.max_gap_s",
                     "render.max_first_audio_s",
                     "render.rtf_tie",
@@ -1498,6 +1507,17 @@ fn trace_seeds(path: &Path) -> Vec<u64> {
 /// declared for the qwen3-tts engine only, so the fake engine every probe loads refuses it in its capabilities' words.
 const PLANTED_SCHEDULER: &str = ggtts_core::variants::planted::SHIFTED_DRAWS.name;
 
+/// A render document that gives one read a language.
+const READ_LANGUAGE_DOCUMENT: &str = r#"{"render": {"read_language": "cmn"}}"#;
+
+/// The fake engine's refusal of a language for a read, as every front end shows it.
+fn read_language_refusal() -> String {
+    ggtts_core::capabilities::Capabilities::of("fake")
+        .unwrap()
+        .refusal("render.read_language", None)
+        .to_string()
+}
+
 /// The fake engine's refusal of [`PLANTED_SCHEDULER`], as every front end shows it.
 fn scheduler_refusal() -> String {
     ggtts_core::capabilities::Capabilities::of("fake")
@@ -1887,6 +1907,8 @@ fn render_probes() -> Vec<Probe> {
         push("render.instruction", by_engine_refusal(&r, "instruction"));
         let r = render(&p("steer"), mode, &["--steer", "none.safetensors"]);
         push("render.steer", by_engine_refusal(&r, "steer"));
+        let r = render(&p("read-language"), mode, &["--read-language", "cmn"]);
+        push("render.read_language", by_engine_refusal(&r, &read_language_refusal()));
         // The planted qwen3-tts-only scheduler reaches the fake engine's capabilities, which refuse it in their words.
         let r = render(&p("scheduler"), mode, &["--scheduler", PLANTED_SCHEDULER]);
         push("render.scheduler", by_engine_refusal(&r, &scheduler_refusal()));
@@ -2280,6 +2302,16 @@ fn c_abi_document_probes(plain: usize) -> Vec<Probe> {
             (code, _) => panic!("c-abi: steering gave {code}: {}", last_error()),
         },
     );
+    // So does the language of a read.
+    push(
+        "render.read_language",
+        match render(READ_LANGUAGE_DOCUMENT) {
+            (GGTTS_ERR_ARG, _) if last_error() == read_language_refusal() => Seen::Carried,
+            (GGTTS_ERR_ARG, _) if last_error().starts_with("render.read_language: ") => Seen::Refused,
+            (GGTTS_OK, _) => Seen::Dropped,
+            (code, _) => panic!("c-abi: a read's language gave {code}: {}", last_error()),
+        },
+    );
     // The planted scheduler reaches the engine's capabilities the same way.
     push(
         "render.scheduler",
@@ -2473,6 +2505,7 @@ fn python_probes() -> Vec<Probe> {
     for (key, doc) in [
         ("render.steer", r#"{"render": {"steer": "s.safetensors"}}"#),
         ("render.instruction", r#"{"render": {"instruction": "Speak slowly."}}"#),
+        ("render.read_language", READ_LANGUAGE_DOCUMENT),
     ] {
         let capability = caps.refusal(key, None).to_string();
         push(
@@ -2839,6 +2872,7 @@ fn kotlin_probes() -> Vec<Probe> {
     for (key, doc) in [
         ("render.steer", r#"{"render": {"steer": "s.safetensors"}}"#),
         ("render.instruction", r#"{"render": {"instruction": "Speak slowly."}}"#),
+        ("render.read_language", READ_LANGUAGE_DOCUMENT),
     ] {
         let capability = caps.refusal(key, None).to_string();
         push(
@@ -3882,11 +3916,17 @@ fn every_language_is_in_the_schema_docs_and_usage() {
         committed["properties"]["load"]["properties"]["language"]["enum"],
         serde_json::json!(LANGUAGES)
     );
-    let usage = format!("[--language {}]", LANGUAGES.join("|"));
-    assert!(
-        read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
-        "ggtts-render's usage does not list {usage:?}"
+    assert_eq!(
+        committed["properties"]["render"]["properties"]["read_language"]["enum"],
+        serde_json::json!(LANGUAGES)
     );
+    for flag in ["--language", "--read-language"] {
+        let usage = format!("[{flag} {}]", LANGUAGES.join("|"));
+        assert!(
+            read("crates/ggtts-cli/src/bin/ggtts-render.rs").contains(&usage),
+            "ggtts-render's usage does not list {usage:?}"
+        );
+    }
     let docs = read("docs/options.md");
     let row = docs
         .lines()
@@ -5233,7 +5273,7 @@ fn core_speaks(id: &str, language: Option<&str>) -> Vec<i16> {
 /// first that does not is named. No two languages of the latent engine sound alike, so a value that is dropped, or
 /// changed for another, is one of these.
 fn delivers_every_language(front: &str, speaks: Speaks<'_>, core: Speaks<'_>) -> Result<(), String> {
-    for language in std::iter::once(None).chain(ggtts_core::options::LANGUAGES.iter().copied().map(Some)) {
+    for language in std::iter::once(None).chain(LANGUAGES.iter().copied().map(Some)) {
         if speaks(language) != core(language) {
             return Err(format!("{front}: load.language {language:?} did not reach the engine"));
         }
@@ -5250,52 +5290,85 @@ fn latent_document(language: Option<&str>) -> String {
     doc.to_string()
 }
 
-const EMPTY_SALT: &str = r#"{"render": {"seed_salt": ""}}"#;
+/// A render document of the core's own story (an empty salt), in a language for this read alone.
+fn read_document(language: Option<&str>) -> String {
+    let mut doc = serde_json::json!({"render": {"seed_salt": ""}});
+    if let Some(l) = language {
+        doc["render"]["read_language"] = l.into();
+    }
+    doc.to_string()
+}
 
-fn c_abi_speaks(language: Option<&str>) -> Vec<i16> {
-    let (load, text, doc) = (
-        CString::new(latent_document(language)).unwrap(),
+/// One front end's reads of [`STREAM_TEXT`] on one latent engine, loaded once in the first language: each read in the
+/// language it gives, or in none, as 16-bit samples.
+type Reads<'a> = &'a dyn Fn(Option<&str>, &[Option<&str>]) -> Vec<Vec<i16>>;
+
+fn c_abi_reads(load: Option<&str>, reads: &[Option<&str>]) -> Vec<Vec<i16>> {
+    let (doc, text) = (
+        CString::new(latent_document(load)).unwrap(),
         CString::new(STREAM_TEXT).unwrap(),
-        CString::new(EMPTY_SALT).unwrap(),
     );
     let mut h = 0u64;
-    let code = unsafe { ggtts_ffi::ggtts_load_opts(load.as_ptr(), &mut h) };
-    assert_eq!(code, 0, "c-abi {language:?}: {}", last_error());
+    let code = unsafe { ggtts_ffi::ggtts_load_opts(doc.as_ptr(), &mut h) };
+    assert_eq!(code, 0, "c-abi {load:?}: {}", last_error());
     let _freed = Freed(h);
-    let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
-    let null = std::ptr::null_mut();
-    let code =
-        unsafe { ggtts_ffi::ggtts_render_opts(h, text.as_ptr(), doc.as_ptr(), None, null, &mut p, &mut n, &mut r) };
-    assert_eq!(code, 0, "c-abi {language:?}: {}", last_error());
-    let samples = at_16_bits(unsafe { std::slice::from_raw_parts(p, n) });
-    unsafe { ggtts_ffi::ggtts_pcm_free(p, n) };
-    samples
+    let read = |language: &Option<&str>| {
+        let doc = CString::new(read_document(*language)).unwrap();
+        let (mut p, mut n, mut r) = (std::ptr::null_mut(), 0usize, 0u32);
+        let null = std::ptr::null_mut();
+        let code =
+            unsafe { ggtts_ffi::ggtts_render_opts(h, text.as_ptr(), doc.as_ptr(), None, null, &mut p, &mut n, &mut r) };
+        assert_eq!(code, 0, "c-abi {language:?}: {}", last_error());
+        let samples = at_16_bits(unsafe { std::slice::from_raw_parts(p, n) });
+        unsafe { ggtts_ffi::ggtts_pcm_free(p, n) };
+        samples
+    };
+    reads.iter().map(read).collect()
 }
 
-fn python_speaks(language: Option<&str>) -> Vec<i16> {
-    use ggtts_py::core::{load, LoadRequest};
+fn python_reads(load: Option<&str>, reads: &[Option<&str>]) -> Vec<Vec<i16>> {
+    use ggtts_py::core::LoadRequest;
     let req = LoadRequest {
-        options: Some(latent_document(language)),
+        options: Some(latent_document(load)),
         ..Default::default()
     };
-    let (handle, _) = load(&req, &mut |_| {}).map_err(|e| e.1).unwrap();
-    at_16_bits(
-        &handle
-            .render_with(STREAM_TEXT, None, Some(EMPTY_SALT))
-            .map_err(|e| e.1)
-            .unwrap()
-            .0,
-    )
+    let (handle, _) = ggtts_py::core::load(&req, &mut |_| {}).map_err(|e| e.1).unwrap();
+    let read = |language: &Option<&str>| {
+        let read = handle.render_with(STREAM_TEXT, None, Some(&read_document(*language)));
+        at_16_bits(&read.map_err(|e| e.1).unwrap().0)
+    };
+    reads.iter().map(read).collect()
 }
 
-fn kotlin_speaks(language: Option<&str>) -> Vec<i16> {
+fn kotlin_reads(load: Option<&str>, reads: &[Option<&str>]) -> Vec<Vec<i16>> {
     use ggtts_ffi::kotlin;
-    let h = Freed(kotlin::load(&latent_document(language), &kotlin::LoadArgs::default()).unwrap());
-    at_16_bits(&kotlin::render_opts(h.0, STREAM_TEXT, Some(EMPTY_SALT), None).unwrap().0)
+    let h = Freed(kotlin::load(&latent_document(load), &kotlin::LoadArgs::default()).unwrap());
+    let read = |language: &Option<&str>| {
+        let read = kotlin::render_opts(h.0, STREAM_TEXT, Some(&read_document(*language)), None);
+        at_16_bits(&read.unwrap().0)
+    };
+    reads.iter().map(read).collect()
 }
 
-/// `ggtts-render` in story mode, or its one-chunk mode at a seed.
-fn render_speaks(story: bool, language: Option<&str>) -> Vec<i16> {
+/// `ggtts-render` reads once a process, so each read is a process of its own. One that gives the same flags again says
+/// the same, and is not run again.
+fn render_reads(story: bool, load: Option<&str>, reads: &[Option<&str>]) -> Vec<Vec<i16>> {
+    let mut said: BTreeMap<Option<String>, Vec<i16>> = BTreeMap::new();
+    let read = |language: &Option<&str>| {
+        let said = said.entry(language.map(String::from));
+        said.or_insert_with(|| render_speaks_in(story, load, *language)).clone()
+    };
+    reads.iter().map(read).collect()
+}
+
+/// A front end's one read on an engine loaded in a language.
+fn speaks(reads: Reads<'_>, language: Option<&str>) -> Vec<i16> {
+    reads(language, &[None]).remove(0)
+}
+
+/// `ggtts-render` in story mode, or its one-chunk mode at a seed, loaded in a language and reading in
+/// another.
+fn render_speaks_in(story: bool, load: Option<&str>, read: Option<&str>) -> Vec<i16> {
     let dir = scratch("language");
     let story_text = format!("{}\n{STREAM_TEXT}\n", ggtts_load::binding::STORY);
     std::fs::write(dir.join("b.txt"), story_text).unwrap();
@@ -5305,8 +5378,10 @@ fn render_speaks(story: bool, language: Option<&str>) -> Vec<i16> {
         true => cmd.args(["--story", "b.txt"]),
         false => cmd.args(["--text", STREAM_TEXT, "--seed", "3"]),
     };
-    if let Some(l) = language {
-        cmd.args(["--language", l]);
+    for (flag, language) in [("--language", load), ("--read-language", read)] {
+        if let Some(l) = language {
+            cmd.args([flag, l]);
+        }
     }
     let out = cmd
         .current_dir(&dir)
@@ -5396,15 +5471,17 @@ fn every_front_end_carries_every_language() {
         assert_eq!(cell, Carried, "{front}");
         let story = |l: Option<&str>| core_speaks(ggtts_load::binding::STORY, l);
         let heard = match front {
-            "render-story" => delivers_every_language(front, &|l| render_speaks(true, l), &story),
-            "render-text" => delivers_every_language(front, &|l| render_speaks(false, l), &core_speaks_one_chunk),
-            "c-abi" => delivers_every_language(front, &c_abi_speaks, &story),
-            "python" => delivers_every_language(front, &python_speaks, &story),
-            "kotlin" => delivers_every_language(front, &kotlin_speaks, &story),
+            "render-story" => delivers_every_language(front, &|l| render_speaks_in(true, l, None), &story),
+            "render-text" => {
+                delivers_every_language(front, &|l| render_speaks_in(false, l, None), &core_speaks_one_chunk)
+            }
+            "c-abi" => delivers_every_language(front, &|l| speaks(&c_abi_reads, l), &story),
+            "python" => delivers_every_language(front, &|l| speaks(&python_reads, l), &story),
+            "kotlin" => delivers_every_language(front, &|l| speaks(&kotlin_reads, l), &story),
             // The app runs on a phone: it hands its load document to the Kotlin binding whole, or it carries nothing.
             "android" => {
                 let hands_over = code_only(&read(ANDROID_SEAM)).contains(ANDROID_HANDOVER[0]);
-                delivers_every_language(front, &|l| kotlin_speaks(l.filter(|_| hands_over)), &story)
+                delivers_every_language(front, &|l| speaks(&kotlin_reads, l.filter(|_| hands_over)), &story)
             }
             "book" => delivers_every_language(
                 front,
@@ -5423,7 +5500,7 @@ fn every_front_end_carries_every_language() {
     }
     report(&format!(
         "languages: {} values heard on {}",
-        ggtts_core::options::LANGUAGES.len(),
+        LANGUAGES.len(),
         checked.join(", ")
     ));
 }
@@ -5442,10 +5519,124 @@ fn a_front_end_that_loses_a_language_fails() {
         _ => Some(l),
     };
     for (loses, value) in [(drops, "yue"), (takes_for_zh, "cmn"), (swaps, "yue")] {
-        let e = delivers_every_language("planted", &|l| c_abi_speaks(l.and_then(loses)), &core).unwrap_err();
+        let e = delivers_every_language("planted", &|l| speaks(&c_abi_reads, l.and_then(loses)), &core).unwrap_err();
         assert_eq!(
             e,
             format!("planted: load.language Some({value:?}) did not reach the engine")
+        );
+    }
+}
+
+/// Whether a front end gives each read the language it asks for, on one loaded engine: every value, each followed by a
+/// read that gives none and is in the load's language again. What each should sound like is the core's own render on an
+/// engine loaded in that language. The first read that differs is named.
+fn delivers_every_read_language(front: &str, reads: Reads<'_>, core: Speaks<'_>) -> Result<(), String> {
+    let every: Vec<Option<&str>> = LANGUAGES.iter().flat_map(|l| [Some(*l), None]).collect();
+    let few = vec![None, Some("zh"), None, Some("yue"), Some("auto"), None];
+    for (load, asked) in [(None, every), (Some("cmn"), few)] {
+        let heard = reads(load, &asked);
+        assert_eq!(heard.len(), asked.len(), "{front}");
+        for (i, (language, samples)) in asked.iter().zip(&heard).enumerate() {
+            if *samples != core(language.or(load)) {
+                return Err(format!(
+                    "{front}: read {} of an engine loaded in {load:?} asked for render.read_language {language:?} and \
+                     was not in {:?}",
+                    i + 1,
+                    language.or(load).unwrap_or("zh")
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// #1391 AC6: every front end that carries `render.read_language` delivers each of its values to a loaded engine, and a
+/// read that gives none is in the load's language. The one that does not carry it refuses it with its reason. The
+/// front ends are the table's, as in [`every_front_end_carries_every_language`].
+#[test]
+fn every_front_end_carries_every_language_of_a_read() {
+    let cells = cells(TABLE, FRONT_ENDS).unwrap();
+    let mut checked = Vec::new();
+    for front in FRONT_ENDS.iter().map(|f| f.id) {
+        let cell = cells[&(front.to_string(), "render.read_language".to_string())];
+        if let Refused(why) = cell {
+            assert!(
+                !why.is_empty(),
+                "{front}: render.read_language is refused with no reason"
+            );
+            continue;
+        }
+        assert_eq!(cell, Carried, "{front}");
+        let story = |l: Option<&str>| core_speaks(ggtts_load::binding::STORY, l);
+        let heard = match front {
+            "render-story" => delivers_every_read_language(front, &|l, r| render_reads(true, l, r), &story),
+            "render-text" => {
+                delivers_every_read_language(front, &|l, r| render_reads(false, l, r), &core_speaks_one_chunk)
+            }
+            "c-abi" => delivers_every_read_language(front, &c_abi_reads, &story),
+            "python" => delivers_every_read_language(front, &python_reads, &story),
+            "kotlin" => delivers_every_read_language(front, &kotlin_reads, &story),
+            // The app runs on a phone: it hands its render document to the Kotlin binding whole, or it carries nothing.
+            "android" => {
+                let hands_over = code_only(&read(ANDROID_SEAM)).contains(ANDROID_HANDOVER[1]);
+                let reads = |l: Option<&str>, r: &[Option<&str>]| {
+                    let handed: Vec<_> = r.iter().map(|r| r.filter(|_| hands_over)).collect();
+                    kotlin_reads(l, &handed)
+                };
+                delivers_every_read_language(front, &reads, &story)
+            }
+            new => panic!("{new}: render.read_language is Carried and no front end here renders with it"),
+        };
+        heard.unwrap();
+        checked.push(front);
+    }
+    report(&format!(
+        "languages of a read: {} values heard on {}",
+        LANGUAGES.len(),
+        checked.join(", ")
+    ));
+}
+
+/// Planted front ends: one that drops one value, one that takes `cmn` for `zh`, one that swaps two, and one that leaves a
+/// read that gives none in the language of the read before it. Each is caught at the read it gets wrong.
+#[test]
+fn a_front_end_that_loses_the_language_of_a_read_fails() {
+    let core = |l: Option<&str>| core_speaks(ggtts_load::binding::STORY, l);
+    type Loses = fn(&mut Option<String>, Option<&str>) -> Option<String>;
+    let drops: Loses = |_, l| l.filter(|l| *l != "yue").map(String::from);
+    let takes_for_zh: Loses = |_, l| l.map(|l| if l == "cmn" { "zh" } else { l }.into());
+    let swaps: Loses = |_, l| {
+        l.map(|l| {
+            match l {
+                "yue" => "cmn",
+                "cmn" => "yue",
+                l => l,
+            }
+            .into()
+        })
+    };
+    let keeps_the_last: Loses = |last, l| {
+        *last = l.map(String::from).or(last.take());
+        last.clone()
+    };
+    let at = |l: &str| 2 * LANGUAGES.iter().position(|x| *x == l).unwrap() + 1;
+    for (loses, read, asked, want) in [
+        (drops, at("yue"), Some("yue"), "yue"),
+        (takes_for_zh, at("cmn"), Some("cmn"), "cmn"),
+        (swaps, at("yue"), Some("yue"), "yue"),
+        (keeps_the_last, 2, None, "zh"),
+    ] {
+        let reads = |load: Option<&str>, reads: &[Option<&str>]| {
+            let mut last = None;
+            let given: Vec<Option<String>> = reads.iter().map(|r| loses(&mut last, *r)).collect();
+            c_abi_reads(load, &given.iter().map(Option::as_deref).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            delivers_every_read_language("planted", &reads, &core).unwrap_err(),
+            format!(
+                "planted: read {read} of an engine loaded in None asked for render.read_language {asked:?} and was not \
+                 in {want:?}"
+            )
         );
     }
 }

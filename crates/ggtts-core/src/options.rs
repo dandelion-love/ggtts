@@ -760,6 +760,15 @@ pub const TABLE: &[Descriptor] = &[
         ..row("max_read_s", SR, R, seconds(), "null")
     },
     Descriptor {
+        flags: &["--read-language"],
+        help: "The language this read is prompted with, while the model stays loaded. It takes the values of \
+               load.language and wins over it for this read; unset is the language of the load. A language the model \
+               does not have is refused before anything is drawn. A read does not compare the model file with a \
+               release, as a load does, so yue on a file given by path may need load.language yue.",
+        needs: Some("language"),
+        ..row("read_language", SR, R, Kind::Choice(LANGUAGES), "null")
+    },
+    Descriptor {
         flags: &["--max-gap-s"],
         help: "The live plan's first objective (#1003): the longest silence mid-read a plan may leave, in seconds, \
                both at the predicted rate and with steps 1.4 times as long. Holds at marks within their caps are not \
@@ -1342,6 +1351,9 @@ pub struct Render {
     /// The longest a read's audio may be ([`crate::pipeline::RenderOptions::max_read_s`]); unset reads it all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_read_s: Option<f64>,
+    /// The language of this read ([`crate::pipeline::RenderOptions::read_language`]); unset is the load's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_language: Option<String>,
     /// A live plan's start ceiling (#1003); unset is the profile's
     /// [`Objectives::max_first_audio_s`](crate::planning::Objectives::max_first_audio_s).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1408,6 +1420,7 @@ impl Default for Render {
             anchor_out: None,
             max_gap_s: None,
             max_read_s: None,
+            read_language: None,
             max_first_audio_s: None,
             rtf_tie: None,
             measure_timings: false,
@@ -2057,6 +2070,7 @@ impl Options {
             }
             o.max_read_s = Some(cap);
         }
+        o.read_language.clone_from(&r.read_language);
         o.objectives = r.objectives(o.objectives);
         Ok(o)
     }
@@ -2071,7 +2085,7 @@ pub struct Checked {
 }
 
 /// The options of `o` the engine `caps` describes does not support, by schema key, in table order: a non-empty
-/// instruction, steering, a speaker, and a device it does not run on.
+/// instruction, steering, a language for the read, a speaker, and a device it does not run on.
 fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     let mut out = Vec::new();
     // An option's capability key comes from its row, and the engine says whether it has it.
@@ -2087,6 +2101,9 @@ fn lacking(o: &Options, caps: &Capabilities) -> Vec<&'static str> {
     }
     if o.render.steer.is_some() && !has("render.steer") {
         out.push("render.steer");
+    }
+    if o.render.read_language.is_some() && !has("render.read_language") {
+        out.push("render.read_language");
     }
     if o.load.kitten_full_head && !has("load.kitten_full_head") {
         out.push("load.kitten_full_head");
@@ -2344,9 +2361,10 @@ pub fn check(options: &Options, caps: &Capabilities) -> Result<Checked, Refusal>
 
 /// The provenance record of a render with `options` on the engine `info` describes: the engine, backend and parity;
 /// the instruction (when not empty) and the steering record, as the trace header and every report write them; the
-/// seed keys given; the speaker given; `kitten_full_head` when it is on; `sampling`, the Qwen3-TTS sampler settings,
-/// frame cap and language given ([`Load::sampling`]), when any is; the device; the trace level (0 untraced);
-/// and the environment values the engine ignored. A steering file not yet read is recorded by its path.
+/// seed keys given; the language given for the read (`read_language`); the speaker given; `kitten_full_head` when it
+/// is on; `sampling`, the Qwen3-TTS sampler settings, frame cap and language given ([`Load::sampling`]), when any is;
+/// the device; the trace level (0 untraced); and the environment values the engine ignored. A steering file not yet
+/// read is recorded by its path.
 pub fn record(options: &Options, info: &EngineInfo) -> Value {
     let mut m = Map::new();
     m.insert("engine".into(), info.family.clone().into());
@@ -2373,6 +2391,9 @@ pub fn record(options: &Options, info: &EngineInfo) -> Value {
     }
     if let Some(root) = &options.book.seed_root {
         m.insert("seed_root".into(), root.clone().into());
+    }
+    if let Some(language) = &r.read_language {
+        m.insert("read_language".into(), language.clone().into());
     }
     if let Some(speaker) = &options.load.speaker {
         m.insert("speaker".into(), speaker.clone().into());
@@ -2443,9 +2464,10 @@ pub fn record_scheduler(record: &mut Value, ran: &str) {
 /// The fields of a [`record`] that `ggtts-render`'s timing and duration reports and its trace header carry beside the
 /// model files: what the render was asked to do differently. An instrument's inputs take only `instruction` and
 /// `steer` of them.
-pub const REPORTED: [&str; 6] = [
+pub const REPORTED: [&str; 7] = [
     "instruction",
     "steer",
+    "read_language",
     "kitten_full_head",
     "sampling",
     "batches",

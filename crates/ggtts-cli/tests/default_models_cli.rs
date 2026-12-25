@@ -44,6 +44,53 @@ fn a_default_render_offline_with_an_empty_cache_names_each_missing_file_and_its_
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// #1391 AC6: a language the default or a named release lacks is refused from the catalogue, for the load and for the
+/// one read with the same sentence, each under its own option, with an empty cache and no download. A language it has
+/// goes on to the files, which the empty cache then lacks.
+#[test]
+fn a_language_a_release_lacks_is_refused_with_an_empty_cache() {
+    let dir = scratch("language");
+    let (cache, stream) = (dir.join("cache"), dir.join("s.wav"));
+    std::fs::write(&stream, b"an earlier run").unwrap();
+    let run = |args: &[&str]| {
+        let r = Command::new(BIN)
+            .env("GGTTS_CACHE_DIR", &cache)
+            .args(args)
+            .args(["--text", "你好。", "--offline", "--stream"])
+            .arg(&stream)
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(2), "{args:?}");
+        assert!(walk(&cache).is_empty(), "{args:?} left files in the cache");
+        assert_eq!(std::fs::read(&stream).unwrap(), b"an earlier run", "{args:?}");
+        String::from_utf8_lossy(&r.stderr).into_owned()
+    };
+    for (model, name) in [
+        (&[][..], "hk-cantonese-1.7b"),
+        (&["--model", "hk-cantonese-1.7b-q8"], "hk-cantonese-1.7b-q8"),
+        (&["--model", "hk-cantonese-0.6b"], "hk-cantonese-0.6b"),
+    ] {
+        let of_load = run(&[model, &["--language", "cmn"]].concat());
+        let of_read = run(&[model, &["--read-language", "cmn"]].concat());
+        assert!(
+            of_read.contains("render.read_language: cmn (Mandarin) refused: ") && of_read.contains(name),
+            "{of_read}"
+        );
+        assert_eq!(of_read.replace("render.read_language: ", "load.language: "), of_load);
+        for flag in ["--language", "--read-language"] {
+            let on = run(&[model, &[flag, "yue"]].concat());
+            assert!(!on.contains("refused"), "{flag} yue: {on}");
+            let missing = if cfg!(feature = "ggml") {
+                "not in the cache"
+            } else {
+                "no engines"
+            };
+            assert!(on.contains(missing), "{flag} yue: {on}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn models_lists_every_release_with_its_size_licence_and_cache_state() {
     let dir = scratch("models-list");

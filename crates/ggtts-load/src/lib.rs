@@ -154,15 +154,37 @@ pub fn given_for(defaults: &Defaults, by_role: &[(String, PathBuf)]) -> Vec<Opti
 /// Refuses a `load.language` the release `defaults` does not have, from its catalogue entry, before any of its files is
 /// fetched. `given` is [`given_for`]: a load that gives its own talker is checked against that file when it opens.
 pub fn check_language(defaults: &Defaults, given: &[Option<PathBuf>], asked: Option<&str>) -> Result<(), String> {
-    let own_talker = defaults
-        .files
-        .iter()
-        .zip(given)
-        .any(|(p, path)| p.role == "talker" && path.is_some());
-    if own_talker {
+    if own_talker(defaults, given) {
         return Ok(());
     }
     defaults.check_language(asked)
+}
+
+/// [`check_language`] for the read a front end loads the model for: refuses a `render.read_language` the release does
+/// not have, under that option. A front end that keeps its engine for many reads has no read to check here: the loaded
+/// model answers each one.
+pub fn check_read_language(
+    defaults: &Defaults,
+    given: &[Option<PathBuf>],
+    asked: Option<&str>,
+) -> Result<(), ggtts_core::options::Refusal> {
+    if own_talker(defaults, given) {
+        return Ok(());
+    }
+    defaults
+        .check_read_language(asked)
+        .map_err(|message| ggtts_core::options::Refusal {
+            key: "render.read_language".into(),
+            message,
+        })
+}
+
+fn own_talker(defaults: &Defaults, given: &[Option<PathBuf>]) -> bool {
+    defaults
+        .files
+        .iter()
+        .zip(given)
+        .any(|(p, path)| p.role == "talker" && path.is_some())
 }
 
 /// Names each resolved file in `req`, under the option its role is given by in `row`: the talker a release

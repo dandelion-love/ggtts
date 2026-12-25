@@ -332,6 +332,9 @@ pub fn options(engine: &dyn Engine, seed: u64, instruction: Option<&str>) -> Ren
 
 fn render_error(e: RenderError) -> Fail {
     match e {
+        // Only the loaded model knows which languages it has, so this refusal of an option comes from the pipeline and
+        // not from the check before it. It carries its key like the others do.
+        RenderError::Refused(r) if r.key == "render.read_language" => refusal_err(r),
         RenderError::Stopped => (ERR_STOPPED, "render cancelled".into()),
         RenderError::CancelUnsupported => (ERR_ARG, "cancellable generation is unsupported".into()),
         RenderError::Sink(m) if m == STOPPED => (ERR_STOPPED, "the stream callback asked to stop".into()),
@@ -1042,12 +1045,15 @@ fn render_document_inner(
         ggtts_core::pipeline::exact::options(&mut opts);
     }
     let level = o.observe.trace_level.unwrap_or(1);
+    // Creating the trace file empties it, so a read the model refuses for its language gets none, and an earlier read's
+    // trace stays as it was. The render below refuses it, as any other, with its log and its timing events.
+    let taken = ggtts_core::pipeline::begin_read(engine, opts.read_language.as_deref()).is_ok();
     let mut trace = match &o.observe.trace {
-        Some(path) => Some(JsonlEvents::new(
+        Some(path) if taken => Some(JsonlEvents::new(
             std::fs::File::create(path).map_err(|e| arg_err(format!("observe.trace {}: {e}", path.display())))?,
             level,
         )),
-        None => None,
+        _ => None,
     };
     let mut null = NullEvents;
     let events: &mut dyn Events = match trace.as_mut() {

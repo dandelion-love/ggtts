@@ -298,26 +298,61 @@ mod header {
                 ..Default::default()
             })
         };
+        let request = ggtts_core::engine::ChunkRequest {
+            text: "今日天氣好好，我哋去海邊行下。",
+            seed: 3,
+            chunk: 0,
+            draw: 0,
+            instruction: None,
+            steer: None,
+            reference: None,
+        };
         let draw = |language: Option<&str>| {
-            let request = ggtts_core::engine::ChunkRequest {
-                text: "今日天氣好好，我哋去海邊行下。",
-                seed: 3,
-                chunk: 0,
-                draw: 0,
-                instruction: None,
-                steer: None,
-                reference: None,
-            };
             let mut engine = load(language).unwrap();
             engine.generate(&request).unwrap().expect_codes().clone()
         };
         let unset = draw(None);
+        // One loaded engine, read by read. It has not been compared with a release, and a read does not compare it.
+        let mut engine = load(None).unwrap();
+        let mut read = |language: Option<&str>| {
+            engine.read_in(language)?;
+            Ok::<_, String>(engine.generate(&request).unwrap().expect_codes().clone())
+        };
+        assert!(read(None).unwrap() == unset && read(Some("zh")).unwrap() == unset);
+        let english = read(Some("en")).unwrap();
+        assert!(english != unset, "a read in en drew the same tokens");
+        assert!(
+            read(None).unwrap() == unset,
+            "a read in no language was in the one before it"
+        );
+        let why = read(Some("yue")).unwrap_err();
+        assert!(why.contains("a load with load.language yue does"), "{why}");
         assert!(!dir.join("cache").exists(), "no language asked reads no file whole");
         assert!(draw(Some("zh")) == unset, "zh drew other tokens");
         assert!(draw(Some("yue")) == unset, "yue drew other tokens");
         assert!(
             draw(Some("en")) != unset,
             "en drew the same tokens: the check hears no language"
+        );
+        assert!(draw(Some("en")) == english, "a read in en is not a load in en");
+        // The load in yue compared the file. The answer is kept, so a load that asks for nothing has it for its reads.
+        let mut engine = load(None).unwrap();
+        for language in ["yue", "zh"] {
+            engine.read_in(Some(language)).unwrap();
+            assert!(
+                engine.generate(&request).unwrap().expect_codes() == &unset,
+                "{language}"
+            );
+        }
+        let why = engine.read_in(Some("cmn")).unwrap_err();
+        assert!(
+            why.contains("this model (hk-cantonese-") && why.contains("has no Mandarin. Use yue or zh for Cantonese"),
+            "{why}"
+        );
+        engine.read_in(None).unwrap();
+        assert!(
+            engine.generate(&request).unwrap().expect_codes() == &unset,
+            "after a refused read"
         );
         let why = load(Some("cmn")).err().expect("cmn is refused");
         assert!(

@@ -96,3 +96,22 @@ release.
 
 `device_flows.py --flows live-benchmark` runs the profile on a connected phone as an opt-in flow, outside the release
 gate. It writes the report to `live-benchmark.json` and the details view, a page at a time, to `live-details-N.png`.
+
+## Choosing settings for Speak
+
+For device tuning, run the size ladder and read `speed_check.live_tuning` before comparing RTF.
+The 24 reads must cover the same fixture, on one engine, with complete delivery logs.
+This check replays piece arrival times against queued audio. Punctuation already in a piece
+counts as playable time. It cannot detect a silence encoded inside the audio.
+
+A candidate must meet all three playback targets.
+
+- No individual unplanned gap exceeds 0.8 seconds, even on one text.
+- Median total unplanned silence stays within 1 second at each size.
+- First audio arrives within 10 seconds on every read.
+
+A missing or truncated trace cannot qualify a setting. Among passing candidates on the
+same phone, engine, voice and inputs, compare RTF, breaking ties within 5% by earlier
+first audio as in the live planner. Check the existing speed and baseline verdicts too.
+The tuning screen leaves the release bars unchanged. Offline Render timing alone cannot
+qualify Speak settings.

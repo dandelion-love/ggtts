@@ -1411,6 +1411,8 @@ jobs:
           flutter test --no-pub test/read_control_integration_test.dart --plain-name "#1397"
           # The reading language: the list, what is sent and refused, exports, saved reads and their labels (#1391).
           flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
+          # An app update keeps the model that is there, and a newer one is fetched only when asked for (#1428).
+          flutter test --no-pub test/model_update_test.dart test/shared_model_release_update_test.dart test/settings_page_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook
@@ -1490,6 +1492,11 @@ jobs:
           bash scripts/test_android_signing.sh dist/ggtts-v0.0.0-ci-flutter-android.apk
           ls -l dist
           apps/flutter/tool/build_app.sh linux
+      - name: Check the reader's languages against the packaged Linux library
+        if: matrix.platform == 'linux-android'
+        working-directory: apps/flutter
+        shell: bash
+        run: GGTTS_TEST_LIB="$PWD/native/linux-x64/libggtts_ffi.so" flutter test --no-pub test/read_language_native_test.dart test/model_update_native_test.dart
       - name: Build the release's Windows app
         if: matrix.platform == 'windows'
         shell: pwsh

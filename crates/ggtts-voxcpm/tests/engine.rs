@@ -276,9 +276,8 @@ fn the_flow_and_the_temperature_change_the_draw_and_guidance_off_halves_the_work
             (latents(&g).frames.clone(), times)
         };
         let (base, times) = draw(quick());
-        // Three patches of two steps, each asked with and without the steering; the encoder and the language
-        // models run between patches.
-        assert_eq!(calls(&times), [1, 12, 2, 2, 0, 0, 0, 0]);
+        // The first interval is idle; each patch evaluates two rows.
+        assert_eq!(calls(&times), [1, 6, 2, 2, 0, 0, 0, 0]);
         let names: Vec<&str> = times.components().iter().map(|c| c.name).collect();
         assert_eq!(names, COMPONENTS);
 
@@ -287,13 +286,17 @@ fn the_flow_and_the_temperature_change_the_draw_and_guidance_off_halves_the_work
             ..quick()
         });
         assert_ne!(steps, base);
-        assert_eq!(calls(&times)[1], 18);
+        assert_eq!(calls(&times)[1], 12);
         let (unguided, times) = draw(Settings {
             flow_guidance: Some(1.0),
             ..quick()
         });
         assert_ne!(unguided, base);
-        assert_eq!(calls(&times)[1], 6, "guidance 1 asks once a step");
+        assert_eq!(
+            calls(&times)[1],
+            3,
+            "guidance 1 asks for one estimator row per active step"
+        );
         let (cooler, _) = draw(Settings {
             temperature: Some(0.5),
             ..quick()
@@ -307,6 +310,46 @@ fn the_flow_and_the_temperature_change_the_draw_and_guidance_off_halves_the_work
         });
         assert_eq!(named, base);
     }
+}
+
+#[test]
+fn a_batch_sums_estimator_rows_across_every_live_draw() {
+    for (steps, guidance, per_patch) in [(5, 1.0, 4), (5, 2.0, 8), (10, 1.0, 9), (10, 2.0, 18)] {
+        let mut e = open(
+            Version::Two,
+            Settings {
+                flow_steps: Some(steps),
+                flow_guidance: Some(guidance),
+                max_frames: Some(4),
+                ..Settings::default()
+            },
+        );
+        let generator = e.split().unwrap().generator;
+        let requests = [req(TEXT, 1), req(TEXT, 2), req(TEXT, 3), req(TEXT, 4), req(TEXT, 5)];
+        let result = generator
+            .generate_batch(&requests, None, &mut |_, _| {}, &mut |_, _| {})
+            .unwrap();
+        let CancelOutcome::Completed(draws) = result else {
+            panic!("batch cancelled")
+        };
+        assert_eq!(draws.len(), requests.len());
+        let patches: usize = draws.iter().map(|draw| latents(draw).n_frames() / 2).sum();
+        assert_eq!(patches, 10);
+        let times = generator.take_component_times().unwrap();
+        assert_eq!(calls(&times)[1], patches as u64 * per_patch);
+    }
+}
+
+#[test]
+fn one_step_is_refused_before_opening_a_model() {
+    let settings = Settings {
+        flow_steps: Some(1),
+        ..Settings::default()
+    };
+    let error = VoxCpm::open(std::path::Path::new("missing.gguf"), 1, settings)
+        .err()
+        .expect("one step must be refused");
+    assert!(error.contains("load.flow_steps 1"), "{error}");
 }
 
 #[test]

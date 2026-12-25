@@ -8,7 +8,7 @@ Use the same VoxCPM2 F16 or F32 GGUF for both commands. The export refuses quant
 
 ```sh
 cargo build --offline --release -p ggtts-voxcpm --features ggml --example voxcpm_flow_trace
-target/release/examples/voxcpm_flow_trace MODEL.gguf 'ä½ å¥½ã€‚' trace.f32 --seed 20261218 --threads 4 --max-calls 27
+target/release/examples/voxcpm_flow_trace MODEL.gguf '你好。' trace.f32 --seed 20261218 --threads 4 --max-calls 27
 python scripts/litert/voxcpm_flow_export.py MODEL.gguf flow.tflite --rows 1 --check trace.f32
 python scripts/litert/voxcpm_flow_parity.py flow.tflite trace.f32 --solve
 python scripts/litert/voxcpm_flow_parity.py flow.tflite trace.f32 --plant

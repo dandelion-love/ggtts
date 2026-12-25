@@ -6,6 +6,7 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/main.dart' show isMissingCachedModel;
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/model_update.dart';
+import 'package:ggtts_app/read_options.dart' show modelEnginesOf;
 
 import 'configure_native_test.dart' show builtLibrary;
 
@@ -46,8 +47,15 @@ void main() {
   test('a load without its files is refused as the app expects', () {
     final cache = Directory.systemTemp.createTempSync('ggtts-empty-');
     addTearDown(() => cache.deleteSync(recursive: true));
-    for (final model in parseModelCatalog(native.modelCatalog())) {
-      if (model.requiresVoice) continue;
+    final built = modelEnginesOf(native.optionsSchema());
+    final models = [
+      for (final model in parseModelCatalog(native.modelCatalog()))
+        if (!model.requiresVoice && built.contains(model.engine)) model,
+    ];
+    if (models.isEmpty) {
+      markTestSkipped('this library is built without the ggml feature');
+    }
+    for (final model in models) {
       expect(
         () => native.load({
           'load': {

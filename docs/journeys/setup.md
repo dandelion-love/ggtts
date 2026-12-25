@@ -64,7 +64,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Choose a published model | — | [Choose a published model](setup.feature#L4) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L426) — Injected catalog and settings. | — |
-| See that a newer version is available | — | [See that a newer version is available](setup.feature#L10) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1135) — Widget test with a catalog of two versions. | — |
+| See that a newer version is available | — | [See that a newer version is available](setup.feature#L10) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1136) — Widget test with a catalog of two versions. | — |
 | Update the model | — | [Update the model](setup.feature#L17) | [Flutter](../../apps/flutter/test/model_update_test.dart#L205) — App test with stand-in Android channels and small files. No real download or phone. | — |
 | Go on after an update that did not finish | — | [Go on after an update that did not finish](setup.feature#L24) | [Source](../../apps/flutter/test/model_update_test.dart#L273) — One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels. | — |
 | Grant a folder and download | — | [Grant a folder and download](setup.feature#L30) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1201) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | — |

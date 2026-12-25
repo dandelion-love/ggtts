@@ -17,17 +17,19 @@ where, how large, and where it will be stored, and it reports progress every 5 s
 
 | Role | File | Size | sha256 | Licence |
 |---|---|---|---|---|
-| talker | `qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf` | 1,298,869,472 bytes | `90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f` | Apache-2.0 |
+| talker | `qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf` | 1,298,869,504 bytes | `132d0566167ce5b2a9ac8244e41d86417010f2b078645e8b9499a25abbd6b011` | Apache-2.0 |
 | codec | `qwen-tokenizer-12hz-q8_0.gguf` | 291,150,624 bytes | `7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824` | Apache-2.0 |
 
 On Android builds with LiteRT, the default codec also has an optional GPU decoder: `qwen-codec-12hz-litert-b16-fp16-gpufix1.tflite` (228,517,136 bytes, SHA-256 `93c15b08ce9d5e2ceb4e758bf99415c5e79a5742160cd95b3dcb873df5e82fd4`), pinned at model-repository commit `46aace71d818069217c76d1dd5232554013fc53d`. It carries context across 16-frame blocks. It is downloaded and checked separately; if unavailable the app can use the ggml codec. Explicit decoder files still take precedence.
 
 Both come from [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
-fetched by the exact commit `3fc8293176c9208354759510817cfccc161dabbb` so the files cannot change under a pinned
-hash. The talker is the v0.0.5 release's 4-bit talker: the q8_0 talker with its transformer blocks' linear weights
-requantized to Q4_0 (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`), heads, embeddings and norms as released. It
-generates about 1.45x faster on a desktop CPU than the q8_0 talker and was judged not worse in a blind listen. The
-q8_0 talker stays available as the named model `hk-cantonese-1.7b-q8`. "Latest" means the newest release this build of ggtts knows about; a newer release
+fetched by an exact commit so the files cannot change under a pinned hash: the talker at
+`17283d54d7b3f454f1f61c77d3d5c2a5ea966a08` and the codec, which is the same file in every 1.7B release, at
+`3fc8293176c9208354759510817cfccc161dabbb`. The talker is the v0.0.6 release's 4-bit talker: the q8_0 talker with its
+transformer blocks' linear weights requantized to Q4_0 (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`), heads,
+embeddings and norms as released. The same requantized talker of v0.0.5 generates about 1.45x faster on a desktop CPU
+than its q8_0 talker and was judged not worse in a blind listen. The q8_0 talker stays available as the named model
+`hk-cantonese-1.7b-q8`. "Latest" means the newest release this build of ggtts knows about; a newer release
 arrives with a new ggtts. The table is `ggtts_models::QWEN3_TTS` in `crates/ggtts-models`.
 
 **Licences of the files ggtts can fetch.** The repository's card gives the licence of the weights as "Apache-2.0,
@@ -36,6 +38,35 @@ of `Qwen/Qwen3-TTS-Tokenizer-12Hz` (Apache-2.0). The card also says the voice is
 contributor's, dedicated under CC-0, and sets out responsible-use terms (the voice is a real person's: no
 impersonation, and label synthetic audio); read the card before using the voice. These licences are the models',
 not this repository's.
+
+## Moving from v0.0.5 to v0.0.6
+
+The default model, `hk-cantonese-1.7b`, is now v0.0.6, and `hk-cantonese-1.7b-q8` is its 8-bit talker. v0.0.6 also reads
+Mandarin: ask for it with `--language cmn`, or with `--read-language cmn` for one read. Nothing else in it changed, so
+its Cantonese and its speed are the same as before. The
+[model card](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF) says how its languages were checked.
+
+**What is downloaded.** Only the new talker: 1.30 GB, or 2.04 GB for the 8-bit one. The codec and its LiteRT export are
+the same files, so ggtts uses the copies it has. `ggtts-render` and Python download the talker the next time you use the
+default model or its name. The C and Kotlin bindings download it only when your program allows downloads.
+
+**To stay on v0.0.5**, name it. Its files are used from the cache as they are.
+
+```bash
+ggtts-render --model hk-cantonese-1.7b-v0.0.5 --text "我哋聽日一齊去海邊睇日落。" --out x.flac
+```
+
+The 8-bit talker of v0.0.5 is `hk-cantonese-1.7b-v0.0.5-q8`. In an options document and in the bindings, give the same
+name as `load.model`, or as the model argument.
+
+**Without a network**, `hk-cantonese-1.7b` is refused when only v0.0.5 is in the cache. The message names
+`hk-cantonese-1.7b-v0.0.5`, which you can load at once.
+
+**The old file stays.** ggtts does not delete v0.0.5's talker. To free its 1.30 GB, delete the folder
+`models/90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f` in the cache. "Where the cache is", below, says
+where to find it.
+
+A steering vector made for v0.0.5 works on v0.0.6 in the same way, because the layers it acts on are the same.
 
 ## File roles: what each engine is loaded from
 
@@ -97,8 +128,10 @@ ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日
 
 | Name | Engine | Files | Size | Licence | Default |
 |---|---|---|---|---|---|
-| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
-| `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.5 8-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf`, sha256 `4eb27e5a…9227041`, at commit `e6a82329…`) and the same codec | 2.33 GB | Apache-2.0 | no |
+| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.6, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
+| `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.6 8-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf`, 2,042,834,176 bytes, sha256 `4f79ab9a…777f8407`, at commit `17283d54…`) and the same codec | 2.33 GB | Apache-2.0 | no |
+| `hk-cantonese-1.7b-v0.0.5` | qwen3-tts | the v0.0.5 4-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf`, 1,298,869,472 bytes, sha256 `90ab4088…8c4b762f`, at commit `3fc82931…`) and the same codec: [the default before v0.0.6](#moving-from-v005-to-v006) | 1.59 GB | Apache-2.0 | no |
+| `hk-cantonese-1.7b-v0.0.5-q8` | qwen3-tts | the v0.0.5 8-bit talker (`qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf`, 2,042,834,144 bytes, sha256 `4eb27e5a…f9227041`, at commit `e6a82329…`) and the same codec | 2.33 GB | Apache-2.0 | no |
 | `hk-cantonese-0.6b` | qwen3-tts | the 0.6B v0.0.1 talker and the same codec | 1.26 GB | Apache-2.0 | no |
 | `hk-cantonese-kitten-tq1` | kitten-tts-2 | [Cantonese LM and S3Gen decoder](../crates/ggtts-kitten/README.md), plus a separately prepared voice JSON | 2.34 GB before voice | Stellon Labs Community License (LM), MIT (decoder) | no |
 | `voxcpm2-2b-q4k` | voxcpm | VoxCPM2 (2B), 4-bit, one file: `voxcpm2-q4_k.gguf` of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit `7a16c13b…`, sha256 `2cadf3a2…6eb4f15b` | 1.52 GB | Apache-2.0 | yes, for `--engine voxcpm` |
@@ -144,7 +177,8 @@ and its temporary file is deleted.
 
 **Offline.** `--offline` never downloads. A default file that is not already in the cache is then an error that
 names the file and its URL, so it can be fetched by other means and placed in the cache, or given with
-`--model`/`--codec`.
+`--model`/`--codec`. If the cache holds the release that one updates, the error names that release too, because it can
+be loaded now.
 
 **What the reports record.** Every render prints one line per model file at the default log level, with its role,
 path, sha256 and `cache` or `path`. Every report the render writes carries the same `models` list (role, path,

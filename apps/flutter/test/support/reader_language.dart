@@ -42,8 +42,10 @@ PublishedModel _release(String id, {Map<String, Object?>? languages}) =>
     );
 
 final releases = [
-  _release('hk-cantonese-1.7b', languages: released),
-  _release('hk-cantonese-1.7b-q8', languages: released),
+  _release('hk-cantonese-1.7b', languages: releasedWithMandarin),
+  _release('hk-cantonese-1.7b-q8', languages: releasedWithMandarin),
+  _release('hk-cantonese-1.7b-v0.0.5', languages: released),
+  _release('hk-cantonese-1.7b-v0.0.5-q8', languages: released),
   _release('hk-cantonese-0.6b', languages: released),
   _release('hk-cantonese-kitten-tq1', languages: speaksOne),
   _release('voxcpm2-2b-q4k', languages: speaksOne),

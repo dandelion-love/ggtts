@@ -73,10 +73,32 @@ final released = <String, Object?>{
   'languages_defect': null,
 };
 
+/// The 1.7B from v0.0.6 on, which has a row for Mandarin as well.
+final releasedWithMandarin = <String, Object?>{
+  'languages': [
+    ...released['languages'] as List,
+    _row('cmn', 2087, 'mandarin'),
+  ],
+  'languages_missing': _none([]),
+  'languages_unchecked': _none([]),
+  'languages_defect': null,
+};
+
 /// The same file, before the engine has compared it with the release.
 final releasedUnchecked = <String, Object?>{
   'languages': [_row('zh', 2055, 'chinese', isDefault: true), ..._others],
   'languages_missing': _none(['cmn']),
+  'languages_unchecked': _none(['yue']),
+  'languages_defect': null,
+};
+
+/// The 1.7B from v0.0.6 on, before the engine has compared it.
+final withMandarinUnchecked = <String, Object?>{
+  'languages': [
+    ...releasedUnchecked['languages'] as List,
+    _row('cmn', 2087, 'mandarin'),
+  ],
+  'languages_missing': _none([]),
   'languages_unchecked': _none(['yue']),
   'languages_defect': null,
 };

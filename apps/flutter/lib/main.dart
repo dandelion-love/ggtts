@@ -49,6 +49,7 @@ import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
 import 'model_catalog.dart';
+import 'model_update.dart';
 import 'licence_page.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
@@ -1585,10 +1586,18 @@ class _SharedFolderCancelled implements Exception {
 }
 
 class SharedModelUnavailable implements Exception {
-  const SharedModelUnavailable(this.tree, this.model, this.cause);
+  const SharedModelUnavailable(
+    this.tree,
+    this.model,
+    this.cause, {
+    this.alsoTried,
+  });
   final Uri tree;
   final String model;
   final Object cause;
+
+  /// The other release of the same name, whose files did not open either.
+  final String? alsoTried;
   @override
   String toString() => 'Shared model files could not be opened: $cause';
 }
@@ -1634,6 +1643,7 @@ class ReadPage extends StatefulWidget {
     this.followHandoffOverride,
     this.followRecoveryOverride,
     this.sharedDocumentOverride,
+    this.sharedInstallForTesting = false,
     this.sharedFolderPicker,
     this.sharedInventoryStore,
     this.loadCatalogOverride,
@@ -1695,6 +1705,11 @@ class ReadPage extends StatefulWidget {
   @visibleForTesting
   final Future<Map<String, Object?>> Function(Map<String, Object?>, bool)?
   sharedDocumentOverride;
+
+  /// Keeps the published models in a shared folder as on Android, on any
+  /// platform: the test answers the platform's channels.
+  @visibleForTesting
+  final bool sharedInstallForTesting;
   @visibleForTesting
   final Future<Uri?> Function()? sharedFolderPicker;
   @visibleForTesting
@@ -1776,10 +1791,11 @@ class ReadPage extends StatefulWidget {
 
 /// Recognize the resolver's current missing-cache diagnostic, not arbitrary
 /// offline failures. A changed native diagnostic fails closed and remains visible.
+/// It may first name the older release that is in the cache (#1428).
 bool isMissingCachedModel(Object error) {
   final message = error.toString();
   final pattern = RegExp(
-    r'^(?:Bad state: )*(?:ggtts error -3: )?(?:[a-zA-Z][a-zA-Z0-9_-]* [^;\r\n]+ is not in the cache \([^\r\n]*?\) and offline mode does not download it from https://[^\s;]+)(?:; [a-zA-Z][a-zA-Z0-9_-]* [^;\r\n]+ is not in the cache \([^\r\n]*?\) and offline mode does not download it from https://[^\s;]+)*(?: \(downloading is off: set load\.offline to false to allow it\))?$',
+    r'^(?:Bad state: )*(?:ggtts error -3: )?(?:[a-zA-Z0-9][a-zA-Z0-9._-]* is in the cache and can be loaded now; [a-zA-Z0-9][a-zA-Z0-9._-]* needs a download: )?(?:[a-zA-Z][a-zA-Z0-9_-]* [^;\r\n]+ is not in the cache \([^\r\n]*?\) and offline mode does not download it from https://[^\s;]+)(?:; [a-zA-Z][a-zA-Z0-9_-]* [^;\r\n]+ is not in the cache \([^\r\n]*?\) and offline mode does not download it from https://[^\s;]+)*(?: \(downloading is off: set load\.offline to false to allow it\))?$',
   );
   return pattern.hasMatch(message);
 }
@@ -1873,6 +1889,8 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerPrepareNetwork,
   "Downloading model…" => text.readerDownloadingModel,
   "Model preparation stopped." => text.readerPrepareStopped,
+  "The model was not updated. Your current model is still in use." =>
+    text.readerModelNotUpdated,
   "Model download interrupted." => text.readerDownloadInterruptedStatus,
   "Setting up for this device…" => text.readerSettingUpDevice,
   "Model ready." => text.readerReady,
@@ -2252,6 +2270,7 @@ class _ReadPageState extends State<ReadPage>
       if (ui['player_collapsed'] == true) _playerCollapsed = true;
       _languageChoice = storedReadLanguage(ui[readLanguagePreference]);
       _languageKnown = true;
+      _kept = storedReleases(ui[keptReleasesPreference]);
     });
   }
 
@@ -2287,6 +2306,7 @@ class _ReadPageState extends State<ReadPage>
     schema: _schema,
     capabilities: _caps,
     published: _selectedPublishedModel?.languages,
+    newer: newerRelease(_selectedPublishedModel, _catalog)?.languages,
     saved: savedLoadLanguage(_settings),
     choice: _languageChoice,
   );
@@ -2360,7 +2380,7 @@ class _ReadPageState extends State<ReadPage>
           onReadAnyway: () {
             setState(() {
               _error = null;
-              _languageWaived = (model: _pinModel);
+              _languageWaived = (model: _modelInUse);
             });
             _languageRefusal!.again();
           },
@@ -2601,14 +2621,20 @@ class _ReadPageState extends State<ReadPage>
     return text.isEmpty ? null : text;
   }
 
-  /// The model a pin belongs to: the catalog release, or the files' path.
-  String? get _pinModel {
+  /// The model in use: the catalog release, or the files' path.
+  String? get _modelInUse {
     final published = _selectedPublishedModel?.id;
     if (published != null) return published;
     final load = _settings['load'];
     final model = load is Map ? load['model'] : null;
     return model is String && model.isNotEmpty ? model : null;
   }
+
+  /// The model a pin belongs to. A release and the one it updates have the same
+  /// voices, so a pin belongs to both. It is kept under the newer one's name,
+  /// which was the older one's when it was made (#1428).
+  String? get _pinModel =>
+      newerRelease(_selectedPublishedModel, _catalog)?.id ?? _modelInUse;
 
   Future<void> _loadPins() async {
     try {
@@ -2947,7 +2973,40 @@ class _ReadPageState extends State<ReadPage>
   bool _followingGeneration = false;
   bool _followingHandoff = false;
   bool _followObservationFresh = false;
-  Map<String, Object?> _settings = {};
+
+  /// The settings as they are stored.
+  Map<String, Object?> _saved = {};
+
+  /// The releases that were installed under a name which has moved to a newer
+  /// one, by that name (#1428). The person goes on with those files until they
+  /// take the update, and their stored settings stay as they are.
+  Map<String, String> _kept = const {};
+
+  /// The older release in use where the settings name the newer.
+  ReleaseStandIn? _standIn;
+
+  /// The release the person asked for by choosing it now: it alone is prepared,
+  /// with no older one in its place, until it has loaded or its update ended.
+  String? _wanted;
+
+  /// What [_kept] says of the release being prepared once it has loaded: the
+  /// name, and the older release it goes on with or null.
+  (String, String?)? _toKeep;
+
+  /// The interrupted download was an update: Resume goes on with it.
+  bool _updateInterrupted = false;
+
+  /// The settings in use: the stored ones, with the older release's name where
+  /// it stands in.
+  Map<String, Object?> get _settings {
+    final older = _standIn?.older;
+    return older == null ||
+            selectedPublishedModel(_saved, _catalog)?.id != _standIn!.newer ||
+            !_catalog.any((model) => model.id == older)
+        ? _saved
+        : withModel(_saved, older);
+  }
+
   bool _settingsKnown = false;
   List<PublishedModel> _catalog = legacyModels;
   SavedReads? _library;
@@ -4009,7 +4068,6 @@ class _ReadPageState extends State<ReadPage>
   }) async {
     final load = document['load'] as Map;
     final selected = load['model'];
-    final engine = load['engine'];
     final fetchOptional = _fetchDecoder;
     _fetchDecoder = false;
     if (load['codec'] != null ||
@@ -4018,18 +4076,10 @@ class _ReadPageState extends State<ReadPage>
             !readsAsModelName(selected))) {
       return document;
     }
-    final models = await loadPublishedModels();
-    final matches = models.where(
-      (model) =>
-          (selected == null || selected == ''
-              ? model.isDefault
-              : model.id == selected) &&
-          (engine == null || engine == 'auto' || engine == model.engine),
-    );
-    if (matches.isEmpty) return document;
-    final model = matches.first;
-    if (!model.requiresVoice && load['voice'] != null) return document;
-    if (model.files == null || model.files!.isEmpty) {
+    final models = await (widget.loadCatalogOverride ?? loadPublishedModels)();
+    final named = selectedPublishedModel(document, models);
+    if (named == null) return document;
+    if (named.files == null || named.files!.isEmpty) {
       throw const PublishedModelFilesUnavailable();
     }
     // The library fetches nothing here (offline): the app installs the
@@ -4038,7 +4088,7 @@ class _ReadPageState extends State<ReadPage>
     _reconfigure = false;
     // Only a release with a device-specific file has a profile to pick
     // (#1301): read from its catalog, not its engine.
-    final profile = model.files!.any((file) => file.optional)
+    final profile = named.files!.any((file) => file.optional)
         ? await _configureDevice(load, offline: true, again: reconfigure)
         : null;
     final store = await _sharedInventoryStore();
@@ -4052,7 +4102,129 @@ class _ReadPageState extends State<ReadPage>
       await store.save(inventory);
     }
     if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
-    final installTree = tree;
+    final folder = tree;
+    final settled = inventory.settleReleases(models);
+    if (!identical(settled, inventory)) {
+      await store.save(inventory = settled);
+    }
+    // The files that are there decide which release the name means (#1428). With
+    // both, it is the one the person had, until they take the update.
+    final kept = models
+        .where((model) => model.id == _kept[named.id])
+        .firstOrNull;
+    final older = kept ?? olderRelease(named, models);
+    final order = [
+      if (kept != null && _wanted != named.id) kept,
+      named,
+      if (kept == null && older != null && _wanted != named.id) older,
+    ];
+    bool installed(PublishedModel model) =>
+        inventory.documentsFor(folder, model) != null;
+    final plan = SharedInstallPlan(
+      profile,
+      load,
+      update: _wanted == named.id && older != null && installed(older),
+    );
+    var releases = order.where(installed).toList();
+    if (releases.isEmpty || fetchOptional) {
+      setState(() => _status = 'Checking existing model files…');
+    }
+    for (final release in releases.isEmpty ? order : releases.take(1)) {
+      final other = release == named
+          ? older ?? newerRelease(named, models)
+          : named;
+      if (other != null && !installed(release)) {
+        final shared = inventory.shareFiles(folder, release, other);
+        if (!identical(shared, inventory)) {
+          await store.save(inventory = shared);
+        }
+      }
+      try {
+        inventory = await recoverSharedModel(
+          store: store,
+          inventory: inventory,
+          tree: folder,
+          model: release,
+          plan: plan,
+          fetchOptional: fetchOptional && !reconfigure,
+          stopped: () => _prepareStopped || !mounted,
+        );
+      } on ModelTransferCancelled {
+        rethrow;
+      } catch (error) {
+        throw SharedModelUnavailable(folder, release.id, error);
+      }
+      if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
+      if (releases.isEmpty && installed(release)) releases = [release];
+      if (releases.isNotEmpty) break;
+    }
+    // An installation that was not finished goes on with the talker it has.
+    // Without one, it is the named release that is downloaded.
+    if (releases.isEmpty) {
+      releases = [
+        order.firstWhere(
+          (model) => !inventory
+              .missingFilesFor(folder, model)
+              .any((file) => file.role == 'talker'),
+          orElse: () => named,
+        ),
+      ];
+    }
+    SharedModelUnavailable? unavailable;
+    for (final release in releases) {
+      if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
+      final standIn = release == named ? null : release.id;
+      setState(
+        () => _standIn = standIn == null
+            ? null
+            : (newer: named.id, older: standIn),
+      );
+      try {
+        final bound = await _openSharedRelease(
+          release == named ? document : withModel(document, release.id),
+          release,
+          store: store,
+          inventory: inventory,
+          tree: folder,
+          plan: plan,
+          fetchOptional: fetchOptional,
+          reconfigure: reconfigure,
+          offline: offline,
+          adopt: adopt,
+        );
+        // One used because the other's files did not open is no choice: the
+        // next start tries the other first again.
+        if (unavailable == null) _toKeep = (named.id, standIn);
+        return bound;
+      } on SharedModelUnavailable catch (error) {
+        unavailable = unavailable == null
+            ? error
+            : SharedModelUnavailable(
+                folder,
+                unavailable.model,
+                unavailable.cause,
+                alsoTried: error.model,
+              );
+      }
+    }
+    throw unavailable!;
+  }
+
+  /// Installs what [model] still needs in [tree], opens its files there and
+  /// binds them to [document], which names it.
+  Future<Map<String, Object?>> _openSharedRelease(
+    Map<String, Object?> document,
+    PublishedModel model, {
+    required SharedModelInventoryStore store,
+    required SharedModelInventory inventory,
+    required Uri tree,
+    required SharedInstallPlan plan,
+    required bool fetchOptional,
+    required bool reconfigure,
+    required bool offline,
+    required void Function(Future<void> Function()) adopt,
+  }) async {
+    final load = document['load'] as Map, profile = plan.profile;
     // Capture the recovery target before install can record a replacement.
     final decoderFiles = model.files!.where(
       (file) => file.role == 'codec_litert',
@@ -4060,26 +4232,6 @@ class _ReadPageState extends State<ReadPage>
     _cleanupDecoder = decoderFiles.length == 1
         ? (store, tree, model, decoderFiles.single)
         : null;
-    final plan = SharedInstallPlan(profile, load);
-    if (inventory.documentsFor(tree, model) == null || fetchOptional) {
-      setState(() => _status = 'Checking existing model files…');
-    }
-    try {
-      inventory = await recoverSharedModel(
-        store: store,
-        inventory: inventory,
-        tree: tree,
-        model: model,
-        plan: plan,
-        fetchOptional: fetchOptional && !reconfigure,
-        stopped: () => _prepareStopped || !mounted,
-      );
-    } on ModelTransferCancelled {
-      rethrow;
-    } catch (error) {
-      throw SharedModelUnavailable(tree, model.id, error);
-    }
-    if (_prepareStopped || !mounted) throw const ModelTransferCancelled();
     final done = await installForProfile(
       inventory: inventory,
       tree: tree,
@@ -4088,7 +4240,7 @@ class _ReadPageState extends State<ReadPage>
       fetchOptional: fetchOptional,
       reconfigure: reconfigure,
       offline: offline,
-      freeBytes: () => const DeviceRoom().freeStorage(installTree),
+      freeBytes: () => const DeviceRoom().freeStorage(tree),
       install: (wants) {
         final cancellation = _modelTransferCancellation =
             ModelTransferCancellation();
@@ -4104,7 +4256,7 @@ class _ReadPageState extends State<ReadPage>
           (notify) => installSharedModel(
             store: store,
             inventory: inventory,
-            tree: installTree,
+            tree: tree,
             model: model,
             cancellation: cancellation,
             wants: wants,
@@ -4296,6 +4448,67 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  Future<Map<String, Object?>> _bindShared(
+    Map<String, Object?> document, {
+    required bool offline,
+  }) => widget.sharedDocumentOverride == null
+      ? _bindAndroidDocuments(document, offline: offline)
+      : widget.sharedDocumentOverride!(document, offline);
+
+  /// [_settings] for the release in use, or for [release].
+  Map<String, Object?> _settingsFor(PublishedModel? release) =>
+      release == null ? _settings : withModel(_saved, release.id);
+
+  /// Releases the reader's model, which closes its files, and opens them again
+  /// for the next load: an export's or the reader's own. With [release], those
+  /// of that one.
+  Future<void> _reopenShared(String? cache, [PublishedModel? release]) async {
+    await _resident.invalidate();
+    if (!mounted) return;
+    final standIn = _standIn, wanted = _wanted;
+    final settings = _settingsFor(release);
+    _sharedModelLoad = null;
+    _sharedModelPins = null;
+    _prepareStopped = false;
+    // These files, and no others in their place.
+    _wanted = selectedPublishedModel(settings, _catalog)?.id;
+    try {
+      _sharedModelLoad = await _bindShared(
+        composeLoadDocument(settings, cache, offline: true),
+        offline: true,
+      );
+      _sharedModelPins = _boundSharedPins;
+    } finally {
+      _standIn = standIn;
+      _wanted = wanted;
+    }
+  }
+
+  /// The other release of the model in use, where it rendered what is kept in
+  /// [work], a book's work folder, and may still be here (#1428). A book begun
+  /// with one release goes on with it.
+  Future<PublishedModel?> _releaseThatBegan(String work) async {
+    final current = _selectedPublishedModel;
+    final other =
+        olderRelease(current, _catalog) ?? newerRelease(current, _catalog);
+    if (other == null || (_sharedInstall && _sharedModelLoad == null)) {
+      return null;
+    }
+    final talker = await bookTalker(work);
+    if (talker == null ||
+        !other.files!.any(
+          (file) => file.role == 'talker' && file.sha256 == talker,
+        )) {
+      return null;
+    }
+    if (!_sharedInstall) return other;
+    final inventory = await (await _sharedInventoryStore()).load();
+    final tree = inventory.preferredTree;
+    return tree == null || inventory.documentsFor(tree, other) == null
+        ? null
+        : other;
+  }
+
   Future<Map<String, Object?>> _bindAndroidDocuments(
     Map<String, Object?> document, {
     required bool offline,
@@ -4419,6 +4632,7 @@ class _ReadPageState extends State<ReadPage>
   /// models), where the app fetches a release's files itself.
   bool get _sharedInstall =>
       widget.sharedDocumentOverride != null ||
+      widget.sharedInstallForTesting ||
       (Platform.isAndroid &&
           widget.prepare == null &&
           widget.prepareWithProgress == null);
@@ -4465,6 +4679,148 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
+  /// Notes which release [newer]'s name goes on with here (#1428).
+  void _keepRelease(String newer, String? older) {
+    if (_kept[newer] == older) return;
+    _kept = {
+      for (final entry in _kept.entries)
+        if (entry.key != newer) entry.key: entry.value,
+      newer: ?older,
+    };
+    // A failed save leaves it for this session only.
+    _readerUi!
+        .update({keptReleasesPreference: _kept})
+        .catchError((Object _) {});
+  }
+
+  /// Loads the model of [document] off a shared folder, and answers with the
+  /// document it was loaded by.
+  ///
+  /// There the engine finds a release's files itself, so whether they are there
+  /// is learnt by asking it. A name that has moved to a newer release goes on
+  /// with the older one where only that is in the cache, or where the person had
+  /// it already (#1428). Nothing is downloaded but the release that is named.
+  Future<(Map<String, Object?>, Map<String, Object?>)> _loadRelease(
+    Map<String, Object?> document,
+    void Function(String) onProgress, {
+    required bool offline,
+  }) async {
+    var named = selectedPublishedModel(document, _catalog);
+    // Null when its files are not in the cache.
+    Future<(Map<String, Object?>, Map<String, Object?>)?> inPlace(
+      String older,
+    ) async {
+      final newer = named!.id;
+      final asked = withModel(document, older);
+      (asked['load'] as Map)['offline'] = true;
+      setState(() => _standIn = (newer: newer, older: older));
+      try {
+        final loaded = await _loadDocument(asked, onProgress);
+        _toKeep = (newer, older);
+        return (asked, loaded);
+      } catch (error) {
+        if (!isMissingCachedModel(error)) rethrow;
+        if (_prepareStopped || !mounted) rethrow;
+        setState(() => _standIn = null);
+        return null;
+      }
+    }
+
+    final wanted = _wanted != null && _wanted == named?.id;
+    final kept = wanted ? null : _kept[named?.id];
+    if (kept != null && _catalog.any((model) => model.id == kept)) {
+      final loaded = await inPlace(kept);
+      if (loaded != null) return loaded;
+    }
+    try {
+      final loaded = await _loadDocument(document, onProgress);
+      if (named != null) _toKeep = (named.id, null);
+      return (document, loaded);
+    } catch (error) {
+      if (!offline || wanted || !isMissingCachedModel(error)) rethrow;
+      await _catalogLoad;
+      if (_prepareStopped || !mounted) rethrow;
+      named = selectedPublishedModel(document, _catalog);
+      final older = olderRelease(named, _catalog)?.id;
+      final loaded = older == null || older == kept
+          ? null
+          : await inPlace(older);
+      if (loaded != null) return loaded;
+      rethrow;
+    }
+  }
+
+  Future<Map<String, Object?>> _loadDocument(
+    Map<String, Object?> document,
+    void Function(String) onProgress,
+  ) async {
+    if (widget.prepare != null) return widget.prepare!(document);
+    _prepareCancellation?.close();
+    _prepareCancellation = null;
+    if (widget.prepareWithProgress != null) {
+      if (widget.createPrepareCancellation != null) {
+        _prepareCancellation = widget.createPrepareCancellation!();
+      }
+      return widget.prepareWithProgress!(document, onProgress);
+    }
+    _prepareCancellation =
+        (widget.createPrepareCancellation ?? _NativePrepareCancellation.new)();
+    return _prepareResident(document, onProgress, _prepareCancellation!.token);
+  }
+
+  /// Downloads and loads the newer release in place of the older one in use
+  /// (#1428). The older one stays what the name means here until the newer has
+  /// loaded, so an update that is stopped or fails goes back to it, now or when
+  /// the app next starts.
+  Future<void> _takeUpdate() async {
+    final newer = _standIn?.newer ?? _wanted;
+    final older = _standIn?.older ?? _kept[newer];
+    if (_busy || newer == null || older == null) return;
+    _wanted = newer;
+    _keepRelease(newer, older);
+    await _prepare(offline: false);
+    if (!mounted) return;
+    final gone = _unavailableSharedModel;
+    if (_caps == null && gone != null && gone.model == newer) {
+      // Its files were here once. Look for them again, or download them again.
+      await _forgetSharedRelease(gone);
+      if (!mounted) return;
+      await _prepare(offline: false);
+      if (!mounted) return;
+    }
+    // Loaded; or not begun, and the older one is loaded still.
+    _wanted = null;
+    if (_caps != null) return;
+    final stopped = _prepareStopped, interrupted = _interruptedDownload;
+    final error = _error, details = _errorDetails;
+    await _prepare(offline: true);
+    if (!mounted || _caps == null) return;
+    setState(() {
+      _status =
+          'The model was not updated. Your current model is still in use.';
+      if (stopped) return;
+      _error = error;
+      _errorDetails = details;
+      _detailsErrorLabel = error;
+      _interruptedDownload = _updateInterrupted = interrupted;
+    });
+  }
+
+  /// The size of the update the missing files are, or null where they are not
+  /// one: the person has the older release (#1428).
+  int? get _updateBytes {
+    final model = _selectedPublishedModel;
+    return model != null && _wanted == model.id && _kept.containsKey(model.id)
+        ? model.updates?.sizeBytes
+        : null;
+  }
+
+  /// The missing files' button, and Resume after an interrupted download.
+  Future<void> _downloadModel() =>
+      _updateInterrupted || _kept.containsKey(_wanted)
+      ? _takeUpdate()
+      : _prepare(offline: false);
+
   Future<void> _prepareTurn({bool offline = true}) async {
     _systemVoice.discard();
     _epubGeneration++;
@@ -4493,6 +4849,7 @@ class _ReadPageState extends State<ReadPage>
       _sharedFolderChosen = false;
       _unavailableSharedModel = null;
       _interruptedDownload = false;
+      _updateInterrupted = false;
       _codecRuntimeRefused = false;
       _activeCodecRuntime = null;
       _caps = null;
@@ -4513,10 +4870,27 @@ class _ReadPageState extends State<ReadPage>
         _sharedModelPins = null;
       }
       final settings = await widget.loadSettings();
+      // What the name of a model means here is one of the reader's choices,
+      // where the catalogue has two releases for it. The first of the two to
+      // arrive says whether the other matters.
+      if (_catalogLoad case final loading?) {
+        await Future.any([loading, _readerUiLoad]);
+      }
+      if (_kept.isNotEmpty) await _catalogLoad;
+      if (olderRelease(selectedPublishedModel(settings, _catalog), _catalog) !=
+          null) {
+        await _readerUiLoad;
+      }
+      _toKeep = null;
       if (mounted) {
         setState(() {
-          _settings = settings;
+          _saved = settings;
           _settingsKnown = true;
+          final named = selectedPublishedModel(settings, _catalog)?.id;
+          final kept = _kept[named];
+          _standIn = kept == null || _wanted == named
+              ? null
+              : (newer: named!, older: kept);
         });
       }
       var document = composeLoadDocument(
@@ -4527,16 +4901,16 @@ class _ReadPageState extends State<ReadPage>
       final load = document['load'] as Map;
       final selected = load['model'];
       final cache = load['cache_dir'];
-      if (mounted) {
-        setState(() {
-          final codec = load['codec'];
-          _modelLocation = [
-            'Model cache: ${cache ?? 'standard location'}',
-            if (selected is String && selected.isNotEmpty) 'Model: $selected',
-            if (codec is String && codec.isNotEmpty) 'Codec: $codec',
-          ].join('\n');
-        });
+      void showLocation(Object? model) {
+        final codec = load['codec'];
+        _modelLocation = [
+          'Model cache: ${cache ?? 'standard location'}',
+          if (model is String && model.isNotEmpty) 'Model: $model',
+          if (codec is String && codec.isNotEmpty) 'Codec: $codec',
+        ].join('\n');
       }
+
+      if (mounted) setState(() => showLocation(selected));
       void onProgress(String progress) {
         // Notices may contain URLs and private cache paths. Only display the
         // numeric progress generated by the pinned-model downloader.
@@ -4553,19 +4927,16 @@ class _ReadPageState extends State<ReadPage>
         if (mounted) setState(() => _status = 'Model preparation stopped.');
         return;
       }
-      final androidShared =
-          widget.sharedDocumentOverride != null ||
-          (Platform.isAndroid &&
-              widget.prepare == null &&
-              widget.prepareWithProgress == null);
-      if (_reconfigure && !androidShared) {
+      if (_reconfigure && !_sharedInstall) {
         // Off Android the library's cache is the install: configure fetches
         // the profile's files into it.
         _reconfigure = false;
         if (mounted) setState(() => _status = 'Setting up for this device…');
+        // Configure fetches the files of the default release. That is one the
+        // person did not ask for where another is in use (#1428).
         final profile = await _configureDevice(
           load,
-          offline: offline,
+          offline: offline || _selectedPublishedModel?.isDefault != true,
           again: true,
         );
         if (mounted) {
@@ -4578,16 +4949,11 @@ class _ReadPageState extends State<ReadPage>
           );
         }
       }
-      if (widget.sharedDocumentOverride != null ||
-          (Platform.isAndroid &&
-              widget.prepare == null &&
-              widget.prepareWithProgress == null)) {
+      if (_sharedInstall) {
         // A prior resident operation must release its model before new shared
         // descriptors can be adopted, including after a failed preparation.
         await _resident.invalidate();
-        final bound = widget.sharedDocumentOverride == null
-            ? await _bindAndroidDocuments(document, offline: offline)
-            : await widget.sharedDocumentOverride!(document, offline);
+        final bound = await _bindShared(document, offline: offline);
         sharedAdopted = !identical(bound, document);
         document = bound;
         if (sharedAdopted && mounted) {
@@ -4595,22 +4961,14 @@ class _ReadPageState extends State<ReadPage>
         }
         if (_prepareStopped || !mounted) return;
       }
-      late final Map<String, Object?> result;
-      if (widget.prepare != null) {
-        result = await widget.prepare!(document);
-      } else if (widget.prepareWithProgress != null) {
-        if (widget.createPrepareCancellation != null) {
-          _prepareCancellation = widget.createPrepareCancellation!();
-        }
-        result = await widget.prepareWithProgress!(document, onProgress);
+      final Map<String, Object?> result;
+      if (_sharedInstall) {
+        result = await _loadDocument(document, onProgress);
       } else {
-        _prepareCancellation =
-            (widget.createPrepareCancellation ??
-            _NativePrepareCancellation.new)();
-        result = await _prepareResident(
+        (document, result) = await _loadRelease(
           document,
           onProgress,
-          _prepareCancellation!.token,
+          offline: offline,
         );
       }
       if (!mounted) return;
@@ -4620,6 +4978,9 @@ class _ReadPageState extends State<ReadPage>
       }
       final caps = Map<String, Object?>.from(result['capabilities'] as Map);
       final schema = Map<String, Object?>.from(result['schema'] as Map);
+      if (_standIn != null && !sharedAdopted) {
+        showLocation((document['load'] as Map)['model']);
+      }
       if (sharedAdopted) {
         _sharedModelLoad = document;
         _sharedModelPins = _boundSharedPins;
@@ -4654,7 +5015,9 @@ class _ReadPageState extends State<ReadPage>
         _preparedOffline =
             ((document['load'] as Map)['offline'] as bool?) ?? false;
         _supportsEvidence = result['stream_evidence'] == true;
-        _settings = settings;
+        _saved = settings;
+        _wanted = null;
+        if (_toKeep case (final name, final older)?) _keepRelease(name, older);
         _streamChoice = null;
         final savedLoad = settings['load'];
         final savedSpeaker = savedLoad is Map ? savedLoad['speaker'] : null;
@@ -4675,7 +5038,7 @@ class _ReadPageState extends State<ReadPage>
         final setAside = cloneChoice.setAside;
         final restored = cloneChoice.restored;
         if (_pinned != null && _pinned!.model != _pinModel) _pinned = null;
-        if (_languageWaived?.model != _pinModel) _languageWaived = null;
+        if (_languageWaived?.model != _modelInUse) _languageWaived = null;
         _status = setAside != null
             ? 'Model ready. ${setAside.name} is a ${engineLabel(_cloneEngine)} voice, so this model reads with its default voice.'
             : restored != null
@@ -4822,7 +5185,9 @@ class _ReadPageState extends State<ReadPage>
         final unavailable = _unavailableSharedModel;
         if (unavailable != null && unavailable.tree == folder) {
           // A provider may have replaced a document under the same name.
-          inventory = inventory.forget(folder, unavailable.model);
+          for (final model in [unavailable.model, ?unavailable.alsoTried]) {
+            inventory = inventory.forget(folder, model);
+          }
         }
         await store.save(inventory.prefer(folder));
         changed = true;
@@ -4841,15 +5206,24 @@ class _ReadPageState extends State<ReadPage>
     if (changed && mounted) await _prepare(offline: true);
   }
 
+  /// Forgets where the files of [unavailable] were, of both releases of its name
+  /// where neither opened. The folder keeps its files.
+  Future<void> _forgetSharedRelease(SharedModelUnavailable unavailable) async {
+    final store = await _sharedInventoryStore();
+    var inventory = await store.load();
+    for (final model in [unavailable.model, ?unavailable.alsoTried]) {
+      inventory = inventory.forget(unavailable.tree, model);
+    }
+    await store.save(inventory);
+  }
+
   Future<void> _redownloadSharedModel() async {
     final unavailable = _unavailableSharedModel;
     if (_busy || unavailable == null) return;
     setState(() => _busy = true);
     var forgotten = false;
     try {
-      final store = await _sharedInventoryStore();
-      final inventory = await store.load();
-      await store.save(inventory.forget(unavailable.tree, unavailable.model));
+      await _forgetSharedRelease(unavailable);
       forgotten = true;
     } catch (error) {
       if (mounted) {
@@ -4890,9 +5264,11 @@ class _ReadPageState extends State<ReadPage>
     required String steering,
     required String? speaker,
     required String? readLanguage,
+    PublishedModel? release,
   }) {
+    final settings = _settingsFor(release);
     final load = composeLoadDocument(
-      _settings,
+      settings,
       cache,
       speaker: speaker,
       offline: _steeringPreset == null,
@@ -4905,7 +5281,7 @@ class _ReadPageState extends State<ReadPage>
     }
     _applyClone(load);
     final render = renderOptions(
-      saved: _settings,
+      saved: settings,
       steering: steering,
       steeringPreset: _steeringPreset,
       streamUnit: _streamChoice,
@@ -4934,6 +5310,7 @@ class _ReadPageState extends State<ReadPage>
     String? cache,
     Map<String, Object?> exportRender,
     String? language,
+    PublishedModel? release,
   ) async {
     if (!readAnchors(_caps, exportRender)) return null;
     final inspect =
@@ -4947,6 +5324,7 @@ class _ReadPageState extends State<ReadPage>
       steering: _steering.text,
       speaker: _speaker,
       readLanguage: language,
+      release: release,
     );
     final path = await bookAnchorPath(
       library: await _readLibrary(),
@@ -4965,8 +5343,15 @@ class _ReadPageState extends State<ReadPage>
     String? cache,
     Map<String, Object?> render,
     String? language,
+    PublishedModel? release,
   ) async {
-    final narrator = await _keptBookNarrator(epubPath, cache, render, language);
+    final narrator = await _keptBookNarrator(
+      epubPath,
+      cache,
+      render,
+      language,
+      release,
+    );
     if (narrator == null) return render;
     return {
       ...render,
@@ -4980,13 +5365,16 @@ class _ReadPageState extends State<ReadPage>
   ///
   /// [language] is what a read would send for the reading language (#1391). A
   /// book has one language, its load's, so it is set there, over a saved one.
-  /// Null leaves the load as the saved settings make it.
+  /// Null leaves the load as the saved settings make it. [release] is the one a
+  /// book was begun with, where that is not the reader's (#1428).
   (Map<String, Object?>, Map<String, Object?>) _offlineExportDocuments(
     String? cache, {
     required String? language,
+    PublishedModel? release,
   }) {
+    final settings = _settingsFor(release);
     final load = composeLoadDocument(
-      _settings,
+      settings,
       cache,
       speaker: _speaker,
       offline: true,
@@ -5000,7 +5388,7 @@ class _ReadPageState extends State<ReadPage>
     if (language != null) (load['load'] as Map)['language'] = language;
     _applyClone(load);
     final render = renderOptions(
-      saved: _settings,
+      saved: settings,
       steering: _steering.text,
       steeringPreset: _steeringPreset,
       streamUnit: 'chunk',
@@ -5015,6 +5403,8 @@ class _ReadPageState extends State<ReadPage>
     // pinned seed reaches the audiobook.
     final book = bookRenderDocument(render);
     matchPreparedOffline(load, book, _preparedOffline);
+    // The other release is used where it is there, and never fetched.
+    if (release != null) (load['load'] as Map)['offline'] = true;
     return (load, book);
   }
 
@@ -5134,19 +5524,27 @@ class _ReadPageState extends State<ReadPage>
   /// rendered. The reading language chosen since does not change it (#1391).
   /// On a model that cannot go on in it nothing starts, and the reader keeps
   /// its model.
-  Future<void> _continueAndroidExport() async {
+  ///
+  /// A book begun with the other release of the model goes on with that one, as
+  /// it was started, where its files still open (#1428). With [inUse] it goes on
+  /// with the reader's.
+  Future<void> _continueAndroidExport({bool inUse = false}) async {
     if (_busy) return;
     if (!_languageSettled) await _settleLanguage();
     final pending = _pendingExport;
     if (!mounted || _busy || pending == null) return;
-    final (:send, :stop) = continuedExport(
-      schema: _schema,
-      capabilities: _caps,
-      published: _selectedPublishedModel?.languages,
-      saved: savedLoadLanguage(_settings),
-      started: pending.language,
-      readIn: pending.readIn,
-    );
+    final began = inUse ? null : await _releaseThatBegan(pending.place.work);
+    if (!mounted || _busy) return;
+    final (:send, :stop) = began != null
+        ? (send: pending.language, stop: null)
+        : continuedExport(
+            schema: _schema,
+            capabilities: _caps,
+            published: _selectedPublishedModel?.languages,
+            saved: savedLoadLanguage(_settings),
+            started: pending.language,
+            readIn: pending.readIn,
+          );
     if (stop != null) {
       _refuseLanguage(stop, () => unawaited(_continueAndroidExport()));
       return;
@@ -5156,7 +5554,7 @@ class _ReadPageState extends State<ReadPage>
       _busy = true;
       _error = null;
     });
-    await _runAndroidExport(pending.asking(send), before);
+    await _runAndroidExport(pending.asking(send), before, began: began);
   }
 
   /// The status line and whether it is a work outcome, as one value.
@@ -5170,29 +5568,34 @@ class _ReadPageState extends State<ReadPage>
     _workStatus = line.$2;
   }
 
-  /// [before] is the status to put back if the export fails.
+  /// [before] is the status to put back if the export fails, and [began] the
+  /// release to export with where that is not the reader's.
   Future<void> _runAndroidExport(
     PendingBookExport export,
-    (String, bool) before,
-  ) async {
+    (String, bool) before, {
+    PublishedModel? began,
+  }) async {
     final strings = appStrings(context);
-    var pausedByLimit = false;
+    var pausedByLimit = false, gone = false;
+    final held = _sharedModelLoad != null;
     try {
       final cache = await _cacheDir();
+      if (!mounted) return;
+      // Release the resident reader before loading a second model for export.
+      await (held ? _reopenShared(cache, began) : _resident.invalidate());
       if (!mounted) return;
       final (load, plain) = _offlineExportDocuments(
         cache,
         language: export.language,
+        release: began,
       );
       final render = await _narratedExport(
         export.place.epub,
         cache,
         plain,
         export.language,
+        began,
       );
-      if (!mounted) return;
-      // Release the resident reader before loading a second model for export.
-      await _resident.invalidate();
       if (!mounted) return;
       final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
       setState(() {
@@ -5266,7 +5669,8 @@ class _ReadPageState extends State<ReadPage>
         });
       }
     } catch (error) {
-      if (mounted) {
+      gone = began != null && _filesGone(error);
+      if (mounted && !gone) {
         setState(() {
           final stopped = error is GgttsException && error.code == -5;
           if (stopped && pausedByLimit) {
@@ -5280,13 +5684,35 @@ class _ReadPageState extends State<ReadPage>
         });
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _offlineExport = null;
-          _busy = false;
-        });
+      if (began != null && held && mounted) {
+        // The reader's own files again.
+        try {
+          await _reopenShared(await _cacheDir());
+        } catch (error) {
+          if (mounted) _error = error.toString();
+        }
       }
+      _endExport(lost: held && _sharedModelLoad == null);
     }
+    if (gone && mounted) await _continueAndroidExport(inUse: true);
+  }
+
+  /// A release's files are not where they were, to go on with another.
+  bool _filesGone(Object error) =>
+      error is SharedModelUnavailable || isMissingCachedModel(error);
+
+  /// With [lost], the reader's model files did not open again: it is prepared
+  /// anew before the next read.
+  void _endExport({bool lost = false}) {
+    if (!mounted) return;
+    setState(() {
+      _offlineExport = null;
+      _busy = false;
+      if (lost) {
+        _caps = null;
+        _schema = null;
+      }
+    });
   }
 
   /// The language of an export of the book just picked (#1391): what a read
@@ -5319,6 +5745,7 @@ class _ReadPageState extends State<ReadPage>
     }
     final before = _statusLine;
     var started = false;
+    PublishedModel? began;
     setState(() {
       _busy = true;
       _error = null;
@@ -5357,35 +5784,56 @@ class _ReadPageState extends State<ReadPage>
       }
       final cache = await _cacheDir();
       if (!mounted) return;
-      final (load, plain) = _offlineExportDocuments(
-        cache,
-        language: language.send,
-      );
-      final render = await _narratedExport(
-        bookPath,
-        cache,
-        plain,
-        language.send,
-      );
-      if (!mounted) return;
-      // Release the resident reader before loading a second model for export.
-      await _resident.invalidate();
-      if (!mounted) return;
-      final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
-      started = true;
-      setState(() {
-        _offlineExport = job;
-        _workStatus = true;
-        _offlineExportStopRequested = false;
-        _status = 'Exporting audiobook. Progress is kept beside the output.';
-      });
-      await job.run(
-        loadDocument: load,
-        renderDocument: render,
-        epubPath: bookPath,
-        workDirectory: '$output.ggtts-work',
-        outputPath: output,
-      );
+      final work = '$output.ggtts-work';
+      // A book begun with the other release goes on with it, unless it has not
+      // the language chosen now (#1428).
+      began = await _releaseThatBegan(work);
+      if (language.send != null &&
+          !(began?.languages?.spoken.any(
+                (row) => row.askedAs.contains(language.send),
+              ) ??
+              false)) {
+        began = null;
+      }
+      for (final release in [?began, null]) {
+        if (!mounted) return;
+        final (load, plain) = _offlineExportDocuments(
+          cache,
+          language: language.send,
+          release: release,
+        );
+        final render = await _narratedExport(
+          bookPath,
+          cache,
+          plain,
+          language.send,
+          release,
+        );
+        if (!mounted) return;
+        // Release the resident reader before loading a second model for export.
+        await _resident.invalidate();
+        if (!mounted) return;
+        final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
+        started = true;
+        setState(() {
+          _offlineExport = job;
+          _workStatus = true;
+          _offlineExportStopRequested = false;
+          _status = 'Exporting audiobook. Progress is kept beside the output.';
+        });
+        try {
+          await job.run(
+            loadDocument: load,
+            renderDocument: render,
+            epubPath: bookPath,
+            workDirectory: work,
+            outputPath: output,
+          );
+          break;
+        } catch (error) {
+          if (release == null || !_filesGone(error)) rethrow;
+        }
+      }
       if (mounted) setState(() => _status = 'Audiobook exported.');
     } catch (error) {
       if (mounted) {
@@ -5401,14 +5849,9 @@ class _ReadPageState extends State<ReadPage>
         });
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _offlineExport = null;
-          _busy = false;
-          // A cancelled picker, or a failure before the export began.
-          if (!started) _restoreStatusLine(before);
-        });
-      }
+      _endExport();
+      // A cancelled picker, or a failure before the export began.
+      if (!started && mounted) setState(() => _restoreStatusLine(before));
     }
   }
 
@@ -5806,7 +6249,7 @@ class _ReadPageState extends State<ReadPage>
       await store.save(saved);
       if (!mounted) return;
       setState(() {
-        _settings = saved;
+        _saved = saved;
         _streamChoice = unit;
         _error = null;
       });
@@ -5830,12 +6273,23 @@ class _ReadPageState extends State<ReadPage>
         _usingPublishedModel;
   }
 
+  /// The release the presets were made for. The one it updates has the same
+  /// weights but for the row it adds (#1428).
+  static const _presetModel = 'hk-cantonese-1.7b';
+
   bool get _usingPublishedModel {
     final load = (_settings['load'] as Map?) ?? const {};
     return (load['engine'] == null ||
             load['engine'] == 'auto' ||
             load['engine'] == 'qwen3-tts') &&
-        (load['model'] == null || load['model'] == 'hk-cantonese-1.7b') &&
+        (load['model'] == null ||
+            load['model'] == _presetModel ||
+            load['model'] ==
+                _catalog
+                    .where((model) => model.id == _presetModel)
+                    .firstOrNull
+                    ?.updates
+                    ?.id) &&
         load['codec'] == null &&
         load['voice'] == null;
   }
@@ -7479,7 +7933,7 @@ class _ReadPageState extends State<ReadPage>
         _activeBenchmarkFixtureId = texts[i].id;
         _activeBenchmarkSource =
             '${profile.textsSource} · SHA-256 ${profile.textsSha256}';
-        _activeBenchmarkModel = profile.modelId;
+        _activeBenchmarkModel = _selectedPublishedModel?.id ?? profile.modelId;
         progress.value = i == 0
             ? benchmarkStrings.readerWarmingUp
             : benchmarkStrings.readerBenchmarkProgressRead(
@@ -8403,7 +8857,7 @@ class _ReadPageState extends State<ReadPage>
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _settings = saved;
+      _saved = saved;
       _schedulerRefused = false;
       _error = null;
     });
@@ -8414,6 +8868,8 @@ class _ReadPageState extends State<ReadPage>
     if (_settingsOpening) return;
     _settingsOpening = true;
     _epubGeneration++;
+    // The release the person chose there, and whether to update to it at once.
+    ({String id, bool update})? chosen;
     try {
       final store = await widget.openSettingsStore();
       if (!mounted) return;
@@ -8432,6 +8888,9 @@ class _ReadPageState extends State<ReadPage>
               flowEngine: _caps?['family'] as String?,
               schedulers: schedulersOf(_schema),
               engines: _libraryModelEngines(),
+              standIn: _standIn,
+              onChosen: (id, {required update}) =>
+                  chosen = (id: id, update: update),
             ),
           ),
         ),
@@ -8439,11 +8898,12 @@ class _ReadPageState extends State<ReadPage>
       if (changed == true && mounted) {
         final updated = await store.load();
         if (!mounted) return;
-        if (_caps != null &&
+        if (chosen == null &&
+            _caps != null &&
             _schema != null &&
             _settingsWithoutAdaptiveWait(updated) ==
-                _settingsWithoutAdaptiveWait(_settings)) {
-          setState(() => _settings = updated);
+                _settingsWithoutAdaptiveWait(_saved)) {
+          setState(() => _saved = updated);
           return;
         }
         setState(() {
@@ -8459,7 +8919,11 @@ class _ReadPageState extends State<ReadPage>
         } finally {
           if (mounted) setState(() => _busy = false);
         }
-        if (mounted) await _prepare(offline: true);
+        if (!mounted) return;
+        _wanted = chosen?.id;
+        await (chosen?.update == true
+            ? _takeUpdate()
+            : _prepare(offline: true));
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -8547,7 +9011,10 @@ class _ReadPageState extends State<ReadPage>
         ? strings.readerPreparingModel
         : _missingCachedModel && _selectedPublishedModel != null
         ? strings.readerModelSize(
-            ((_deviceProfile?.installBytes(_selectedPublishedModel!) ??
+            ((_updateBytes ??
+                        _deviceProfile?.installBytes(
+                          _selectedPublishedModel!,
+                        ) ??
                         _publishedInstallBytes(_selectedPublishedModel!)) /
                     1000000000)
                 .toStringAsFixed(2),
@@ -9500,8 +9967,7 @@ class _ReadPageState extends State<ReadPage>
                                           FilledButton(
                                             onPressed: _busy
                                                 ? null
-                                                : () =>
-                                                      _prepare(offline: false),
+                                                : _downloadModel,
                                             child: Text(
                                               _missingSharedModel &&
                                                       !_sharedFolderChosen
@@ -9516,8 +9982,7 @@ class _ReadPageState extends State<ReadPage>
                                             key: const Key('resume_download'),
                                             onPressed: _busy
                                                 ? null
-                                                : () =>
-                                                      _prepare(offline: false),
+                                                : _downloadModel,
                                             child: Text(
                                               strings.readerResumeDownload,
                                             ),

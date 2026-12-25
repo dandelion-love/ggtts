@@ -204,7 +204,7 @@ So an engine that takes a temperature and a length cap and no token sampler says
 
 An engine with the `flow` key also declares the steps and guidance scales it takes and the model's own
 (`Capabilities::flow`, the capability statement's `flow`). A value outside that range is refused under the option's
-key before anything loads. VoxCPM declares `flow` (1 to 100 steps, guidance 1 to 10): Qwen3-TTS has no flow, and
+key before anything loads. VoxCPM declares `flow` (2 to 100 steps, guidance 1 to 10): Qwen3-TTS has no flow, and
 Kitten-TTS 2's decoder solves a fixed two-step flow, which is not a setting. The latent test engine declares it too, so every front
 end's handling of the two options is tested. The C ABI, Python (`options=`) and Kotlin
 (`options`) take them in a load document, and the Android app through the Kotlin binding.

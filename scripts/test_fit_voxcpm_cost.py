@@ -70,6 +70,17 @@ class VoxCpmCalibration(unittest.TestCase):
         self.assertEqual(rows[0]["narrator"]["reference_cache_miss"]["calls"], 1)
         self.assertEqual(rows[0]["decode_in_generate_ms"], 9)
 
+    def test_rejects_mixed_flow_count_semantics(self):
+        rows = [self.measure(suffix) for suffix in "abc"]
+        for row in rows:
+            row["recurring"]["flow_solve"]["calls"] = row["patches"] * 20
+        self.assertEqual(summarize(rows, [])["fit"]["flow_evals_per_patch"], 20)
+        rows[1]["recurring"]["flow_solve"]["calls"] = rows[1]["patches"] * 18
+        with self.assertRaisesRegex(ValueError, "mixed flow_solve calls per patch"):
+            summarize(rows, [])
+        for row in rows:
+            row["recurring"]["flow_solve"]["calls"] = row["patches"] * 18
+        self.assertEqual(summarize(rows, [])["fit"]["flow_evals_per_patch"], 18)
     def write_log(self, complete=True):
         pieces = [
             dict(index=1, at_s=1.0, audio_s=1.0),

@@ -21,6 +21,10 @@ The reader has a **Reading language** list beside the voice ([#1391](https://git
 
 An audiobook export through the C ABI, which the reader app uses, now records the language and the sampler settings its model was loaded with. An export stopped under one language and continued under another starts its chapters again. Before, it mixed the two. The number of threads is not recorded, so changing it does not start the book again.
 
+VoxCPM now requires at least two flow solver steps. A one-step setting returned the starting noise,
+because the first step is idle. In timing reports, `flow_solve.calls` now counts evaluated estimator rows
+across live draws. At the default ten steps and guidance 2, each patch counts 18 rows. Guidance 1 counts nine.
+
 On Android, the released codec is now recognised when the app gives it as a file chosen in the system picker. Before, ggtts could not read it to check, and decoded on the CPU. Such a load now takes the codec's LiteRT export like any other, and decodes on the phone's GPU. For the released Qwen3-TTS models the export is a 228.5 MB download. With `load.codec_runtime` unset, ggtts downloads it once, and only when the load allows downloads (`load.offline` is not set) and the phone has an OpenCL driver for its GPU that the app can load. Without the driver, or when the export is missing and cannot be downloaded (for example, offline), the codec decodes on the CPU as before. Set `load.codec_runtime` to `ggml` to keep the old decoder and skip the download.
 
 `ggtts-render` now creates the `--stream` file after the model has loaded. Before, a model that failed to load, or that refused `--language`, left the stream of an earlier run empty. A `--stream` path that cannot be created is therefore reported after the load.

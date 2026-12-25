@@ -15,6 +15,10 @@ The [Fold3 measurements](../../data/voxcpm-fold3-calibration.json) exercise the 
 costs through `flow_step_s` and `frame_stream_fits` for a single opener. Even before the first
 narrator handoff, this configuration falls behind. No automatic scheduling defaults change.
 
+The recorded calibration predates the corrected `flow_solve.calls` counter: its units are nominal solver
+rows, including the idle first step (20 per patch at ten steps and guidance 2). New reports count evaluated
+rows (18 at those settings). The fitter rejects captures with different calls per patch; keep captures from
+one counting convention together. The historical fit remains in its recorded units.
 ## Fold3 observations
 
 This timing screen used 12 of the 24 size texts, one fresh process each. The 15, 30 and 60

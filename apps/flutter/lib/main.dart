@@ -5541,16 +5541,15 @@ class _ReadPageState extends State<ReadPage>
     if (!mounted || _busy || pending == null) return;
     final began = inUse ? null : await _releaseThatBegan(pending.place.work);
     if (!mounted || _busy) return;
-    final (:send, :stop) = began != null
-        ? (send: pending.language, stop: null)
-        : continuedExport(
-            schema: _schema,
-            capabilities: _caps,
-            published: _selectedPublishedModel?.languages,
-            saved: savedLoadLanguage(_settings),
-            started: pending.language,
-            readIn: pending.readIn,
-          );
+    final (:send, :stop) = continuedExport(
+      schema: _schema,
+      capabilities: _caps,
+      published: _selectedPublishedModel?.languages,
+      saved: savedLoadLanguage(_settingsFor(began)),
+      started: pending.language,
+      readIn: pending.readIn,
+      resuming: began?.languages,
+    );
     if (stop != null) {
       _refuseLanguage(stop, () => unawaited(_continueAndroidExport()));
       return;

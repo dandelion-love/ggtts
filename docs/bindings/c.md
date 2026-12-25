@@ -228,7 +228,7 @@ the calling thread is `ggtts_last_error()`.
 | `ggtts_load_with(engine, model, codec, voice, threads, &settings, &handle)` | Load an engine and write its handle. Use this one. |
 | `ggtts_load(engine, model, codec, voice, threads, &handle)` | Version 1: `ggtts_load_with` with no settings. It never uses the default model, so it needs paths. |
 | `ggtts_abi_version()` | The ABI version of the library actually loaded. |
-| `ggtts_model_catalog()` | ABI 10: static UTF-8 JSON describing verified named releases available to this build; do not free it. Newer catalogs also include a `files` array per release with the resolver's pinned role, filename, URL, size, SHA-256 and licence, plus `default_speaker` when applicable. Each release also lists its languages under the four keys `ggtts_capabilities` uses. Check for these fields: earlier ABI 10 libraries omit them. Clients must verify downloads before use. No model load or network access is needed. |
+| `ggtts_model_catalog()` | ABI 10: static UTF-8 JSON describing verified named releases available to this build; do not free it. Newer catalogs also include a `files` array per release with the resolver's pinned role, filename, URL, size, SHA-256 and licence, plus `default_speaker` when applicable. Each release also lists its languages under the four keys `ggtts_capabilities` uses. A release that is a newer version of another one has `updates`: the older one's `id`, what the newer one `adds`, and the `files` (by `filename`) that the update downloads with their `size_bytes`. Offer the update from it, and ask before you download. Check for these fields: earlier ABI 10 libraries omit them. Clients must verify downloads before use. No model load or network access is needed. |
 | `ggtts_prefetch_steer(url, cache_dir, offline, &path)` | ABI 11: fetch or find a steering URL in the engine cache without loading a model. `cache_dir` may be NULL for the default cache; `offline` is 0 or 1. On success free `path` with `ggtts_string_free`. Network fetching is synchronous and not cancellable. |
 | `ggtts_render(handle, text, seed, &pcm, &len, &rate)` | Render the whole text. `pcm` gets `len` samples at `rate` Hz. |
 | `ggtts_render_stream(handle, text, seed, on_piece, user)` | Render, handing each piece to `on_piece` as soon as it is ready. |
@@ -274,7 +274,7 @@ carries it.
 ### The default model (Qwen3-TTS)
 
 With engine `"qwen3-tts"` and `model` or `codec` NULL, the library uses the same default files as `ggtts-render`:
-the v0.0.5 talker and codec of
+the v0.0.6 talker and codec of
 [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other.
 Read the model's card before you use its voice; its licence is the model's, not this repository's.
@@ -283,13 +283,17 @@ Read the model's card before you use its voice; its licence is the model's, not 
   `GGTTS_ERR_ENGINE`, and the message names the file and its URL. With `allow_download = 1`, the missing files are
   downloaded over HTTPS inside the call. The call blocks until they are verified and reports no progress. Ask your
   user before a 1.59 GB download.
+* **After an update of ggtts.** The default was v0.0.5 before. With downloading off, a cache that holds only v0.0.5 is
+  `GGTTS_ERR_ENGINE`, and the message names `hk-cantonese-1.7b-v0.0.5`. Give that name as the model to go on with
+  the files you have, or allow the 1.30 GB download
+  ([what changed](../model-downloads.md#moving-from-v005-to-v006)).
 * **The cache.** `$XDG_CACHE_HOME/ggtts` (else `~/.cache/ggtts`) on Linux, `~/Library/Caches/ggtts` on macOS, and
   `%LOCALAPPDATA%\ggtts\cache` on Windows. The environment variable `GGTTS_CACHE_DIR`, or the `cache_dir` setting,
   moves it. Each file is at `models/<sha256>/<file name>` under it. The [model download guide](../model-downloads.md) lists the files,
   their hashes and how a download is checked.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
-  the first of its speakers in alphabetical order (`hk_voice_343` for the v0.0.5 talker). An unknown speaker is `GGTTS_ERR_ENGINE`, and the message lists the model's speakers.
+  the first of its speakers in alphabetical order (`hk_voice_343` for the v0.0.5 and v0.0.6 talkers). An unknown speaker is `GGTTS_ERR_ENGINE`, and the message lists the model's speakers.
 
 `ggtts_load`, NULL settings and a version-2 struct never use the default model: with no model they are
 `GGTTS_ERR_ARG`.

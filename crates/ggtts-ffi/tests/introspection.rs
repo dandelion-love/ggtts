@@ -171,7 +171,8 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
             release.name
         );
         assert_eq!(entry["voices"], release.speakers.len());
-        // The languages a load would state, before one: the Cantonese Qwen3-TTS releases have Cantonese and no Mandarin.
+        // The languages a load would state, before one: the Qwen3-TTS releases have Cantonese, and the newest 1.7B one
+        // Mandarin too.
         let codes = |key: &str| -> Vec<&str> {
             let list = entry[key]
                 .as_array()
@@ -180,7 +181,12 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
         };
         let (spoken, missing) = (codes("languages"), codes("languages_missing"));
         if release.engine == "qwen3-tts" {
-            assert_eq!((spoken.len(), spoken[0], &missing[..]), (10, "yue", &["cmn"][..]));
+            if ["hk-cantonese-1.7b", "hk-cantonese-1.7b-q8"].contains(&release.name) {
+                assert_eq!((spoken.len(), spoken[0], &missing[..]), (11, "yue", &[][..]));
+                assert!(spoken.contains(&"cmn"), "{spoken:?}");
+            } else {
+                assert_eq!((spoken.len(), spoken[0], &missing[..]), (10, "yue", &["cmn"][..]));
+            }
             assert_eq!(entry["languages"][0]["asked_as"], json!(["yue", "zh"]));
         } else {
             assert!(spoken.is_empty() && missing.is_empty(), "{}", release.name);
@@ -199,6 +205,50 @@ fn catalog_lists_exactly_the_releases_the_resolver_knows() {
             assert_eq!(file["size_bytes"], pinned.size);
             assert_eq!(file["sha256"], pinned.sha256);
             assert_eq!(file["licence"], pinned.licence);
+        }
+    }
+}
+
+/// #1428: a front end can offer an update from the catalogue alone, on a desktop and on Android: which release it is for,
+/// what it adds, and the one file it fetches with its size. A release that updates none has no such key.
+#[test]
+fn the_catalog_says_which_release_updates_which_and_what_that_fetches() {
+    for android_litert in [false, true] {
+        let catalog: Value = serde_json::from_str(&model_catalog_text(android_litert)).unwrap();
+        let models = catalog["models"].as_array().unwrap();
+        let updates: Vec<_> = models
+            .iter()
+            .filter_map(|m| m.get("updates").map(|u| (m["id"].as_str().unwrap(), u.clone())))
+            .collect();
+        let update = |id: &str, file: &str, size: u64| json!({"id": id, "adds": "Mandarin", "files": [file], "size_bytes": size});
+        assert_eq!(
+            updates,
+            [
+                (
+                    "hk-cantonese-1.7b",
+                    update(
+                        "hk-cantonese-1.7b-v0.0.5",
+                        "qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf",
+                        1_298_869_504
+                    )
+                ),
+                (
+                    "hk-cantonese-1.7b-q8",
+                    update(
+                        "hk-cantonese-1.7b-v0.0.5-q8",
+                        "qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf",
+                        2_042_834_176
+                    )
+                ),
+            ]
+        );
+        // Every name in it is an entry of the same catalogue: the older release, and the release's own files.
+        for (id, update) in updates {
+            assert!(models.iter().any(|m| m["id"] == update["id"]), "{update}");
+            let own = &models.iter().find(|m| m["id"] == id).unwrap()["files"];
+            for name in update["files"].as_array().unwrap() {
+                assert!(own.as_array().unwrap().iter().any(|f| f["filename"] == *name), "{name}");
+            }
         }
     }
 }
@@ -277,21 +327,43 @@ fn an_engine_that_takes_a_language_states_the_ones_it_speaks() {
     assert_eq!(ggtts_free(h), GGTTS_OK);
 }
 
-/// #1391 AC3 through the C ABI: the released model refuses Mandarin under the option's key before it opens the cache or
-/// downloads, whether a load names it or takes the default.
+/// #1391 AC3 through the C ABI: a released model with no Mandarin refuses it under the option's key before it opens the
+/// cache or downloads. One that has it, by name or as the default, goes on to its files (#1428).
 #[test]
 fn a_release_refuses_mandarin_before_resolving_or_downloading() {
     let cache = std::env::temp_dir().join(format!("ggtts-ffi-mandarin-{}", std::process::id()));
-    for model in [json!(null), json!("hk-cantonese-1.7b"), json!("hk-cantonese-0.6b")] {
-        let mut doc = json!({"load": {"engine": "qwen3-tts", "language": "cmn", "cache_dir": cache}});
+    let load = |model: Value| {
+        let mut doc = json!({"load": {"engine": "qwen3-tts", "language": "cmn", "cache_dir": cache, "offline": true}});
         if !model.is_null() {
-            doc["load"]["model"] = model.clone();
+            doc["load"]["model"] = model;
         }
-        let (code, h) = load_doc(&doc.to_string());
+        load_doc(&doc.to_string())
+    };
+    for model in [
+        "hk-cantonese-1.7b-v0.0.5",
+        "hk-cantonese-1.7b-v0.0.5-q8",
+        "hk-cantonese-0.6b",
+    ] {
+        let (code, h) = load(json!(model));
         assert_eq!((code, h), (GGTTS_ERR_ARG, 0), "{model}: {}", last_error());
         assert_eq!(key().as_deref(), Some("load.language"), "{model}");
         assert!(last_error().contains("has no Mandarin"), "{model}: {}", last_error());
         assert!(!cache.exists(), "{model}: refused before cache access");
+    }
+    for model in [json!(null), json!("hk-cantonese-1.7b"), json!("hk-cantonese-1.7b-q8")] {
+        let (code, h) = load(model.clone());
+        assert_eq!(
+            (code, h, key()),
+            (GGTTS_ERR_ENGINE, 0, None),
+            "{model}: {}",
+            last_error()
+        );
+        let missing = if ggtts_load::engines_built() {
+            "is not in the cache"
+        } else {
+            "built without the ggml feature"
+        };
+        assert!(last_error().contains(missing), "{model}: {}", last_error());
     }
 }
 

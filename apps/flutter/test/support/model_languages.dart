@@ -102,6 +102,37 @@ final threeChinese = <String, Object?>{
   'languages_defect': null,
 };
 
+/// A file with a Chinese row it does not name, and Cantonese on another.
+final besideCantonese = <String, Object?>{
+  'languages': [
+    _row('zh', 2055, 'chinese', isDefault: true),
+    _row('en', 2050, 'english'),
+    _row('yue', 2087, 'cantonese'),
+  ],
+  'languages_missing': _none(['cmn']),
+  'languages_unchecked': _none([]),
+  'languages_defect': null,
+};
+
+/// The same with Mandarin on the other.
+final besideMandarin = <String, Object?>{
+  'languages': [
+    _row('zh', 2055, 'chinese', isDefault: true),
+    _row('en', 2050, 'english'),
+    _row('cmn', 2074, 'mandarin'),
+  ],
+  'languages_missing': _none(['yue']),
+  'languages_unchecked': _none([]),
+  'languages_defect': null,
+};
+
+/// And with the size of a release it has not been compared with.
+final besideMandarinUnchecked = <String, Object?>{
+  ...besideMandarin,
+  'languages_missing': _none([]),
+  'languages_unchecked': _none(['yue']),
+};
+
 /// A file whose Chinese row is Cantonese, with Mandarin on its own.
 final withMandarin = <String, Object?>{
   'languages': [

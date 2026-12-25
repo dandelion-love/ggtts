@@ -279,6 +279,23 @@ void main() {
             'This looks like a published model, but ggtts has not checked the file, so it cannot say which Chinese it speaks. Pick the published model in Model settings to be sure.',
             '此檔案看似已發佈的模型，但 ggtts 尚未核對，所以無法確定是哪一種中文。請在模型設定選擇已發佈的模型。',
           ),
+          // Its Chinese may be the chosen one, so it is not said to lack it.
+          (
+            'Mandarin on a file with Cantonese beside a Chinese it does not name',
+            besideCantonese,
+            ownModel,
+            'cmn',
+            'This model file does not say which Chinese it speaks. Choose another language or another model.',
+            '此模型檔案沒有說明是哪一種中文。請選擇其他語言或其他模型。',
+          ),
+          (
+            'Cantonese on a file with Mandarin beside a Chinese it does not name',
+            besideMandarin,
+            ownModel,
+            'yue',
+            'This model file does not say which Chinese it speaks. Choose another language or another model.',
+            '此模型檔案沒有說明是哪一種中文。請選擇其他語言或其他模型。',
+          ),
         ]) {
       testWidgets('${language.tag}: $why is refused in words, and nothing is '
           'drawn', (tester) async {

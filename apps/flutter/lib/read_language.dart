@@ -107,7 +107,8 @@ enum LanguageStopKind {
   /// The model does not have the chosen language.
   missing,
 
-  /// The file has a Chinese row and does not say which Chinese it is.
+  /// The file has a Chinese row and does not say which Chinese it is, so that
+  /// may be the chosen one.
   unsaid,
 
   /// The same, on a file with the size of a release that it has not been
@@ -374,14 +375,12 @@ List<_Row> _ordered(List<_Row> rows, _Row? first) => [
   ...rows.where((row) => row != first && !_first.contains(row.code)),
 ];
 
-/// Why a model has no row for [choice]. Where nothing says which Chinese its
-/// Chinese is, it is not said to lack Cantonese or Mandarin.
+/// Why a model has no row for [choice]. Where it has a Chinese that nothing
+/// names, it is not said to lack Cantonese or Mandarin, even with the other of
+/// the two on a row of its own.
 LanguageStopKind _lacks(String choice, List<_Row> rows, bool unchecked) {
-  final stated = rows.any(
-    (row) => row.asks.contains('yue') || row.asks.contains('cmn'),
-  );
-  final chinese = rows.any((row) => row.code == 'zh');
-  if (!const {'yue', 'cmn'}.contains(choice) || stated || !chinese) {
+  final unnamed = rows.any((row) => row.code == 'zh');
+  if (!const {'yue', 'cmn'}.contains(choice) || !unnamed) {
     return LanguageStopKind.missing;
   }
   return unchecked ? LanguageStopKind.unchecked : LanguageStopKind.unsaid;

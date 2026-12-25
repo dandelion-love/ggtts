@@ -221,7 +221,29 @@ void main() {
             'th',
             LanguageStopKind.missing,
           ),
-          // Nothing says which Chinese these speak, so none is said to lack one.
+          // Nothing says which Chinese these speak, so none is said to lack one,
+          // even with the other of the two on a row of its own.
+          (
+            'Mandarin, beside Cantonese and an unnamed Chinese',
+            besideCantonese,
+            null,
+            'cmn',
+            LanguageStopKind.unsaid,
+          ),
+          (
+            'Cantonese, beside Mandarin and an unnamed Chinese',
+            besideMandarin,
+            null,
+            'yue',
+            LanguageStopKind.unsaid,
+          ),
+          (
+            'the same with the size of a release',
+            besideMandarinUnchecked,
+            null,
+            'yue',
+            LanguageStopKind.unchecked,
+          ),
           ('own, Cantonese', ownFile, null, 'yue', LanguageStopKind.unsaid),
           ('own, Mandarin', ownFile, null, 'cmn', LanguageStopKind.unsaid),
           ('no table', noTable, null, 'yue', LanguageStopKind.unsaid),

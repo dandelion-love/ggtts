@@ -200,33 +200,35 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('takes the update: only the talker is fetched, and the old '
-        'file stays', (tester) async {
-      final phone = Phone()
-        ..install(talker5)
-        ..serve([talker6]);
-      var harness = await phone.start(tester);
-      await _openSettings(harness);
-      await _pressUpdate(harness);
-      await _ready(harness, talker6, phone.loaded);
-      expect(phone.fetched, [talker6.filename]);
-      expect(phone.has(talker5), isTrue);
-      expect(await _languages(harness), contains('cmn'));
-      expect(
-        (phone.voices.last['load'] as Map)['model'],
-        '${phone.uri(talker6)}',
-      );
-      final load = await readOnce(harness);
-      expect(phone.at(load['model']), talker6);
-      expect(phone.at(load['codec_litert']), export);
-      harness = await phone.restart(tester);
-      expect(phone.loaded.last, talker6);
-      await _openSettings(harness);
-      expect(_offer, findsNothing);
-      expect(_selected(tester), 'published');
-      expect(phone.fetched, [talker6.filename]);
-      await phone.close();
-    });
+    testWidgets(
+      'takes the update: only the talker is fetched, and the old file stays',
+      (tester) async {
+        final phone = Phone()
+          ..install(talker5)
+          ..serve([talker6]);
+        var harness = await phone.start(tester);
+        await _openSettings(harness);
+        await _pressUpdate(harness);
+        await _ready(harness, talker6, phone.loaded);
+        expect(phone.fetched, [talker6.filename]);
+        expect(phone.has(talker5), isTrue);
+        expect(await _languages(harness), contains('cmn'));
+        expect(
+          (phone.voices.last['load'] as Map)['model'],
+          '${phone.uri(talker6)}',
+        );
+        final load = await readOnce(harness);
+        expect(phone.at(load['model']), talker6);
+        expect(phone.at(load['codec_litert']), export);
+        harness = await phone.restart(tester);
+        expect(phone.loaded.last, talker6);
+        await _openSettings(harness);
+        expect(_offer, findsNothing);
+        expect(_selected(tester), 'published');
+        expect(phone.fetched, [talker6.filename]);
+        await phone.close();
+      },
+    );
 
     for (final (what, begin, end)
         in <
@@ -703,22 +705,24 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('goes on with it after the update is taken, and the reader '
-        'keeps the newer', (tester) async {
-      final phone = Phone()
-        ..install(talker5)
-        ..put([talker6]);
-      leave(phone, talker5);
-      final harness = await phone.start(tester);
-      await _openSettings(harness);
-      await _pressUpdate(harness);
-      await _ready(harness, talker6, phone.loaded);
-      await goOn(harness, phone);
-      expect(phone.exports.single.$1, talker5);
-      expect(phone.at((await readOnce(harness))['model']), talker6);
-      expect(phone.fetched, isEmpty);
-      await phone.close();
-    });
+    testWidgets(
+      'goes on with it after the update is taken, and the reader keeps the newer',
+      (tester) async {
+        final phone = Phone()
+          ..install(talker5)
+          ..put([talker6]);
+        leave(phone, talker5);
+        final harness = await phone.start(tester);
+        await _openSettings(harness);
+        await _pressUpdate(harness);
+        await _ready(harness, talker6, phone.loaded);
+        await goOn(harness, phone);
+        expect(phone.exports.single.$1, talker5);
+        expect(phone.at((await readOnce(harness))['model']), talker6);
+        expect(phone.fetched, isEmpty);
+        await phone.close();
+      },
+    );
 
     testWidgets('goes on with the newer one where the older is gone', (
       tester,

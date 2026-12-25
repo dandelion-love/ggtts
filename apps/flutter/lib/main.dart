@@ -4777,7 +4777,6 @@ class _ReadPageState extends State<ReadPage>
     final older = _standIn?.older ?? _kept[newer];
     if (_busy || newer == null || older == null) return;
     _wanted = newer;
-    _keepRelease(newer, older);
     await _prepare(offline: false);
     if (!mounted) return;
     final gone = _unavailableSharedModel;

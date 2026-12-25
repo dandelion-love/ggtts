@@ -556,7 +556,7 @@ fn resolve_models_with(
     fetch: &dyn ggtts_models::Fetch,
     notice: &mut dyn std::io::Write,
 ) -> Result<Vec<ggtts_models::ModelFile>, String> {
-    let a = &mut a.load;
+    let (a, read_language) = (&mut a.load, a.render.read_language.as_deref());
     // A model named by release is that release's files, resolved like a default ([`ggtts_models::select`]).
     let named = ggtts_models::select(name, a.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     if named.is_some() {
@@ -579,6 +579,7 @@ fn resolve_models_with(
     let given = ggtts_load::given_for(defaults, &by_role);
     ggtts_load::check_language(defaults, &given, a.language.as_deref())?;
     // The default codec's LiteRT export, on Android builds with LiteRT (#818), before the default files, so a
+    ggtts_load::check_read_language(defaults, &given, read_language).map_err(|r| r.to_string())?;
     // codec given as a path that is the release's takes it too.
     let litert = ggtts_load::default_codec_litert(
         defaults,
@@ -2931,8 +2932,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// #1391 AC3: with the default release, or a release by name, `cmn` is refused with its reason before the cache is
-    /// opened or anything is fetched. `yue` goes on to the files.
+    /// #1391 AC3, AC6: with the default release, or a release by name, `cmn` is refused with its reason before the cache
+    /// is opened or anything is fetched, for the load and for the one read, each under its own option. `yue` goes on to
+    /// the files.
     #[test]
     fn a_release_refuses_mandarin_before_a_download() {
         let log = LogSettings {
@@ -2943,25 +2945,38 @@ mod tests {
             let mut a = opts(args);
             resolve_models_with(&mut a, "qwen3-tts", log, true, cache, &NoNetwork, &mut Vec::new())
         };
-        for model in [&[][..], &["--model", "hk-cantonese-0.6b"]] {
-            let refused = resolve(&[&["--language", "cmn"][..], model].concat(), &|| {
-                panic!("the cache was opened")
-            });
-            let why = refused.unwrap_err();
-            assert!(why.starts_with("load.language: cmn (Mandarin) refused: "), "{why}");
-            assert!(why.contains("has no Mandarin"), "{why}");
+        for (model, name) in [
+            (&[][..], "hk-cantonese-1.7b"),
+            (&["--model", "hk-cantonese-0.6b"], "hk-cantonese-0.6b"),
+        ] {
+            for (flag, key) in [
+                ("--language", "load.language"),
+                ("--read-language", "render.read_language"),
+            ] {
+                let refused = resolve(&[&[flag, "cmn"][..], model].concat(), &|| {
+                    panic!("the cache was opened")
+                });
+                assert_eq!(
+                    refused.unwrap_err(),
+                    format!(
+                        "{key}: cmn (Mandarin) refused: this model ({name}) reads Chinese text in Cantonese and has no \
+                         Mandarin. Use yue or zh for Cantonese, or load a model whose file declares cmn."
+                    )
+                );
+            }
         }
         let (root, cache) = prepared_cache("language");
-        let files = resolve(&["--language", "yue"], &|| Ok(cache.clone())).unwrap();
-        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
-        // A talker given by path may speak Mandarin, whatever the release its codec comes from speaks: its own file is
-        // asked when it opens.
-        let files = resolve(&["--model", "my-talker.gguf", "--language", "cmn"], &|| {
-            Ok(cache.clone())
-        })
-        .unwrap();
-        assert_eq!(files[0].path, Path::new("my-talker.gguf"));
-        assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
+        for flag in ["--language", "--read-language"] {
+            for language in options::LANGUAGES.iter().filter(|l| **l != "cmn") {
+                let files = resolve(&[flag, language], &|| Ok(cache.clone())).unwrap();
+                assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len(), "{flag} {language}");
+            }
+            // A talker given by path may speak Mandarin, whatever the release its codec comes from speaks: its own file
+            // is asked when it opens.
+            let files = resolve(&["--model", "my-talker.gguf", flag, "cmn"], &|| Ok(cache.clone())).unwrap();
+            assert_eq!(files[0].path, Path::new("my-talker.gguf"));
+            assert_eq!(files.len(), ggtts_models::QWEN3_TTS.files.len());
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

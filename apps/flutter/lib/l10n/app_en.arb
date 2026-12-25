@@ -1763,7 +1763,7 @@
       }
     }
   },
-  "readerLanguagesListed": "The model file lists these languages. ggtts has not checked how well it reads each one.",
+  "readerLanguagesListed": "ggtts has not checked how well this model reads each language.",
   "readerLanguageUnsaid": "This model file does not say which Chinese it speaks.",
   "readerLanguageUnsaidStop": "This model file does not say which Chinese it speaks. Choose another language or another model.",
   "readerLanguageUnchecked": "This looks like a published model, but ggtts has not checked the file, so it cannot say which Chinese it speaks. Pick the published model in Model settings to be sure.",

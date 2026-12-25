@@ -110,8 +110,7 @@ void main() {
           }
           expect(
             find.text(
-              'The model file lists these languages. ggtts has not checked '
-              'how well it reads each one.',
+              'ggtts has not checked how well this model reads each language.',
             ),
             findsWidgets,
           );
@@ -120,6 +119,37 @@ void main() {
         }
       });
     }
+  }
+
+  for (final (language, note) in [
+    (
+      DisplayLanguage.english,
+      'ggtts has not checked how well this model reads each language.',
+    ),
+    (DisplayLanguage.hongKong, 'ggtts 未有核實此模型朗讀各種語言的效果。'),
+  ]) {
+    testWidgets('${language.tag}: the line under the list is true of a file '
+        'that lists no language', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        locale: language.locale,
+        catalog: releases,
+        savedSettings: ownModel,
+        model: (_) => modelStatement(speaking(noTable)),
+      );
+      try {
+        await openLanguages(tester);
+        expect(_listed(tester), ['zh']);
+        // It is not said to be the file that lists Chinese.
+        final under = find.descendant(
+          of: find.byKey(const Key('reading_languages_listed')),
+          matching: find.byType(Text),
+        );
+        expect(tester.widget<Text>(under.last).data, note);
+      } finally {
+        await harness.close();
+      }
+    });
   }
 
   testWidgets(
@@ -1078,10 +1108,6 @@ void main() {
       ],
     );
     expect(_hongKong.readerRenderAgainIn('普通話'), '以普通話重新生成');
-    expect(
-      _hongKong.readerLanguagesListed,
-      '以下是模型檔案列出的語言。ggtts 未有核實每種語言的朗讀效果。',
-    );
     // A code from a later version is shown as it is.
     expect(_english.readerLanguageName('th'), 'th');
   });

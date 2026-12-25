@@ -673,7 +673,7 @@
   "readerNoVoiceDescription": "呢個模型唔接受聲線描述，所以唔會用到。",
   "readerReadingLanguage": "朗讀語言",
   "readerLanguageName": "{language, select, yue{廣東話} cmn{普通話} zh{中文} en{英文} ja{日文} ko{韓文} de{德文} fr{法文} ru{俄文} pt{葡萄牙文} es{西班牙文} it{意大利文} auto{沒有指定語言} other{{language}}}",
-  "readerLanguagesListed": "以下是模型檔案列出的語言。ggtts 未有核實每種語言的朗讀效果。",
+  "readerLanguagesListed": "ggtts 未有核實此模型朗讀各種語言的效果。",
   "readerLanguageUnsaid": "此模型檔案沒有說明是哪一種中文。",
   "readerLanguageUnsaidStop": "此模型檔案沒有說明是哪一種中文。請選擇其他語言或其他模型。",
   "readerLanguageUnchecked": "此檔案看似已發佈的模型，但 ggtts 尚未核對，所以無法確定是哪一種中文。請在模型設定選擇已發佈的模型。",

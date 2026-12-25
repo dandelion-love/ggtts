@@ -95,14 +95,16 @@ where, how large, and where it will be stored, and it reports progress every 5 s
 
 | Role | File | Size | sha256 | Licence |
 |---|---|---|---|---|
-| talker | `qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf` | 1,298,869,472 bytes | `90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f` | Apache-2.0 |
+| talker | `qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf` | 1,298,869,504 bytes | `132d0566167ce5b2a9ac8244e41d86417010f2b078645e8b9499a25abbd6b011` | Apache-2.0 |
 | codec | `qwen-tokenizer-12hz-q8_0.gguf` | 291,150,624 bytes | `7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824` | Apache-2.0 |
 
 Both come from [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
-fetched by the exact commit `3fc8293176c9208354759510817cfccc161dabbb` so the files cannot change under a pinned
-hash. The talker is the v0.0.5 release's 4-bit talker (its q8_0 talker with the transformer blocks' linear weights
+fetched by an exact commit (the talker at `17283d54d7b3f454f1f61c77d3d5c2a5ea966a08`, the codec at
+`3fc8293176c9208354759510817cfccc161dabbb`) so the files cannot change under a pinned
+hash. The talker is the v0.0.6 release's 4-bit talker (its q8_0 talker with the transformer blocks' linear weights
 requantized to Q4_0); the q8_0 talker stays available as the named model `hk-cantonese-1.7b-q8`. "Latest" means the newest release this build of ggtts knows about; a newer release
 arrives with a new ggtts. The table is `ggtts_models::QWEN3_TTS` in `crates/ggtts-models`.
+[Moving from v0.0.5 to v0.0.6](model-downloads.md#moving-from-v005-to-v006) says what changed and how to stay on v0.0.5.
 
 **Licences of the files ggtts can fetch.** The repository's card gives the licence of the weights as "Apache-2.0,
 matching Qwen3-TTS 12Hz 1.7B, which these weights derive from", and describes the codec as an unmodified conversion
@@ -124,8 +126,10 @@ ggtts-render --model hk-cantonese-1.7b --text "我哋聽日一齊去海邊睇日
 
 | Name | Engine | Files | Size | Licence | Default |
 |---|---|---|---|---|---|
-| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.5, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
-| `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.5 8-bit talker and the same codec | 2.33 GB | Apache-2.0 | no |
+| `hk-cantonese-1.7b` | qwen3-tts | the talker and codec in the table above (v0.0.6, 4-bit talker, on Qwen3-TTS 12Hz 1.7B) | 1.59 GB | Apache-2.0 | yes |
+| `hk-cantonese-1.7b-q8` | qwen3-tts | the v0.0.6 8-bit talker and the same codec | 2.33 GB | Apache-2.0 | no |
+| `hk-cantonese-1.7b-v0.0.5` | qwen3-tts | the v0.0.5 4-bit talker and the same codec | 1.59 GB | Apache-2.0 | no |
+| `hk-cantonese-1.7b-v0.0.5-q8` | qwen3-tts | the v0.0.5 8-bit talker and the same codec | 2.33 GB | Apache-2.0 | no |
 
 `ggtts-render --models` prints this table from the build itself, with whether each model is already cached. A name
 picks its engine, so `--engine` is not needed. A name meant for a different `--engine` is refused, naming both
@@ -217,9 +221,9 @@ to its GGUFs and to audio rendered with it (its outputs may not be used to train
 `README-kitten.md`.
 
 For a Qwen model with named speakers, select the name in its model card with `--speaker NAME`. The Cantonese
-v0.0.5 model uses `--speaker hk_voice_343` (or `hk_voice_777` for its other voice). Without the option, the
+1.7B model uses `--speaker hk_voice_343` (or `hk_voice_777` for its other voice). Without the option, the
 speaker is the model's default: `hk_cantonese_speaker` if the model has it (v0.0.1), otherwise the first of its
-speakers in alphabetical order, so `hk_voice_343` for v0.0.5, whether it is the default model or given with
+speakers in alphabetical order, so `hk_voice_343` for v0.0.5 and v0.0.6, whether it is the default model or given with
 `--model`. An unknown speaker is an error that lists the model's speakers. `--speaker` applies only to Qwen, while `--voice` supplies Kitten's reference JSON.
 
 `--instruction TEXT` passes a natural-language style instruction, for example

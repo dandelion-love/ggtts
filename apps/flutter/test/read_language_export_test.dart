@@ -480,7 +480,7 @@ void main() {
         "narrator of its own language${android ? ', also continued' : ''}", (
       tester,
     ) async {
-      final phone = android ? _Phone() : null;
+      if (android) _Phone();
       final folder = Directory.systemTemp.createTempSync('ggtts-out-');
       addTearDown(() => folder.deleteSync(recursive: true));
       final exports = _Exports();

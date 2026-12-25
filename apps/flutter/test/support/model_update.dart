@@ -238,6 +238,16 @@ abstract class _Device {
   Future<void> close() async {
     final open = reader;
     if (open == null) return;
+    // The page keeps its choices in a real file: the next start needs them.
+    final page = open.tester.state(
+      find.byType(ReadPage, skipOffstage: false),
+    ) as dynamic;
+    var settled = false;
+    (page.readerUiSettled as Future<void>).whenComplete(() => settled = true);
+    for (var i = 0; i < 1500 && !settled; i++) {
+      await open.tick();
+    }
+    expect(settled, isTrue, reason: 'the choices are not written');
     settings = open.settings.value;
     reader = null;
     await open.close();

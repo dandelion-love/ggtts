@@ -187,10 +187,7 @@ void main() {
       expect(_offer, findsNothing);
       await _openSettings(harness);
       expect(_offer, findsOneWidget);
-      expect(
-        find.text('Newer version available: adds Mandarin. 0.00 GB.'),
-        findsOneWidget,
-      );
+      expect(find.text('v0.0.6 adds Mandarin. 0.00 GB.'), findsOneWidget);
       expect(_selected(tester), older);
       // Saving without a choice changes nothing.
       await press(tester, find.text('Save settings'));
@@ -213,6 +210,10 @@ void main() {
         await _ready(harness, talker6, phone.loaded);
         expect(phone.fetched, [talker6.filename]);
         expect(phone.has(talker5), isTrue);
+        expect(
+          find.textContaining('v0.0.6\n4-bit · Multilingual'),
+          findsOneWidget,
+        );
         expect(await _languages(harness), contains('cmn'));
         expect(
           (phone.voices.last['load'] as Map)['model'],
@@ -297,6 +298,8 @@ void main() {
           expect(find.byKey(const Key('error')), findsNothing);
         }
         expect(phone.at((await readOnce(harness))['model']), talker5);
+        expect(find.textContaining('v0.0.5\n4-bit'), findsOneWidget);
+        expect(find.textContaining('v0.0.6'), findsNothing);
         for (final voice in phone.voices) {
           expect((voice['load'] as Map)['model'], '${phone.uri(talker5)}');
         }
@@ -624,7 +627,7 @@ void main() {
         'Mandarin',
         'This model cannot read Mandarin, but its newer version can. Choose '
             'that version in Settings, or choose another language.',
-        'Newer version available: adds Mandarin. 0.00 GB.',
+        'v0.0.6 adds Mandarin. 0.00 GB.',
       ),
       (
         const Locale.fromSubtags(
@@ -635,7 +638,7 @@ void main() {
         '普通話',
         '此模型不支援普通話，但較新版本支援。請在「設定」選擇該版本，'
             '或選擇其他語言。',
-        '有較新版本：新增普通話。0.00 GB。',
+        'v0.0.6 新增普通話。0.00 GB。',
       ),
     ]) {
       testWidgets('asked for $language points to the update, which reads it', (

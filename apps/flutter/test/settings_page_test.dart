@@ -5,10 +5,15 @@ import 'dart:ui' show SemanticsFlag;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/display_language.dart';
+import 'package:ggtts_app/main.dart' show ReadApp;
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/read_options.dart';
+
+import 'support/model_update.dart'
+    show earlierCatalog, older, plain, updatedCatalog;
 
 class FakeStore extends SettingsStore {
   FakeStore() : super(File('/unused'));
@@ -93,6 +98,10 @@ Future<List<PublishedModel>> testModels() async => [
 ];
 
 void main() {
+  group(
+    'compare model versions and languages before downloading',
+    _modelEditions,
+  );
   testWidgets('unchanged reselected owned model is not deleted', (
     tester,
   ) async {
@@ -1242,5 +1251,117 @@ void main() {
       expect(page.chosen, isEmpty);
       expect(store.document['load'], {'model': newer, 'threads': 2});
     });
+  });
+}
+
+void _modelEditions() {
+  for (final locale in DisplayLanguage.values) {
+    testWidgets(
+      'inspect both editions without switching or downloading ($locale)',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final store = FakeStore();
+        final testModelsForSearch = [
+          for (final id in ['other', 'another'])
+            PublishedModel(
+              id: id,
+              title: id,
+              description: '',
+              engine: 'test',
+              sizeBytes: 1,
+              voices: 1,
+              isDefault: false,
+            ),
+        ];
+        await tester.pumpWidget(
+          ReadApp(
+            openDisplaySettings: () async =>
+                FakeStore()..document = {'display_language': locale.tag},
+            home: SettingsPage(
+              store: store,
+              loadModels: () async => [
+                ...updatedCatalog(),
+                ...testModelsForSearch,
+              ],
+              standIn: (newer: plain, older: older),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final zh = locale == DisplayLanguage.hongKong;
+        expect(
+          find.text(
+            zh ? 'v0.0.6 新增普通話。0.00 GB。' : 'v0.0.6 adds Mandarin. 0.00 GB.',
+          ),
+          findsOneWidget,
+        );
+        final multilingual = zh ? '多語言' : 'Multilingual';
+        final eight = zh
+            ? '廣東話 · 普通話 · 英文 · 韓文 · 德文 · 法文 · 俄文 · 西班牙文'
+            : 'Cantonese · Mandarin · English · Korean · German · French · Russian · Spanish';
+        final eleven =
+            eight +
+            (zh ? ' · 日文 · 葡萄牙文 · 意大利文' : ' · Japanese · Portuguese · Italian');
+        for (final bits in [4, 8]) {
+          final precision = zh ? '$bits 位元' : '$bits-bit';
+          expect(
+            find.text('Qwen3-TTS 1.7B v0.0.6\n$precision · $multilingual'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('Qwen3-TTS 1.7B v0.0.5\n$precision'),
+            findsOneWidget,
+          );
+          final count = bits == 4 ? 8 : 11;
+          final summary = find.text(
+            zh
+                ? '$count 種語言 · 廣東話、普通話…'
+                : '$count languages · Cantonese, Mandarin…',
+          );
+          await tester.ensureVisible(summary);
+          await tester.tap(summary);
+          await tester.pumpAndSettle();
+          expect(find.text(bits == 4 ? eight : eleven), findsOneWidget);
+          final selected = tester.widget<Semantics>(
+            find.byKey(const Key('model_source_$older')),
+          );
+          expect(selected.properties.selected, isTrue);
+          expect(store.document, isEmpty);
+          expect(tester.takeException(), isNull);
+        }
+        final search = find.byKey(const Key('model_search'));
+        await tester.ensureVisible(search);
+        await tester.enterText(search, zh ? '日文' : 'Japanese');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('model_source_published')), findsNothing);
+        expect(find.byKey(const Key('model_source_$plain-q8')), findsOneWidget);
+        expect(find.textContaining('v0.0.5'), findsOneWidget);
+        expect(store.document, isEmpty);
+      },
+    );
+  }
+
+  test('an unknown or inconsistent edition never invents version or language claims', () {
+    expect(earlierCatalog().first.edition, isNull);
+    expect(legacyModels.single.edition, isNull);
+    final old = updatedCatalog().singleWhere((m) => m.id == older);
+    for (final list in [
+      ['yue', 'cmn'],
+      ['yue', 'yue'],
+      [123],
+    ]) {
+      expect(
+        ModelEdition.parse({
+          'family': 'Example',
+          'version': 'v1',
+          'bits': 4,
+          'listed_languages': list,
+        }, old.languages),
+        isNull,
+      );
+    }
   });
 }

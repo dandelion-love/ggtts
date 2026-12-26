@@ -56,11 +56,13 @@ Map<String, Object?> _entry(
   List<StandIn> files,
   Map<String, Object?> languages, {
   String description = '',
+  Map<String, Object?>? edition,
   Map<String, Object?>? updates,
 }) => {
   'id': id,
   'title': title,
   'description': description,
+  'edition': ?edition,
   'engine': 'qwen3-tts',
   'size_bytes': files
       .where((file) => !file.optional)
@@ -89,6 +91,15 @@ Map<String, Object?> _entry(
 /// codec's LiteRT export, as Android's library does.
 List<PublishedModel> updatedCatalog({bool android = false}) {
   List<StandIn> files(StandIn talker) => [talker, codec, if (android) export];
+  Map<String, Object?> edition(int bits, {bool old = false}) => {
+    'family': 'Qwen3-TTS 1.7B',
+    'version': old ? 'v0.0.5' : 'v0.0.6',
+    'bits': bits,
+    'listed_languages': [
+      if (!old) ...['yue', 'cmn', 'en', 'ko', 'de', 'fr', 'ru', 'es'],
+      if (!old && bits == 8) ...['ja', 'pt', 'it'],
+    ],
+  };
   Map<String, Object?> newer(String id, StandIn talker) => {
     'id': id,
     'adds': 'Mandarin',
@@ -104,6 +115,7 @@ List<PublishedModel> updatedCatalog({bool android = false}) {
         files(talker6),
         releasedWithMandarin,
         description: 'Recommended',
+        edition: edition(4),
         updates: newer(older, talker6),
       ),
       _entry(
@@ -111,14 +123,22 @@ List<PublishedModel> updatedCatalog({bool android = false}) {
         'Cantonese 1.7B (8-bit)',
         files(talker6q8),
         releasedWithMandarin,
+        edition: edition(8),
         updates: newer('$older-q8', talker6q8),
       ),
-      _entry(older, 'Cantonese 1.7B v0.0.5', files(talker5), released),
+      _entry(
+        older,
+        'Cantonese 1.7B v0.0.5',
+        files(talker5),
+        released,
+        edition: edition(4, old: true),
+      ),
       _entry(
         '$older-q8',
         'Cantonese 1.7B v0.0.5 (8-bit)',
         files(talker5q8),
         released,
+        edition: edition(8, old: true),
       ),
       _entry(
         'hk-cantonese-0.6b',

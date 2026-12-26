@@ -99,6 +99,55 @@
       }
     }
   },
+  "modelMultilingual": "Multilingual",
+  "modelPrecision": "{bits}-bit",
+  "@modelPrecision": {
+    "placeholders": {
+      "bits": {
+        "type": "int"
+      }
+    }
+  },
+  "modelRecommended": "Recommended",
+  "modelLarger": "Larger, slower",
+  "modelPrevious": "No Mandarin",
+  "modelVoiceCount": "{count, plural, one{{count} voice} other{{count} voices}}",
+  "@modelVoiceCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "modelListedSummary": "{count} languages · {first}, {second}…",
+  "@modelListedSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "modelListedHeading": "Languages listed by the publisher",
+  "settingsVersionUpdate": "{version} adds {adds}. {size} GB.",
+  "@settingsVersionUpdate": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "adds": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
   "settingsUpdateModel": "Update",
   "settingsManualModel": "Manual model files",
   "settingsManualModelHelp": "Choose your own model, codec and prepared voice",

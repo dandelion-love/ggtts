@@ -49,6 +49,7 @@ import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
 import 'model_catalog.dart';
+import 'model_labels.dart';
 import 'model_update.dart';
 import 'licence_page.dart';
 import 'shared_model_binding.dart';
@@ -4256,7 +4257,9 @@ class _ReadPageState extends State<ReadPage>
         final strings = appStrings(context);
         return withModelDownloadNotice(
           const ModelDownloadNotice(),
-          model.title.isEmpty ? strings.readerModelDownloadTitle : model.title,
+          model.title.isEmpty
+              ? strings.readerModelDownloadTitle
+              : model.displayTitle(strings),
           channel: strings.readerModelDownloadsChannel,
           (notify) => installSharedModel(
             store: store,
@@ -4496,7 +4499,11 @@ class _ReadPageState extends State<ReadPage>
     final current = _namedRelease;
     final other =
         olderRelease(current, _catalog) ?? newerRelease(current, _catalog);
-    if (other == null || (_sharedInstall && _sharedModelLoad == null)) {
+    final published = _selectedPublishedModel;
+    // A typed codec path can be ready without a shared file binding.
+    if (other == null ||
+        (_sharedInstall &&
+            (_caps == null || (published != null && _sharedModelLoad == null)))) {
       return null;
     }
     final talker = await bookTalker(work);
@@ -4508,7 +4515,7 @@ class _ReadPageState extends State<ReadPage>
     }
     // Off the shared folder, and beside a codec or a voice of the person's own,
     // the engine finds the talker itself.
-    if (!_sharedInstall || _selectedPublishedModel == null) return other;
+    if (!_sharedInstall || published == null) return other;
     final inventory = await (await _sharedInventoryStore()).load();
     final tree = inventory.preferredTree;
     return tree == null || inventory.documentsFor(tree, other) == null
@@ -9049,6 +9056,7 @@ class _ReadPageState extends State<ReadPage>
     final canCollapseModel =
         widget.collapseModelWhenReady && _caps != null && !_preparing;
     final modelCollapsed = canCollapseModel && !_modelExpanded;
+    final model = _selectedPublishedModel;
     final modelLine = Row(
       key: const Key('model_line'),
       children: [
@@ -9058,8 +9066,10 @@ class _ReadPageState extends State<ReadPage>
           child: FoldedModelText(
             title: Text(
               [
-                if (_caps?['family'] case final String family) family,
-                _selectedPublishedModel?.title ?? strings.readerCustomModel,
+                if (model?.edition == null)
+                  if (_caps?['family'] case final String family) family,
+                model?.displayTitle(strings, compact: true) ??
+                    strings.readerCustomModel,
               ].join(' · '),
               style: type.titleSmall,
               maxLines: 1,
@@ -9098,13 +9108,11 @@ class _ReadPageState extends State<ReadPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (_caps != null ||
-                  (_settingsKnown && _selectedPublishedModel != null))
+              if (_caps != null || (_settingsKnown && model != null))
                 Text(
-                  _selectedPublishedModel?.title ?? strings.readerCustomModel,
+                  model?.displayTitle(strings, stacked: true) ??
+                      strings.readerCustomModel,
                   style: type.titleMedium,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
                 ),
               Text(
                 modelStatus,

@@ -10,7 +10,7 @@ Feature: Install and prepare a voice
   Scenario: See that a newer version is available
     Given my model has a newer version and I have the files of the older one
     When I open Settings after an update of the app
-    Then one line says what the newer version adds and how much it downloads
+    Then one line names the new version, what it adds and how much it downloads
     And the reader keeps the model I have and downloads nothing
 
   @update

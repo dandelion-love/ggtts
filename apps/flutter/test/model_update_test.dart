@@ -187,10 +187,7 @@ void main() {
       expect(_offer, findsNothing);
       await _openSettings(harness);
       expect(_offer, findsOneWidget);
-      expect(
-        find.text('Newer version available: adds Mandarin. 0.00 GB.'),
-        findsOneWidget,
-      );
+      expect(find.text('v0.0.6 adds Mandarin. 0.00 GB.'), findsOneWidget);
       expect(_selected(tester), older);
       // Saving without a choice changes nothing.
       await press(tester, find.text('Save settings'));
@@ -213,6 +210,10 @@ void main() {
         await _ready(harness, talker6, phone.loaded);
         expect(phone.fetched, [talker6.filename]);
         expect(phone.has(talker5), isTrue);
+        expect(
+          find.textContaining('v0.0.6\n4-bit · Multilingual'),
+          findsOneWidget,
+        );
         expect(await _languages(harness), contains('cmn'));
         expect(
           (phone.voices.last['load'] as Map)['model'],
@@ -297,6 +298,8 @@ void main() {
           expect(find.byKey(const Key('error')), findsNothing);
         }
         expect(phone.at((await readOnce(harness))['model']), talker5);
+        expect(find.textContaining('v0.0.5\n4-bit'), findsOneWidget);
+        expect(find.textContaining('v0.0.6'), findsNothing);
         for (final voice in phone.voices) {
           expect((voice['load'] as Map)['model'], '${phone.uri(talker5)}');
         }
@@ -624,7 +627,7 @@ void main() {
         'Mandarin',
         'This model cannot read Mandarin, but its newer version can. Choose '
             'that version in Settings, or choose another language.',
-        'Newer version available: adds Mandarin. 0.00 GB.',
+        'v0.0.6 adds Mandarin. 0.00 GB.',
       ),
       (
         const Locale.fromSubtags(
@@ -635,7 +638,7 @@ void main() {
         '普通話',
         '此模型不支援普通話，但較新版本支援。請在「設定」選擇該版本，'
             '或選擇其他語言。',
-        '有較新版本：新增普通話。0.00 GB。',
+        'v0.0.6 新增普通話。0.00 GB。',
       ),
     ]) {
       testWidgets('asked for $language points to the update, which reads it', (
@@ -839,6 +842,67 @@ void main() {
         await phone.close();
       });
     }
+
+    for (final kept in [true, false]) {
+      testWidgets(
+        'continues with a typed codec (older kept: $kept)',
+        (tester) async {
+          final phone = Phone()..engineCache.add(talker5);
+          phone.settings = {
+            'load': {
+              ...phone.settings['load'] as Map,
+              'codec': phone.typedCodec(),
+            },
+          };
+          leave(phone, talker5);
+          final harness = await phone.start(tester);
+          try {
+            expect(phone.loaded, [talker5]);
+            phone.engineCache.add(talker6);
+            await _openSettings(harness);
+            await _pressUpdate(harness);
+            await _ready(harness, talker6, phone.loaded);
+            if (!kept) phone.engineCache.remove(talker5);
+            await goOn(harness, phone);
+            final (talker, load) = phone.exports.single;
+            expect(talker?.filename, (kept ? talker5 : talker6).filename);
+            expect(phone.isOwn(load['codec']), isTrue);
+            final read = await readOnce(harness);
+            expect(phone.isOwn(read['codec']), isTrue);
+            expect(phone.exported(read.cast<String, Object?>()), talker6);
+            expect(phone.fetched, isEmpty);
+          } finally {
+            await phone.close();
+          }
+        },
+      );
+    }
+
+    testWidgets('disables Continue export while the typed codec model is not '
+        'ready', (tester) async {
+      final phone = Phone();
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'codec': phone.typedCodec(),
+        },
+      };
+      leave(phone, talker5);
+      final harness = await phone.start(
+        tester,
+        until: 'Model not downloaded yet.',
+      );
+      try {
+        final again = find.byKey(const Key('continue_export'));
+        await _until(harness, () => again.evaluate().isNotEmpty, 'no export');
+        expect(tester.widget<OutlinedButton>(again).onPressed, isNull);
+        expect(phone.loaded, isEmpty);
+        expect(phone.exports, isEmpty);
+        expect(phone.fetched, isEmpty);
+      } finally {
+        await phone.close();
+      }
+    });
 
     for (final (begun, saved, expected) in [
       ('en', 'zh', 'en'),

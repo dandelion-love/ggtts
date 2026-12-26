@@ -64,6 +64,7 @@ fn release(name: &'static str, bytes: &[u8]) -> &'static Release {
             declares: &[("chinese", 5)],
             reads: &[("yue", "chinese")],
         }),
+        edition: None,
         ..QWEN3_TTS
     }))
 }

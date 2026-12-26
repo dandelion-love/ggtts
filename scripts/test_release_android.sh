@@ -4,7 +4,8 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 s="$root/scripts/release_android.sh"
-tag=v0.0.0-test
+python3 "$root/apps/flutter/tool/test_android_version.py"
+tag=v0.0.1-rc.1
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{7\}\)[0-9a-f]*";$/\1/p' "$root/crates/ggtts-ggml-sys/src/lib.rs")
 files=("ggtts-$tag-android-arm64-cli-ggml-$pin.tar.gz" "ggtts-$tag-android-arm64.aar"
@@ -40,6 +41,7 @@ cat > "$mock/apps/flutter/tool/build_app.sh" <<'EOF'
 #!/usr/bin/env bash
 set -e
 [ "$#" -eq 1 ] && [ "$1" = android-icl ] || { echo 'unexpected Flutter arguments' >&2; exit 3; }
+[ "${GGTTS_RELEASE_VERSION:-}" = v0.0.1-rc.1 ] || exit 5
 [ "${MOCK_FLUTTER_FAIL:-0}" != 1 ] || exit 4
 echo x > "$(dirname "$0")/../build/app/outputs/flutter-apk/app-release.apk"
 EOF

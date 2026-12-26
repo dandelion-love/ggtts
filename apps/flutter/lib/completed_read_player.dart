@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_strings.dart';
 import 'flac.dart';
 import 'l10n/app_localizations.dart';
+import 'read_language_view.dart';
 import 'saved_reads.dart';
 
 Future<bool> _readableAudio(String path) async =>
@@ -267,6 +268,7 @@ class CompletedReadPlayer extends StatefulWidget {
     required this.enabled,
     CompletedReadAudio Function()? createAudio,
     this.trailing = const [],
+    this.language,
   }) : createAudio = createAudio ?? _FileAudio.new;
 
   final String path;
@@ -275,6 +277,9 @@ class CompletedReadPlayer extends StatefulWidget {
 
   /// Controls after the time, such as the play area's expand button.
   final List<Widget> trailing;
+
+  /// The language the read was made in (#1391), or null when it names none.
+  final String? language;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -628,6 +633,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.language case final language?) ReadInLanguage(language),
         CompactPlayerRow(
           playing: _playing,
           playTooltip: playLabel,

@@ -76,3 +76,28 @@ Feature: Review Cantonese speech at a convenient time
       When I switch to Traditional Chinese for Hong Kong
       Then the controls use the selected language
       And the recording, text, voice and paused position are unchanged
+
+  Rule: The listener chooses which language to read in
+    @readin
+    Scenario: Read in another language the model has
+      Given the model file lists more than one language
+      When I pick another reading language beside the voice
+      And I choose Speak or Render
+      Then the passage is read in that language
+      And the choice is still there after a restart
+
+    @lacks
+    Scenario: The model cannot read the chosen language
+      Given I chose a language that the loaded model does not have
+      When I choose Speak or Render
+      Then the reader says which language the model cannot read
+      And no audio is generated in another language
+      And the reading language can be changed there
+
+    @anyway
+    Scenario: The model cannot be told a language
+      Given I chose a language and loaded a model that takes none
+      When I choose Speak or Render
+      Then the reader asks before it reads
+      When I choose Read anyway
+      Then reads go on without asking until the model or the language changes

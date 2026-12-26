@@ -19,8 +19,12 @@ class ModelImport(
     private val known: Map<String, String> = DEFAULT_MODEL_SHA256,
 ) {
     companion object {
-        /** The default Qwen3-TTS model's files (its 4-bit talker, the 8-bit one it replaced, the codec). */
+        /** The files of the released 1.7B Qwen3-TTS models: each version's 4-bit and 8-bit talker, and their one codec. */
         val DEFAULT_MODEL_SHA256 = mapOf(
+            "qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf" to
+                "132d0566167ce5b2a9ac8244e41d86417010f2b078645e8b9499a25abbd6b011",
+            "qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf" to
+                "4f79ab9abdc9a1b89a117c98c6331ca274420b1ed1c03a08117c1504777f8407",
             "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf" to
                 "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
             "qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf" to

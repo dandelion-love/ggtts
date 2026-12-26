@@ -52,6 +52,8 @@ ggtts-ffi = { path = "../ggtts-ffi" }
 # The Python binding's plain-Rust core (no Python needed), for the conformance test's Python probes.
 ggtts-py = { path = "../ggtts-py" }
 jsonschema = { version = "0.60.2", default-features = false }
+# The conformance test writes the small book it renders, as ggtts-book's own tests do.
+zip = { version = "2.4", default-features = false, features = ["deflate-flate2", "flate2"] }
 
 [features]
 default = []

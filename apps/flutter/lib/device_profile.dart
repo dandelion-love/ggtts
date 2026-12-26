@@ -81,10 +81,14 @@ class DeviceProfile {
 /// Past that the profile decides; with no profile (configure failed or the
 /// library is older) the install fetches it only when the user asked for it.
 class SharedInstallPlan {
-  const SharedInstallPlan(this.profile, this.load);
+  const SharedInstallPlan(this.profile, this.load, {this.update = false});
 
   final DeviceProfile? profile;
   final Map load;
+
+  /// An update of a release (#1428) fetches what its offer states, the files a
+  /// load needs, and no optional one. The faster-decoder offer stays its own.
+  final bool update;
 
   bool _usable(PublishedModelFile file) =>
       file.usedBy(load) &&
@@ -93,7 +97,8 @@ class SharedInstallPlan {
   /// Whether the install fetches `file`; `asked` is the user pressing the
   /// faster-decoder offer.
   bool fetches(PublishedModelFile file, {required bool asked}) =>
-      !file.optional || (_usable(file) && (profile?.wants(file) ?? asked));
+      !file.optional ||
+      (!update && _usable(file) && (profile?.wants(file) ?? asked));
 
   /// Whether the faster-decoder offer counts `file` while it is missing.
   bool offers(PublishedModelFile file) =>

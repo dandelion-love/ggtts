@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/read_options.dart';
 
@@ -406,5 +408,73 @@ void main() {
       })['book'],
       {'include_skippable': true, 'seed_root': '9'},
     );
+  });
+
+  // #1391: the bytes are those of the version before a read had a language.
+  test('with no reading language the documents are what they were', () {
+    for (final (saved, load, read) in <(Map<String, Object?>, String, String)>[
+      (
+        {},
+        '{"load":{"cache_dir":"/cache","offline":true,"speaker":"hk_voice_777"}}',
+        '{"render":{"seed_salt":"42","stream_unit":"chunk"},"output":{"stream":"raw"}}',
+      ),
+      (
+        {
+          'load': {'language': 'en', 'threads': 4},
+        },
+        '{"load":{"language":"en","threads":4,"cache_dir":"/cache","offline":true,"speaker":"hk_voice_777"}}',
+        '{"render":{"seed_salt":"42","stream_unit":"chunk"},"output":{"stream":"raw"}}',
+      ),
+      (
+        {
+          'load': {'model': 'hk-cantonese-1.7b', 'language': 'auto'},
+          'render': {
+            'instruction': 'calm',
+            'scheduler': 'auto',
+            'stream_unit': 'frame',
+          },
+          'output': {'stream': 'levelled', 'playback_prebuffer_ms': 600},
+        },
+        '{"load":{"model":"hk-cantonese-1.7b","language":"auto","cache_dir":"/cache","offline":true,"speaker":"hk_voice_777"},"render":{"instruction":"calm","scheduler":"auto"}}',
+        '{"render":{"instruction":"calm","scheduler":"auto","stream_unit":"chunk","seed_salt":"42"},"output":{"stream":"levelled"}}',
+      ),
+    ]) {
+      expect(
+        jsonEncode(
+          composeLoadDocument(saved, '/cache', speaker: 'hk_voice_777'),
+        ),
+        load,
+      );
+      expect(
+        jsonEncode(
+          renderOptions(saved: saved, readSeed: 42, streamUnit: 'chunk'),
+        ),
+        read,
+      );
+    }
+  });
+
+  test('a saved render.read_language reaches neither the load document, nor a '
+      'read, nor an export', () {
+    final saved = <String, Object?>{
+      'load': {'language': 'en'},
+      'render': {'read_language': 'cmn', 'temperature': 0.7},
+    };
+    expect(composeLoadDocument(saved, null)['render'], {'temperature': 0.7});
+    expect(
+      composeLoadDocument({
+        'render': {'read_language': 'cmn'},
+      }, null).containsKey('render'),
+      isFalse,
+    );
+    final read = renderOptions(saved: saved, readSeed: 42);
+    expect(read['render'], {'temperature': 0.7, 'seed_salt': '42'});
+    expect(bookRenderDocument(read)['render'], {'temperature': 0.7});
+    // The reader's own choice is the only source, and only of the read.
+    expect(renderOptions(saved: saved, readLanguage: 'yue')['render'], {
+      'temperature': 0.7,
+      'read_language': 'yue',
+    });
+    expect(saved['render'], containsPair('read_language', 'cmn'));
   });
 }

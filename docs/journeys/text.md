@@ -31,7 +31,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Paste into Reader | — | [Paste into Reader](text.feature#L4) | [Source](../flutter-reader-design.md#L63) — Design and linked widget coverage describe the book replacement. | — |
+| Paste into Reader | — | [Paste into Reader](text.feature#L4) | [Source](../flutter-reader-design.md#L65) — Design and linked widget coverage describe the book replacement. | — |
 | Undo a pasted replacement | — | [Undo a pasted replacement](text.feature#L10) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L97) — Composite widget check covering share decisions and paste Undo. | — |
 | Review cold and warm shares | — | [Review cold and warm shares](text.feature#L16) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L160) — Injected Android share path, without the OS share sheet. | — |
 | Wait without overwriting | — | [Wait without overwriting](text.feature#L22) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L200) — Widget checks preparation and the draft. Combined busy-book preservation on a real device remains unobserved. | — |

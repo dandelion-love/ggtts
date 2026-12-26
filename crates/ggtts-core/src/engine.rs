@@ -576,6 +576,25 @@ pub trait Engine {
     fn speakers(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The languages the loaded model speaks, as `load.language` names them, and why it lacks the rest; empty for an
+    /// engine that takes no language (the default). [`crate::capabilities::statement`] reports them. It reads no file.
+    fn languages(&self) -> crate::languages::Listing {
+        crate::languages::Listing::default()
+    }
+    /// Sets the language every chunk from here on is prompted with: the row `language` (`render.read_language`) names,
+    /// or, for `None`, the one the engine was loaded with. The pipeline calls it once at the start of every read, also
+    /// with `None`, so a read never speaks the language of the read before it, however that one ended. A refusal says
+    /// why and leaves the engine usable. It opens no file, so it costs a read nothing. An engine that keeps its
+    /// languages answers with [`crate::languages::for_read`]; the default is an engine that takes none.
+    fn read_in(&mut self, language: Option<&str>) -> Result<(), String> {
+        match language {
+            None => Ok(()),
+            Some(asked) => Err(format!(
+                "the {} engine takes no language for a read, so it cannot read in {asked}",
+                self.info().family
+            )),
+        }
+    }
     /// Text to units for one chunk.
     fn generate(&mut self, req: &ChunkRequest<'_>) -> Result<Generated, EngineError>;
     /// Whether this loaded engine can poll a cancellation signal during generation.

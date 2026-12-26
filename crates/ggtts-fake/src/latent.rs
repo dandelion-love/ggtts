@@ -16,6 +16,9 @@
 //! dimension, so a seed change is visible in the latents. A frame decodes to [`SAMPLES_PER_FRAME`] samples of a
 //! [`TONE_HZ`] sine, which is a whole number of cycles, so frames join without a step.
 //!
+//! It takes a language: each name of [`LANGUAGES`] has a row of its own, which is drawn into the seed, so a front end
+//! that drops or changes the value is heard. The default, `zh`, is row 0 and changes nothing.
+//!
 //! The decoder refuses codec tokens, and latent frames of another dimension, by name.
 
 use ggtts_core::cancel::{CancelOutcome, CancelSignal};
@@ -26,6 +29,7 @@ use ggtts_core::engine::{
     EngineInfo, Generated, Latents, Pcm, Split, Stop, UnitFormat, UnitKind, Units, UnitsRef,
 };
 use ggtts_core::hooks::Hooks;
+use ggtts_core::languages::{self, Declared, Identity, Languages, ReleaseLanguages};
 use ggtts_core::profile::Profile;
 use ggtts_core::trace::{Event, Events};
 
@@ -60,6 +64,41 @@ pub const TAIL_FRAMES: usize = 12;
 pub const TONE_HZ: f64 = 225.0;
 
 const DECODER: &str = "the fake latent decoder";
+
+/// The languages this engine declares, as a model file would, with a row each. Every value of `load.language` but `auto`
+/// is here, and no two share a row.
+pub const LANGUAGES: &[(&str, i32)] = &[
+    ("chinese", 0),
+    ("english", 1),
+    ("german", 2),
+    ("italian", 3),
+    ("portuguese", 4),
+    ("spanish", 5),
+    ("japanese", 6),
+    ("korean", 7),
+    ("french", 8),
+    ("russian", 9),
+    ("cantonese", 10),
+    ("mandarin", 11),
+];
+
+/// This engine's languages, in the shape a model file's are.
+fn languages() -> Languages {
+    Languages {
+        declared: Declared::of_release(&ReleaseLanguages {
+            declares: LANGUAGES,
+            reads: &[],
+        }),
+        identity: Identity::Unknown,
+    }
+}
+
+/// What a language's row does to a draw's seed: nothing for row 0, the default's.
+fn row_seed(row: i32) -> u64 {
+    u64::from(row.unsigned_abs())
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .rotate_left(u32::from(row < 0))
+}
 
 /// What a paced engine ([`LatentFake::paced`]) says a generation step costs: stand-in numbers, not a measurement.
 /// A language-model step, each of the flow solver's network evaluations in a step, what each further live row adds
@@ -180,6 +219,9 @@ pub struct LatentGenerator {
     pub flow_steps: Option<u32>,
     /// The flow's guidance scale (`load.flow_guidance`); none is the model's own.
     pub flow_guidance: Option<f64>,
+    /// The language's row (`load.language`, or the read's `render.read_language`): one of [`LANGUAGES`], or -1 for
+    /// `auto`.
+    pub language: i32,
     /// The component times since they were last taken.
     pub times: Option<ComponentTimings>,
     /// Every draw, in order: its text and seed.
@@ -269,7 +311,8 @@ impl LatentGenerator {
         let seed = req
             .reference
             .as_ref()
-            .map_or(req.seed, |r| req.seed ^ reference_hash(r));
+            .map_or(req.seed, |r| req.seed ^ reference_hash(r))
+            ^ row_seed(self.language);
         let plant = self.plants.get(req.text).map(|plan| {
             let n = self.planted_drawn.entry(req.text.to_string()).or_insert(0);
             *n += 1;
@@ -520,6 +563,8 @@ pub struct LatentFake {
     profile: Profile,
     /// Whether it declares a step cost ([`paced`](Self::paced)).
     paced: bool,
+    /// The row of the load's own language, which a read that gives none is drawn in ([`Engine::read_in`]).
+    loaded_language: i32,
     pub generator: LatentGenerator,
     pub decoder: LatentDecoder,
 }
@@ -542,6 +587,7 @@ impl LatentFake {
             },
             profile: ggtts_qwen3_tts::PROFILE,
             paced: false,
+            loaded_language: LatentGenerator::default().language,
             generator: LatentGenerator {
                 rows,
                 ..LatentGenerator::default()
@@ -555,6 +601,15 @@ impl LatentFake {
         self.generator.flow_steps = steps.and_then(|n| u32::try_from(n).ok());
         self.generator.flow_guidance = guidance;
         self.declare();
+        self
+    }
+
+    /// The same engine, prompted with a value of `load.language`; `None` is the default, `zh`.
+    pub fn language(mut self, asked: Option<&str>) -> Self {
+        let Languages { declared, identity } = languages();
+        self.loaded_language = languages::resolve(asked.unwrap_or(languages::DEFAULT), &declared, &identity)
+            .expect("the latent fake declares every language of the option");
+        self.generator.language = self.loaded_language;
         self
     }
 
@@ -647,6 +702,15 @@ impl Engine for LatentFake {
 
     fn profile(&self) -> &Profile {
         &self.profile
+    }
+
+    fn languages(&self) -> languages::Listing {
+        languages::listing(&languages())
+    }
+
+    fn read_in(&mut self, language: Option<&str>) -> Result<(), String> {
+        self.generator.language = languages::for_read(language, self.loaded_language, &languages())?;
+        Ok(())
     }
 
     /// Every scheduler and every stream unit; no instruction, steering, speaker, hook or sampler setting.

@@ -135,12 +135,12 @@ Put files in the app's own directory in either of two ways:
   directory. Copy each file once; a 2 GB file takes a while. The import takes only a `.gguf` that starts with GGUF's
   magic bytes or a `.json` voice; it refuses an empty file, and it never replaces a file of the same name. It copies
   to `NAME.part` and renames the file when the copy is complete, so a cancelled or failed copy never shows in the lists.
-  The default Qwen3-TTS model's two files are checked against their published sha256 while they copy, and a file with
-  other bytes is refused.
+  The files of the released 1.7B Qwen3-TTS models are checked against their published sha256 while they copy, and a file
+  with other bytes is refused.
 * **With adb**, from a computer, after the app has been opened once (opening it creates the directory):
 
   ```sh
-  adb push qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf /sdcard/Android/data/ggtts.demo/files/models/
+  adb push qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf /sdcard/Android/data/ggtts.demo/files/models/
   ```
 
 Then tap the voice card to choose a voice, and press Read aloud. The app reads what each file is from the file itself, not from its name: a
@@ -168,8 +168,8 @@ also have `hk_voice_777`). With an unknown speaker the screen shows the library'
 speakers.
 
 * **Qwen3-TTS.** The default model's two files are
-  [`qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf` and `qwen-tokenizer-12hz-q8_0.gguf`](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
-  (1.59 GB together; the 8-bit `qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf` also works and is checked too; see [default model files](../docs/model-downloads.md) for the pinned hashes). Any Qwen3-TTS talker and codec that `ggtts-render` takes will do. The demo never downloads a
+  [`qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf` and `qwen-tokenizer-12hz-q8_0.gguf`](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF)
+  (1.59 GB together; the 8-bit `qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf` and the two v0.0.5 talkers also work and are checked too; see [default model files](../docs/model-downloads.md) for the pinned hashes). Any Qwen3-TTS talker and codec that `ggtts-render` takes will do. The demo never downloads a
   model: with no model picked, the library looks for the default files in the app's cache, and says which file is
   missing and where it comes from.
 * **Kitten-TTS 2.** Get the [Cantonese model and S3Gen decoder](https://huggingface.co/jmtl/hk-cantonese-cc0-kitten-tts-2-qat-GGUF)
@@ -362,7 +362,7 @@ front ("its current task has been brought to the front") and drop the extras.
 ```sh
 adb install -r dist/android-arm64/ggtts-demo-debug.apk
 adb shell am start --activity-single-top -n ggtts.demo/.MainActivity --es engine qwen3-tts \
-    --es model qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf --es codec qwen-tokenizer-12hz-q8_0.gguf \
+    --es model qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf --es codec qwen-tokenizer-12hz-q8_0.gguf \
     --es speaker hk_voice_343 --ei threads 4 --ez speak true
 adb shell am start --activity-single-top -n ggtts.demo/.MainActivity --ez stop true   # presses Stop
 adb logcat -s ggtts-demo

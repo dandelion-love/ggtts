@@ -9,6 +9,8 @@ import 'package:ggtts_app/queue_controller.dart';
 import 'package:ggtts_app/queue_shutdown.dart';
 import 'package:ggtts_app/queue_status.dart';
 
+import 'read_control_integration_test.dart' show MemoryReaderSettings;
+
 void _stuckMonitor(SendPort ready) {
   ready.send(true);
   sleep(const Duration(seconds: 2));
@@ -194,7 +196,11 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: ReadPage(prepare: prepare, loadSettings: () async => {}),
+          home: ReadPage(
+            prepare: prepare,
+            loadSettings: () async => {},
+            openReaderUi: () async => MemoryReaderSettings({}),
+          ),
         ),
       );
       await tester.pumpAndSettle();

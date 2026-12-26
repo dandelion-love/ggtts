@@ -137,6 +137,34 @@
         "kind": "Tab S9",
         "path": "../android/data/language-tabs9-v1.0.12/hong-kong-paused.png"
       }
+    },
+    {
+      "id": "readingLanguage",
+      "label": "Choose the reading language",
+      "example": "readin",
+      "test": [
+        "apps/flutter/test/read_language_reader_test.dart",
+        "Speak and Render send only a chosen language"
+      ],
+      "limit": "The app test uses a stand-in engine."
+    },
+    {
+      "id": "lacksLanguage",
+      "label": "Told that the model cannot read it",
+      "example": "lacks",
+      "test": [
+        "apps/flutter/test/read_language_reader_test.dart",
+        "a refusal opens the folded panel, and leaves focus mode"
+      ]
+    },
+    {
+      "id": "readAnyway",
+      "label": "Asked before reading",
+      "example": "anyway",
+      "test": [
+        "apps/flutter/test/read_language_reader_test.dart",
+        "Read anyway lasts until the model or the choice changes"
+      ]
     }
   ],
   "edges": [
@@ -157,6 +185,14 @@
     ["render", "Capture fails", "failure"],
     ["failure", "Try again", "input"],
     ["play", "Pause and switch language", "language"],
-    ["language", "Resume", "play"]
+    ["language", "Resume", "play"],
+    ["input", "Pick another language", "readingLanguage"],
+    ["readingLanguage", "Speak", "speak"],
+    ["readingLanguage", "Render", "render"],
+    ["readingLanguage", "The model lacks it", "lacksLanguage"],
+    ["lacksLanguage", "Choose another language or model", "readingLanguage"],
+    ["readingLanguage", "The model takes no language", "readAnyway"],
+    ["readAnyway", "Read anyway", "speak"],
+    ["readAnyway", "Cancel", "input"]
   ]
 }

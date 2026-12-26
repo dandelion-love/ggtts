@@ -14,15 +14,15 @@
 | [Cloning](cloning.md) | Flutter | 9 | Widgetbook |
 | [Native Android demo](demo.md) | Android · Kotlin demo APK | 7 | Guide |
 | [Inspect a benchmark read](diagnostics.md) | Flutter | 10 | Guide |
-| [Export an audiobook](export.md) | Android · Windows | 7 | Guide |
+| [Export an audiobook](export.md) | Android · Windows | 11 | Guide |
 | [Offline desktop feedback](feedback.md) | Desktop · CLI and browser | 5 | Guide |
-| [Keep or replay a recording](library.md) | Flutter | 14 | Guide |
+| [Keep or replay a recording](library.md) | Flutter | 15 | Guide |
 | [Listening assignments](listening.md) | Flutter · Android and desktop | 7 | Guide |
 | [Measure an existing recording](measure.md) | CLI | 6 | Guide |
 | [Set the display language](preferences.md) | Android · Windows | 5 | Guide |
 | [Saved reads and queue](queue.md) | Android · Kotlin demo APK | 7 | Guide |
-| [Reader](reader.md) | Flutter | 11 | Widgetbook |
-| [Install and prepare a voice](setup.md) | Android · Windows | 9 | Guide |
+| [Reader](reader.md) | Flutter | 14 | Widgetbook |
+| [Install and prepare a voice](setup.md) | Android · Windows | 12 | Guide |
 | [Android system speech](system.md) | Android · Flutter APK | 12 | Guide |
 | [Terminal rendering](terminal.md) | CLI | 9 | Guide |
 | [Paste or share text](text.md) | Android · Windows | 6 | Guide |

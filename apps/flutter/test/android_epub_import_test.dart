@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 
+import 'read_control_integration_test.dart' show MemoryReaderSettings;
+
 const valid =
     '''{"format":"ggtts-book-chapters/1","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"Hello"}],"chunks":[{"paragraph":0}]}]}''';
 
@@ -311,6 +313,7 @@ void main() {
               'capabilities': <String, Object?>{},
             },
             loadSettings: () async => {},
+            openReaderUi: () async => MemoryReaderSettings({}),
             readDirectory: () =>
                 blockRead ? readDirectory.future : Future.value(root),
             androidEpubImport: () => operation,

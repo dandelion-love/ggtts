@@ -35,6 +35,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ggtts_core::languages::{self, Declared, Identity, Known, Languages, ReleaseLanguages};
 use sha2::{Digest, Sha256};
 
 /// Overrides the cache root.
@@ -87,12 +88,75 @@ pub struct Release {
     /// The LiteRT export of this release's codec that an Android LiteRT build takes by default (#818,
     /// [`codec_litert_default`]), or `None` where its codec has none.
     pub codec_litert: Option<&'static Pinned>,
+    /// What its talker's language table declares, and which language its Chinese is. `None` for an engine that takes no
+    /// language.
+    pub languages: Option<ReleaseLanguages>,
+    /// The older release this one is a newer version of, or `None`. A front end that has the older one offers this one
+    /// by it, with the files [`update_files`] gives.
+    pub updates: Option<Update>,
+}
+
+/// What a newer release says of the older one it updates ([`Release::updates`]). It is a statement and starts nothing:
+/// the older release keeps its own name in the catalogue, so it can still be installed and loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Update {
+    /// The older release's name.
+    pub from: &'static str,
+    /// What the newer one adds, in a few words for a person.
+    pub adds: &'static str,
 }
 
 impl Release {
     /// The size of every file, in bytes.
     pub fn size(&self) -> u64 {
         self.files.iter().map(|p| p.size).sum()
+    }
+
+    /// The file its language table is in, for a release that has one.
+    fn talker(&self) -> Option<&'static Pinned> {
+        self.languages
+            .and_then(|_| self.files.iter().find(|p| p.role == "talker"))
+    }
+
+    fn known(&self) -> Known {
+        Known {
+            model: self.name,
+            reads: self.languages.map_or(&[][..], |l| l.reads),
+        }
+    }
+
+    /// What a load of this release speaks, from its catalogue entry alone: the listing a loaded engine gives
+    /// ([`ggtts_core::engine::Engine::languages`]). Empty for an engine that takes no language.
+    pub fn listing(&self) -> languages::Listing {
+        self.spoken().as_ref().map(languages::listing).unwrap_or_default()
+    }
+
+    /// What a load of this release keeps of its languages. `None` for an engine that takes no language.
+    fn spoken(&self) -> Option<Languages> {
+        self.languages.map(|l| Languages {
+            declared: Declared::of_release(&l),
+            identity: Identity::Release(self.known()),
+        })
+    }
+
+    /// Refuses a `load.language` this release does not have, in the words a load of it would use, so a front end that
+    /// loads a named or default release can refuse before anything is downloaded. `None` is an unset option.
+    pub fn check_language(&self, asked: Option<&str>) -> Result<(), String> {
+        match (asked, self.spoken()) {
+            (Some(asked), Some(of)) => languages::resolve(asked, &of.declared, &of.identity).map(drop),
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses a `render.read_language` this release does not have, in the words its loaded model would use, so a front
+    /// end that loads a release for one read can refuse before anything is downloaded. The refusal names no option, as
+    /// [`languages::for_read`]'s does not. `None` is an unset option.
+    pub fn check_read_language(&self, asked: Option<&str>) -> Result<(), String> {
+        match (asked, self.spoken()) {
+            // The load's own row answers only a read that gives no language.
+            (Some(_), Some(of)) => languages::for_read(asked, -1, &of).map(drop),
+            _ => Ok(()),
+        }
     }
 
     /// The files' licences, each once, in file order, joined with `, `.
@@ -110,17 +174,102 @@ impl Release {
 /// An engine's default files are a release: the one [`defaults_for`] gives.
 pub type Defaults = Release;
 
-/// Qwen3-TTS, `hk-cantonese-1.7b`: the 4-bit talker and the 12 Hz codec of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF`
-/// v0.0.5 (commit `3fc8293176c9208354759510817cfccc161dabbb`), on `Qwen3-TTS-12Hz-1.7B-Base`. The talker is the
-/// release's q8_0 talker with its transformer blocks' linear weights requantized to Q4_0 and everything else as
-/// released (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`, #602): 1.45x faster generation on a desktop CPU and
-/// judged not worse than q8_0 in a blind listen. Both files are Apache-2.0 by the repository's card. The default
-/// speaker is `hk_voice_343`, the voice the card's own example renders. It is the qwen3-tts engine's default; the
-/// 8-bit talker is [`QWEN3_TTS_Q8`].
+/// The languages of a Hong Kong Cantonese Qwen3-TTS release whose talker declares the ten names of the model it was made
+/// from. They do not say which Chinese its `chinese` row speaks, and the file of the model it was made from has the same
+/// ten, so its publisher's statement stands here: the row speaks Cantonese. A release whose file declares other names
+/// gets an entry of its own.
+const HK_CANTONESE: ReleaseLanguages = ReleaseLanguages {
+    declares: &[
+        ("chinese", 2055),
+        ("english", 2050),
+        ("german", 2053),
+        ("italian", 2070),
+        ("portuguese", 2071),
+        ("spanish", 2054),
+        ("japanese", 2058),
+        ("korean", 2064),
+        ("french", 2061),
+        ("russian", 2069),
+    ],
+    reads: &[("yue", "chinese")],
+};
+
+/// The languages of the 1.7B release v0.0.6: the ten names of [`HK_CANTONESE`], and `cmn` and `mandarin` for the one row
+/// it adds. Its `chinese` row is still Cantonese.
+const HK_CANTONESE_AND_MANDARIN: ReleaseLanguages = ReleaseLanguages {
+    declares: &[
+        ("chinese", 2055),
+        ("english", 2050),
+        ("german", 2053),
+        ("italian", 2070),
+        ("portuguese", 2071),
+        ("spanish", 2054),
+        ("japanese", 2058),
+        ("korean", 2064),
+        ("french", 2061),
+        ("russian", 2069),
+        ("cmn", 2087),
+        ("mandarin", 2087),
+    ],
+    reads: &[("yue", "chinese")],
+};
+
+/// The 12 Hz codec of the 1.7B releases. Its bytes are the same in v0.0.5 and v0.0.6, so the releases share this one pin,
+/// and a codec that is already in the cache or installed serves all of them.
+const QWEN3_TTS_CODEC: Pinned = Pinned {
+    role: "codec",
+    file_name: "qwen-tokenizer-12hz-q8_0.gguf",
+    url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-tokenizer-12hz-q8_0.gguf",
+    size: 291_150_624,
+    sha256: "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
+    licence: "Apache-2.0",
+};
+
+/// Qwen3-TTS, `hk-cantonese-1.7b`: the 4-bit talker of `jmtl/hk-cantonese-cc0-qwen3-tts-GGUF` v0.0.6 (commit
+/// `17283d54d7b3f454f1f61c77d3d5c2a5ea966a08`) and the 12 Hz codec. It is the qwen3-tts engine's default. The talker is
+/// v0.0.5's ([`QWEN3_TTS_V005`]) with one added row in its codec embedding, 2087, which speaks Mandarin. Every other
+/// weight is the same, so its Cantonese, its speed and its memory are v0.0.5's, and so is what a steering vector made
+/// for v0.0.5 does. Both files are Apache-2.0 by the repository's card. The default speaker is `hk_voice_343`, the voice
+/// the card's own example renders. The 8-bit talker is [`QWEN3_TTS_Q8`].
 pub const QWEN3_TTS: Release = Release {
     name: "hk-cantonese-1.7b",
     title: "Hong Kong Cantonese · Qwen3-TTS 1.7B",
     description: "Recommended",
+    requires_voice: false,
+    engine: "qwen3-tts",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.6 (4-bit talker)",
+    files: &[
+        Pinned {
+            role: "talker",
+            file_name: "qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/17283d54d7b3f454f1f61c77d3d5c2a5ea966a08/qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf",
+            size: 1_298_869_504,
+            sha256: "132d0566167ce5b2a9ac8244e41d86417010f2b078645e8b9499a25abbd6b011",
+            licence: "Apache-2.0",
+        },
+        QWEN3_TTS_CODEC,
+    ],
+    speakers: &["hk_voice_343", "hk_voice_777"],
+    default_speaker: Some("hk_voice_343"),
+    memory: Some(2_304_970_752),
+    codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE_AND_MANDARIN),
+    updates: Some(Update {
+        from: "hk-cantonese-1.7b-v0.0.5",
+        adds: "Mandarin",
+    }),
+};
+
+/// Qwen3-TTS, `hk-cantonese-1.7b-v0.0.5`: what `hk-cantonese-1.7b` named until v0.0.6, under a name of its own, for an
+/// install that has it and for anyone who stays on it. Its talker is the 4-bit one of v0.0.5 (commit
+/// `3fc8293176c9208354759510817cfccc161dabbb`), on `Qwen3-TTS-12Hz-1.7B-Base`: that release's q8_0 talker with its
+/// transformer blocks' linear weights requantized to Q4_0 and everything else as released
+/// (`crates/ggtts-qwen3-tts/scripts/cp_requant.py`, #602), 1.45x faster generation on a desktop CPU and judged not worse
+/// than q8_0 in a blind listen.
+pub const QWEN3_TTS_V005: Release = Release {
+    name: "hk-cantonese-1.7b-v0.0.5",
+    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B v0.0.5",
+    description: "The previous version · no Mandarin",
     requires_voice: false,
     engine: "qwen3-tts",
     release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5 (4-bit talker)",
@@ -133,19 +282,14 @@ pub const QWEN3_TTS: Release = Release {
             sha256: "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
             licence: "Apache-2.0",
         },
-        Pinned {
-            role: "codec",
-            file_name: "qwen-tokenizer-12hz-q8_0.gguf",
-            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-tokenizer-12hz-q8_0.gguf",
-            size: 291_150_624,
-            sha256: "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
-            licence: "Apache-2.0",
-        },
+        QWEN3_TTS_CODEC,
     ],
     speakers: &["hk_voice_343", "hk_voice_777"],
     default_speaker: Some("hk_voice_343"),
     memory: Some(2_304_970_752),
     codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE),
+    updates: None,
 };
 
 /// The Qwen3-TTS 12 Hz codec decoder exported to LiteRT with carried state (#820). Its `b16` signature
@@ -211,6 +355,29 @@ pub fn is_optional_install(file: &Pinned) -> bool {
     file.sha256 == QWEN3_TTS_CODEC_LITERT.sha256 && file.url == QWEN3_TTS_CODEC_LITERT.url
 }
 
+/// The files an update to `release` fetches, where the release it updates ([`Release::updates`]) is installed: the ones
+/// of [`install_files`] that the older install does not have. A file is the same when its content and its name are,
+/// which is how [`Cache::path_for`] keeps it. Empty for a release that updates none.
+pub fn update_files(release: &'static Release, android_litert: bool) -> Vec<&'static Pinned> {
+    let Some(older) = release.updates.and_then(|u| named(u.from)) else {
+        return Vec::new();
+    };
+    let had = install_files(older, android_litert);
+    install_files(release, android_litert)
+        .into_iter()
+        .filter(|f| !had.iter().any(|h| (h.sha256, h.file_name) == (f.sha256, f.file_name)))
+        .collect()
+}
+
+/// What comparing a file's content with a pin found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinCheck {
+    Match,
+    NoMatch,
+    /// The file could not be read, and why. It says nothing about the content, so it is never remembered.
+    Unreadable(String),
+}
+
 /// Whether the file at `path` is `pinned`'s: its size, then its sha256 (#818). For a codec given as a path (the
 /// Android app binds its release files as descriptors), which is the release's codec when its bytes are. A file that
 /// cannot be read is not.
@@ -219,63 +386,143 @@ pub fn is_pinned(path: &Path, pinned: &Pinned) -> bool {
         && hash_file(path).is_ok_and(|(size, hash)| size == pinned.size && hash == pinned.sha256)
 }
 
-/// [`is_pinned`], hashed once per file (#827). The verdict is remembered against the file's identity (its size,
-/// modified time and, on Unix, device and inode, so an Android descriptor path like `/proc/self/fd/N` still matches)
-/// for this process, and in a small record under `memo_dir` across runs. A changed file, or a record that is
-/// missing, unreadable or for another identity, is hashed again; a file whose size is not the pin's is never hashed.
+/// [`is_pinned`], hashed once per file (#827), in [`check_pinned`]'s memory.
 pub fn is_pinned_remembered(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static SEEN: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-    let key = match pin_key(path, pinned) {
-        Ok(k) => k,
-        Err(v) => return v,
-    };
-    let seen = SEEN.get_or_init(Default::default);
-    if let Some(&v) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return v;
-    }
-    let matches = is_pinned_on_record(path, pinned, memo_dir);
-    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, matches);
-    matches
+    check_pinned(path, pinned, memo_dir) == PinCheck::Match
 }
 
 /// [`is_pinned_remembered`] without its in-process memory: only the record under `memo_dir` (none: always hashed).
 #[doc(hidden)]
 pub fn is_pinned_on_record(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> bool {
-    let key = match pin_key(path, pinned) {
-        Ok(k) => k,
-        Err(v) => return v,
-    };
-    let record = memo_dir.map(|d| {
-        let mut h = Sha256::new();
-        h.update(key.as_bytes());
-        d.join("pinned-checks").join(format!("{:x}.json", h.finalize()))
-    });
-    let remembered = record
-        .as_deref()
-        .and_then(|r| std::fs::read(r).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .filter(|v| v["key"].as_str() == Some(key.as_str()))
-        .and_then(|v| v["matches"].as_bool());
-    remembered.unwrap_or_else(|| {
-        let m = is_pinned(path, pinned);
-        if let Some(r) = record.as_deref() {
-            let _ = write_record(r, &serde_json::json!({ "key": key, "matches": m }));
-        }
-        m
-    })
+    compare(path, pinned, |meta| hash_on_record(path, meta, memo_dir, true)) == PinCheck::Match
 }
 
-/// The identity a verdict is remembered against: `Err(false)` for a file that is missing or not the pin's size
-/// (never the pin's, so never hashed), `Err(hashed)` when its identity cannot be read (then nothing is remembered).
-fn pin_key(path: &Path, pinned: &Pinned) -> Result<String, bool> {
-    let meta = std::fs::metadata(path)
-        .ok()
-        .filter(|m| m.len() == pinned.size)
-        .ok_or(false)?;
-    let id = file_identity(path, &meta).ok_or_else(|| is_pinned(path, pinned))?;
-    Ok(format!("{id} {}", pinned.sha256))
+/// Compares the file at `path` with `pinned`, hashing it once per file (#827). The hash is remembered against the file's
+/// identity (its size, modified time and, on Unix, device and inode, so an Android descriptor path like
+/// `/proc/self/fd/N` still matches) for this process, and in a small record under `memo_dir` across runs. A changed
+/// file, or a record that is missing, unreadable or for another identity, is hashed again; a file whose size is not the
+/// pin's is never hashed.
+pub fn check_pinned(path: &Path, pinned: &Pinned, memo_dir: Option<&Path>) -> PinCheck {
+    compare(path, pinned, |meta| hash_remembered(path, meta, memo_dir, true))
+}
+
+fn compare(
+    path: &Path,
+    pinned: &Pinned,
+    hash: impl FnOnce(&fs::Metadata) -> Option<Result<String, String>>,
+) -> PinCheck {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return PinCheck::Unreadable(format!("{}: {e}", path.display())),
+    };
+    if meta.len() != pinned.size {
+        return PinCheck::NoMatch;
+    }
+    match hash(&meta) {
+        Some(Ok(sha256)) if sha256 == pinned.sha256 => PinCheck::Match,
+        Some(Err(why)) => PinCheck::Unreadable(why),
+        _ => PinCheck::NoMatch,
+    }
+}
+
+/// The sha256 of the file at `path`, from this process's memory or [`hash_on_record`]. `None` when it is not remembered
+/// and `may_hash` is false.
+fn hash_remembered(
+    path: &Path,
+    meta: &fs::Metadata,
+    memo_dir: Option<&Path>,
+    may_hash: bool,
+) -> Option<Result<String, String>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let seen = || {
+        SEEN.get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    };
+    let id = file_identity(path, meta);
+    if let Some(hash) = id.as_ref().and_then(|id| seen().get(id).cloned()) {
+        return Some(Ok(hash));
+    }
+    let found = hash_on_record(path, meta, memo_dir, may_hash);
+    if let (Some(id), Some(Ok(hash))) = (id, &found) {
+        seen().insert(id, hash.clone());
+    }
+    found
+}
+
+/// The record's format. It is part of the record's name too, so a record of another format is never found: earlier
+/// builds recorded a yes or a no for each pin, and a file they could not open was recorded as a no.
+const HASH_RECORD: &str = "ggtts-file-hash/1";
+
+/// [`hash_remembered`] from the record under `memo_dir` alone. A hash that could not be made is not recorded.
+fn hash_on_record(
+    path: &Path,
+    meta: &fs::Metadata,
+    memo_dir: Option<&Path>,
+    may_hash: bool,
+) -> Option<Result<String, String>> {
+    let id = file_identity(path, meta);
+    let record = memo_dir.zip(id.as_deref()).map(|(dir, id)| {
+        let name = Sha256::digest(format!("{HASH_RECORD} {id}").as_bytes());
+        dir.join("pinned-checks").join(format!("{name:x}.json"))
+    });
+    let recorded = record
+        .as_deref()
+        .and_then(|r| fs::read(r).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .filter(|v| v["format"] == HASH_RECORD && v["file"].as_str() == id.as_deref())
+        .and_then(|v| v["sha256"].as_str().map(String::from));
+    if let Some(hash) = recorded {
+        return Some(Ok(hash));
+    }
+    if !may_hash {
+        return None;
+    }
+    let hashed = hash_file(path).map(|(_, hash)| hash);
+    if let (Some(record), Ok(hash)) = (record.as_deref(), &hashed) {
+        let _ = write_record(
+            record,
+            &serde_json::json!({"format": HASH_RECORD, "file": id, "sha256": hash}),
+        );
+    }
+    Some(hashed)
+}
+
+/// Which of `releases` the talker at `path` is, for what the catalogue says of its languages. Its size picks the
+/// releases it could be, and its content decides: a file in the cache under `cache_root` was verified when it arrived, a
+/// file compared before is remembered ([`check_pinned`]), and any other is read whole only when `may_hash` is true.
+pub fn identify(path: &Path, releases: &[&'static Release], cache_root: Option<&Path>, may_hash: bool) -> Identity {
+    let Ok(meta) = fs::metadata(path) else {
+        return Identity::Unknown;
+    };
+    let like: Vec<(Known, &Pinned)> = releases
+        .iter()
+        .filter_map(|r| Some((r.known(), r.talker()?)))
+        .filter(|(_, talker)| talker.size == meta.len())
+        .collect();
+    if like.is_empty() {
+        return Identity::Unknown;
+    }
+    let cache = cache_root.map(|root| Cache::new(root.to_path_buf()));
+    let verified = like.iter().find(|(_, talker)| {
+        cache
+            .as_ref()
+            .is_some_and(|c| c.path_for(talker) == path && Cache::sidecar_matches(path, &meta, talker))
+    });
+    if let Some((known, _)) = verified {
+        return Identity::Release(*known);
+    }
+    let all = || like.iter().map(|(known, _)| *known).collect();
+    match hash_remembered(path, &meta, cache_root, may_hash) {
+        None => Identity::Unchecked(all()),
+        Some(Err(why)) => Identity::Unreadable { like: all(), why },
+        Some(Ok(hash)) => like
+            .iter()
+            .find(|(_, talker)| talker.sha256 == hash)
+            .map_or(Identity::Unknown, |(known, _)| Identity::Release(*known)),
+    }
 }
 
 fn file_identity(path: &Path, meta: &std::fs::Metadata) -> Option<String> {
@@ -365,13 +612,42 @@ pub fn resolve_optional(
     })
 }
 
-/// The same v0.0.5 release with its 8-bit (q8_0) talker, as `hk-cantonese-1.7b` pinned before the 4-bit talker
-/// became the default: 1.9 GB of talker weights instead of 1.2, for anyone who wants the release's own numerics.
-/// The codec is the same file.
+/// [`QWEN3_TTS`]'s release with its 8-bit (q8_0) talker: 1.9 GB of talker weights instead of 1.2, for anyone who wants
+/// the release's own numerics. The codec is the same file.
 pub const QWEN3_TTS_Q8: Release = Release {
     name: "hk-cantonese-1.7b-q8",
     title: "Hong Kong Cantonese · Qwen3-TTS 1.7B (8-bit)",
     description: "The 8-bit talker · larger, slower",
+    requires_voice: false,
+    engine: "qwen3-tts",
+    release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.6 (8-bit talker)",
+    files: &[
+        Pinned {
+            role: "talker",
+            file_name: "qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf",
+            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/17283d54d7b3f454f1f61c77d3d5c2a5ea966a08/qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf",
+            size: 2_042_834_176,
+            sha256: "4f79ab9abdc9a1b89a117c98c6331ca274420b1ed1c03a08117c1504777f8407",
+            licence: "Apache-2.0",
+        },
+        QWEN3_TTS_CODEC,
+    ],
+    speakers: &["hk_voice_343", "hk_voice_777"],
+    default_speaker: Some("hk_voice_343"),
+    memory: Some(3_043_393_536),
+    codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE_AND_MANDARIN),
+    updates: Some(Update {
+        from: "hk-cantonese-1.7b-v0.0.5-q8",
+        adds: "Mandarin",
+    }),
+};
+
+/// [`QWEN3_TTS_V005`]'s release with its 8-bit (q8_0) talker, which `hk-cantonese-1.7b-q8` named until v0.0.6.
+pub const QWEN3_TTS_V005_Q8: Release = Release {
+    name: "hk-cantonese-1.7b-v0.0.5-q8",
+    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B v0.0.5 (8-bit)",
+    description: "The previous version, 8-bit · no Mandarin",
     requires_voice: false,
     engine: "qwen3-tts",
     release: "jmtl/hk-cantonese-cc0-qwen3-tts-GGUF v0.0.5 (8-bit talker)",
@@ -384,19 +660,14 @@ pub const QWEN3_TTS_Q8: Release = Release {
             sha256: "4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041",
             licence: "Apache-2.0",
         },
-        Pinned {
-            role: "codec",
-            file_name: "qwen-tokenizer-12hz-q8_0.gguf",
-            url: "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/e6a823291c0189031086865033d0f5e4ad02a8ac/qwen-tokenizer-12hz-q8_0.gguf",
-            size: 291_150_624,
-            sha256: "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824",
-            licence: "Apache-2.0",
-        },
+        QWEN3_TTS_CODEC,
     ],
     speakers: &["hk_voice_343", "hk_voice_777"],
     default_speaker: Some("hk_voice_343"),
     memory: Some(3_043_393_536),
     codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE),
+    updates: None,
 };
 
 /// Smaller pre-release Cantonese model, v0.0.1. It has a single baked speaker and has not passed the 1.7B
@@ -430,6 +701,8 @@ pub const QWEN3_TTS_06: Release = Release {
     default_speaker: Some("hk_voice_343"),
     memory: Some(2_022_322_176),
     codec_litert: Some(&QWEN3_TTS_CODEC_LITERT),
+    languages: Some(HK_CANTONESE),
+    updates: None,
 };
 
 /// Every named release this build can download, by [`Release::name`]. A new release is one more entry here, pinned
@@ -464,6 +737,8 @@ pub const KITTEN_CANTONESE: Release = Release {
     default_speaker: None,
     memory: Some(3_632_164_864),
     codec_litert: None,
+    languages: None,
+    updates: None,
 };
 
 /// VoxCPM2 (2B), 4-bit: one file of [`bluryar/VoxCPM-GGUF`](https://huggingface.co/bluryar/VoxCPM-GGUF) at commit
@@ -489,6 +764,8 @@ pub const VOXCPM2: Release = Release {
     default_speaker: None,
     memory: Some(1_601_155_072),
     codec_litert: None,
+    languages: None,
+    updates: None,
 };
 
 /// VoxCPM 1.5 (0.8B), 4-bit, from the same repository and commit as [`VOXCPM2`], converted from
@@ -513,11 +790,15 @@ pub const VOXCPM_1_5: Release = Release {
     default_speaker: None,
     memory: Some(691_400_704),
     codec_litert: None,
+    languages: None,
+    updates: None,
 };
 
 pub const RELEASES: &[&Release] = &[
     &QWEN3_TTS,
     &QWEN3_TTS_Q8,
+    &QWEN3_TTS_V005,
+    &QWEN3_TTS_V005_Q8,
     &QWEN3_TTS_06,
     &KITTEN_CANTONESE,
     &VOXCPM2,
@@ -737,7 +1018,8 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
-    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // A path that names an open descriptor is read through it: reopening one can be refused where reading is not.
+    let mut file = ggtts_core::fdpath::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut n = 0u64;
@@ -1456,7 +1738,8 @@ impl Cache {
 
 /// The files a render uses: `given[i]` when it is a path, else `defaults.files[i]` from the cache, downloading what
 /// is missing first. `given` is in the order of `defaults.files`. Offline, a missing file is an error naming it and
-/// its URL. `say` receives what is about to be downloaded, from where, how much and where it goes, before it starts.
+/// its URL, and the older release that can be loaded now, if the cache has one ([`Release::updates`]). `say` receives
+/// what is about to be downloaded, from where, how much and where it goes, before it starts.
 pub fn resolve(
     defaults: &Defaults,
     given: &[Option<PathBuf>],
@@ -1497,7 +1780,14 @@ pub fn resolve(
                     )
                 })
                 .collect();
-            return Err(list.join("; "));
+            let refusal = list.join("; ");
+            return Err(match older_in_cache(defaults, given, cache, say) {
+                Some(older) => format!(
+                    "{older} is in the cache and can be loaded now; {} needs a download: {refusal}",
+                    defaults.name
+                ),
+                None => refusal,
+            });
         }
         let total: u64 = missing.iter().map(|p| p.size).sum();
         say(&format!(
@@ -1536,6 +1826,19 @@ pub fn resolve(
             },
         })
         .collect())
+}
+
+/// The name of the release `release` updates, when every file of it that `given` does not replace is in the cache, so
+/// that a load by that name needs no download.
+fn older_in_cache(
+    release: &Release,
+    given: &[Option<PathBuf>],
+    cache: &Cache,
+    say: &mut dyn FnMut(&str),
+) -> Option<&'static str> {
+    let older = named(release.updates?.from)?;
+    let here = |(pinned, path): (&Pinned, &Option<PathBuf>)| path.is_some() || cache.check(pinned, say) == Ok(true);
+    older.files.iter().zip(given).all(here).then_some(older.name)
 }
 
 #[cfg(test)]
@@ -1639,35 +1942,77 @@ mod tests {
         assert_eq!(defaults_for("qwen3-tts").map(|d| d.name), Some("hk-cantonese-1.7b"));
     }
 
+    /// #1428: the plain names are v0.0.6, and v0.0.5 keeps its files under names of its own. Each talker by its file, size,
+    /// hash and commit.
     #[test]
-    fn the_default_talker_is_the_4_bit_one_and_the_8_bit_one_stays_selectable_by_name() {
+    fn the_plain_names_are_the_newest_release_and_the_one_before_it_keeps_a_name_of_its_own() {
         let talker = |r: &Release| *r.files.iter().find(|p| p.role == "talker").unwrap();
         let codec = |r: &Release| *r.files.iter().find(|p| p.role == "codec").unwrap();
+        let (v006, v005) = (
+            "17283d54d7b3f454f1f61c77d3d5c2a5ea966a08",
+            "3fc8293176c9208354759510817cfccc161dabbb",
+        );
         let default = defaults_for("qwen3-tts").unwrap();
-        let q4 = talker(default);
-        assert_eq!(q4.file_name, "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf");
-        assert_eq!(
-            q4.sha256,
-            "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f"
-        );
-        assert_eq!(q4.size, 1_298_869_472);
-        assert!(
-            q4.url.contains("/resolve/3fc8293176c9208354759510817cfccc161dabbb/"),
-            "{}",
-            q4.url
-        );
-        assert!(q4.url.ends_with(q4.file_name), "{}", q4.url);
-        let q8 = named("hk-cantonese-1.7b-q8").expect("the 8-bit talker is a named release");
-        assert!(!is_default(q8));
-        assert_eq!(
-            talker(q8).sha256,
-            "4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041"
-        );
-        assert!(talker(q8).url.ends_with(talker(q8).file_name), "{}", talker(q8).url);
-        // One codec for both: the same bytes, so a cached codec serves either.
-        assert_eq!(codec(default).sha256, codec(q8).sha256);
-        assert_eq!(q8.speakers, default.speakers);
-        assert_eq!(q8.default_speaker, default.default_speaker);
+        assert_eq!(default.name, "hk-cantonese-1.7b");
+        for (name, file_name, size, sha256, commit) in [
+            (
+                "hk-cantonese-1.7b",
+                "qwen-talker-hk-cantonese-cc0-v0.0.6-q4_0.gguf",
+                1_298_869_504,
+                "132d0566167ce5b2a9ac8244e41d86417010f2b078645e8b9499a25abbd6b011",
+                v006,
+            ),
+            (
+                "hk-cantonese-1.7b-q8",
+                "qwen-talker-hk-cantonese-cc0-v0.0.6-q8_0.gguf",
+                2_042_834_176,
+                "4f79ab9abdc9a1b89a117c98c6331ca274420b1ed1c03a08117c1504777f8407",
+                v006,
+            ),
+            (
+                "hk-cantonese-1.7b-v0.0.5",
+                "qwen-talker-hk-cantonese-cc0-v0.0.5-q4_0.gguf",
+                1_298_869_472,
+                "90ab4088135cd5337aaffee4addcde5437b33bcdc3d542cda225d4908c4b762f",
+                v005,
+            ),
+            (
+                "hk-cantonese-1.7b-v0.0.5-q8",
+                "qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf",
+                2_042_834_144,
+                "4eb27e5a3434d15ca818814b8e4f0f1941716654afb8543866732b62f9227041",
+                "e6a823291c0189031086865033d0f5e4ad02a8ac",
+            ),
+        ] {
+            let r = named(name).unwrap_or_else(|| panic!("{name} is not in the catalogue"));
+            let pin = talker(r);
+            assert_eq!(
+                (pin.file_name, pin.size, pin.sha256),
+                (file_name, size, sha256),
+                "{name}"
+            );
+            assert!(pin.url.contains(&format!("/resolve/{commit}/")), "{}", pin.url);
+            assert!(pin.url.ends_with(pin.file_name), "{}", pin.url);
+            // One codec for all of them, by one pin, and one LiteRT export of it.
+            let shared = codec(r);
+            assert_eq!(shared, codec(default), "{name}");
+            assert_eq!(
+                (shared.url, shared.size, shared.sha256),
+                (
+                    "https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF/resolve/3fc8293176c9208354759510817cfccc161dabbb/qwen-tokenizer-12hz-q8_0.gguf",
+                    291_150_624,
+                    "7771c653aea5d26cdbf461cf00279b78e6c97af5f313da3a8cb3d2b61b837824"
+                ),
+                "{name}"
+            );
+            assert_eq!(r.codec_litert, default.codec_litert, "{name}");
+            assert_eq!(
+                (r.speakers, r.default_speaker),
+                (default.speakers, default.default_speaker),
+                "{name}"
+            );
+            assert_eq!(is_default(r), name == "hk-cantonese-1.7b");
+        }
     }
 
     #[test]
@@ -1719,7 +2064,7 @@ mod tests {
             [
                 "hk-cantonese-1.7b",
                 "qwen3-tts",
-                "1.59 GB (1590020096 bytes)",
+                "1.59 GB (1590020128 bytes)",
                 "Apache-2.0",
                 "not cached",
                 "default"
@@ -1732,10 +2077,12 @@ mod tests {
     fn cantonese_releases_share_the_same_cached_codec() {
         let cache = Cache::new(PathBuf::from("unused-cache"));
         let large_codec = &QWEN3_TTS.files[1];
-        let small_codec = &QWEN3_TTS_06.files[1];
-        assert_eq!(large_codec.size, small_codec.size);
-        assert_eq!(large_codec.sha256, small_codec.sha256);
-        assert_eq!(cache.path_for(large_codec), cache.path_for(small_codec));
+        for other in [&QWEN3_TTS_Q8, &QWEN3_TTS_V005, &QWEN3_TTS_V005_Q8, &QWEN3_TTS_06] {
+            let codec = &other.files[1];
+            assert_eq!(large_codec.size, codec.size, "{}", other.name);
+            assert_eq!(large_codec.sha256, codec.sha256, "{}", other.name);
+            assert_eq!(cache.path_for(large_codec), cache.path_for(codec), "{}", other.name);
+        }
     }
 
     #[test]

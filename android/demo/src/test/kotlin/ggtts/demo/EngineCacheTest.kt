@@ -49,6 +49,19 @@ class EngineCacheTest {
     }
 
     @Test
+    fun anotherLanguageIsAnotherEngine() {
+        val cache = EngineCache(binding)
+        val screen = DemoController(binding, view, audio, { it.run() }, { it.run() }, cache = cache)
+        val cantonese = qwen.with(LoadRequest.LOAD, "language", "yue")
+        screen.speak(cantonese, "今日天氣好好。", Ggtts.DEFAULT_SEED)
+        screen.speak(cantonese, "今日天氣好好。", Ggtts.DEFAULT_SEED)
+        assertEquals(1, loads.size)
+        screen.speak(qwen.with(LoadRequest.LOAD, "language", "cmn"), "今日天氣好好。", Ggtts.DEFAULT_SEED)
+        assertEquals(2, loads.size)
+        assertTrue("the Cantonese engine is not kept for Mandarin", engines[0].closed)
+    }
+
+    @Test
     fun theEngineIsKeptBetweenReads() {
         val cache = EngineCache(binding)
         val c = DemoController(binding, view, audio, { it.run() }, { it.run() }, cache = cache)

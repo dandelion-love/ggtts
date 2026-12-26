@@ -44,6 +44,96 @@ fn a_default_render_offline_with_an_empty_cache_names_each_missing_file_and_its_
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// #1428: offline with only the release the default updates in the cache, the refusal names that release, so a machine
+/// with no network reads on with the files it has.
+#[test]
+fn offline_the_default_names_the_older_release_that_is_in_the_cache() {
+    let dir = scratch("older-release");
+    let cache = ggtts_models::Cache::new(dir.join("cache"));
+    for p in ggtts_models::QWEN3_TTS_V005.files {
+        // A file of the pinned size with the record of an earlier check: it is neither fetched nor read.
+        let path = cache.path_for(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create(&path).unwrap().set_len(p.size).unwrap();
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let mtime = mtime.duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let record = serde_json::json!({"sha256": p.sha256, "size": p.size, "mtime_ns": mtime.to_string()});
+        let record_path = path.with_file_name(format!("{}.verified", p.file_name));
+        std::fs::write(record_path, record.to_string()).unwrap();
+    }
+    let r = Command::new(BIN)
+        .env("GGTTS_CACHE_DIR", cache.root())
+        .args(["--text", "你好。", "--offline", "--out"])
+        .arg(dir.join("x.flac"))
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    let err = String::from_utf8_lossy(&r.stderr);
+    let says = if cfg!(feature = "ggml") {
+        "hk-cantonese-1.7b-v0.0.5 is in the cache and can be loaded now; hk-cantonese-1.7b needs a download: talker "
+    } else {
+        "no engines"
+    };
+    assert!(err.contains(says), "{err}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #1391 AC6: a language a named release lacks is refused from the catalogue, for the load and for the one read with the
+/// same sentence, each under its own option, with an empty cache and no download. A language it has goes on to the files,
+/// which the empty cache then lacks. The default release has Mandarin (#1428).
+#[test]
+fn a_language_a_release_lacks_is_refused_with_an_empty_cache() {
+    let dir = scratch("language");
+    let (cache, stream) = (dir.join("cache"), dir.join("s.wav"));
+    std::fs::write(&stream, b"an earlier run").unwrap();
+    let run = |args: &[&str]| {
+        let r = Command::new(BIN)
+            .env("GGTTS_CACHE_DIR", &cache)
+            .args(args)
+            .args(["--text", "你好。", "--offline", "--stream"])
+            .arg(&stream)
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(2), "{args:?}");
+        assert!(walk(&cache).is_empty(), "{args:?} left files in the cache");
+        assert_eq!(std::fs::read(&stream).unwrap(), b"an earlier run", "{args:?}");
+        String::from_utf8_lossy(&r.stderr).into_owned()
+    };
+    let goes_on = |args: &[&str]| {
+        let on = run(args);
+        assert!(!on.contains("refused"), "{args:?}: {on}");
+        let missing = if cfg!(feature = "ggml") {
+            "not in the cache"
+        } else {
+            "no engines"
+        };
+        assert!(on.contains(missing), "{args:?}: {on}");
+    };
+    for name in [
+        "hk-cantonese-1.7b-v0.0.5",
+        "hk-cantonese-1.7b-v0.0.5-q8",
+        "hk-cantonese-0.6b",
+    ] {
+        let model = &["--model", name][..];
+        let of_load = run(&[model, &["--language", "cmn"]].concat());
+        let of_read = run(&[model, &["--read-language", "cmn"]].concat());
+        assert!(
+            of_read.contains("render.read_language: cmn (Mandarin) refused: ") && of_read.contains(name),
+            "{of_read}"
+        );
+        assert_eq!(of_read.replace("render.read_language: ", "load.language: "), of_load);
+        for flag in ["--language", "--read-language"] {
+            goes_on(&[model, &[flag, "yue"]].concat());
+        }
+    }
+    for model in [&[][..], &["--model", "hk-cantonese-1.7b-q8"]] {
+        for flag in ["--language", "--read-language"] {
+            goes_on(&[model, &[flag, "cmn"]].concat());
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn models_lists_every_release_with_its_size_licence_and_cache_state() {
     let dir = scratch("models-list");

@@ -898,6 +898,302 @@ fn the_default_speaker_check_fails_with_the_resolution_removed() {
     assert!(e.contains("no speaker named: the load failed"), "{e}");
 }
 
+// ── the language (#1391) ──
+
+/// A voice that asks for `language` (none: the option unset), on a file the catalogue may know.
+fn language_voice(language: Option<&str>, release: Option<ggtts_qwen3_tts::engine::ReleaseLookup>) -> Voice {
+    let mut voice = Voice {
+        max_frames: FRAMES,
+        release,
+        ..Default::default()
+    };
+    if let Some(l) = language {
+        voice.language = l.to_string();
+    }
+    voice
+}
+
+/// What the catalogue says of a released Cantonese file: its `chinese` row reads Cantonese.
+fn cantonese_release() -> Option<ggtts_qwen3_tts::engine::ReleaseLookup> {
+    use ggtts_core::languages::{Identity, Known};
+    Some(ggtts_qwen3_tts::engine::ReleaseLookup {
+        identify: |_, _, _| {
+            Identity::Release(Known {
+                model: "a-cantonese-release",
+                reads: &[("yue", "chinese")],
+            })
+        },
+        cache_root: None,
+    })
+}
+
+/// The ways [`draw_every_way`] draws, in its order.
+const WAYS: [&str; 5] = ["whole", "stoppable", "streamed", "batched", "render_streamed"];
+
+/// One text's tokens by each way an engine draws them: whole, whole with a stop signal nobody sends, frame by frame as
+/// they are handed out, in a batch beside another text, and by [`Qwen3Tts::render_streamed`], which no pipeline calls.
+fn draw_every_way(engine: &mut Qwen3Tts, text: &str) -> [Vec<u16>; 5] {
+    use ggtts_core::cancel::{CancelOutcome, CancelSignal};
+    use ggtts_core::engine::UnitsRef;
+    use ggtts_core::{hooks::Hooks, trace::NullEvents};
+    use ggtts_qwen3_tts::stream::{DEFAULT_EVERY, DEFAULT_HOLD};
+    let req = |text, chunk| ChunkRequest {
+        text,
+        seed: SEED,
+        chunk,
+        draw: 0,
+        instruction: None,
+        steer: None,
+        reference: None,
+    };
+    let whole = engine.generate(&req(text, 0)).unwrap().expect_codes().frames.clone();
+    let CancelOutcome::Completed(stoppable) = engine
+        .generate_cancellable(&req(text, 0), &CancelSignal::new())
+        .unwrap()
+    else {
+        panic!("nothing stops it")
+    };
+    let generator = engine.split().unwrap().generator;
+    let mut streamed: Vec<u16> = Vec::new();
+    let mut on_frame = |frame: UnitsRef<'_>| match frame {
+        UnitsRef::Codes { frames, .. } => streamed.extend_from_slice(frames),
+        UnitsRef::Latents { .. } => panic!("the talker draws codes"),
+    };
+    let (events, hooks) = (&mut NullEvents, &mut Hooks::new());
+    generator
+        .generate_framed(&req(text, 0), events, hooks, None, &mut on_frame)
+        .unwrap();
+    let rows = [req(text, 0), req("今日好熱，我哋去游水。", 1)];
+    let CancelOutcome::Completed(batch) = generator
+        .generate_batch(&rows, None, &mut |_, _| {}, &mut |_, _| {})
+        .unwrap()
+    else {
+        panic!("nothing stops it")
+    };
+    let itself = engine
+        .render_streamed(&req(text, 0), DEFAULT_EVERY, DEFAULT_HOLD, &mut |_, _| {})
+        .unwrap();
+    let codes = |g: &ggtts_core::engine::Generated| g.expect_codes().frames.clone();
+    [whole, codes(&stoppable), streamed, codes(&batch[0]), codes(&itself)]
+}
+
+/// AC2: on a Cantonese release `zh`, `yue` and no language draw the same tokens in each of the [`WAYS`]. `en` draws others
+/// in each, so an equal stream is not one that ignores the language. Without the catalogue's word for the file, `yue` is
+/// refused: its table says `chinese`, which does not say which.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn zh_yue_and_no_language_draw_the_same_tokens_on_the_tiny_model() {
+    let (talker, codec) = (talker_path(), codec_path());
+    let load = |language| Qwen3Tts::load(&talker, &codec, 4, language_voice(language, cantonese_release())).unwrap();
+    let mut unset = load(None);
+    let mut same = [("zh", load(Some("zh"))), ("yue", load(Some("yue")))];
+    let mut english = load(Some("en"));
+    for (name, text) in texts().into_iter().take(3) {
+        let want = draw_every_way(&mut unset, &text);
+        assert!(want.iter().all(|codes| codes.len() == FRAMES as usize * 16), "{name}");
+        for (language, engine) in &mut same {
+            assert!(
+                draw_every_way(engine, &text) == want,
+                "{name}: {language} drew other tokens"
+            );
+        }
+        let other = draw_every_way(&mut english, &text);
+        for (way, (a, b)) in WAYS.iter().zip(other.iter().zip(&want)) {
+            assert_ne!(
+                a, b,
+                "{name}: en drew the same tokens {way}, so the check sees no language"
+            );
+        }
+    }
+    let spoken = &unset.languages().languages[0];
+    assert_eq!((spoken.code, spoken.default), ("yue", true));
+
+    let refused = match Qwen3Tts::load(&talker, &codec, 4, language_voice(Some("yue"), None)) {
+        Ok(_) => panic!("yue was guessed from a chinese row"),
+        Err(e) => e.0,
+    };
+    assert!(
+        refused.starts_with("load.language: yue (Cantonese) refused: "),
+        "{refused}"
+    );
+}
+
+/// AC5: a copy of the tiny talker whose own table gives `cmn` a row of its own, and `chinese` another row than the
+/// built-in one, is spoken by that table: each name draws what the talker draws when it is handed the row. The rows are
+/// the ones the file gives Japanese and Korean, so they hold real weights.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn the_files_own_table_decides_the_row_on_the_tiny_model() {
+    use ggtts_core::gguf_meta::{rewrite_keys, Kv};
+    use ggtts_core::languages::{fixed_row, IDS_KEY, NAMES_KEY};
+    use ggtts_qwen3_tts::talker::{Sampling, Talker};
+    let (talker, codec) = (talker_path(), codec_path());
+    let (japanese, korean) = (fixed_row("ja").unwrap(), fixed_row("ko").unwrap());
+    // Beside the fixture: the copy is as large, and the temporary folder may be small.
+    let copy = talker.with_file_name(format!("languages-{}.gguf", std::process::id()));
+    struct Remove(PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _remove = Remove(copy.clone());
+    let table = [
+        Kv::strings(NAMES_KEY, &["chinese", "Mandarin"]),
+        Kv::ints(IDS_KEY, &[japanese, korean]),
+    ];
+    rewrite_keys(&talker, &copy, &table, &[]).unwrap();
+
+    let text = &texts()[0].1;
+    let mut direct = Talker::load(&copy, 4).unwrap();
+    let speaker = direct.default_speaker().unwrap();
+    let mut by_row = |row: i32| -> Vec<u16> {
+        let drawn = direct
+            .generate(text, None, &speaker, row, SEED, FRAMES, Sampling::default())
+            .unwrap();
+        drawn.codes.iter().map(|&c| c as u16).collect()
+    };
+    let asked = |language| {
+        let mut engine = Qwen3Tts::load(&copy, &codec, 4, language_voice(language, None)).unwrap();
+        draw_every_way(&mut engine, text)
+    };
+    let (chinese, mandarin, built_in) = (by_row(japanese), by_row(korean), by_row(fixed_row("zh").unwrap()));
+    assert!(
+        chinese != mandarin && chinese != built_in && mandarin != built_in,
+        "three rows, three draws"
+    );
+    for (language, want) in [(None, &chinese), (Some("zh"), &chinese), (Some("cmn"), &mandarin)] {
+        for (way, got) in WAYS.iter().zip(asked(language)) {
+            assert!(got == *want, "{language:?} {way}: not the file's row");
+        }
+    }
+    // One read takes the file's rows as a load does, from what the load kept: the file is gone.
+    let mut engine = Qwen3Tts::load(&copy, &codec, 4, language_voice(None, None)).unwrap();
+    std::fs::remove_file(&copy).unwrap();
+    for (language, want) in [(Some("cmn"), &mandarin), (None, &chinese), (Some("zh"), &chinese)] {
+        engine.read_in(language).unwrap();
+        for (way, got) in WAYS.iter().zip(draw_every_way(&mut engine, text)) {
+            assert!(got == *want, "a read in {language:?} {way}: not the file's row");
+        }
+    }
+}
+
+/// AC6: one loaded engine reads in one language and then in another. A read in `en` draws in each of the [`WAYS`] what an
+/// engine loaded in `en` draws, and one that gives none what the load's language draws, also after a refused one. On a
+/// Cantonese release `cmn` is refused by name of the model, and `yue` and `zh` are the load's own row.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn one_loaded_engine_reads_in_one_language_and_then_another_on_the_tiny_model() {
+    let (talker, codec) = (talker_path(), codec_path());
+    let load = |language| Qwen3Tts::load(&talker, &codec, 4, language_voice(language, cantonese_release())).unwrap();
+    let text = &texts()[0].1;
+    let (cantonese, english) = (
+        draw_every_way(&mut load(None), text),
+        draw_every_way(&mut load(Some("en")), text),
+    );
+    assert!(
+        cantonese.iter().zip(&english).all(|(a, b)| a != b),
+        "two languages, two draws"
+    );
+    for (own, native) in [(None, &cantonese), (Some("en"), &english)] {
+        let mut engine = load(own);
+        for (asked, want) in [
+            (Some("en"), &english),
+            (None, native),
+            (Some("yue"), &cantonese),
+            (Some("en"), &english),
+            (Some("zh"), &cantonese),
+            (None, native),
+        ] {
+            engine.read_in(asked).unwrap();
+            for (way, (got, want)) in WAYS.iter().zip(draw_every_way(&mut engine, text).iter().zip(want)) {
+                assert!(
+                    got == want,
+                    "loaded in {own:?}, a read in {asked:?} {way}: other tokens"
+                );
+            }
+        }
+        engine.read_in(Some("en")).unwrap();
+        let why = engine.read_in(Some("cmn")).unwrap_err();
+        assert_eq!(
+            why,
+            "cmn (Mandarin) refused: this model (a-cantonese-release) reads Chinese text in Cantonese and has no \
+             Mandarin. Use yue or zh for Cantonese, or load a model whose file declares cmn."
+        );
+        engine.read_in(None).unwrap();
+        assert!(draw_every_way(&mut engine, text) == *native, "after a refused language");
+    }
+}
+
+/// AC6: a read does not compare a file with a release. The catalogue is asked once, by the load, and a read's `yue` is
+/// refused with what to do; `zh` works.
+#[test]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn a_read_never_compares_the_file_with_a_release_on_the_tiny_model() {
+    use ggtts_core::languages::{Identity, Known};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let lookup = ggtts_qwen3_tts::engine::ReleaseLookup {
+        identify: |_, _, may_hash| {
+            assert!(!may_hash, "the file was read whole");
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Identity::Unchecked(vec![Known {
+                model: "a-cantonese-release",
+                reads: &[("yue", "chinese")],
+            }])
+        },
+        cache_root: None,
+    };
+    let (talker, codec) = (talker_path(), codec_path());
+    let mut engine = Qwen3Tts::load(&talker, &codec, 4, language_voice(None, Some(lookup))).unwrap();
+    let asked = ASKED.load(Ordering::Relaxed);
+    let text = &texts()[0].1;
+    let native = draw_every_way(&mut engine, text);
+    let why = engine.read_in(Some("yue")).unwrap_err();
+    assert!(
+        why.starts_with(
+            "yue (Cantonese) refused: this model file does not declare it, and when this model was loaded ggtts had not \
+             compared the file with a-cantonese-release, "
+        ),
+        "{why}"
+    );
+    assert!(
+        why.contains("a load with load.language yue does. Use zh for the Chinese it was trained on"),
+        "{why}"
+    );
+    engine.read_in(Some("zh")).unwrap();
+    assert!(
+        draw_every_way(&mut engine, text) == native,
+        "zh is the row an unset load has"
+    );
+    assert_eq!(ASKED.load(Ordering::Relaxed), asked, "a read asked the catalogue");
+}
+
+/// AC6 through the pipeline: a story read in `en` on an engine loaded in none, then the same story with no language, are
+/// the reads of two engines loaded so, on every scheduler. A refused language draws nothing, and the next read works.
+#[test]
+#[cfg(feature = "plant")]
+#[ignore = "needs GGTTS_TINY_TALKER and GGTTS_CODEC (scripts/tiny_fixture.sh)"]
+fn a_storys_language_is_its_own_on_the_tiny_model() {
+    let (talker, codec) = (talker_path(), codec_path());
+    let load = |language| Qwen3Tts::load(&talker, &codec, 4, language_voice(language, cantonese_release())).unwrap();
+    let paragraphs: Vec<String> = texts().into_iter().take(3).map(|(_, t)| t).collect();
+    let (mut one, mut unset, mut english) = (load(None), load(None), load(Some("en")));
+    for scheduler in ["sequential", "overlapped", "batched"] {
+        let plain = format!(r#"{{"render": {{"scheduler": "{scheduler}"}}}}"#);
+        let in_english = format!(r#"{{"render": {{"scheduler": "{scheduler}", "read_language": "en"}}}}"#);
+        let want_plain = render_story_with(&mut unset, &paragraphs, &plain);
+        let want_english = render_story_with(&mut english, &paragraphs, &plain);
+        assert_ne!(want_plain.0, want_english.0, "{scheduler}: en drew the same tokens");
+        let read = render_story_with(&mut one, &paragraphs, &in_english);
+        assert_eq!(read.0, want_english.0, "{scheduler}: a read in en");
+        assert_eq!(read.2["read_language"], "en", "the record says so");
+        let read = render_story_with(&mut one, &paragraphs, &plain);
+        assert_eq!(read.0, want_plain.0, "{scheduler}: the read after it");
+        assert_eq!(read.2, want_plain.2, "and its record names no language");
+    }
+}
+
 // ── speculative codebooks (#594) ──
 
 #[cfg(feature = "plant")]

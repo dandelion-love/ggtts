@@ -363,6 +363,24 @@
       "type": "string",
       "minLength": 1
     },
+    "read_language": {
+      "description": "The language the read was prompted with (ggtts-render --read-language), by its load.language value, when the render gave one. Absent when it gave none and the read was in the language of the load. Added within this format version: a document without it is still valid.",
+      "enum": [
+        "auto",
+        "en",
+        "ru",
+        "zh",
+        "ja",
+        "ko",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "pt",
+        "yue",
+        "cmn"
+      ]
+    },
     "sampling": {
       "description": "The Qwen3-TTS sampler settings, frame cap and language the load was given (load.temperature and the rest, by their name in the load section); a setting not given is the engine's default and is absent. Absent when none was given. Added within this format version: a document without it is still valid.",
       "type": "object",
@@ -447,7 +465,9 @@
             "fr",
             "es",
             "it",
-            "pt"
+            "pt",
+            "yue",
+            "cmn"
           ]
         }
       }

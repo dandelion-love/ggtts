@@ -1,7 +1,9 @@
 # Options
 
 For the default model files, cache, offline use and their complete download table, see [Model downloads](model-downloads.md).
-Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`.
+Run `ggtts-render --models` to list the named models, or select one with `--model hk-cantonese-1.7b`. That name is
+v0.0.6. To stay on v0.0.5, use `--model hk-cantonese-1.7b-v0.0.5`
+([more](model-downloads.md#moving-from-v005-to-v006)).
 The detailed renderer and engine guide is in the [technical reference](rc-technical-reference.md).
 Current trace output is `ggtts-trace/3`; readers also accept `/2`, while `/1` is no longer read.
 
@@ -129,7 +131,7 @@ with whether it is present, its size and whether this run fetched it. On a deskt
 ```
 $ ggtts-render --configure
 profile desktop-cpu (auto): threads 8
-  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869472 bytes): present
+  talker   qwen3-tts-...-q4_0.gguf, 1.30 GB (1298869504 bytes): present
   codec    qwen3-tts-...-codec.gguf, 291.15 MB (291150624 bytes): present
 saved C:\Users\me\AppData\Local\ggtts\cache\profile.json
 ```
@@ -169,7 +171,7 @@ unset is the value every render had before these options existed, so a render th
 | `load.max_audio_s` | `--max-audio-s` | the engine's own cap | the cap of one chunk's draw in seconds of audio, above 0: the draw stops at the last whole frame within it. Works on every engine that caps a draw's length. Refused with `load.max_frames`, which caps the same draw in frames |
 | `load.flow_steps` | `--flow-steps` | the model's own | on an engine that makes audio by a flow-matching solve: the solver steps of one generation step, within the range the engine declares. Fewer steps are faster and coarser |
 | `load.flow_guidance` | `--flow-guidance` | the model's own | the guidance scale of that solve, within the range the engine declares. The low end of that range turns guidance off, which halves the solver's work (1 on VoxCPM) |
-| `load.language` | `--language` | `zh` | the reference CLI's `-l` names: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt` |
+| `load.language` | `--language` | `zh` | the language the talker is prompted with: `auto`, `en`, `ru`, `zh`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt`, `yue` (Cantonese) or `cmn` (Mandarin). The model decides what each one means: see [below](#what-each-language-value-means) |
 | `load.codec_runtime` | `--codec-runtime` | the fastest that loads | the runtime the codec decoder runs on ([#583](https://github.com/dandelion-love/ggtts/issues/583)). Unset ([#800](https://github.com/dandelion-love/ggtts/issues/800)), it is the fastest that loads: with `load.codec_litert` given and a CPU talker, `litert-gpu-fp16`, then `litert-gpu`, then `ggml`, each tried when the one before fails to load (`litert-cpu` only when named, [#818](https://github.com/dandelion-love/ggtts/issues/818)); without a LiteRT file, `ggml`. On Android builds with LiteRT the default model's codec brings its LiteRT export as `load.codec_litert` when none is given, so an unset runtime decodes there on the GPU. That holds only where the process can load an OpenCL driver (`libOpenCL.so`, `libOpenCL-pixel.so` or `libOpenCL-car.so`; an app must declare it with `<uses-native-library>`). Without one, LiteRT's GPU would run on OpenGL, which is unchecked against ggml and whose memory grew over a long read until the app was killed. So an unset or `auto` runtime decodes with `ggml`, with a load notice saying why, and a named GPU runtime is used with a warning ([#853](https://github.com/dandelion-love/ggtts/issues/853)). The check only asks whether a driver library opens: a stub `libOpenCL.so`, or a driver whose context creation fails, still lets LiteRT fall back to OpenGL, and this rule does not catch that. The engine's `backend` (in the capabilities statement and every record) names the one that loaded, for example `ggml-cpu+litert-gpu-fp16`. A runtime named here is used or refused, never swapped, except for a chunk longer than a LiteRT file holds (below). The values: `ggml`, ggtts's own; `litert-cpu`, Google's LiteRT on the CPU, in builds with the `litert` feature (capabilities list it), from the file `load.codec_litert` names. A file with stateful blocks carries the earlier context across blocks; a whole-window file pads a chunk to the smallest window that holds it. A chunk longer than a whole-window-only file decodes on ggml's decoder instead, loaded the first time one comes and kept, with one `tracing` warning (target `ggtts`, event `long_chunk_fallback`) ([#869](https://github.com/dandelion-love/ggtts/issues/869)); windows of the file's size would not match, since the codec reaches back about 45 s. It decodes through ggml's carried stream, 12 frames at a time with every earlier frame's context kept, so its memory stays flat in the chunk's length (a 416-frame chunk peaked at 0.50 GB resident on a desktop CPU, against 2.73 GB decoded in one graph, which ran a Galaxy Z Fold5 out of memory). Its samples differ from a one-graph ggml decode by at most 670 in 32,767 on two real 410- and 416-frame chunks (4 to 5 on average), from the attention's reduction length. On the Fold5 it is slow: a story chunked at `render.chunk_ceiling` 120 gave first audio after 121 s (the stateful decoder in [#820](https://github.com/dandelion-love/ggtts/issues/820) moves these chunks to the GPU). Never exact (fp16 weights; parity `unmeasured`). `litert-gpu`, LiteRT on the GPU at fp32 precision ([#758](https://github.com/dandelion-love/ggtts/issues/758)), from the same file, which must be exported with the GPU fixes (`codec_export_shared.py` marks it with a `gpufix1` signature; without it LiteRT 2.4.1's GPU decodes wrong with no error, [#747](https://github.com/dandelion-love/ggtts/issues/747)); it needs LiteRT's GPU accelerator `libLiteRtClGlAccelerator.so` beside `libLiteRt.so`, and is refused at load when no GPU accelerator registers, never run on the CPU alone; the CPU runs only the ops the GPU delegate cannot (the codebook lookup and the weights' dequantize, about 170 of each decode size's 1,160). `litert-gpu-fp16`, the same GPU decode at fp16 precision ([#759](https://github.com/dandelion-love/ggtts/issues/759)): the first an unset runtime tries, never what `litert-gpu` runs, with the same file, library and refusals as `litert-gpu`. On a Galaxy Z Fold5 it took about 119 ms per second of audio against fp32's 262, with about half the GPU memory. Its output is measurably different from fp32's (log-mel L1 about 10x the distance between two equivalent decoders, with no rise in ASR errors; `docs/android/knowledge/research/litert-gpu-fp16-decode.md`), and a blind A/B listen of the earlier whole-window decoder heard no difference on 6 of 6 pairs (6 pairs, one voice, one phone GPU, Adreno 740). For the stateful decoder, the owner found one FP16 clip acceptable in an informal unblinded check; broader quality and other GPUs remain unmeasured. Named, a missing library or file is an error naming the option, never a fallback to ggml. VoxCPM2 ([#1232](https://github.com/dandelion-love/ggtts/issues/1232)): the runtime its audio decoder runs on, from its stateful export (`scripts/litert/voxcpm_vae_export.py`) given as `load.codec_litert`, with the same values and the same rule: unset, `litert-gpu-fp16`, then `litert-gpu`, then `ggml`, and `litert-cpu` only when named. Before a LiteRT decoder is used it decodes three fixed blocks beside the ggml decoder and must come within 1e-2 of it on every sample; one that does not is passed over when unset and refused when named. The engine's `backend` names the decoder's runtime when it is not ggml, for example `ggml-cpu+litert-gpu-fp16`, as for Qwen3-TTS. VoxCPM2's flow head follows the same runtime when its export (`scripts/litert/voxcpm_flow_export.py`) is given as `load.file` `flow_litert=PATH` ([#1236](https://github.com/dandelion-love/ggtts/issues/1236)): it is chosen apart from the decoder by the same rule, must answer fixed inputs for one row and four within 1e-1 of the ggml flow head before it is used (set between the largest correct export's distance, 2.05e-2 on a Galaxy Z Fold3, and the smallest planted fault's, 0.77), and is named in `backend` as `+flow-<runtime>`. Given only the flow head's file, a named LiteRT runtime is the flow head's and the decoder stays on ggml. The export must come from the model's own flow weights: the f16 export against the 4-bit release answers 0.54 from its ggml flow head and is refused at load. |
 | `load.codec_litert` | `--codec-litert` | none; on Android builds with LiteRT, the default model's export when the codec is the release's | A LiteRT codec decoder file. Whole-window signatures `t<N>` decode N frames, while an optional `b<N>` signature carries context between blocks, including longer chunks. The default Android export contains a stateful `b16` signature; it is downloaded and verified like the model files. A file without a stateful signature falls back to ggml for chunks longer than its largest whole window. The selected LiteRT runtime must be built and available; `load.codec` still names the codec GGUF. A file explicitly given by the caller is used instead of the default. VoxCPM2: its audio decoder's stateful export, with a `b<N>` signature for each block size (`scripts/litert/voxcpm_vae_export.py` writes `b4` and `b16`); there is no default file. |
 | `load.file` | `--file ROLE=PATH` (repeatable) | none | a model file by its role in the engine ([file roles](model-downloads.md#file-roles-what-each-engine-is-loaded-from)), for a role that no option of its own names. `load.model`, `load.codec` and `load.voice` give an engine's first three roles in order. A role the engine does not have is refused, naming the engine's roles |
@@ -188,7 +190,7 @@ from the engine registry:
 | `sampler.tokens` | `load.top_k`, `load.top_p`, `load.repetition_penalty` | yes | no | no | no | no |
 | `sampler.temperature` | `load.temperature` | yes | no | yes | no | no |
 | `sampler.subtalker` | the seven `load.subtalker_*` options | yes | no | no | no | no |
-| `language` | `load.language` | yes | no | no | no | no |
+| `language` | `load.language`, `render.read_language` | yes | no | no | no | yes |
 | `length_cap` | `load.max_frames`, `load.max_audio_s` | yes | no | yes | no | yes |
 | `codec_runtime` | `load.codec_runtime`, `load.codec_litert` | yes | no | yes | no | no |
 | `decoder_threads` | `load.decoder_threads` | yes | no | yes | no | no |
@@ -209,6 +211,67 @@ Kitten-TTS 2's decoder solves a fixed two-step flow, which is not a setting. The
 end's handling of the two options is tested. The C ABI, Python (`options=`) and Kotlin
 (`options`) take them in a load document, and the Android app through the Kotlin binding.
 `crates/ggtts-qwen3-tts/scripts/sampler_parity.sh` checks each against the reference CLI on CPU.
+
+### What each language value means
+
+`load.language` names the language of every read, and `render.read_language` that of one read. Both take the same
+values, and the loaded model decides which row of its own table answers one. The file's table wins
+(`qwen3-tts.codec.language_names` and `language_ids`). A name the file lacks keeps the built-in row it has always had.
+It is refused when the file gives that row to another language of this option. If the file gives the row to a name ggtts
+does not know, ggtts does not notice, and uses the row. `yue` (Cantonese) and `cmn` (Mandarin) have no built-in row.
+
+Most files name only `chinese`, and that does not say which Chinese the model speaks. So `yue` and `cmn` are answered
+only by a file that declares them, or by a release whose language ggtts knows. ggtts never answers one with another
+model's Chinese: it refuses, and the message says why and what to use instead.
+
+| Value | `hk-cantonese-1.7b` | `hk-cantonese-1.7b-q8` | `hk-cantonese-1.7b-v0.0.5` | `hk-cantonese-1.7b-v0.0.5-q8` | `hk-cantonese-0.6b` | a file ggtts does not know |
+|---|---|---|---|---|---|---|
+| unset | Cantonese | Cantonese | Cantonese | Cantonese | Cantonese | its Chinese |
+| `zh` | Cantonese | Cantonese | Cantonese | Cantonese | Cantonese | its Chinese |
+| `yue` | Cantonese | Cantonese | Cantonese | Cantonese | Cantonese | refused |
+| `cmn` | Mandarin | Mandarin | refused | refused | refused | refused |
+| `auto` | no language named | no language named | no language named | no language named | no language named | no language named |
+| `en` | English | English | English | English | English | English |
+| `ru` | Russian | Russian | Russian | Russian | Russian | Russian |
+| `ja` | Japanese | Japanese | Japanese | Japanese | Japanese | Japanese |
+| `ko` | Korean | Korean | Korean | Korean | Korean | Korean |
+| `de` | German | German | German | German | German | German |
+| `fr` | French | French | French | French | French | French |
+| `es` | Spanish | Spanish | Spanish | Spanish | Spanish | Spanish |
+| `it` | Italian | Italian | Italian | Italian | Italian | Italian |
+| `pt` | Portuguese | Portuguese | Portuguese | Portuguese | Portuguese | Portuguese |
+
+* The last column is a Qwen3-TTS file that declares neither `yue` nor `cmn`. A file that declares one of them speaks it
+  with no new version of ggtts.
+* On each of these releases, `yue`, `zh` and an unset option ask for the same row and draw the same tokens.
+* `cmn` is on the 1.7B from v0.0.6. The [model card](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF) says how
+  its languages were checked.
+* A release is recognised by its content, not its name. A copy under another name counts, and a converted or
+  re-quantised copy does not. A file given as a path is read whole once, the first time a load asks for `yue`, and the
+  answer is remembered.
+* `auto` names no language to the model, which goes by the text alone.
+* The other languages are the ones the release's file declares. ggtts does not say how well a release speaks them.
+* A name with a region, such as `zh-HK`, is not a value of this option.
+* A file may also declare a language this option has no value for, such as a dialect. It cannot be asked for, and the
+  lists below and the reader's list leave it out.
+* `hk-cantonese-kitten-tq1`, `voxcpm2-2b-q4k` and `voxcpm-1.5-0.8b-q4k` take no language, so they refuse the option.
+
+A front end reads the same answers instead of repeating this table: the reader's **Reading language** list is made from
+them. The capability statement of a loaded engine and each release in the model catalogue carry four keys:
+
+| Key | What it holds |
+|---|---|
+| `languages` | the languages the model speaks: `code`, `id` (its row), `names` (as the file spells them), `asked_as` (every value that asks for it) and `default` (true for the one an unset `load.language` means; an unset `render.read_language` is the language of the load, which this list does not mark) |
+| `languages_missing` | the values it refuses, each with its reason (`why`) |
+| `languages_unchecked` | values the model may have. ggtts has not compared the file with the release of the same size yet, because that reads the whole file, and does it when `load.language` first asks for the value. Offer these: asking gives the language or the reason. `render.read_language` does not compare, so it refuses them |
+| `languages_defect` | why the file's table was not used, or null. A table that is malformed (its two lists differ in length, it has more names than the model has rows, a row is out of range, a name appears twice with two rows) is ignored as a whole, and the built-in rows answer. A language that the table puts on a row other than its built-in one is refused |
+
+A render with a refused `load.language` stops before the model's weights are read, and before a named or default release
+is downloaded. A refused `render.read_language` stops that read before anything is drawn, and the model stays loaded.
+`ggtts-render` loads a model for one read, so it refuses that too before a named or default release is downloaded. A
+render refused for either leaves the audio, trace and codes files of an earlier one as they were.
+
+### What a reference clip must come with
 
 An engine that clones a voice from a recorded clip (`load.voice`) declares what the clip must come with
 (`Capabilities::reference`, the capability statement's `reference`; `null` on an engine that takes no clip):
@@ -281,21 +344,21 @@ reads `GGTTS_KITTEN_FULL_HEAD=1` from the environment itself.
 
 ## RenderOptions and the record
 
-`Options::render_options(&profile)` fills the pipeline's `RenderOptions` from the render section: `redraw`,
-`seed_salt`, `edge_s`, `measure_timings` (also on when a timing report is asked for), `instruction`, `steer` and
-`scheduler`, with the profile's defaults where the section leaves them unset. With nothing set it is `RenderOptions::for_profile`. A
-steering file is read first, with `Options::read_steering`.
+`Options::render_options(&profile)` fills the pipeline's `RenderOptions` from the render section: `redraw`, `seed_salt`,
+`edge_s`, `measure_timings` (also on when a timing report is asked for), `instruction`, `steer`, `read_language` and
+`scheduler`, with the profile's defaults where the section leaves them unset. With nothing set it is
+`RenderOptions::for_profile`. A steering file is read first, with `Options::read_steering`.
 
 `options::record(&options, &engine_info)` is the provenance record: the engine, backend and parity; the instruction
 (when not empty) and the steering record (`sha256`, `layers`, `scale`), as `ggtts-render`'s trace header and reports
-write them; the seed keys given; the speaker given; `kitten_full_head` when it is on; `sampling`, the sampler settings,
-frame cap and language given (an object of the keys given, by their name in the load section); the device; the trace
-level (0 when untraced); `scheduler`, the scheduler that ran with its identity class
-(`{"name": "sequential", "identity": "exact"}`); and the
-environment values the engine ignored. `options::reported(&record)` is the part every `ggtts-render` report (timing,
-duration, each instrument's inputs) and its trace header carry (`options::REPORTED`: the instruction, the steering,
-`kitten_full_head` and `sampling`),
-so they are written from the record and cannot disagree with it.
+write them; the read's language when one is given (`read_language`); the seed keys given; the speaker given;
+`kitten_full_head` when it is on; `sampling`, the sampler settings, frame cap and language given (an object of the keys
+given, by their name in the load section); the device; the trace level (0 when untraced); `scheduler`, the scheduler
+that ran with its identity class (`{"name": "sequential", "identity": "exact"}`); and the environment values the engine
+ignored. `options::reported(&record)` is the part the timing and duration reports and the trace header carry
+(`options::REPORTED`: the instruction, the steering, the read's language, `kitten_full_head` and `sampling`), so they
+are written from the record and cannot disagree with it. Of these, an instrument's inputs take only the instruction and
+the steering.
 
 ## Variants and their identity class
 
@@ -454,6 +517,18 @@ every scheduler; a cap that falls in the gap after a chunk ends the read in that
 voice through a loaded model: `load.max_audio_s` caps one chunk's draw instead, and changing it reloads the model. A
 capped read streams by chunk, so an explicit `render.stream_unit` of `frame` or `frame_all` is refused with it, and
 `auto` settles on `chunk`. `ggtts-book` refuses it: a book renders whole chapters.
+
+`render.read_language` ([#1391](https://github.com/dandelion-love/ggtts/issues/1391)): type enum, the values of
+`load.language`; phase render, flag `--read-language`, document key `render.read_language`. The language of one read,
+without loading the model again. [What each value means](#what-each-language-value-means) is the same as for
+`load.language`, and it wins over `load.language` for that read. Unset is the language the model was loaded with,
+whatever the read before it was in. A value the model does not have is refused under this key before anything is drawn,
+and the model stays loaded for the next read. A read never compares a file given by path with a release, because that
+reads the whole file. So such a file refuses `yue` for a read until it has been loaded once with `load.language` `yue`,
+and takes `zh`. A model that is already loaded keeps refusing it; load it again. The option is recorded, when given, as
+`read_language` in the trace header and the reports, and a replay of the trace reads in it. Front ends: `ggtts-render`
+and every binding (C ABI, Kotlin, Python, and Dart through the C ABI) carry it, in the render document. A book refuses
+it, in `ggtts-book` and in the C ABI's book export: a book is read in one language, which is `load.language`.
 
 `render.max_gap_s`, `render.max_first_audio_s` and `render.rtf_tie`
 ([#1003](https://github.com/dandelion-love/ggtts/issues/1003)): type number, at least 0; unset is the model profile's

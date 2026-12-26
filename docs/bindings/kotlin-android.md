@@ -160,7 +160,7 @@ carries it.
 ### The default model (Qwen3-TTS)
 
 With engine `"qwen3-tts"` and a null `model` or `codec`, the binding uses the same default files as `ggtts-render`:
-the v0.0.5 talker and codec of
+the v0.0.6 talker and codec of
 [jmtl/hk-cantonese-cc0-qwen3-tts-GGUF](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF), 1.59 GB in all,
 each checked against a pinned sha256. A path you give is used as it is, and you may give one and not the other.
 Read the model's card before you use its voice; its licence is the model's, not this repository's.
@@ -170,13 +170,17 @@ Read the model's card before you use its voice; its licence is the model's, not 
   HTTPS inside `load`, which blocks until they are verified and reports no progress. On a phone, ask the user first,
   on your own screen, and call `load` off the main thread. Or put the files in the cache yourself and never allow a
   download.
+* **After an update of ggtts.** The default was v0.0.5 before. With downloading off, a cache that holds only v0.0.5
+  throws `ERR_ENGINE`, and the message names `hk-cantonese-1.7b-v0.0.5`. Pass that name as `model` to go on with the
+  files the phone has, or ask the user before the 1.30 GB download
+  ([what changed](../model-downloads.md#moving-from-v005-to-v006)).
 * **The cache.** Pass `cacheDir`, for example `File(context.filesDir, "ggtts").path`. Null means the desktop
   default (`GGTTS_CACHE_DIR`, else the per-user cache directory), which an Android process does not have. Each file is
   at `models/<sha256>/<file name>` under it. The [model download guide](../model-downloads.md) lists the files and
   their hashes.
 * **The speaker.** The default model's speakers are `hk_voice_343` (used when you give none) and `hk_voice_777`. A
   model you give by path uses its own default when you give none: `hk_cantonese_speaker` if it has one, otherwise
-  the first of its speakers in alphabetical order (`hk_voice_343` for the v0.0.5 talker). An unknown speaker throws `ERR_ENGINE`, and the message lists the model's speakers.
+  the first of its speakers in alphabetical order (`hk_voice_343` for the v0.0.5 and v0.0.6 talkers). An unknown speaker throws `ERR_ENGINE`, and the message lists the model's speakers.
 
 ### Kitten-TTS 2
 
@@ -295,8 +299,10 @@ needs no new parameter. A document is a JSON string, the C library's options doc
 give, with its type, default and phase, from the library (the C library's `ggtts_options_schema`), so no schema file
 ships with the binding. `capabilities()` on an instance is what its engine supports, as JSON (`ggtts-capabilities/1`,
 the C library's `ggtts_capabilities`): `family`, `instruction` and `no_instruction_why`, `steering`, `speakers` and
-`speaker_names` (the model's speakers), `devices`, `hooks` and `step_events`. Read them to offer only what the engine
-takes, for example to show steering only when `steering` is true.
+`speaker_names` (the model's speakers), `languages` and the three keys beside it
+([what each language value means](../options.md#what-each-language-value-means)), `devices`, `hooks` and
+`step_events`. Read them to offer only what the engine takes, for example to show steering only when `steering` is
+true.
 
 A refused option throws `GgttsException` with `ERR_ARG`, and its `key` is the option's schema key, read from the
 library (`ggtts_last_error_key`) and never parsed from the message: `render.steer` for steering on an engine that has

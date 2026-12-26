@@ -18,6 +18,39 @@
       "limit": "Injected catalog and settings."
     },
     {
+      "id": "offer",
+      "label": "See that a newer version is available",
+      "example": "offer",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/settings_page_test.dart",
+        "anchor": "is offered with the size of what it downloads"
+      },
+      "limit": "Widget test with a catalog of two versions."
+    },
+    {
+      "id": "update",
+      "label": "Update the model",
+      "example": "update",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/model_update_test.dart",
+        "anchor": "takes the update: only the talker is fetched, and the old file stays"
+      },
+      "limit": "App test with stand-in Android channels and small files. No real download or phone."
+    },
+    {
+      "id": "keep",
+      "label": "Go on after an update that did not finish",
+      "example": "keep",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/test/model_update_test.dart",
+        "anchor": "testWidgets('an update that $what leaves the old model in use, also '"
+      },
+      "limit": "One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels."
+    },
+    {
       "id": "download",
       "label": "Grant a folder and download",
       "example": "download",
@@ -107,6 +140,31 @@
     }
   ],
   "edges": [
+    [
+      "catalog",
+      "The model has a newer version",
+      "offer"
+    ],
+    [
+      "offer",
+      "Press Update",
+      "update"
+    ],
+    [
+      "update",
+      "Stopped or failed",
+      "keep"
+    ],
+    [
+      "keep",
+      "Try again",
+      "update"
+    ],
+    [
+      "update",
+      "Files verified",
+      "ready"
+    ],
     [
       "catalog",
       "Files missing on Android",

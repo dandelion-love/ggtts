@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 
 import 'ggtts.dart';
@@ -11,6 +13,39 @@ typedef OfflineBookRunner = Future<void> Function(
   String outputPath,
   int token,
 );
+
+/// The sha256 of the talker that rendered the first chapter kept in [work], a
+/// book's work folder, or null where nothing readable says so. The records
+/// carry no release name, and a name can move to newer files (#1428).
+Future<String?> bookTalker(String work) async {
+  Future<Object?> read(String path) async =>
+      jsonDecode(await File(path).readAsString());
+  try {
+    final book = await read('$work/book.json');
+    final chapters = book is Map ? book['chapters'] : null;
+    if (chapters is! List) return null;
+    for (final chapter in chapters.whereType<String>()) {
+      final path = '$work/$chapter/manifest.json';
+      if (!await File(path).exists()) continue;
+      final record = await read(path);
+      final body = record is Map ? record['manifest'] : null;
+      final engine = body is Map ? body['engine'] : null;
+      final files = engine is Map ? engine['files'] : null;
+      for (final file in files is List ? files : const []) {
+        if (file is Map && file['role'] == 'talker') {
+          final digest = file['sha256'];
+          return digest is String ? digest : null;
+        }
+      }
+      return null;
+    }
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
 
 class OfflineExportCleanupException implements Exception {
   OfflineExportCleanupException(this.primary, this.cleanup);

@@ -370,8 +370,13 @@ class Phone extends _Device {
     return address;
   }
 
-  /// Whether [path] is one of the person's own files, and open.
-  bool isOwn(Object? path) => _ownOpen.contains(path);
+  /// A codec path entered directly in Settings.
+  String typedCodec() =>
+      (File('${home.path}/mine.gguf')..writeAsBytesSync(codec.bytes)).path;
+
+  /// Whether [path] names one of the person's available files.
+  bool isOwn(Object? path) =>
+      _ownOpen.contains(path) || path == '${home.path}/mine.gguf';
 
   /// The names of the files looked for in the folder, and of those a download
   /// was begun for.

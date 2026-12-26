@@ -843,6 +843,67 @@ void main() {
       });
     }
 
+    for (final kept in [true, false]) {
+      testWidgets(
+        'continues with a typed codec (older kept: $kept)',
+        (tester) async {
+          final phone = Phone()..engineCache.add(talker5);
+          phone.settings = {
+            'load': {
+              ...phone.settings['load'] as Map,
+              'codec': phone.typedCodec(),
+            },
+          };
+          leave(phone, talker5);
+          final harness = await phone.start(tester);
+          try {
+            expect(phone.loaded, [talker5]);
+            phone.engineCache.add(talker6);
+            await _openSettings(harness);
+            await _pressUpdate(harness);
+            await _ready(harness, talker6, phone.loaded);
+            if (!kept) phone.engineCache.remove(talker5);
+            await goOn(harness, phone);
+            final (talker, load) = phone.exports.single;
+            expect(talker?.filename, (kept ? talker5 : talker6).filename);
+            expect(phone.isOwn(load['codec']), isTrue);
+            final read = await readOnce(harness);
+            expect(phone.isOwn(read['codec']), isTrue);
+            expect(phone.exported(read.cast<String, Object?>()), talker6);
+            expect(phone.fetched, isEmpty);
+          } finally {
+            await phone.close();
+          }
+        },
+      );
+    }
+
+    testWidgets('disables Continue export while the typed codec model is not '
+        'ready', (tester) async {
+      final phone = Phone();
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'codec': phone.typedCodec(),
+        },
+      };
+      leave(phone, talker5);
+      final harness = await phone.start(
+        tester,
+        until: 'Model not downloaded yet.',
+      );
+      try {
+        final again = find.byKey(const Key('continue_export'));
+        await _until(harness, () => again.evaluate().isNotEmpty, 'no export');
+        expect(tester.widget<OutlinedButton>(again).onPressed, isNull);
+        expect(phone.loaded, isEmpty);
+        expect(phone.exports, isEmpty);
+        expect(phone.fetched, isEmpty);
+      } finally {
+        await phone.close();
+      }
+    });
+
     for (final (begun, saved, expected) in [
       ('en', 'zh', 'en'),
       ('yue', 'en', 'yue'),

@@ -13,7 +13,7 @@ that a merge places under a released heading is caught.
 
 ## v1.1.5 (2026-12-26)
 
-**Choosing a model.** Settings now shows each Qwen model’s version, bit depth and listed languages before you download it. The 1.7B v0.0.6 model adds Mandarin. Existing installs keep their selected model. To switch from v0.0.5, choose **Settings → Models → Update**.
+**Choosing a model.** Settings now shows the version and bit depth of each Qwen3-TTS 1.7B model. For v0.0.6, expand the language list to see which languages the publisher lists for the 4-bit or 8-bit model. The update adds Mandarin. Existing installs keep their selected model. To switch from v0.0.5, choose **Settings → Models → Update**.
 
 **Continuing an audiobook on Android.** If you typed a custom codec path in Settings, **Continue export** now keeps the model you started the book with when that model is still installed. If the original model is gone, the reader uses the newer one when it supports the book’s language.
 

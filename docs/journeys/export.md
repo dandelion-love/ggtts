@@ -27,6 +27,7 @@ flowchart TD
   step_stop["Stop and resume"]
   step_changed["Reject incompatible resume data"]
   step_updatedModel["Continue after an update of the model"]
+  step_typedCodec["Keep a typed codec path on Android"]
   step_resumeLanguage["Keep the original language on Android"]
   step_changedLanguage["Export again in another language"]
   step_lacksLanguage["Told that the model cannot continue it"]
@@ -40,6 +41,8 @@ flowchart TD
   step_continue -->|The model was updated| step_updatedModel
   step_stop -->|The model was updated| step_updatedModel
   step_updatedModel -->|Finish| step_publish
+  step_updatedModel -->|Typed a codec path| step_typedCodec
+  step_typedCodec -->|Finish| step_publish
   step_updatedModel -->|Saved language also changed| step_resumeLanguage
   step_resumeLanguage -->|Finish| step_publish
   step_stop -->|Changed reading language| step_changedLanguage
@@ -58,16 +61,17 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Choose the book and destination | — | [Choose the book and destination](export.feature#L4) | [Source](../book.md#L11) — Windows file chooser. Integration flows supply paths. | — |
-| Choose a format and folder on Android | — | [Choose a format and folder on Android](export.feature#L11) | [Source](../../apps/flutter/lib/main.dart#L5492) — Reader flow only. A device provider must grant folder access. | — |
-| Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L17) | [Source](../../apps/flutter/lib/main.dart#L5540) — Source entry point. Background limits and notification delivery depend on the device. | — |
+| Choose a format and folder on Android | — | [Choose a format and folder on Android](export.feature#L11) | [Source](../../apps/flutter/lib/main.dart#L5496) — Reader flow only. A device provider must grant folder access. | — |
+| Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L17) | [Source](../../apps/flutter/lib/main.dart#L5544) — Source entry point. Background limits and notification delivery depend on the device. | — |
 | Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L24) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2479) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |
 | Stop and resume | — | [Stop and resume](export.feature#L30) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2499) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
 | Reject incompatible resume data | — | [Reject incompatible resume data](export.feature#L36) | [Rust](../../crates/ggtts-book/tests/engine.rs#L125) — Native fixture checks model identity with a fake engine. | — |
 | Continue after an update of the model | — | [Continue after an update of the model](export.feature#L42) | [Flutter](../../apps/flutter/test/model_update_test.dart#L804) — App test with a stand-in engine and stand-in Android channels. | — |
-| Keep the original language on Android | — | [Continue a book after both the model and saved language change](export.feature#L49) | [Flutter](../../apps/flutter/test/model_update_test.dart#L852) — The widget test checks the language and model sent to the export using stand-in Android channels. | — |
-| Export again in another language | — | [Export again in another language](export.feature#L57) | [Rust](../../crates/ggtts-ffi/tests/book_language.rs#L144) — Native fixture with a test engine that draws other audio for each language. | — |
-| Told that the model cannot continue it | — | [The model cannot continue the audiobook](export.feature#L63) | [Flutter](../../apps/flutter/test/read_language_export_test.dart#L1016) — App test with a stand-in engine and stand-in Android channels. | — |
-| Protect the destination | — | [Protect the destination](export.feature#L70) | [Rust](../../crates/ggtts-book/tests/export.rs#L426) — Native no-clobber check. OS-protected or read-only folder handling was not directly observed. | — |
+| Keep a typed codec path on Android | — | [Continue after typing a codec path on Android](export.feature#L49) | [Flutter](../../apps/flutter/test/model_update_test.dart#L848) — The stand-in Android phone checks the export and next read with the old model present and missing. | — |
+| Keep the original language on Android | — | [Continue a book after both the model and saved language change](export.feature#L57) | [Flutter](../../apps/flutter/test/model_update_test.dart#L913) — The widget test checks the language and model sent to the export using stand-in Android channels. | — |
+| Export again in another language | — | [Export again in another language](export.feature#L65) | [Rust](../../crates/ggtts-ffi/tests/book_language.rs#L144) — Native fixture with a test engine that draws other audio for each language. | — |
+| Told that the model cannot continue it | — | [The model cannot continue the audiobook](export.feature#L71) | [Flutter](../../apps/flutter/test/read_language_export_test.dart#L1016) — App test with a stand-in engine and stand-in Android channels. | — |
+| Protect the destination | — | [Protect the destination](export.feature#L78) | [Rust](../../crates/ggtts-book/tests/export.rs#L426) — Native no-clobber check. OS-protected or read-only folder handling was not directly observed. | — |
 
 [Journey source](export.json) · [How to update](README.md)
 

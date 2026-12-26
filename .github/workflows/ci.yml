@@ -1487,9 +1487,9 @@ jobs:
         run: |
           set -euo pipefail
           # The release recipe runs the app tests, then the Linux app build runs them again.
-          FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.0-ci dist
+          FLUTTER_JAVA_HOME=$JAVA_HOME_21_X64 scripts/release_android.sh build v0.0.1-rc.1 dist
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
-          bash scripts/test_android_signing.sh dist/ggtts-v0.0.0-ci-flutter-android.apk
+          bash scripts/test_android_signing.sh dist/ggtts-v0.0.1-rc.1-flutter-android.apk v0.0.1-rc.1
           ls -l dist
           apps/flutter/tool/build_app.sh linux
       - name: Check the reader's languages against the packaged Linux library

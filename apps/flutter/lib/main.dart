@@ -4499,7 +4499,11 @@ class _ReadPageState extends State<ReadPage>
     final current = _namedRelease;
     final other =
         olderRelease(current, _catalog) ?? newerRelease(current, _catalog);
-    if (other == null || (_sharedInstall && _sharedModelLoad == null)) {
+    final published = _selectedPublishedModel;
+    // A typed codec path can be ready without a shared file binding.
+    if (other == null ||
+        (_sharedInstall &&
+            (_caps == null || (published != null && _sharedModelLoad == null)))) {
       return null;
     }
     final talker = await bookTalker(work);
@@ -4511,7 +4515,7 @@ class _ReadPageState extends State<ReadPage>
     }
     // Off the shared folder, and beside a codec or a voice of the person's own,
     // the engine finds the talker itself.
-    if (!_sharedInstall || _selectedPublishedModel == null) return other;
+    if (!_sharedInstall || published == null) return other;
     final inventory = await (await _sharedInventoryStore()).load();
     final tree = inventory.preferredTree;
     return tree == null || inventory.documentsFor(tree, other) == null

@@ -11,6 +11,18 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.5 (2026-12-26)
+
+**Choosing a model.** Settings now shows the version and bit depth of each Qwen3-TTS 1.7B model. For v0.0.6, expand the language list to see which languages the publisher lists for the 4-bit or 8-bit model. The update adds Mandarin. Existing installs keep their selected model. To switch from v0.0.5, choose **Settings → Models → Update**.
+
+**Continuing an audiobook on Android.** If you typed a custom codec path in Settings, **Continue export** now keeps the model you started the book with when that model is still installed. If the original model is gone, the reader uses the newer one when it supports the book’s language.
+
+**Updating the Android reader.** Install the reader APK over v1.1.4 to keep your saved reads. Android Settings and diagnostic reports now show the app version, 1.1.5. The model version is separate.
+
+**Known limitation.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)).
+
+**Benchmark coverage.** The Fold5 and Tab S9 were unavailable. The [reference benchmark exception](https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/benchmark-waiver.md) covers those missing reports and attachments. This release makes no speed claim.
+
 ## v1.1.4 (2026-12-25)
 
 **Reading language** beside the voice now controls Speak and Render. Cantonese remains the default. The 1.7B model v0.0.6 adds Mandarin. The Android system text-to-speech service keeps its own settings.

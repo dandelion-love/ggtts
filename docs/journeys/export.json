@@ -84,6 +84,17 @@
       "limit": "App test with a stand-in engine and stand-in Android channels."
     },
     {
+      "id": "typedCodec",
+      "label": "Keep a typed codec path on Android",
+      "example": "typedCodec",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/model_update_test.dart",
+        "anchor": "continues with a typed codec (older kept: $kept)"
+      },
+      "limit": "The stand-in Android phone checks the export and next read with the old model present and missing."
+    },
+    {
       "id": "resumeLanguage",
       "label": "Keep the original language on Android",
       "example": "resumeLanguage",
@@ -138,6 +149,8 @@
     ["continue", "The model was updated", "updatedModel"],
     ["stop", "The model was updated", "updatedModel"],
     ["updatedModel", "Finish", "publish"],
+    ["updatedModel", "Typed a codec path", "typedCodec"],
+    ["typedCodec", "Finish", "publish"],
     ["updatedModel", "Saved language also changed", "resumeLanguage"],
     ["resumeLanguage", "Finish", "publish"],
     ["stop", "Changed reading language", "changedLanguage"],

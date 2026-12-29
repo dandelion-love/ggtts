@@ -85,7 +85,7 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 
 These [reader previews](../../apps/flutter/README.md#refresh-the-reader-screenshots) use simulated model and book data. The full-screen control hides the model and settings panels. See [reading a book](books.md) to select chapters.
 
-The screenshots were taken before the reading language was added.
+The model row is closed in the first preview. Expand it to see the voice and the reading language.
 
 The [Galaxy Z Fold5](../images/app-fold5.png) and [Galaxy Tab S9](../images/app-s9.png) story screenshots from December 2026 show an earlier reader layout. They document those individual reads.
 

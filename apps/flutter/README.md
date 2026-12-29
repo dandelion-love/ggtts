@@ -174,12 +174,14 @@ model preparation and an in-memory EPUB. The highlight is a simulated position. 
 and controls. They provide no playback or timing measurements.
 
 Run the [capture test](test/support/capture_reader.dart) from `apps/flutter` with a local Noto Sans HK font.
-Replace the example font path with yours. The test writes both PNGs directly to `docs/images`.
+Replace the example paths with yours. `GGTTS_LIB` is the library from the current desktop archive, which supplies the
+model names. The test stops without it. It writes both PNGs directly to `docs/images`.
 
 ```sh
 flutter pub get
 flutter gen-l10n
-flutter test --no-pub --dart-define=HK_FONT=/path/to/NotoSansHK-VF.ttf test/support/capture_reader.dart
+GGTTS_LIB=/path/to/lib/libggtts_ffi.so \
+  flutter test --no-pub --dart-define=HK_FONT=/path/to/NotoSansHK-VF.ttf test/support/capture_reader.dart
 ```
 
 Inspect both images for missing glyphs and clipped controls. Update the two SHA-256 values in

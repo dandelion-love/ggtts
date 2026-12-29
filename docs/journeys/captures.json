@@ -2,12 +2,12 @@
   "../images/reader.png": {
     "kind": "Simulation",
     "source": "apps/flutter/test/support/capture_reader.dart",
-    "sha256": "f298fde17fcc27f64ee37b1724e2963604d28509599c51ba2be42d9642b12770"
+    "sha256": "3ceffd6bd26cad2e65befe62fed899473421048e5175fcececc4a8397bfdaae0"
   },
   "../images/reader-focus.png": {
     "kind": "Simulation",
     "source": "apps/flutter/test/support/capture_reader.dart",
-    "sha256": "eec0dfd79085b5b779eb3fa6fcc9199d3950877be58088525068bc5599cc5183"
+    "sha256": "0e9552c514964479c6d0c8bc696baa2e3bec069c7d27645be45a4e98a56a047d"
   },
   "reader-speak-live.png": {
     "kind": "Simulation",

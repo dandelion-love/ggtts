@@ -21,7 +21,7 @@ that a merge places under a released heading is caught.
 
 **Known limitation.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)).
 
-**Device checks.** The final version was released without a completed phone test. An earlier candidate with the same app code passed all 14 functional checks on a Galaxy Z Fold3, but missed the speed limits for some short texts. The Fold5 and Tab S9 were unavailable. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/benchmark-waiver.md) list what was and was not tested. This release makes no speed claim.
+**Device checks.** The final version was released without a completed phone test. An earlier candidate with the same app code passed all 14 functional checks on a Galaxy Z Fold3. Both that run and the unfinished final run missed the speed limits for some text lengths. The Fold5 and Tab S9 were unavailable. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/benchmark-waiver.md) list what was and was not tested. This release makes no speed claim.
 
 ## v1.1.4 (2026-12-25)
 

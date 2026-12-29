@@ -70,6 +70,8 @@ pub struct Release {
     /// Human-readable model name and brief guidance for a model picker.
     pub title: &'static str,
     pub description: &'static str,
+    /// Version and publisher's language guidance, when available for this particular file.
+    pub edition: Option<Edition>,
     /// Whether this release needs a caller-provided prepared reference voice.
     pub requires_voice: bool,
     pub engine: &'static str,
@@ -94,6 +96,16 @@ pub struct Release {
     /// The older release this one is a newer version of, or `None`. A front end that has the older one offers this one
     /// by it, with the files [`update_files`] gives.
     pub updates: Option<Update>,
+}
+
+/// The version and bit depth of the talker. The languages here are those the publisher
+/// lists for this quantization. They never restrict the engine's runtime language options.
+#[derive(Debug, Clone, Copy)]
+pub struct Edition {
+    pub version: &'static str,
+    pub bits: u8,
+    /// Empty when the publisher's list is unavailable.
+    pub listed_languages: &'static [&'static str],
 }
 
 /// What a newer release says of the older one it updates ([`Release::updates`]). It is a statement and starts nothing:
@@ -233,7 +245,13 @@ const QWEN3_TTS_CODEC: Pinned = Pinned {
 /// the card's own example renders. The 8-bit talker is [`QWEN3_TTS_Q8`].
 pub const QWEN3_TTS: Release = Release {
     name: "hk-cantonese-1.7b",
-    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B",
+    title: "Qwen3-TTS 1.7B",
+    edition: Some(Edition {
+        version: "v0.0.6",
+        bits: 4,
+        // https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF#asking-for-a-language
+        listed_languages: &["yue", "cmn", "en", "ko", "de", "fr", "ru", "es"],
+    }),
     description: "Recommended",
     requires_voice: false,
     engine: "qwen3-tts",
@@ -268,7 +286,12 @@ pub const QWEN3_TTS: Release = Release {
 /// than q8_0 in a blind listen.
 pub const QWEN3_TTS_V005: Release = Release {
     name: "hk-cantonese-1.7b-v0.0.5",
-    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B v0.0.5",
+    title: "Qwen3-TTS 1.7B",
+    edition: Some(Edition {
+        version: "v0.0.5",
+        bits: 4,
+        listed_languages: &[],
+    }),
     description: "The previous version · no Mandarin",
     requires_voice: false,
     engine: "qwen3-tts",
@@ -616,7 +639,13 @@ pub fn resolve_optional(
 /// the release's own numerics. The codec is the same file.
 pub const QWEN3_TTS_Q8: Release = Release {
     name: "hk-cantonese-1.7b-q8",
-    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B (8-bit)",
+    title: "Qwen3-TTS 1.7B",
+    edition: Some(Edition {
+        version: "v0.0.6",
+        bits: 8,
+        // https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF#asking-for-a-language
+        listed_languages: &["yue", "cmn", "en", "ko", "de", "fr", "ru", "es", "ja", "pt", "it"],
+    }),
     description: "The 8-bit talker · larger, slower",
     requires_voice: false,
     engine: "qwen3-tts",
@@ -646,7 +675,12 @@ pub const QWEN3_TTS_Q8: Release = Release {
 /// [`QWEN3_TTS_V005`]'s release with its 8-bit (q8_0) talker, which `hk-cantonese-1.7b-q8` named until v0.0.6.
 pub const QWEN3_TTS_V005_Q8: Release = Release {
     name: "hk-cantonese-1.7b-v0.0.5-q8",
-    title: "Hong Kong Cantonese · Qwen3-TTS 1.7B v0.0.5 (8-bit)",
+    title: "Qwen3-TTS 1.7B",
+    edition: Some(Edition {
+        version: "v0.0.5",
+        bits: 8,
+        listed_languages: &[],
+    }),
     description: "The previous version, 8-bit · no Mandarin",
     requires_voice: false,
     engine: "qwen3-tts",
@@ -673,6 +707,7 @@ pub const QWEN3_TTS_V005_Q8: Release = Release {
 /// Smaller pre-release Cantonese model, v0.0.1. It has a single baked speaker and has not passed the 1.7B
 /// release's quality gate. The codec is bit-identical to the one used by the 1.7B release.
 pub const QWEN3_TTS_06: Release = Release {
+    edition: None,
     name: "hk-cantonese-0.6b",
     title: "Hong Kong Cantonese · Qwen3-TTS 0.6B",
     description: "Smaller pre-release · more reading errors",
@@ -709,6 +744,7 @@ pub const QWEN3_TTS_06: Release = Release {
 /// like the others; it changes no engine's default unless [`ALL`] names it too.
 /// Cantonese Kitten-TTS 2 QAT TQ1_0 release. It needs a prepared reference voice.
 pub const KITTEN_CANTONESE: Release = Release {
+    edition: None,
     name: "hk-cantonese-kitten-tq1",
     title: "Hong Kong Cantonese · Kitten-TTS 2",
     description: "Ternary · requires a prepared reference voice",
@@ -746,6 +782,7 @@ pub const KITTEN_CANTONESE: Release = Release {
 /// language models, the flow head and the VAE, and renders at 48 kHz. It has no named speakers: its voice is its
 /// own, or a clip's (`load.voice`). It is the voxcpm engine's default.
 pub const VOXCPM2: Release = Release {
+    edition: None,
     name: "voxcpm2-2b-q4k",
     title: "Multilingual · VoxCPM2 2B",
     description: "48 kHz · clones a voice from a clip",
@@ -772,6 +809,7 @@ pub const VOXCPM2: Release = Release {
 /// `openbmb/VoxCPM1.5` (Apache-2.0). Chinese and English, 44.1 kHz. It clones a voice only from a clip with its
 /// transcript.
 pub const VOXCPM_1_5: Release = Release {
+    edition: None,
     name: "voxcpm-1.5-0.8b-q4k",
     title: "Chinese and English · VoxCPM 1.5 0.8B",
     description: "44.1 kHz · smaller · clones a voice from a clip with its transcript",

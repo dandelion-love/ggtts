@@ -22,6 +22,8 @@ for alias in first second; do
         sed "s/^expected=.*/expected=$pin/" "$script" > "$dir/test.sh"
         bash "$dir/test.sh" sign "$dir/app.apk"
         bash "$dir/test.sh" verify "$dir/app.apk"
+        python3 "$(dirname "$0")/../apps/flutter/tool/android_version.py" "$2" \
+            --apk "$dir/app.apk" --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt"
         reject bash "$script" verify "$dir/app.apk"
     else
         reject bash "$dir/test.sh" sign "$dir/app.apk"

@@ -64,7 +64,7 @@ name as `load.model`, or as the model argument.
 
 **In the reader app** nothing changes until you ask for it. After an update of the app, the reader goes on with the
 v0.0.5 files on your device, also without a network. **Settings** then shows one line with the size of the download,
-"Newer version available: adds Mandarin. 1.30 GB.", and an **Update** button. Until you press it, the app downloads
+"v0.0.6 adds Mandarin. 1.30 GB.", and an **Update** button. Until you press it, the app downloads
 nothing. If the download stops or fails, the reader goes on with v0.0.5. After the update both versions are in the list
 of models, and you can choose v0.0.5 again. If you gave your own codec or prepared voice file in **Settings**, the reader
 keeps using it, before and after the update. A new installation gets v0.0.6. An unfinished audiobook goes on with the

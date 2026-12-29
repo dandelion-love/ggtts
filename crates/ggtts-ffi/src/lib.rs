@@ -1863,6 +1863,8 @@ pub fn options_schema_text() -> String {
 /// another one says so as `updates` ([`ggtts_models::Release::updates`]): the older one's `id`, what the newer one
 /// `adds`, and the `files` (by `filename`) that the update fetches with their `size_bytes`. A front end that has the
 /// older release offers the update from it. The key is absent for any other release.
+/// Optional `edition` identifies a talker's family, version and bits. Its `listed_languages`
+/// is the publisher's guidance for this file (empty if unavailable), separate from `languages`.
 #[no_mangle]
 pub extern "C" fn ggtts_model_catalog() -> *const c_char {
     static CATALOG: OnceLock<CString> = OnceLock::new();
@@ -1913,6 +1915,23 @@ pub fn model_catalog_text(android_litert: bool) -> String {
                     file
                 }).collect::<Vec<_>>(),
             });
+            if let Some(edition) = r.edition {
+                let multilingual = if edition.listed_languages.len() > 1 {
+                    " · Multilingual"
+                } else {
+                    ""
+                };
+                entry["title"] = serde_json::json!(format!(
+                    "{} {} · {}-bit{multilingual}",
+                    r.title, edition.version, edition.bits
+                ));
+                entry["edition"] = serde_json::json!({
+                    "family": r.title,
+                    "version": edition.version,
+                    "bits": edition.bits,
+                    "listed_languages": edition.listed_languages,
+                });
+            }
             // The languages a load of it states (`ggtts_capabilities`), here before anything is installed.
             if let Some(m) = entry.as_object_mut() {
                 m.extend(r.listing().json());

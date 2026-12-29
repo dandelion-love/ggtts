@@ -24,9 +24,9 @@
       "evidence": {
         "kind": "dart",
         "path": "apps/flutter/test/settings_page_test.dart",
-        "anchor": "is offered with the size of what it downloads"
+        "anchor": "inspect both editions without switching or downloading ($locale)"
       },
-      "limit": "Widget test with a catalog of two versions."
+      "limit": "English and Traditional Chinese widget tests with two model versions and small stand-in files."
     },
     {
       "id": "update",

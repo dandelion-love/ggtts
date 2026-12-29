@@ -137,6 +137,37 @@ fn the_options_schema_is_the_committed_file() {
 }
 
 #[test]
+fn picker_distinguishes_published_coverage_from_runtime_choices() {
+    let eight = ["yue", "cmn", "en", "ko", "de", "fr", "ru", "es"];
+    let eleven: Vec<_> = eight.into_iter().chain(["ja", "pt", "it"]).collect();
+    for android in [false, true] {
+        let catalog: Value = serde_json::from_str(&ggtts_ffi::model_catalog_text(android)).unwrap();
+        let models = catalog["models"].as_array().unwrap();
+        assert_eq!(models.iter().filter(|m| m.get("edition").is_some()).count(), 4);
+        for (id, version, bits, listed) in [
+            ("hk-cantonese-1.7b", "v0.0.6", 4, &eight[..]),
+            ("hk-cantonese-1.7b-q8", "v0.0.6", 8, &eleven[..]),
+            ("hk-cantonese-1.7b-v0.0.5", "v0.0.5", 4, &[][..]),
+            ("hk-cantonese-1.7b-v0.0.5-q8", "v0.0.5", 8, &[][..]),
+        ] {
+            let row = models.iter().find(|m| m["id"] == id).unwrap();
+            assert_eq!(
+                row["edition"],
+                json!({
+                    "family": "Qwen3-TTS 1.7B", "version": version, "bits": bits, "listed_languages": listed,
+                })
+            );
+            let title = row["title"].as_str().unwrap();
+            assert!(title.contains(version) && title.contains(&format!("{bits}-bit")));
+            assert_eq!(title.contains("Multilingual"), !listed.is_empty());
+            for code in listed {
+                assert!(row["languages"].as_array().unwrap().iter().any(|l| l["code"] == *code));
+            }
+        }
+    }
+}
+
+#[test]
 fn catalog_lists_exactly_the_releases_the_resolver_knows() {
     let pointer = ggtts_model_catalog();
     assert!(!pointer.is_null());

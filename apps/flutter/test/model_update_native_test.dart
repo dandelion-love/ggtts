@@ -33,6 +33,14 @@ void main() {
       expect(olderRelease(older, models), isNull);
       expect(older.id, startsWith('hk-cantonese-1.7b-v0.0.5'));
       expect(addedLanguages(newer, older), ['cmn']);
+      final bits = id.endsWith('-q8') ? 8 : 4;
+      expect(newer.edition!.version, 'v0.0.6');
+      expect(older.edition!.version, 'v0.0.5');
+      expect(newer.edition!.bits, bits);
+      expect(older.edition!.bits, bits);
+      expect(older.edition!.listed, isEmpty);
+      expect(newer.edition!.listed, hasLength(bits == 4 ? 8 : 11));
+      expect(newer.languages!.spoken, hasLength(11));
       final fetched = [
         for (final file in newer.files!)
           if (!older.files!.any((other) => other.sha256 == file.sha256)) file,

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_strings.dart';
 import 'model_catalog.dart';
+import 'model_labels.dart';
 
 class LicencePage extends StatelessWidget {
   const LicencePage({super.key, required this.models});
@@ -36,7 +37,7 @@ class LicencePage extends StatelessWidget {
             if (models.isEmpty) Text(strings.licenceMissing),
             for (final model in models)
               ExpansionTile(
-                title: Text(model.title),
+                title: Text(model.displayTitle(strings)),
                 subtitle: Text(
                   model.files?.isNotEmpty == true
                       ? model.files!

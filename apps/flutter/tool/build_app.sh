@@ -43,7 +43,13 @@ case "$platform" in
       checks+=(--require-icl)
     fi
     cd "$app"
-    flutter build apk --release --target-platform android-arm64,android-x64
+    # Leave ordinary local builds on pubspec.yaml's defaults.
+    version_flags=()
+    if [[ -n "${GGTTS_RELEASE_VERSION:-}" ]]; then
+      flags=$(python3 "$app/tool/android_version.py" "$GGTTS_RELEASE_VERSION")
+      read -r -a version_flags <<< "$flags"
+    fi
+    flutter build apk --release --target-platform android-arm64,android-x64 "${version_flags[@]}"
     : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK used to build the native library}"
     llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
     python3 "$app/tool/check_android_apk.py" "$app/build/app/outputs/flutter-apk/app-release.apk" \

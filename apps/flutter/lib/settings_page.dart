@@ -11,6 +11,7 @@ import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
 import 'model_catalog.dart';
+import 'model_labels.dart';
 import 'model_update.dart';
 import 'licence_page.dart';
 
@@ -158,11 +159,20 @@ class _SettingsPageState extends State<SettingsPage> {
   /// The choice the page opened with.
   String? _openedWith;
   bool get _publishedSource => _modelSource != 'manual';
-  bool _matchesModel(PublishedModel model) =>
-      _modelQuery.isEmpty ||
-      '${model.title} ${model.description} ${model.engine}'
-          .toLowerCase()
-          .contains(_modelQuery);
+  bool _matchesModel(PublishedModel model) {
+    if (_modelQuery.isEmpty) return true;
+    final strings = appStrings(context);
+    return [
+      model.title,
+      if (model.edition == null || model.edition!.listed.isNotEmpty)
+        model.description,
+      model.engine,
+      model.id,
+      model.displayTitle(strings),
+      ...model.listedLanguages(strings),
+    ].join(' ').toLowerCase().contains(_modelQuery);
+  }
+
   Iterable<PublishedModel> get _matchingModels => _models.where(_matchesModel);
   Iterable<PublishedModel> get _shownModels =>
       _matchingModels.take(_modelLimit);
@@ -197,16 +207,20 @@ class _SettingsPageState extends State<SettingsPage> {
       for (final code in addedLanguages(newer, older))
         strings.readerLanguageName(code),
     ];
+    final language = added.isEmpty
+        ? newer.updates?.adds ?? ''
+        : added.join(' · ');
+    final size = ((newer.updates?.sizeBytes ?? newer.sizeBytes) / 1000000000)
+        .toStringAsFixed(2);
+    final version = newer.edition?.version;
     return Row(
       key: const Key('model_update'),
       children: [
         Expanded(
           child: Text(
-            strings.settingsModelUpdate(
-              added.isEmpty ? newer.updates?.adds ?? '' : added.join(' · '),
-              ((newer.updates?.sizeBytes ?? newer.sizeBytes) / 1000000000)
-                  .toStringAsFixed(2),
-            ),
+            version == null
+                ? strings.settingsModelUpdate(language, size)
+                : strings.settingsVersionUpdate(version, language, size),
           ),
         ),
         TextButton(
@@ -234,30 +248,75 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _modelChoice(String value, String title, String description) {
+  Widget _publishedChoice(PublishedModel model) {
+    final strings = appStrings(context);
+    return _modelChoice(
+      model.id,
+      model.displayTitle(strings, stacked: true),
+      model.displayDetails(strings),
+      languages: model.listedLanguages(strings),
+    );
+  }
+
+  Widget _modelChoice(
+    String value,
+    String title,
+    String description, {
+    List<String> languages = const [],
+  }) {
+    final strings = appStrings(context);
     final selected = _modelSource == value;
     final enabled = !_picking && !_saving;
     void select() => setState(() => _modelSource = value);
     return Card(
       color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
-      child: Semantics(
-        key: Key('model_source_${_choiceKey(value)}'),
-        container: true,
-        label: '$title, $description',
-        selected: selected,
-        button: true,
-        enabled: enabled,
-        onTap: enabled ? select : null,
-        child: ExcludeSemantics(
-          child: ListTile(
-            title: Text(title),
-            subtitle: Text(description),
-            trailing: selected
-                ? const Icon(Icons.check_circle)
-                : const Icon(Icons.circle_outlined),
+      child: Column(
+        children: [
+          Semantics(
+            key: Key('model_source_${_choiceKey(value)}'),
+            container: true,
+            label: '$title, $description',
+            selected: selected,
+            button: true,
+            enabled: enabled,
             onTap: enabled ? select : null,
+            child: ExcludeSemantics(
+              child: ListTile(
+                title: Text(title),
+                subtitle: Text(description),
+                trailing: selected
+                    ? const Icon(Icons.check_circle)
+                    : const Icon(Icons.circle_outlined),
+                onTap: enabled ? select : null,
+              ),
+            ),
           ),
-        ),
+          if (languages.length > 2)
+            ExpansionTile(
+              key: ValueKey('model_languages_$value'),
+              shape: const Border(),
+              dense: true,
+              minTileHeight: 48,
+              title: Text(
+                strings.modelListedSummary(
+                  languages.length,
+                  languages[0],
+                  languages[1],
+                ),
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  strings.modelListedHeading,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(languages.join(' · ')),
+              ],
+            ),
+        ],
       ),
     );
   }
@@ -902,13 +961,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       if (_selectedModel != null &&
                           !_shownModels.contains(_selectedModel))
                         Text(
-                          appStrings(context)
-                              .settingsModelSelected(_selectedModel!.title),
+                          appStrings(context).settingsModelSelected(
+                            _selectedModel!.displayTitle(appStrings(context)),
+                          ),
                         ),
                       if (_update case (:final older, :final newer)?)
                         _updateOffer(older, newer),
-                      for (final model in _shownModels)
-                        _modelChoice(model.id, model.title, model.details),
+                      for (final model in _shownModels) _publishedChoice(model),
                       if (_modelQuery.isNotEmpty && _matchingModels.isEmpty)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),

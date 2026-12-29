@@ -76,6 +76,44 @@ class ReleaseUpdate {
   };
 }
 
+/// Optional display metadata for this exact talker. The publisher's list is
+/// narrower than the selectable languages on some models. Never filter the
+/// reader's language choices by it or infer a version from a moving model ID.
+class ModelEdition {
+  const ModelEdition._(this.family, this.version, this.bits, this.listed);
+
+  final String family, version;
+  final int bits;
+  final List<String> listed;
+
+  static ModelEdition? parse(Object? value, ModelLanguages? languages) {
+    if (value
+        case {
+          'family': final String family,
+          'version': final String version,
+          'bits': final int bits,
+          'listed_languages': final List listed,
+        }
+        when family.trim().isNotEmpty &&
+            version.trim().isNotEmpty &&
+            bits > 0) {
+      final choices =
+          languages?.spoken.map((row) => row.code).toSet() ?? const <String>{};
+      if (listed.toSet().length != listed.length ||
+          !listed.every(choices.contains)) {
+        return null;
+      }
+      return ModelEdition._(
+        family,
+        version,
+        bits,
+        List<String>.unmodifiable(listed),
+      );
+    }
+    return null;
+  }
+}
+
 class PublishedModel {
   const PublishedModel({
     required this.id,
@@ -91,6 +129,7 @@ class PublishedModel {
     this.memoryBytes,
     this.languages,
     this.updates,
+    this.edition,
   });
   final String id, title, description, engine;
   final int sizeBytes, voices;
@@ -112,6 +151,7 @@ class PublishedModel {
 
   /// The older release this one is an update of (#1428), or null.
   final ReleaseUpdate? updates;
+  final ModelEdition? edition;
 
   String get details => [
     if (description.isNotEmpty) description,
@@ -300,6 +340,7 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
         (row['engine'] as String).isEmpty) {
       throw const FormatException('Invalid model catalog entry');
     }
+    final languages = ModelLanguages.parse(row);
     models.add(
       PublishedModel(
         id: id,
@@ -315,7 +356,8 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
             ? _parseFiles(row['files'], row['size_bytes'] as int)
             : null,
         memoryBytes: row['memory_bytes'] as int?,
-        languages: ModelLanguages.parse(row),
+        languages: languages,
+        edition: ModelEdition.parse(row['edition'], languages),
         updates: ReleaseUpdate.parse(row['updates']),
       ),
     );

@@ -45,6 +45,14 @@ Feature: Export an audiobook
     Then the book goes on with the version it was started with
     And the reader keeps the newer version
 
+  @typedCodec
+  Scenario: Continue after typing a codec path on Android
+    Given I started a book with a codec path I typed in Settings
+    And I updated the reader model from v0.0.5 to v0.0.6
+    When I choose Continue export
+    Then the book uses v0.0.5 if installed and v0.0.6 if the original is gone
+    And the reader keeps v0.0.6 and my codec path
+
   @resumeLanguage
   Scenario: Continue a book after both the model and saved language change
     Given I stopped an Android export that used my saved language of English

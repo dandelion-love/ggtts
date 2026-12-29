@@ -8,7 +8,7 @@ Read text and EPUBs aloud on your device, or export a chaptered audiobook. ggtts
 | :---: | :---: |
 | <img src="docs/images/reader.png" alt="English reader with a Cantonese passage and the Speak and Render buttons" width="330"> | <img src="docs/images/reader-focus.png" alt="Dark focus mode with Hong Kong Chinese controls, the current paragraph highlighted and a chapter indicator" width="330"> |
 
-[Flutter previews](apps/flutter/README.md#refresh-the-reader-screenshots) use an original sample story and a simulated reading position. They were captured before v1.1.4, so the model row shows an earlier name. The app can display English or [Hong Kong Traditional Chinese](docs/journeys/preferences.md).
+[Flutter previews](apps/flutter/README.md#refresh-the-reader-screenshots) use an original sample story and a simulated reading position. The app can display English or [Hong Kong Traditional Chinese](docs/journeys/preferences.md).
 
 ## Install
 

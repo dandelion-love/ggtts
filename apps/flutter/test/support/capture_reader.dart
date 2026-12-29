@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/settings_store.dart';
 
 class _Display extends SettingsStore {
@@ -55,6 +56,7 @@ Future<void> _loadFont(String name, String path) async {
 }
 
 void main() {
+  late List<PublishedModel> models;
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     final fonts =
@@ -66,6 +68,11 @@ void main() {
     await _loadFont('Roboto', hk);
     await _loadFont('MaterialIcons', '$fonts/MaterialIcons-Regular.otf');
     WidgetsApp.debugAllowBannerOverride = false;
+    // Without the library the reader falls back to an old model name.
+    models = await loadPublishedModels();
+    if (models.every((model) => model.edition == null)) {
+      fail('Set GGTTS_LIB to the current ggtts library for its model names.');
+    }
   });
 
   for (final focus in [false, true]) {
@@ -87,6 +94,9 @@ void main() {
                 _Display(focus ? 'zh-Hant-HK' : 'en'),
             home: ReadPage(
               loadSettings: () async => {},
+              loadCatalogOverride: () async => models,
+              // Linux hides the export that Android and Windows show.
+              offlineExportEnabledOverride: true,
               prepare: (_) async => {
                 'schema': <String, Object?>{},
                 'capabilities': <String, Object?>{},

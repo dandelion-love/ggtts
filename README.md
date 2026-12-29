@@ -8,7 +8,7 @@ Read text and EPUBs aloud on your device, or export a chaptered audiobook. ggtts
 | :---: | :---: |
 | <img src="docs/images/reader.png" alt="English reader with a Cantonese passage and the Speak and Render buttons" width="330"> | <img src="docs/images/reader-focus.png" alt="Dark focus mode with Hong Kong Chinese controls, the current paragraph highlighted and a chapter indicator" width="330"> |
 
-[Flutter previews](apps/flutter/README.md#refresh-the-reader-screenshots) use an original sample story and a simulated reading position. The app can display English or [Hong Kong Traditional Chinese](docs/journeys/preferences.md).
+[Flutter previews](apps/flutter/README.md#refresh-the-reader-screenshots) use an original sample story and a simulated reading position. They were captured before v1.1.4, so the model row shows an earlier name. The app can display English or [Hong Kong Traditional Chinese](docs/journeys/preferences.md).
 
 ## Install
 
@@ -25,8 +25,8 @@ The desktop archives, the wheels and the Windows reader need an x86-64 processor
 
 ## Quick start
 
-1. Open **Settings** and select a model. Start with **Hong Kong Cantonese · Qwen3-TTS 1.7B** for Cantonese. Choose **Download model**, or **Use existing folder** on Android to reuse verified files.
-2. Paste a passage or choose **Open book** and pick a chapter. Expand the model row to change the voice. Use the full-screen button to focus on the text.
+1. Open **Settings** and select a model. For Cantonese or Mandarin, start with **Qwen3-TTS 1.7B v0.0.6**, the **4-bit · Multilingual** model marked **Recommended**. Choose **Download model**, or **Use existing folder** on Android to reuse verified files.
+2. Paste a passage or choose **Open book** and pick a chapter. Expand the model row to change the voice or the **Reading language**. Cantonese is the default. Use the full-screen button to focus on the text.
 3. Choose **Speak** to hear the passage as it’s made. A matching saved read can play immediately. **Render** makes a new recording silently. Press **Play** when it finishes.
 
 For a whole book, choose [**Export audiobook**](docs/journeys/export.md). Pick M4B for chapter markers or FLAC for a single audio file. Android shows progress in a notification and offers **Continue export** after an interruption.
@@ -58,8 +58,8 @@ The default desktop render uses `hk-cantonese-1.7b` and speaker `hk_voice_343`. 
 
 ggtts 可以喺裝置上朗讀文字同 EPUB，亦可以匯出有章節標記嘅有聲書。[下載最新版本](https://github.com/dandelion-love/ggtts/releases/latest)後，Android 用戶請安裝 `flutter-android.apk`，Windows 用戶請解壓 `flutter-windows-x64.zip`。模型需要另行下載。
 
-1. 喺設定揀模型。想聽香港粵語，可以先試 **Hong Kong Cantonese · Qwen3-TTS 1.7B**。Android 可以重用已有嘅模型資料夾。Kitten-TTS 2 需要預先準備好嘅聲音 JSON 檔。VoxCPM2 可以用文字描述聲音，亦可以用獲授權嘅錄音做參考。
-2. 貼上文字，或者開啟 EPUB 揀章節。撳 **朗讀** 可以邊生成邊聽，已有相符錄音時會重播。撳 **靜默生成** 會靜默生成新錄音，完成後再撳 **播放**。想專心睇書，可以用全螢幕模式。
+1. 喺設定揀模型。想聽香港粵語或者普通話，可以先試標示「推薦」嘅 **Qwen3-TTS 1.7B v0.0.6**（**4 位元 · 多語言**）。Android 可以重用已有嘅模型資料夾。Kitten-TTS 2 需要預先準備好嘅聲音 JSON 檔。VoxCPM2 可以用文字描述聲音，亦可以用獲授權嘅錄音做參考。
+2. 貼上文字，或者開啟 EPUB 揀章節。展開模型嗰行可以轉聲線同**朗讀語言**，預設係粵語。撳 **朗讀** 可以邊生成邊聽，已有相符錄音時會重播。撳 **靜默生成** 會靜默生成新錄音，完成後再撳 **播放**。想專心睇書，可以用全螢幕模式。
 3. 匯出整本書時，揀 **M4B** 可以保留章節標記，亦可以揀 **FLAC**。Android 可以喺背景匯出，中斷後可以繼續。
 
 [切換顯示語言](docs/journeys/preferences.md) · [設定 Android 系統朗讀](docs/journeys/system.md) · [使用指南](docs/journeys/README.md) · [版本紀錄](CHANGELOG.md)

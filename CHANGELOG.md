@@ -11,7 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-## v1.1.5 (2026-12-26)
+## v1.1.5 (2026-12-29)
 
 **Choosing a model.** Settings now shows the version and bit depth of each Qwen3-TTS 1.7B model. For v0.0.6, expand the language list to see which languages the publisher lists for the 4-bit or 8-bit model. The update adds Mandarin. Existing installs keep their selected model. To switch from v0.0.5, choose **Settings → Models → Update**.
 
@@ -21,7 +21,7 @@ that a merge places under a released heading is caught.
 
 **Known limitation.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)).
 
-**Benchmark coverage.** The Fold5 and Tab S9 were unavailable. The [reference benchmark exception](https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/benchmark-waiver.md) covers those missing reports and attachments. This release makes no speed claim.
+**Device checks.** The final version was released without a completed phone test. An earlier candidate with the same app code passed all 14 functional checks on a Galaxy Z Fold3. Both that run and the unfinished final run missed the speed limits for some text lengths. The Fold5 and Tab S9 were unavailable. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/benchmark-waiver.md) list what was and was not tested. This release makes no speed claim.
 
 ## v1.1.4 (2026-12-25)
 

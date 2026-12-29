@@ -1,7 +1,14 @@
-# ggtts v1.1.5 reference benchmark exception
+# ggtts v1.1.5 device check exceptions
 
-The [maintainer approved this exception](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8089819798) for v1.1.5 because the Galaxy Z Fold5 and Tab S9 were unavailable. This release has no readings from those two devices.
+This release went out without a complete promotion gate for its final candidate. The maintainer approved each exception below, for v1.1.5 only. An exception is not a pass.
 
-This checksum-verified record replaces `benchmark-fold5.json`, `benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip`. No earlier measurements were substituted. These missing reports cannot establish a speed change or silence count.
+**Reference phones.** The Galaxy Z Fold5 and Tab S9 were unavailable, so there are no readings from either ([approval](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8089819798)). This checksum-verified record replaces `benchmark-fold5.json`, `benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip`. No earlier measurements were substituted.
 
-The full Galaxy Z Fold3 functional and speed checks remain required. See the [release tracker](https://github.com/dandelion-love/ggtts/issues/1444) for qualification and promotion evidence. This exception expires with v1.1.5.
+**Galaxy Z Fold3.** The functional and speed checks on the final candidate have no recorded finish and were waived ([approval](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8173217996)). What was measured:
+
+* [An earlier candidate, ba6762ae](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8092708523), passed all 14 functional flows. It missed the speed limits at 20, 25, 30 and 60 characters.
+* [Interim readings from 630570dd](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8093757560) missed the speed limits at 15, 20 and 25 characters. The five longer sizes passed.
+
+**GPU checks.** The CUDA and instrument checks passed on [ba6762ae](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8092930335) and were not recorded again on the final candidate ([approval](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8173217996)).
+
+After ba6762ae, only release notes, this record and their checksums changed. These results cannot establish a speed change or a silence count. See the [release tracker](https://github.com/dandelion-love/ggtts/issues/1444) for the promotion evidence.

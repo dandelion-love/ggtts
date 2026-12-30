@@ -308,7 +308,10 @@ class Walk:
         self.until(r"^Audiobook (exported|saved as)", 1200)
         self.screen("exported")
         folder = self.d.shell(f"ls -l /sdcard/Documents/{MODELS}")
-        print(f"FILES {[line for line in folder.splitlines() if '.m4b' in line]}", flush=True)
+        files = [line for line in folder.splitlines() if line.endswith(".m4b")]
+        print(f"FILES {files}", flush=True)
+        if not files:
+            self.missing.append(f"{self.prefix}: an .m4b in the chosen folder")
 
     def other_pages(self) -> None:
         if self.tap(r"^More$"):

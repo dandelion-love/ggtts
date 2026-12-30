@@ -69,7 +69,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Discard pending audio | — | [Discard pending audio](library.feature#L34) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L70) | — |
 | Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2110) | — |
 | Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1923) | — |
-| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L66) — Playback call only. Audible output unverified. | — |
+| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L66) — Playback call only. Audible output unverified. | [Emulator](walk-saved-reads.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L296) — The app test uses a stand-in engine and player. | — |
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L13) | — |
 | Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L204) — Control visibility only. No deletion observation here. | — |

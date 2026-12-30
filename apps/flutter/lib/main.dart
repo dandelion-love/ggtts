@@ -9172,6 +9172,8 @@ class _ReadPageState extends State<ReadPage>
         widget.collapseModelWhenReady && _caps != null && !_preparing;
     final modelCollapsed = canCollapseModel && !_modelExpanded;
     final model = _selectedPublishedModel;
+    // With large text the name and state take a second line, not an ellipsis.
+    final foldedLines = MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 2 : 1;
     final modelLine = Row(
       key: const Key('model_line'),
       children: [
@@ -9187,13 +9189,13 @@ class _ReadPageState extends State<ReadPage>
                     strings.readerCustomModel,
               ].join(' · '),
               style: type.titleSmall,
-              maxLines: 1,
+              maxLines: foldedLines,
               overflow: TextOverflow.ellipsis,
             ),
             state: Text(
               modelStatus,
               key: const Key('model_state'),
-              maxLines: 1,
+              maxLines: foldedLines,
               overflow: TextOverflow.ellipsis,
               style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
             ),

@@ -262,7 +262,7 @@ void main() {
       ),
     );
     try {
-      await waitFor(find.text('模型已就緒。'));
+      await waitFor(find.text('模型就緒。'));
       final box = find.byKey(const Key('text'));
       final passage = List.filled(30, '呢段係公共測試文字。').join();
       await tester.enterText(box, passage);

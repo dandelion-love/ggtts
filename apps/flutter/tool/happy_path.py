@@ -268,15 +268,14 @@ class Walk:
         time.sleep(5)
         self.scrolled("book-open")
         self.swipe(up=False, times=5)
-        self.swipe(up=True)
         if self.tap(r"/ \d+ · 第一章$", 10):
             self.screen("chapters")
 
     def export(self) -> None:
+        """The open book, without choosing its file again."""
+        self.swipe(up=False, times=5)
         if not self.tap(r"^Export audiobook$", 20):
             return
-        self.until(r".", 20, PICKER)
-        self.pick_book()
         self.screen("export-format")
         self.tap(r"M4B audiobook", 20)
         if self.until(r"use this folder", 20, PICKER):

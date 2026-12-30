@@ -3,10 +3,13 @@
 // - info: the installed version and build number, whether this is the published app (a release APK can replace no other), and whether
 //   the person lets ggtts install apps.
 // - ask: Android's "Install unknown apps" page for ggtts.
-// - install {path, size, sha256}: only a file in the app's own cache/app-update folder. Its bytes are hashed while they
-//   are copied into the install session, so what Android gets is what was checked. Android then asks the person to
-//   confirm. The answer comes when the install ends without replacing the app (cancelled, conflict, storage,
-//   unverified, failed); a successful one ends this process.
+// - prepare {path, size, sha256}: only a file in the app's own cache/app-update folder. Its bytes are hashed while they
+//   are copied into the install session, so what Android gets is what was checked. Answers ready, or why not
+//   (cancelled, storage, unverified, failed).
+// - commit: Android asks the person to confirm. Answers busy when ggtts is reading, for its own screen or for another
+//   app; otherwise when the install ends without replacing the app (cancelled, conflict, storage, failed). A
+//   successful one ends this process.
+// - discard: drops install sessions an earlier run left.
 package dev.ggtts.ggtts_app
 
 import android.app.Activity
@@ -22,6 +25,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import ggtts.system.ReadGate
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -36,9 +40,12 @@ object AppUpdater {
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** One install asked for by the reader, answered once. Read and written on the main thread. */
-    private class Pending(val result: MethodChannel.Result, var session: Int? = null)
+    private class Pending(val result: MethodChannel.Result, val session: Int? = null)
 
     private var pending: Pending? = null
+
+    /** A session that holds the checked APK and waits for commit. */
+    private var prepared: Int? = null
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) {
         val context = activity.applicationContext
@@ -61,15 +68,21 @@ object AppUpdater {
             } catch (_: Exception) {
                 result.error("ask", "Android's install settings are unavailable", null)
             }
-            "install" -> {
+            "prepare" -> {
                 val path = call.argument<String>("path")
                 val size = call.argument<Number>("size")?.toLong()
                 val sha256 = call.argument<String>("sha256")
                 if (path == null || size == null || sha256 == null) {
                     result.error("invalid", "Update unavailable", null)
                 } else {
-                    install(context, File(path), size, sha256, result)
+                    prepare(context, File(path), size, sha256, result)
                 }
+            }
+            "commit" -> commit(context, result)
+            "discard" -> {
+                // What a run that Android or the person ended left behind.
+                if (pending == null && prepared == null) abandonAll(context.packageManager.packageInstaller)
+                result.success(null)
             }
             else -> result.notImplemented()
         }
@@ -123,16 +136,18 @@ object AppUpdater {
         which.result.success(end)
     }
 
-    private fun install(context: Context, file: File, size: Long, sha256: String, result: MethodChannel.Result) {
+    /** Copies the APK into a session that is not yet committed, and answers "ready" or why it could not. */
+    private fun prepare(context: Context, file: File, size: Long, sha256: String, result: MethodChannel.Result) {
         // Asked again while Android's question is out of sight: the earlier one ends and its session goes.
         pending?.let { finish(it, "cancelled") }
+        prepared = null
         val mine = Pending(result)
         pending = mine
         Thread({
             val installer = context.packageManager.packageInstaller
+            abandonAll(installer)
             var id: Int? = null
             val end = try {
-                installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
                 if (!inUpdateFolder(file, context.cacheDir) || !file.isFile) {
                     "unverified"
                 } else {
@@ -148,27 +163,50 @@ object AppUpdater {
                             same
                         }
                     }
-                    if (whole) null else "unverified"
+                    if (whole) "ready" else "unverified"
                 }
             } catch (_: IOException) {
-                "storage"
+                if (context.cacheDir.usableSpace < size) "storage" else "failed"
             } catch (_: Exception) {
                 "failed"
             }
             main.post {
-                val session = id
-                if (end != null || session == null || pending !== mine) {
-                    session?.let { runCatching { installer.abandonSession(it) } }
-                    finish(mine, end ?: "failed")
-                } else try {
-                    mine.session = session
-                    installer.openSession(session).use { it.commit(answer(context, session).intentSender) }
-                } catch (_: Exception) {
-                    runCatching { installer.abandonSession(session) }
-                    finish(mine, "failed")
+                if (end == "ready" && pending === mine) {
+                    prepared = id
+                } else {
+                    id?.let { runCatching { installer.abandonSession(it) } }
                 }
+                finish(mine, end)
             }
         }, "ggtts-app-update").start()
+    }
+
+    /**
+     * Hands the prepared session to Android, unless ggtts is reading, for its own screen or for another app: the
+     * update ends this process, and the copy before this took long enough for a read to start.
+     */
+    private fun commit(context: Context, result: MethodChannel.Result) {
+        val session = prepared ?: return result.success("failed")
+        prepared = null
+        val installer = context.packageManager.packageInstaller
+        if (ReadGate.PROCESS.busy) {
+            runCatching { installer.abandonSession(session) }
+            return result.success("busy")
+        }
+        val mine = Pending(result, session)
+        pending = mine
+        try {
+            installer.openSession(session).use { it.commit(answer(context, session).intentSender) }
+        } catch (_: Exception) {
+            runCatching { installer.abandonSession(session) }
+            finish(mine, "failed")
+        }
+    }
+
+    private fun abandonAll(installer: PackageInstaller) {
+        runCatching { installer.mySessions }.getOrNull()?.forEach {
+            runCatching { installer.abandonSession(it.sessionId) }
+        }
     }
 
     /** Android fills in the session's status, so the intent is mutable; it names this app's own receiver. */

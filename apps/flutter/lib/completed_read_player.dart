@@ -307,6 +307,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   double? _dragMs;
   final _sliderKey = GlobalKey();
   bool _playing = false;
+
+  /// Whether the recording is sounding now.
+  bool get playing => _playing;
   bool _ended = false;
   bool _closing = false;
   bool _cleanupFailed = false;

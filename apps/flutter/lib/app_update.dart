@@ -22,6 +22,10 @@ final appUpdateLatest = Uri.parse(
 const appUpdateAutomaticPreference = 'app_update_automatic';
 const appUpdateCheckedPreference = 'app_update_checked';
 
+/// The newer release a check found ([AppUpdate.toJson]), offered again after a
+/// restart without asking GitHub again.
+const appUpdateFoundPreference = 'app_update_found';
+
 /// `1.2.3` or `1.2.3-rc.4`, with or without a leading `v`. A release candidate
 /// comes before its release.
 class AppVersion implements Comparable<AppVersion> {
@@ -124,6 +128,37 @@ class AppUpdate {
   }
 
   static const maximumBytes = 1000000000;
+
+  Map<String, Object?> toJson() => {
+    'version': '$version',
+    'size': sizeBytes,
+    'sha256': sha256,
+  };
+
+  /// What [toJson] wrote, held to the same rules as GitHub's answer. Null for
+  /// anything else.
+  static AppUpdate? fromStored(Object? stored) {
+    if (stored is! Map) return null;
+    final tag = 'v${stored['version']}';
+    final name = 'ggtts-$tag-flutter-android.apk';
+    try {
+      return AppUpdate.fromRelease({
+        'tag_name': tag,
+        'draft': false,
+        'prerelease': false,
+        'assets': [
+          {
+            'name': name,
+            'size': stored['size'],
+            'digest': 'sha256:${stored['sha256']}',
+            'browser_download_url': '$_releases/$tag/$name',
+          },
+        ],
+      });
+    } on FormatException {
+      return null;
+    }
+  }
 }
 
 /// The downloaded bytes are not the ones the release lists.
@@ -290,7 +325,7 @@ typedef AppInstallation = ({
 
 /// How an install that did not replace the app ended. A successful one ends
 /// this process, so it is never reported.
-enum AppInstallEnd { cancelled, conflict, storage, unverified, failed }
+enum AppInstallEnd { cancelled, busy, conflict, storage, unverified, failed }
 
 /// The ggtts/app_update channel (AppUpdater.kt).
 class AppUpdateDevice {
@@ -312,15 +347,26 @@ class AppUpdateDevice {
   /// Opens Android's "Install unknown apps" page for ggtts.
   Future<void> askToInstall() => channel.invokeMethod<void>('ask');
 
-  /// Hands the APK to Android, which asks the person to confirm.
-  Future<AppInstallEnd> install(File file, AppUpdate update) async {
-    final end = await channel.invokeMethod<String>('install', {
+  /// Copies the APK to Android's installer and checks it again on the way.
+  /// Null once it is ready to [commit].
+  Future<AppInstallEnd?> prepare(File file, AppUpdate update) async {
+    final end = await channel.invokeMethod<String>('prepare', {
       'path': file.path,
       'size': update.sizeBytes,
       'sha256': update.sha256,
     });
-    return AppInstallEnd.values.asNameMap()[end] ?? AppInstallEnd.failed;
+    return end == 'ready' ? null : _end(end);
   }
+
+  /// Hands the copy to Android, which asks the person to confirm.
+  Future<AppInstallEnd> commit() async =>
+      _end(await channel.invokeMethod<String>('commit'));
+
+  /// Drops copies that an earlier run left with Android's installer.
+  Future<void> discard() => channel.invokeMethod<void>('discard');
+
+  static AppInstallEnd _end(String? name) =>
+      AppInstallEnd.values.asNameMap()[name] ?? AppInstallEnd.failed;
 }
 
 enum AppUpdatePhase {
@@ -334,6 +380,11 @@ enum AppUpdatePhase {
 
   /// Downloaded and verified, waiting for the person or for a read to end.
   ready,
+
+  /// Being copied to Android's installer.
+  preparing,
+
+  /// Android asks the person to confirm.
   installing,
 }
 
@@ -342,6 +393,7 @@ enum AppUpdateProblem {
   download,
   unverified,
   storage,
+  busy,
   permission,
   conflict,
   install,
@@ -362,8 +414,8 @@ class AppUpdateController extends ChangeNotifier {
   /// The app's private folder for the APK. AppUpdater.kt installs from no other.
   final Future<Directory> Function() folder;
 
-  /// Whether the app may be replaced now: nothing is read, rendered or
-  /// downloaded, and the app is on the screen.
+  /// Whether the app may be replaced now: Settings is open and on the screen,
+  /// and nothing is read, played, rendered or downloaded.
   final bool Function() mayInterrupt;
   final AppUpdateDevice device;
   final AppUpdateSource _source;
@@ -424,6 +476,7 @@ class AppUpdateController extends ChangeNotifier {
     if (!_updatable || _disposed) return;
     try {
       final left = await folder();
+      await device.discard();
       if (await left.exists()) await left.delete(recursive: true);
     } catch (_) {
       // Android clears the cache folder itself when it needs room.
@@ -436,6 +489,13 @@ class AppUpdateController extends ChangeNotifier {
     }
     if (_disposed) return;
     _automatic = stored[appUpdateAutomaticPreference] == true;
+    final found = AppUpdate.fromStored(stored[appUpdateFoundPreference]);
+    if (_phase == AppUpdatePhase.idle &&
+        found != null &&
+        found.version.compareTo(_installed!) > 0) {
+      _update = found;
+      _phase = AppUpdatePhase.available;
+    }
     notifyListeners();
     if (_automatic && _due(stored[appUpdateCheckedPreference])) {
       await check(quiet: true);
@@ -490,6 +550,7 @@ class AppUpdateController extends ChangeNotifier {
     try {
       await _save?.call({
         appUpdateCheckedPreference: _now().toUtc().toIso8601String(),
+        appUpdateFoundPreference: _update?.toJson(),
       });
     } catch (_) {
       // The next start checks again.
@@ -567,29 +628,40 @@ class AppUpdateController extends ChangeNotifier {
 
   int _installs = 0;
 
-  /// Hands the downloaded APK to Android. Pressing it again while Android's
-  /// question is out of sight asks again; the earlier call then ends as
-  /// cancelled and changes nothing here.
+  /// Copies the APK to Android's installer, then has Android ask the person.
+  /// The copy takes a while, so whether the app may be interrupted is asked
+  /// again after it. Pressing Install again while Android's question is out of
+  /// sight asks again; the earlier call then ends and changes nothing here.
   Future<void> install() async {
     final update = _update, apk = _apk;
     if (update == null ||
         apk == null ||
-        !mayInterrupt() ||
         (_phase != AppUpdatePhase.ready &&
             _phase != AppUpdatePhase.installing)) {
       return;
     }
-    final mine = ++_installs;
-    _set(AppUpdatePhase.installing);
-    if (!await _permitted()) {
-      if (mine == _installs) {
-        _set(AppUpdatePhase.ready, AppUpdateProblem.permission);
-      }
+    if (!mayInterrupt()) {
+      _set(AppUpdatePhase.ready, AppUpdateProblem.busy);
       return;
     }
-    AppInstallEnd end;
+    final mine = ++_installs;
+    _set(AppUpdatePhase.preparing);
+    if (!await _permitted()) {
+      _set(AppUpdatePhase.ready, AppUpdateProblem.permission);
+      return;
+    }
+    AppInstallEnd? end;
     try {
-      end = await device.install(apk, update);
+      end = await device.prepare(apk, update);
+      if (_disposed) return;
+      if (end == null) {
+        if (mayInterrupt()) {
+          _set(AppUpdatePhase.installing);
+          end = await device.commit();
+        } else {
+          end = AppInstallEnd.busy;
+        }
+      }
     } catch (_) {
       end = AppInstallEnd.failed;
     }
@@ -597,16 +669,18 @@ class AppUpdateController extends ChangeNotifier {
     switch (end) {
       case AppInstallEnd.cancelled:
         _set(AppUpdatePhase.ready);
+      case AppInstallEnd.busy:
+        _set(AppUpdatePhase.ready, AppUpdateProblem.busy);
       case AppInstallEnd.storage:
         _set(AppUpdatePhase.ready, AppUpdateProblem.storage);
-      case AppInstallEnd.conflict:
-        _set(AppUpdatePhase.ready, AppUpdateProblem.conflict);
-      case AppInstallEnd.unverified:
-        // The file changed or went after it was verified: fetch it again.
-        _apk = null;
-        _set(AppUpdatePhase.available, AppUpdateProblem.unverified);
       case AppInstallEnd.failed:
         _set(AppUpdatePhase.ready, AppUpdateProblem.install);
+      case AppInstallEnd.conflict:
+        // The same file would be refused again.
+        _set(AppUpdatePhase.available, AppUpdateProblem.conflict);
+      case AppInstallEnd.unverified:
+        // The file changed or went after it was verified: fetch it again.
+        _set(AppUpdatePhase.available, AppUpdateProblem.unverified);
     }
   }
 

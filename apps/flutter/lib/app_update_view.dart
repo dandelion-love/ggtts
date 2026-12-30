@@ -30,6 +30,7 @@ class AppUpdateSection extends StatelessWidget {
         _mb(update!.sizeBytes),
       ),
       AppUpdatePhase.ready => text.appUpdateReady('${update!.version}'),
+      AppUpdatePhase.preparing => text.appUpdatePreparing,
       AppUpdatePhase.installing => text.appUpdateInstalling,
     };
   }
@@ -40,6 +41,7 @@ class AppUpdateSection extends StatelessWidget {
         AppUpdateProblem.download => text.appUpdateDownloadFailed,
         AppUpdateProblem.unverified => text.appUpdateUnverified,
         AppUpdateProblem.storage => text.appUpdateStorage,
+        AppUpdateProblem.busy => text.appUpdateBusy,
         AppUpdateProblem.permission => text.appUpdatePermission,
         AppUpdateProblem.conflict => text.appUpdateConflict,
         AppUpdateProblem.install => text.appUpdateInstallFailed,
@@ -64,9 +66,13 @@ class AppUpdateSection extends StatelessWidget {
         onPressed: updates.cancelDownload,
         child: Text(text.appUpdateStop),
       ),
-      AppUpdatePhase.ready || AppUpdatePhase.installing => FilledButton(
+      AppUpdatePhase.ready ||
+      AppUpdatePhase.preparing ||
+      AppUpdatePhase.installing => FilledButton(
         key: const Key('app_update_install'),
-        onPressed: () => unawaited(updates.install()),
+        onPressed: updates.phase == AppUpdatePhase.preparing
+            ? null
+            : () => unawaited(updates.install()),
         child: Text(text.appUpdateInstall),
       ),
       AppUpdatePhase.idle ||

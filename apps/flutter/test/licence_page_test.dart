@@ -64,7 +64,10 @@ void main() {
       version: '1.1.6',
       build: '100100699',
     ));
-    messenger.setMockMethodCallHandler(channel, null);
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) => throw MissingPluginException(),
+    );
     expect(await loadAppBuild(android: true), (version: null, build: null));
   });
 

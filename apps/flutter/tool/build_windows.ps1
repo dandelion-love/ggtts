@@ -48,6 +48,7 @@ try {
                 $number = (([long]$Matches[1] * 1000 + [long]$Matches[2]) * 1000 + [long]$Matches[3]) * 100 + $slot
                 $flutterArgs += "--dart-define=GGTTS_APP_VERSION=$($ReleaseTag.Substring(1))"
                 $flutterArgs += "--dart-define=GGTTS_APP_BUILD=$number"
+                Write-Host "App version $($ReleaseTag.Substring(1)), build $number"
             }
             & flutter @flutterArgs
             if ($LASTEXITCODE -ne 0) { throw "Flutter build failed ($LASTEXITCODE)." }

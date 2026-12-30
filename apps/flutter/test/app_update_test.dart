@@ -80,7 +80,10 @@ class FakeDevice extends AppUpdateDevice {
   bool updatable = true, mayInstall = true;
   int asks = 0, installs = 0;
   AppInstallEnd end = AppInstallEnd.cancelled;
+  AppInstallEnd? refusal;
   Completer<AppInstallEnd>? answer;
+  void Function()? whileCopying;
+  int copies = 0;
 
   @override
   Future<AppInstallation> installation() async =>
@@ -93,7 +96,16 @@ class FakeDevice extends AppUpdateDevice {
   @override
   Future<void> askToInstall() async => asks++;
   @override
-  Future<AppInstallEnd> install(File file, AppUpdate update) async {
+  Future<void> discard() async {}
+  @override
+  Future<AppInstallEnd?> prepare(File file, AppUpdate update) async {
+    copies++;
+    whileCopying?.call();
+    return refusal;
+  }
+
+  @override
+  Future<AppInstallEnd> commit() async {
     installs++;
     final waiting = answer;
     return waiting == null ? end : await waiting.future;
@@ -140,6 +152,15 @@ void main() {
       ('a pre-release', release(prerelease: true)),
       ('another tag form', release(tag: 'nightly')),
       ('no reader APK', release(name: 'ggtts-v1.1.6-android-demo.apk')),
+      ('a draft', release()..['draft'] = true),
+      (
+        'two reader APKs',
+        release()..update('assets', (all) => [...all as List, ...all]),
+      ),
+      (
+        "another release's APK",
+        release(name: 'ggtts-v1.1.7-flutter-android.apk'),
+      ),
       ('no digest', release(digest: 'md5:0')),
       ('another host', release(url: 'https://example.com/a.apk')),
       ('an empty file', release(size: 0)),
@@ -405,10 +426,49 @@ void main() {
       await controller.download();
       expect(controller.phase, AppUpdatePhase.ready);
       await controller.install();
-      expect(device.installs, 0);
+      expect(device.copies, 0);
+      expect(controller.problem, AppUpdateProblem.busy);
       free = true;
       await controller.install();
       expect(device.installs, 1);
+    });
+
+    test('a read started during the copy stops the install', () async {
+      final controller = await started();
+      await controller.check();
+      device.whileCopying = () => free = false;
+      await controller.download();
+      expect(device.copies, 1);
+      expect(device.installs, 0);
+      expect(controller.phase, AppUpdatePhase.ready);
+      expect(controller.problem, AppUpdateProblem.busy);
+    });
+
+    test('a copy that is refused is never handed to Android', () async {
+      device.refusal = AppInstallEnd.unverified;
+      final controller = await started();
+      await controller.check();
+      await controller.download();
+      expect(device.installs, 0);
+      expect(controller.phase, AppUpdatePhase.available);
+      expect(controller.problem, AppUpdateProblem.unverified);
+    });
+
+    test('a found update is offered after a restart, until installed', () async {
+      stored = {appUpdateAutomaticPreference: true};
+      await started();
+      expect(source.checks, 1);
+      stored = (jsonDecode(jsonEncode(stored)) as Map).cast();
+      final again = await started();
+      expect(source.checks, 1);
+      expect(again.phase, AppUpdatePhase.available);
+      expect(again.update!.sha256, newer.sha256);
+      expect(again.update!.url.host, 'github.com');
+      device.version = '1.1.6';
+      expect((await started()).update, isNull);
+      device.version = '1.1.5';
+      stored[appUpdateFoundPreference] = {'version': '9.0.0', 'size': -1};
+      expect((await started()).update, isNull);
     });
 
     test('a second press while downloading does nothing', () async {
@@ -455,9 +515,10 @@ void main() {
             (AppInstallEnd.cancelled, AppUpdatePhase.ready, null),
             (
               AppInstallEnd.conflict,
-              AppUpdatePhase.ready,
+              AppUpdatePhase.available,
               AppUpdateProblem.conflict,
             ),
+            (AppInstallEnd.busy, AppUpdatePhase.ready, AppUpdateProblem.busy),
             (
               AppInstallEnd.storage,
               AppUpdatePhase.ready,

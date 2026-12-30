@@ -2273,8 +2273,11 @@ class _ReadPageState extends State<ReadPage>
               ),
               mayInterrupt: () =>
                   mounted &&
+                  _settingsOpening &&
                   !_busy &&
                   !_benchmarking &&
+                  !_replayActive &&
+                  _completedPlayer.currentState?.playing != true &&
                   WidgetsBinding.instance.lifecycleState ==
                       AppLifecycleState.resumed,
             )

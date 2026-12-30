@@ -10,7 +10,7 @@ Wait for preparation to finish with the selected voice before reading offline. I
 
 ### Update the Android app
 
-Open **Settings** and choose **Check for updates** under **App version**. If there is a newer release, choose **Update**. ggtts downloads the APK from its GitHub release and checks its size and SHA-256. Android then asks you to confirm. The first time, choose **Open Android settings** and allow ggtts to install apps. Keep ggtts open during the download. It does not start the installation while it is reading or exporting. If you started one meanwhile, return to Settings afterwards and choose **Install**.
+Open **Settings** and choose **Check for updates** under **App version**. If there is a newer release, choose **Update**. ggtts downloads the APK from its GitHub release and checks its size and SHA-256. Android then asks you to confirm. The first time, choose **Open Android settings** and allow ggtts to install apps. Keep ggtts open during the download. It does not start the installation while it is reading, playing or exporting, or after you leave Settings. In that case, return to Settings afterwards and choose **Install**. Saved reads and settings stay, but text you typed in the Reader does not, so copy it first.
 
 **Check once a day** is off by default. When it is on, ggtts asks GitHub for the latest version when it opens, at most once a day, and marks the Settings button if there is one. It never downloads an update by itself. On Windows, download new versions from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
 

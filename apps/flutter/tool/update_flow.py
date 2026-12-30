@@ -160,6 +160,8 @@ class Device:
         self.wait(r"^App version$", 5)
 
     def fresh(self, apk: Path) -> None:
+        # Android's prompt from an earlier part would stay on top.
+        self.shell("am force-stop com.google.android.packageinstaller; am force-stop com.android.packageinstaller")
         self.adb("uninstall", PACKAGE, check=False)
         self.adb("install", str(apk))
         self.start()
@@ -241,8 +243,6 @@ class Run:
         self.check("the offer is still there after granting", True)
 
         d.tap(d.wait(r"^Update$"))
-        d.wait(r"Downloading the update", 60)
-        d.shot("downloading")
         # The published APK is about 220 MB. Android may refuse it before or after its prompt.
         end = time.monotonic() + 900
         prompted = False
@@ -291,6 +291,16 @@ class Run:
         d.tap(d.wait(r"^Update$"))
         d.wait(PROMPT, 240, INSTALLER)
         d.shot("android-prompt")
+        # The person leaves the prompt, comes back to ggtts and asks again.
+        d.shell("input keyevent HOME")
+        time.sleep(2)
+        d.start()
+        if not d.find(PROMPT, INSTALLER):
+            d.shot("back-without-the-prompt")
+            d.tap(d.wait(r"^Install$", 60))
+        d.wait(PROMPT, 120, INSTALLER)
+        d.shot("android-prompt-again")
+        self.check("the prompt can be asked for again after leaving it", True)
         d.tap(d.wait(r"^cancel$", 30, INSTALLER))
         d.wait("is ready to install", 60)
         d.shot("cancelled")

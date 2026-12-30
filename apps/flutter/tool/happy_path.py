@@ -247,8 +247,8 @@ class Walk:
             self.tap(r"^Leave focus mode$", 10)
         if self.tap(r"^Show model and voice settings$", 10):
             self.scrolled("model-and-voice")
-            if self.tap(r"^Technical details$", 10):
-                self.screen("technical-details")
+            if self.tap(r"^Model details$", 10):
+                self.screen("model-details")
             self.swipe(up=False, times=5)
             if self.tap(r"^Voice\s+Model default$", 10) and self.tap(r"Add or manage voices", 10):
                 self.scrolled("voice-cloning")

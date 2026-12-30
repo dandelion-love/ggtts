@@ -12,9 +12,11 @@ Future<void> openBenchmark(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 400));
 }
 
-/// Shows the decoder and the device profile on the voice card.
+/// Shows the decoder and the device profile on the voice card, if they are not
+/// already there.
 Future<void> showModelDetails(WidgetTester tester) async {
   final details = find.byKey(const Key('model_details'));
+  if (find.text('Hide model details').evaluate().isNotEmpty) return;
   await tester.ensureVisible(details);
   await tester.pump();
   await tester.tap(details);

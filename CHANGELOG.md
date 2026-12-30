@@ -21,7 +21,7 @@ that a merge places under a released heading is caught.
 
 **Leaving Settings.** If you changed the model or an advanced option and go back without saving, the reader asks whether to save or discard the change.
 
-**Names.** **Roll** and **Pin voice** are now **Try another voice** and **Keep this voice**. **Licences** is **About ggtts**. The benchmark and the listening tests are in the **More** menu. The decoder and device profile are under **Technical details** in the voice card. The model list describes every voice in the display language, and the Hong Kong Chinese labels use written Chinese throughout.
+**Names.** **Roll** and **Pin voice** are now **Try another voice** and **Keep this voice**. **Licences** is **About ggtts**. The benchmark and the listening tests are in the **More** menu. The decoder and device profile are under **Model details** in the voice card. The model list describes every voice in the display language, and the Hong Kong Chinese labels use written Chinese throughout.
 
 ## v1.1.5 (2026-12-29)
 

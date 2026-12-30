@@ -10102,9 +10102,9 @@ class _ReadPageState extends State<ReadPage>
                                               child: Text(
                                                 _showModelDetails
                                                     ? strings
-                                                          .readerHideTechnical
+                                                          .readerHideModelDetails
                                                     : strings
-                                                          .readerTechnicalDetails,
+                                                          .readerModelDetails,
                                               ),
                                             ),
                                           ],

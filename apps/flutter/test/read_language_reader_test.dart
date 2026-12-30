@@ -16,6 +16,7 @@ import 'read_control_integration_test.dart' show Harness;
 import 'support/model_languages.dart';
 import 'support/reader_language.dart';
 import 'support/roboto.dart';
+import 'support/reader_menu.dart';
 
 // The reading language in the reader (#1391): the control beside the voice,
 // what Speak, Render, Roll and Export do with a choice, and the refusals.
@@ -772,10 +773,7 @@ void main() {
         expect(mandarin['text'], '你剛換的聲音，聽起來就是這樣。');
         expect(_sent(mandarin), 'cmn');
         await chooseLanguage(tester, 'en');
-        expect(
-          (await roll())['text'],
-          'This is how the voice you rolled sounds.',
-        );
+        expect((await roll())['text'], 'This is how the new voice sounds.');
       } finally {
         await harness.close();
       }
@@ -893,7 +891,7 @@ void main() {
     );
     try {
       await settle(harness);
-      await press(tester, find.byTooltip(_english.readerBenchmarkTooltip));
+      await openBenchmark(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text(_english.readerThreeRuns));
       await tester.pump();

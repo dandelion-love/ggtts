@@ -370,6 +370,8 @@
   "readerActionFailed": "無法完成操作",
   "readerTechnicalDetails": "技術詳細資料",
   "readerHideTechnical": "隱藏技術詳細資料",
+  "readerModelDetails": "模型詳細資料",
+  "readerHideModelDetails": "隱藏模型詳細資料",
   "readerProfilesNotSet": "裝置設定檔：尚未設定",
   "readerNoClipboard": "剪貼簿沒有文字。",
   "readerBookReplaced": "已用貼上的文字取代書籍。",

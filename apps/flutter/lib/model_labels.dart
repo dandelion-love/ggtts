@@ -34,7 +34,7 @@ extension ModelLabels on PublishedModel {
     final variant = e.listed.length > 1
         ? '$precision · ${strings.modelMultilingual}'
         : precision;
-    if (compact) return e.family;
+    if (compact) return '${e.family} ${e.version}';
     return [name, variant].join(stacked ? '\n' : ' · ');
   }
 

@@ -539,10 +539,7 @@ void main() {
     expect(sentence(threeChinese, null), 'today');
     expect(sentence(withMandarin, 'yue'), '你啱啱換嘅聲，聽落就係咁。');
     expect(sentence(withMandarin, 'cmn'), '你剛換的聲音，聽起來就是這樣。');
-    expect(
-      sentence(released, 'en'),
-      'This is how the voice you rolled sounds.',
-    );
+    expect(sentence(released, 'en'), 'This is how the new voice sounds.');
     // Nobody has listened to a sentence in these.
     for (final code in _nine.skip(1)) {
       expect(sentence(released, code), isNull, reason: code);

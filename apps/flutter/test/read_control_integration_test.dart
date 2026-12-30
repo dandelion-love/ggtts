@@ -130,7 +130,7 @@ void main() {
         final request = renderRequests(harness).last;
         expect(renderOf(request)['max_read_s'], 5.0);
         expect(renderOf(request)['seed_salt'], '$rolled');
-        expect(request['text'], 'This is how the voice you rolled sounds.');
+        expect(request['text'], 'This is how the new voice sounds.');
         // Nothing else can start while the preview reads.
         expect(
           tester
@@ -764,7 +764,7 @@ void main() {
       await press(tester, 'roll_seed');
       final rolled = '${shownSeed(tester)}';
       expect(
-        find.text('Audiobook export draws the book from this seed.'),
+        find.text('An exported audiobook uses this voice.'),
         findsOneWidget,
       );
       await tester.ensureVisible(find.byKey(const Key('export_book')));

@@ -44,14 +44,14 @@ void main() {
   testWidgets('a read is dated for a person, under one heading', (
     tester,
   ) async {
-    final library = FakeReads();
+    final library = FakeReads()..pending.clear();
     library.reads.add(
       SavedRead(
         id: 'dated',
         text: 'sample',
         options: {},
         audioPath: '',
-        missing: true,
+        missing: false,
         savedAt: DateTime(2026, 12, 30, 7, 5, 9, 123),
       ),
     );

@@ -853,6 +853,8 @@
   "readerActionFailed": "Could not complete action",
   "readerTechnicalDetails": "Technical details",
   "readerHideTechnical": "Hide technical details",
+  "readerModelDetails": "Model details",
+  "readerHideModelDetails": "Hide model details",
   "readerProfilesNotSet": "Device profile: not set up",
   "readerNoClipboard": "Clipboard has no text.",
   "readerBookReplaced": "Book replaced with pasted text.",

@@ -37,6 +37,7 @@ class Walk:
         self.density = int(re.findall(r"\d+", device.shell("wm density"))[-1]) / 160
         self.screens: list[dict] = []
         self.missing: list[str] = []
+        self.targets: dict[str, tuple[float, float]] = {}
         self.prefix = "en"
 
     # What is on the screen
@@ -61,8 +62,9 @@ class Walk:
             if clickable and get("package") == PACKAGE and width > 0 and height > 0:
                 if not label:
                     problems.append(f"no label: {get('class')} at {box}")
-                if min(width, height) < 47.5:
-                    problems.append(f"small target {width:.0f}x{height:.0f} dp: {label or box}")
+                key = label or f"{get('class')} {box}"
+                known = self.targets.get(key, (0, 0))
+                self.targets[key] = (max(width, known[0]), max(height, known[1]))
         self.screens.append({"screen": name, "labels": labels, "problems": problems})
         print(f"SCREEN {json.dumps(self.screens[-1], ensure_ascii=False)}", flush=True)
         if self.print_images and path.stat().st_size:
@@ -155,6 +157,15 @@ class Walk:
         self.tap(r"^use this folder$", 20, PICKER)
         self.tap(r"^allow$", 20, ANY)
 
+    def pick_book(self) -> None:
+        """The picker opens where it was last, which after a download is the model folder."""
+        name = "^" + re.escape(device_flows.EPUB) + "$"
+        if not self.d.find(name, PICKER):
+            self.tap(r"^Show roots$", 5, PICKER)
+            self.tap(r"^Downloads$", 5, PICKER)
+        self.tap(name, 20, PICKER)
+        time.sleep(5)
+
     def step(self, name: str, action) -> None:
         print(f"== {self.prefix} {name}", flush=True)
         try:
@@ -183,7 +194,7 @@ class Walk:
             self.tap(r"^Allow$", 5, ANY)
         time.sleep(10)
         self.screen("downloading")
-        self.until(r"^Model ready|Resume download|Retry preparation|Technical details", 2400)
+        self.until(r"Model ready|Resume download|Retry preparation|Technical details", 2400)
         self.scrolled("model-ready")
         self.swipe(up=False, times=4)
 
@@ -227,7 +238,7 @@ class Walk:
         if self.tap(r"^Show model and voice settings$", 10):
             self.scrolled("model-and-voice")
             self.swipe(up=False, times=5)
-            if self.tap(r"Add or manage voices", 10):
+            if self.tap(r"^Voice\s+Model default$", 10) and self.tap(r"Add or manage voices", 10):
                 self.scrolled("voice-cloning")
         self.home()
         self.swipe(up=True, times=2)
@@ -241,10 +252,7 @@ class Walk:
             return
         self.until(r".", 20, PICKER)
         self.screen("android-book-picker")
-        if not self.d.find(r"ggtts-uiflows-story", PICKER):
-            self.tap(r"^Show roots$", 5, PICKER)
-            self.tap(r"^Downloads$", 5, PICKER)
-        self.tap(r"ggtts-uiflows-story", 20, PICKER)
+        self.pick_book()
         time.sleep(5)
         self.scrolled("book-open")
         self.swipe(up=False, times=4)
@@ -255,8 +263,7 @@ class Walk:
         if not self.tap(r"^Export audiobook$", 20):
             return
         self.until(r".", 20, PICKER)
-        self.tap(r"ggtts-uiflows-story", 20, PICKER)
-        time.sleep(5)
+        self.pick_book()
         self.screen("export-format")
         self.tap(r"M4B audiobook", 20)
         if self.until(r"use this folder", 20, PICKER):
@@ -285,7 +292,7 @@ class Walk:
 
     def hong_kong(self) -> None:
         self.tap(r"^Settings$")
-        self.tap(r"^English$|Display language", 20)
+        self.tap(r"^English$", 20)
         self.tap(r"繁體中文（香港）", 20)
         time.sleep(3)
         self.prefix = "hk"
@@ -333,8 +340,12 @@ def main() -> int:
     for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reader_controls", "shared_text", "book",
                  "export", "other_pages", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
+    # A control cut off by scrolling looks small, so each is judged by the largest it was seen.
+    small = {label: size for label, size in walk.targets.items() if min(size) < 47.5}
+    for label, (width, height) in small.items():
+        print(f"SMALL {width:.0f}x{height:.0f} dp: {label}", flush=True)
     (args.out / "walk.json").write_text(
-        json.dumps({"screens": walk.screens, "missing": walk.missing}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        json.dumps({"screens": walk.screens, "missing": walk.missing, "small_targets": small}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"screens {len(walk.screens)}, missing steps {len(walk.missing)}", flush=True)
     return 1 if walk.missing else 0
 

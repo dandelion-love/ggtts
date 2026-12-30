@@ -27,6 +27,7 @@ import device_flows
 from update_flow import PACKAGE, Device, Failed
 
 MODELS = "ggtts-models"
+SHORT = "ggtts-uiflows-short.epub"
 PICKER = r"documentsui"
 ANY = r"."
 # The screens that the guides in docs/journeys show.
@@ -167,9 +168,9 @@ class Walk:
         self.tap(r"^use this folder$", 20, PICKER)
         self.tap(r"^allow$", 20, ANY)
 
-    def pick_book(self) -> None:
-        """The picker opens where it was last, which after a download is the model folder."""
-        name = "^" + re.escape(device_flows.EPUB) + "$"
+    def pick_book(self, file: str = device_flows.EPUB) -> None:
+        """The app asks for Downloads, then the last book's folder. An Android that opens elsewhere is steered there."""
+        name = "^" + re.escape(file) + "$"
         if not self.d.find(name, PICKER):
             self.tap(r"^Show roots$", 5, PICKER)
             self.tap(r"^Downloads$", 5, PICKER)
@@ -286,9 +287,28 @@ class Walk:
         self.until(r"Export stopped|Continue export", 180)
         self.scrolled("export-stopped", 3)
         self.swipe(up=False, times=4)
-        if self.tap(r"^Continue export", 20):
-            self.until(r"^Audiobook exported", 1200)
-            self.screen("exported")
+        if self.tap(r"^Continue export", 20) and self.until(r"chapters ready", 300):
+            self.screen("export-continued")
+            self.tap(r"^Stop export$", 20)
+            self.until(r"Export stopped", 180)
+
+    def export_to_the_end(self) -> None:
+        """A book of one sentence: an emulator takes most of an hour for the other one."""
+        self.swipe(up=False, times=5)
+        if not self.tap(r"^Change book$|^Open EPUB$", 20):
+            return
+        self.until(r".", 20, PICKER)
+        self.pick_book(SHORT)
+        self.swipe(up=False, times=5)
+        if not self.tap(r"^Export audiobook$", 20):
+            return
+        self.tap(r"M4B audiobook", 20)
+        if self.until(r"use this folder", 20, PICKER):
+            self.pick_folder(MODELS)
+        self.until(r"^Audiobook exported", 1200)
+        self.screen("exported")
+        folder = self.d.shell(f"ls -l /sdcard/Documents/{MODELS}")
+        print(f"FILES {[line for line in folder.splitlines() if '.m4b' in line]}", flush=True)
 
     def other_pages(self) -> None:
         if self.tap(r"^More$"):
@@ -369,15 +389,17 @@ def main() -> int:
         parser.error("only an emulator: this uninstalls the reader and its data")
     args.out.mkdir(parents=True, exist_ok=True)
     device = Device(args.serial, args.out)
-    book = args.out / device_flows.EPUB
+    book, short = args.out / device_flows.EPUB, args.out / SHORT
     device_flows.make_epub(book)
+    device_flows.make_epub(short, "短篇", [("第一章", ["今日天氣好好。"])])
     device.shell(f"mkdir -p /sdcard/Documents/{MODELS} /sdcard/Download")
-    device.adb("push", str(book), "/sdcard/Download/")
-    device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + book.name, check=False)
+    for file in (book, short):
+        device.adb("push", str(file), "/sdcard/Download/")
+        device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
     walk = Walk(device, args.print_images)
     device.fresh(args.apk)
     for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reader_controls", "shared_text", "book",
-                 "export", "other_pages", "unsaved_settings", "hong_kong", "large_text"):
+                 "export", "export_to_the_end", "other_pages", "unsaved_settings", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.
     small = {label: size for label, size in walk.targets.items() if min(size) < 47.5}

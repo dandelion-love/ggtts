@@ -83,5 +83,10 @@
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
     "sha256": "ae42161d3ecb013369f117f79ffc7788cf401891322ea01422f2b052b18d005d"
+  },
+  "walk-export-format.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "125cfa2f6793ef64dce5e2c02ee85794f5cd9324c15a3067d83d100b268769e1"
   }
 }

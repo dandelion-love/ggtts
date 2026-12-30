@@ -1425,37 +1425,6 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
 
-#TEMP
-  temp-screens:
-    name: TEMPORARY screenshots and the whole Flutter suite
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          set -eu
-          git clone -q --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          git -C "$RUNNER_TEMP/flutter" checkout -q ab2912035e160d9cad6306df307576da6128ebdb
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - working-directory: apps/flutter
-        run: |
-          set -eu
-          flutter precache --universal
-          flutter pub get
-          flutter gen-l10n
-          curl -fsSL -o "$RUNNER_TEMP/hk.ttf" 'https://raw.githubusercontent.com/notofonts/noto-cjk/main/google-fonts/NotoSansHK%5Bwght%5D.ttf'
-          mkdir "$RUNNER_TEMP/lib"
-          curl -fsSL https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/ggtts-v1.1.5-x86_64-linux-cpu-ggml-af97976.tar.gz | tar xz -C "$RUNNER_TEMP/lib"
-          lib=$(find "$RUNNER_TEMP/lib" -name libggtts_ffi.so | head -1)
-          FLUTTER_ROOT="$RUNNER_TEMP/flutter" GGTTS_LIB="$lib" flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.ttf" test/support/capture_reader.dart || true
-          for n in reader reader-focus; do echo "DOC $n $(base64 -w0 ../../docs/images/$n.png)"; done
-          flutter test --no-pub --reporter expanded > "$RUNNER_TEMP/all.txt" 2>&1 || true
-          grep -E '\[E\]|^\S+ \+[0-9]+.*(Some tests failed|All tests passed)' "$RUNNER_TEMP/all.txt" | cut -c1-240 || true
-          grep -vE '✅|model ready' "$RUNNER_TEMP/all.txt" | grep -A40 'EXCEPTION CAUGHT' | cut -c1-260 | head -2500 || true
-
-#TEMP
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
     # The release's app builds on every pull request that touches them: release.yml's android job runs

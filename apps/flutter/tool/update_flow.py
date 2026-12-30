@@ -221,8 +221,8 @@ class Run:
             request.add_header("Authorization", f"Bearer {token}")
         latest = json.load(urllib.request.urlopen(request, timeout=60))["tag_name"][1:]
         d.fresh(self.apks / "real.apk")
-        d.wait(r"^Licences$", 120)
-        d.press(r"^Licences$", r"^ggtts 1\.1\.4$")
+        d.wait(r"^About ggtts$", 120)
+        d.press(r"^About ggtts$", r"^ggtts 1\.1\.4$")
         d.wait(r"^Build 100100499$")
         d.shot("information-page")
         self.check("the information page shows the version and build", True)

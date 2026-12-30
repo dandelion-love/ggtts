@@ -245,7 +245,7 @@ apps/flutter/tool/start_emulator.sh 36 8192
 python3 apps/flutter/tool/happy_path.py --apk /tmp/apks/real.apk --out /tmp/happy-path
 ```
 
-It takes about an hour and downloads 1.8 GB. `--print-images` also prints the screens that the [guides](../../docs/journeys/README.md) show, at the size they use. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
+It takes about 45 minutes and downloads 1.8 GB. `--print-images` also prints the screens that the [guides](../../docs/journeys/README.md) show, at the size they use. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
 screen reader would hear, steps whose control was not found, and touch targets under 48 dp. In CI it runs only when
 `happy_path.py` changes, and keeps the same files under **Artifacts** for 14 days.
 

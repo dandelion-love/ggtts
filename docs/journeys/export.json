@@ -26,7 +26,11 @@
         "path": "apps/flutter/lib/main.dart",
         "anchor": "final format = await _chooseExportFormat("
       },
-      "limit": "Reader flow only. A device provider must grant folder access."
+      "limit": "Reader flow only. A device provider must grant folder access.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-export-format.png"
+      }
     },
     {
       "id": "continue",
@@ -140,21 +144,81 @@
     }
   ],
   "edges": [
-    ["choose", "Android", "android"],
-    ["android", "Finish in background", "publish"],
-    ["android", "Stop or reach background limit", "continue"],
-    ["continue", "Finish", "publish"],
-    ["continue", "The model lacks its language", "lacksLanguage"],
-    ["lacksLanguage", "Load the model it was started with", "continue"],
-    ["continue", "The model was updated", "updatedModel"],
-    ["stop", "The model was updated", "updatedModel"],
-    ["updatedModel", "Finish", "publish"],
-    ["updatedModel", "Typed a codec path", "typedCodec"],
-    ["typedCodec", "Finish", "publish"],
-    ["updatedModel", "Saved language also changed", "resumeLanguage"],
-    ["resumeLanguage", "Finish", "publish"],
-    ["stop", "Changed reading language", "changedLanguage"],
-    ["changedLanguage", "Render again", "publish"],
+    [
+      "choose",
+      "Android",
+      "android"
+    ],
+    [
+      "android",
+      "Finish in background",
+      "publish"
+    ],
+    [
+      "android",
+      "Stop or reach background limit",
+      "continue"
+    ],
+    [
+      "continue",
+      "Finish",
+      "publish"
+    ],
+    [
+      "continue",
+      "The model lacks its language",
+      "lacksLanguage"
+    ],
+    [
+      "lacksLanguage",
+      "Load the model it was started with",
+      "continue"
+    ],
+    [
+      "continue",
+      "The model was updated",
+      "updatedModel"
+    ],
+    [
+      "stop",
+      "The model was updated",
+      "updatedModel"
+    ],
+    [
+      "updatedModel",
+      "Finish",
+      "publish"
+    ],
+    [
+      "updatedModel",
+      "Typed a codec path",
+      "typedCodec"
+    ],
+    [
+      "typedCodec",
+      "Finish",
+      "publish"
+    ],
+    [
+      "updatedModel",
+      "Saved language also changed",
+      "resumeLanguage"
+    ],
+    [
+      "resumeLanguage",
+      "Finish",
+      "publish"
+    ],
+    [
+      "stop",
+      "Changed reading language",
+      "changedLanguage"
+    ],
+    [
+      "changedLanguage",
+      "Render again",
+      "publish"
+    ],
     [
       "choose",
       "Windows",

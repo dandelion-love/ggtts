@@ -362,7 +362,8 @@ class AppUpdateDevice {
   Future<AppInstallEnd> commit() async =>
       _end(await channel.invokeMethod<String>('commit'));
 
-  /// Drops copies that an earlier run left with Android's installer.
+  /// Drops a copy that is not going to be committed, and any an earlier run
+  /// left with Android's installer.
   Future<void> discard() => channel.invokeMethod<void>('discard');
 
   static AppInstallEnd _end(String? name) =>
@@ -594,8 +595,14 @@ class AppUpdateController extends ChangeNotifier {
     } on AppUpdateMismatch {
       _set(AppUpdatePhase.available, AppUpdateProblem.unverified);
       return;
-    } on FileSystemException {
-      _set(AppUpdatePhase.available, AppUpdateProblem.storage);
+    } on FileSystemException catch (error) {
+      const noSpace = 28; // ENOSPC
+      _set(
+        AppUpdatePhase.available,
+        error.osError?.errorCode == noSpace
+            ? AppUpdateProblem.storage
+            : AppUpdateProblem.download,
+      );
       return;
     } catch (_) {
       _set(AppUpdatePhase.available, AppUpdateProblem.download);
@@ -660,6 +667,7 @@ class AppUpdateController extends ChangeNotifier {
           end = await device.commit();
         } else {
           end = AppInstallEnd.busy;
+          await device.discard();
         }
       }
     } catch (_) {

@@ -83,7 +83,7 @@ class FakeDevice extends AppUpdateDevice {
   AppInstallEnd? refusal;
   Completer<AppInstallEnd>? answer;
   void Function()? whileCopying;
-  int copies = 0;
+  int copies = 0, discards = 0;
 
   @override
   Future<AppInstallation> installation() async =>
@@ -96,7 +96,7 @@ class FakeDevice extends AppUpdateDevice {
   @override
   Future<void> askToInstall() async => asks++;
   @override
-  Future<void> discard() async {}
+  Future<void> discard() async => discards++;
   @override
   Future<AppInstallEnd?> prepare(File file, AppUpdate update) async {
     copies++;
@@ -440,6 +440,8 @@ void main() {
       await controller.download();
       expect(device.copies, 1);
       expect(device.installs, 0);
+      // Once at the start, and once for the copy that was not used.
+      expect(device.discards, 2);
       expect(controller.phase, AppUpdatePhase.ready);
       expect(controller.problem, AppUpdateProblem.busy);
     });
@@ -471,6 +473,20 @@ void main() {
       expect((await started()).update, isNull);
     });
 
+    test('a stored offer is replaced by a newer one, or cleared', () async {
+      stored = {appUpdateFoundPreference: newer.toJson()};
+      source.next = update([5, 6], newer.url, tag: 'v1.1.9');
+      final controller = await started();
+      expect('${controller.update!.version}', '1.1.6');
+      await controller.check();
+      expect('${controller.update!.version}', '1.1.9');
+      expect((stored[appUpdateFoundPreference] as Map)['version'], '1.1.9');
+      source.next = update([5, 6], newer.url, tag: 'v1.1.5');
+      await controller.check();
+      expect(controller.phase, AppUpdatePhase.current);
+      expect(stored[appUpdateFoundPreference], isNull);
+    });
+
     test('a second press while downloading does nothing', () async {
       source.gate = Completer();
       final controller = await started();
@@ -499,7 +515,11 @@ void main() {
     test('each failure says what went wrong', () async {
       for (final (error, problem) in <(Object, AppUpdateProblem)>[
         (const AppUpdateMismatch(), AppUpdateProblem.unverified),
-        (const FileSystemException('full'), AppUpdateProblem.storage),
+        (
+          const FileSystemException('full', '', OSError('', 28)),
+          AppUpdateProblem.storage,
+        ),
+        (const FileSystemException('gone'), AppUpdateProblem.download),
         (const SocketException('lost'), AppUpdateProblem.download),
       ]) {
         source.downloadError = error;
@@ -568,6 +588,7 @@ void main() {
         find.textContaining('ggtts 1.1.6 is available'),
         findsOneWidget,
       );
+      expect(find.byKey(const Key('app_update_check')), findsOneWidget);
       await tester.tap(find.byKey(const Key('app_update_download')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('app_update_install')), findsOneWidget);

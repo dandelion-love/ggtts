@@ -77,15 +77,17 @@ class AppUpdateSection extends StatelessWidget {
       ),
       AppUpdatePhase.idle ||
       AppUpdatePhase.checking ||
-      AppUpdatePhase.current => OutlinedButton(
-        key: const Key('app_update_check'),
-        onPressed: updates.phase == AppUpdatePhase.checking
-            ? null
-            : () => unawaited(updates.check()),
-        child: Text(text.appUpdateCheck),
-      ),
+      AppUpdatePhase.current => _check(text),
     };
   }
+
+  Widget _check(AppLocalizations text) => OutlinedButton(
+    key: const Key('app_update_check'),
+    onPressed: updates.phase == AppUpdatePhase.checking
+        ? null
+        : () => unawaited(updates.check()),
+    child: Text(text.appUpdateCheck),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -126,7 +128,15 @@ class AppUpdateSection extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 8),
-          Align(alignment: Alignment.centerLeft, child: _action(text)),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _action(text),
+              // An offer can be overtaken by a newer release, or withdrawn.
+              if (updates.phase == AppUpdatePhase.available) _check(text),
+            ],
+          ),
           SwitchListTile(
             key: const Key('app_update_automatic'),
             contentPadding: EdgeInsets.zero,

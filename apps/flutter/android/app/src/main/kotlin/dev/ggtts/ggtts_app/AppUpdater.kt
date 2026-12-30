@@ -9,7 +9,7 @@
 // - commit: Android asks the person to confirm. Answers busy when ggtts is reading, for its own screen or for another
 //   app; otherwise when the install ends without replacing the app (cancelled, conflict, storage, failed). A
 //   successful one ends this process.
-// - discard: drops install sessions an earlier run left.
+// - discard: drops a prepared copy, and install sessions an earlier run left.
 package dev.ggtts.ggtts_app
 
 import android.app.Activity
@@ -80,8 +80,11 @@ object AppUpdater {
             }
             "commit" -> commit(context, result)
             "discard" -> {
-                // What a run that Android or the person ended left behind.
-                if (pending == null && prepared == null) abandonAll(context.packageManager.packageInstaller)
+                // A prepared copy the reader will not commit, and what an ended run left behind.
+                if (pending == null) {
+                    prepared = null
+                    abandonAll(context.packageManager.packageInstaller)
+                }
                 result.success(null)
             }
             else -> result.notImplemented()
@@ -222,6 +225,12 @@ object AppUpdater {
         if (status == PackageInstaller.STATUS_SUCCESS) return
         if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
             finish(mine, end(status))
+            return
+        }
+        // A read that started since commit goes on; the reader offers Install again.
+        if (ReadGate.PROCESS.busy) {
+            mine.session?.let { runCatching { context.packageManager.packageInstaller.abandonSession(it) } }
+            finish(mine, "busy")
             return
         }
         @Suppress("DEPRECATION")

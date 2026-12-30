@@ -670,7 +670,7 @@
   "readerSeed": "聲線變化 {seed}",
   "readerPinnedSeed": "{name} · 變化 {seed}",
   "readerRollSeed": "試另一把聲線",
-  "readerPreviewSentence": "這是新聲線的效果。",
+  "readerPreviewSentence": "你啱啱換嘅聲，聽落就係咁。",
   "readerPreviewPlayed": "已播放試聽片段。",
   "readerPinVoice": "保留此聲線",
   "readerPinName": "名稱",

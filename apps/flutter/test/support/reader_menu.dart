@@ -3,11 +3,27 @@ import 'package:material_ui/material_ui.dart';
 
 /// Opens the reader's toolbar menu and picks the benchmark, as a person does.
 Future<void> openBenchmark(WidgetTester tester) async {
-  await tester.tap(find.byKey(const Key('reader_menu')));
-  // Not until settled: a read in progress animates without end.
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 400));
-  await tester.tap(find.text('Benchmark current model'));
+  final item = find.widgetWithText(
+    PopupMenuItem<VoidCallback>,
+    'Benchmark current model',
+  );
+  for (var i = 0; ; i++) {
+    await tester.tap(find.byKey(const Key('reader_menu')));
+    // Not until settled: a read in progress animates without end.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    if (i == 100 || tester.widget<PopupMenuItem<VoidCallback>>(item).enabled) {
+      break;
+    }
+    // The page is still finishing something: close the menu and look again.
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+  }
+  await tester.tap(item);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }

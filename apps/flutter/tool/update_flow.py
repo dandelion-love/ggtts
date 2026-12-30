@@ -352,7 +352,16 @@ def main() -> int:
         parser.error("only an emulator: this uninstalls the reader and its data")
     args.out.mkdir(parents=True, exist_ok=True)
     device = Device(args.serial, args.out)
-    device.adb("root")
+    for attempt in range(5):
+        # A booted emulator can still drop its connection while it settles.
+        device.adb("wait-for-device")
+        try:
+            device.adb("root")
+            break
+        except Failed:
+            if attempt == 4:
+                raise
+            time.sleep(5)
     time.sleep(3)
     device.adb("wait-for-device")
     server = Server(args.apks / "new.apk")

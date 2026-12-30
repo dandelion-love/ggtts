@@ -130,7 +130,7 @@ void main() {
         final request = renderRequests(harness).last;
         expect(renderOf(request)['max_read_s'], 5.0);
         expect(renderOf(request)['seed_salt'], '$rolled');
-        expect(request['text'], 'This is how the new voice sounds.');
+        expect(request['text'], 'This is how the voice you rolled sounds.');
         // Nothing else can start while the preview reads.
         expect(
           tester

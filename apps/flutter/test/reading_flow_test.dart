@@ -674,19 +674,6 @@ void main() {
         );
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
-        for (
-          var i = 0;
-          i < 200 &&
-              tester
-                      .widget<IconButton>(
-                        find.widgetWithIcon(IconButton, Icons.speed),
-                      )
-                      .onPressed ==
-                  null;
-          i++
-        ) {
-          await tick();
-        }
         await openBenchmark(tester);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Previous reports'));

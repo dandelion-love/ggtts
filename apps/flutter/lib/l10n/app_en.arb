@@ -1811,7 +1811,7 @@
     }
   },
   "readerRollSeed": "Try another voice",
-  "readerPreviewSentence": "This is how the new voice sounds.",
+  "readerPreviewSentence": "This is how the voice you rolled sounds.",
   "readerPreviewPlayed": "Preview played.",
   "readerPinVoice": "Keep this voice",
   "readerPinName": "Name",

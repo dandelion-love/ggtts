@@ -11,6 +11,9 @@
     <!-- An export renders with the screen off: a partial wake lock for exactly its life (AudiobookExportService). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Settings can update the app from its GitHub release (AppUpdater). The person must also allow it in Android's
+         settings, and Android asks them to confirm each update. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:fullBackupContent="@xml/voice_backup"
@@ -64,6 +67,10 @@
             android:name="dev.ggtts.ggtts_app.AudiobookExportService"
             android:exported="false"
             android:foregroundServiceType="mediaProcessing|dataSync" />
+        <!-- Android's installer answers an update of the app here. Not exported. -->
+        <receiver
+            android:name="dev.ggtts.ggtts_app.AppUpdateReceiver"
+            android:exported="false" />
         <!-- ggtts as Android's system text-to-speech engine (AppTtsService). Only the system may bind it. -->
         <service
             android:name="dev.ggtts.ggtts_app.AppTtsService"

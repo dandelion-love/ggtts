@@ -3,6 +3,8 @@ import 'package:ggtts_app/benchmark.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/reader_menu.dart';
+
 void main() {
   test('a complete run divides render wall by delivered audio', () {
     final run = benchmarkRun(
@@ -107,7 +109,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Benchmark current model'));
+    await openBenchmark(tester);
     await tester.pumpAndSettle();
     expect(find.text('Benchmark this model'), findsOneWidget);
     expect(find.text('3 runs'), findsOneWidget);

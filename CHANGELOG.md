@@ -11,6 +11,24 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.6 (2026-12-31)
+
+**Updating the Android reader from the app.** **Settings → App version** can check GitHub for a newer release, download it, check it against the published SHA-256 and hand it to Android, which asks you to confirm. The first time, Android also asks you to let ggtts install apps. **Check once a day** is off until you turn it on. Install v1.1.6 itself by hand. Over v1.0.14 or later, your saved reads and settings stay. Android refuses it over v1.0.13 or earlier: [save what you need first](https://github.com/dandelion-love/ggtts/blob/v1.1.6/docs/android/signing.md), because uninstalling deletes the app's data.
+
+**Version and build number.** The information page (**ⓘ** in the Reader, or **Settings → About ggtts**) starts with the app's version and build number on Android and Windows.
+
+**Clearer first steps on Android.** The first screen offers one main button, **Download model**, and says why Android asks for a folder. One progress bar covers the whole download. The book picker opens at Downloads, then where your last book was.
+
+**Exporting an audiobook.** An export on Android now finishes. In v1.1.2 to v1.1.5 it could render the whole book and then stop with "Permission denied" (seen with v1.1.5 on an Android 16 emulator). With a book open, **Export audiobook** exports that book without asking for the file again. The format question says what M4B and FLAC are for, and on Android the progress bar follows the finished chapters.
+
+**Leaving Settings.** If you changed the model or an advanced option and go back without saving, the reader asks whether to save or discard the change.
+
+**Names.** **Roll** and **Pin voice** are now **Try another voice** and **Keep this voice**. **Licences** is **About ggtts**. The benchmark and the listening tests are in the **More** menu. The decoder and device profile are under **Model details** in the voice card. The model list describes every voice in the display language, and the Hong Kong Chinese labels use written Chinese throughout.
+
+**Known limitation.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)).
+
+**Device checks.** This version was released without a phone test. Reading, exporting an audiobook and updating the app were checked on Android emulators. The GPU checks were not repeated. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.6/benchmark-waiver.md) list what was and was not tested. This release makes no speed claim.
+
 ## v1.1.5 (2026-12-29)
 
 **Choosing a model.** Settings now shows the version and bit depth of each Qwen3-TTS 1.7B model. For v0.0.6, expand the language list to see which languages the publisher lists for the 4-bit or 8-bit model. The update adds Mandarin. Existing installs keep their selected model. To switch from v0.0.5, choose **Settings → Models → Update**.

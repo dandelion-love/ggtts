@@ -15,8 +15,8 @@ language and model identity match. A render interrupted before all chapters fini
 exported until it is resumed. A work directory made by another build of ggtts is
 rendered again from the start, because the recorded model identity includes the build. Render and
 export hold an exclusive work-directory lock while they run. Export publishes a
-new file without replacing an existing
-one; the destination filesystem must support hard links. M4B output includes
+new file without replacing an existing one. It uses a hard link. Where the system refuses one, as Android
+does, it claims the name and renames the file over it. M4B output includes
 chapter markers. Rendering plans one chapter at a time, although the EPUB is
 currently parsed in full within the limits below. Offline scheduling can overlap
 generation and decoding where the engine supports it; it falls back to exact

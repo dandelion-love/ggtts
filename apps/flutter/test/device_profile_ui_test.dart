@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 
+import 'support/reader_menu.dart';
+
 /// The library build the tests' app loads.
 const libBuild = 'v1.0.2 abc1234';
 
@@ -82,6 +84,7 @@ void main() {
       () => kept.writeAsString(jsonEncode(report('desktop-cpu'))),
     );
     final calls = await pump(tester, (_) async => report('desktop-cuda'));
+    await showModelDetails(tester);
     expect(find.text('Device profile: desktop-cpu (auto)'), findsOneWidget);
     expect(calls, isEmpty);
   });
@@ -93,6 +96,7 @@ void main() {
         tester,
         (_) async => report('desktop-cpu', fetched: true),
       );
+      await showModelDetails(tester);
       expect(find.text('Device profile: not set up'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('optimize_for_device')));
       await tester.tap(find.byKey(const Key('optimize_for_device')));
@@ -101,6 +105,7 @@ void main() {
       final load = calls.single['load'] as Map;
       expect(load['device'], 'cpu');
       expect(load['offline'], isFalse);
+      await showModelDetails(tester);
       expect(find.text('Device profile: desktop-cpu (auto)'), findsOneWidget);
       expect(
         find.text('Set up for desktop-cpu (auto); fetched talker.'),
@@ -139,7 +144,9 @@ void main() {
             kept.writeAsString(jsonEncode(report('desktop-cpu', build: stale))),
       );
       final calls = await pump(tester, (_) async => report('desktop-cuda'));
+      await showModelDetails(tester);
       expect(find.text('Device profile: desktop-cpu (auto)'), findsNothing);
+      await showModelDetails(tester);
       expect(find.text('Device profile: not set up'), findsOneWidget);
       // The next configure (here Optimize; on Android the next prepare of a
       // published model) runs again instead of returning the stale profile.
@@ -147,6 +154,7 @@ void main() {
       await tester.tap(find.byKey(const Key('optimize_for_device')));
       await settle(tester);
       expect(calls, hasLength(1), reason: 'configured again');
+      await showModelDetails(tester);
       expect(find.text('Device profile: desktop-cuda (auto)'), findsOneWidget);
     });
   }
@@ -156,6 +164,7 @@ void main() {
   ) async {
     await tester.runAsync(() => kept.writeAsString('{ not json'));
     await pump(tester, (_) async => report('desktop-cuda'));
+    await showModelDetails(tester);
     expect(find.text('Device profile: not set up'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

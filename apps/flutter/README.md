@@ -31,7 +31,7 @@ the app's copy. The original imported file stays in place. Saving leaves the rea
 For Qwen3-TTS, tap **Use** to prepare and select a reference. The [Android release recipe](../../scripts/release_android.sh)
 uses [android-icl](tool/icl/README.md) to include the encoder. A plain local `android` build omits that step.
 Kitten-TTS 2 requires a [prepared JSON voice](../../crates/ggtts-kitten/README.md#convert-prepare-render).
-VoxCPM2 can use a clip or a generated voice. Expand the model row to describe the voice, roll a new seed or pin a choice.
+VoxCPM2 can use a clip or a generated voice. Expand the model row to describe the voice, try another one or keep the one you like.
 
 ## Build
 
@@ -195,6 +195,59 @@ cd apps/flutter && flutter analyze && flutter test
 # The bindings on the host, without a GUI: load, capabilities, one render, the error path.
 GGTTS_LIB=native/linux-x64/libggtts_ffi.so dart run tool/smoke.dart /tmp/spike.wav
 ```
+
+## Test the app's own update on an Android emulator
+
+This runs **Settings → App version** on real Android, through the app's screens and Android's. It uninstalls the reader
+and its data, so the script accepts only an emulator.
+
+CI runs it on Android 11, 14 and 16 for each pull request that touches the updater, in the **App update on Android** jobs.
+Each job prints its checks and keeps `report.json` and the screenshots for 14 days, under **Artifacts** on the run's page.
+
+To run it on a Linux computer with KVM:
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk   # with cmdline-tools/latest and NDK 27.2.12479018
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+apps/flutter/tool/build_update_test.sh /tmp/apks              # three test APKs; needs Flutter and JDK 21
+apps/flutter/tool/start_emulator.sh 36                        # the Android API level: 30, 34 or 36
+python3 apps/flutter/tool/update_flow.py --apks /tmp/apks --out /tmp/update-flow
+adb -s emulator-5554 emu kill
+```
+
+| APK | What it is for |
+| --- | --- |
+| `real.apk` | This checkout, numbered v1.1.4. It finds and downloads the published release from GitHub. Android must refuse it, because the test build has another signing key |
+| `old.apk` | Numbered v20.0.1. It asks this computer for updates instead of GitHub |
+| `new.apk` | Numbered v20.0.2. `old.apk` updates to it |
+
+`build_update_test.sh` changes the update address in the source while it builds the last two, and puts it back. The
+shipped app has no option for it. The engine libraries come from the published v1.1.5 APK, so an engine change is not
+tested, unless `ENGINE=checkout` builds them from this checkout. The walk needs that, and CI does it.
+
+The run checks the refusal of another key, the permission page, an altered download, a cancelled prompt, a prompt that
+was left and asked for again, and a complete update that keeps the app's files and settings. It does not cover Samsung's
+installer screens, foldable layouts or arm64.
+
+- **Android 11 closes the app** when it is allowed to install others. The update is still offered when it opens again.
+- **"Could not check for updates"** can be GitHub's limit for one address. The script tries again for about nine minutes.
+
+## Walk the main paths on an Android emulator
+
+This opens the built app as a new person would: it downloads the default model into a folder it picks, speaks, renders,
+saves, opens an EPUB, starts an export and opens every page. It then repeats the main screens in Hong Kong Chinese and
+with larger text. A person reads the result: it checks that each step can be reached, not that the wording is good.
+
+After the setup in the section above, with 8 GB for the emulator:
+
+```bash
+apps/flutter/tool/start_emulator.sh 36 8192
+python3 apps/flutter/tool/happy_path.py --apk /tmp/apks/real.apk --out /tmp/happy-path
+```
+
+It takes about 45 minutes and downloads 1.8 GB. `--print-images` also prints the screens that the [guides](../../docs/journeys/README.md) show, at the size they use. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
+screen reader would hear, steps whose control was not found, and touch targets under 48 dp. In CI it runs only when
+`happy_path.py` changes, and keeps the same files under **Artifacts** for 14 days.
 
 ## Offline live read timing replay
 

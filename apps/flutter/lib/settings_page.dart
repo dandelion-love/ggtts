@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'settings_store.dart';
 import 'app_strings.dart';
+import 'app_update.dart';
+import 'app_update_view.dart';
 import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
@@ -31,6 +33,7 @@ class SettingsPage extends StatefulWidget {
     this.settleDocumentGrants = settleModelDocumentGrants,
     this.standIn,
     this.onChosen,
+    this.appUpdates,
   });
   final SettingsStore store;
   final List<String> devices;
@@ -67,6 +70,9 @@ class SettingsPage extends StatefulWidget {
   /// the page closes: that one is then meant, and not the older in its place.
   /// With `update`, they pressed the offer's button.
   final void Function(String id, {required bool update})? onChosen;
+
+  /// Updates of the app itself, held by the reader. Null where it has none.
+  final AppUpdateController? appUpdates;
 
   /// Test seam: Android's picker returns freshly imported app-owned files.
   final bool? pickedFilesAreOwned;
@@ -158,6 +164,66 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// The choice the page opened with.
   String? _openedWith;
+
+  /// What Save would store, as one value, and what it was on opening.
+  Object _choices() => jsonEncode([
+    _modelSource,
+    _engine,
+    _device,
+    _codecRuntime,
+    _scheduler,
+    for (final field in [
+      _model,
+      _codec,
+      _voice,
+      _threads,
+      _flowSteps,
+      _flowGuidance,
+      _prebuffer,
+      _adaptiveWait,
+      _cache,
+      _codecLitert,
+    ])
+      field.text.trim(),
+  ]);
+  Object? _openedChoices;
+
+  /// Leaving with choices that are not saved asks first. The display language
+  /// and the daily check are stored as they are chosen, and are not among them.
+  Future<void> _leave() async {
+    final opened = _openedChoices;
+    if (_saving || opened == null || opened == _choices()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final strings = appStrings(context);
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('unsaved_settings'),
+        title: Text(strings.settingsUnsaved),
+        content: Text(strings.settingsUnsavedHelp),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(strings.settingsDiscard),
+          ),
+          FilledButton(
+            // A file still being copied is not there to save yet.
+            onPressed: _picking ? null : () => Navigator.of(context).pop(true),
+            child: Text(strings.settingsSave),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || save == null) return;
+    if (save) {
+      await _save();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
   bool get _publishedSource => _modelSource != 'manual';
   bool _matchesModel(PublishedModel model) {
     if (_modelQuery.isEmpty) return true;
@@ -409,6 +475,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _adaptiveWait.text = output is Map
             ? output['adaptive_buffer_ms']?.toString() ?? ''
             : '';
+        _openedChoices = _choices();
       });
     } catch (_) {
       if (mounted) {
@@ -864,56 +931,300 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(appStrings(context).settingsTitle)),
-    bottomNavigationBar: _document == null
-        ? null
-        : SafeArea(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                border: Border(
-                  top: BorderSide(
-                    color: Theme.of(context).colorScheme.outlineVariant,
+  Widget build(BuildContext context) => PopScope<bool>(
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(_leave());
+    },
+    child: Scaffold(
+      appBar: AppBar(title: Text(appStrings(context).settingsTitle)),
+      bottomNavigationBar: _document == null
+          ? null
+          : SafeArea(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
                   ),
                 ),
-              ),
-              child: Center(
-                heightFactor: 1,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 800),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_error != null) ...[
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 96),
-                            child: SingleChildScrollView(
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _error!,
-                                  style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
+                child: Center(
+                  heightFactor: 1,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 800),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_error != null) ...[
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 96),
+                              child: SingleChildScrollView(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    _error!,
+                                    style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
+                            const SizedBox(height: 8),
+                          ],
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton(
+                              onPressed: _picking || _saving ? null : _save,
+                              child: Text(
+                                appStrings(context).settingsSave,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      body: _document == null
+          ? Center(child: Text(_error ?? appStrings(context).settingsLoading))
+          : SingleChildScrollView(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 800),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (DisplayLanguageScope.maybeOf(context)
+                            case final displayLanguage?) ...[
+                          _displayLanguageField(displayLanguage),
+                          const SizedBox(height: 24),
+                        ],
+                        if (widget.appUpdates case final updates?)
+                          AppUpdateSection(updates: updates),
+                        Text(
+                          appStrings(context).settingsModels,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        Text(appStrings(context).settingsModelsHelp),
+                        const SizedBox(height: 8),
+                        if (_models.length > 6) ...[
+                          TextField(
+                            key: const Key('model_search'),
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.search),
+                              labelText: appStrings(context)
+                                  .settingsModelSearch,
+                            ),
+                            onChanged: (value) => setState(() {
+                              _modelQuery = value.trim().toLowerCase();
+                              _modelLimit = 12;
+                            }),
                           ),
                           const SizedBox(height: 8),
                         ],
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton(
-                            onPressed: _picking || _saving ? null : _save,
-                            child: Text(
-                              appStrings(context).settingsSave,
-                              textAlign: TextAlign.center,
+                        if (_selectedModel != null &&
+                            !_shownModels.contains(_selectedModel))
+                          Text(
+                            appStrings(context).settingsModelSelected(
+                              _selectedModel!.displayTitle(appStrings(context)),
                             ),
                           ),
+                        if (_update case (:final older, :final newer)?)
+                          _updateOffer(older, newer),
+                        for (final model in _shownModels)
+                          _publishedChoice(model),
+                        if (_modelQuery.isNotEmpty && _matchingModels.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Text(appStrings(context).settingsNoModels),
+                          ),
+                        if (_matchingModels.length > _modelLimit)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              key: const Key('more_models'),
+                              onPressed: () =>
+                                  setState(() => _modelLimit += 12),
+                              child: Text(
+                                appStrings(context).settingsMoreModels,
+                              ),
+                            ),
+                          ),
+                        _modelChoice(
+                          'manual',
+                          appStrings(context).settingsManualModel,
+                          appStrings(context).settingsManualModelHelp,
+                        ),
+                        if (_selectedModel?.requiresVoice == true) ...[
+                          Text(appStrings(context).settingsPreparedVoiceHelp),
+                          if (_selectedModel?.engine == 'kitten-tts-2')
+                            Text(appStrings(context).settingsKittenLicense),
+                          _fileField(
+                            'voice',
+                            appStrings(context).settingsPreparedVoicePath,
+                            'published_voice_path',
+                            _voice,
+                            keepSource: true,
+                          ),
+                        ],
+                        if (_modelSource == 'manual') ...[
+                          DropdownButtonFormField<String>(
+                            key: const Key('engine'),
+                            initialValue: _engine,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: appStrings(context).settingsEngine,
+                            ),
+                            items: [
+                              DropdownMenuItem(
+                                value: null,
+                                child: Text(
+                                  appStrings(context).settingsAutomatic,
+                                ),
+                              ),
+                              for (final engine in {
+                                ...widget.engines,
+                                if (_engine != null && _engine != 'fake')
+                                  _engine!,
+                              })
+                                DropdownMenuItem(
+                                  value: engine,
+                                  child: Text(engineLabel(engine)),
+                                ),
+                              if (_engine == 'fake')
+                                DropdownMenuItem(
+                                  value: 'fake',
+                                  child: Text(
+                                    appStrings(context).settingsFakeSaved,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (value) =>
+                                setState(() => _engine = value),
+                          ),
+                          Text(appStrings(context).settingsFilePickerHelp),
+                          _fileField(
+                            'model',
+                            appStrings(context).settingsModelPath,
+                            'model_path',
+                            _model,
+                          ),
+                          _fileField(
+                            'codec',
+                            appStrings(context).settingsCodecPath,
+                            'codec_path',
+                            _codec,
+                          ),
+                          _fileField(
+                            'voice',
+                            appStrings(context).settingsVoicePath,
+                            'voice_path',
+                            _voice,
+                          ),
+                        ],
+                        if (_picking) Text(appStrings(context).settingsPicking),
+                        const SizedBox(height: 24),
+                        Text(
+                          appStrings(context).settingsRuntime,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        Text(appStrings(context).settingsRuntimeHelp),
+                        LayoutBuilder(
+                          builder: (context, constraints) =>
+                              constraints.maxWidth >= 560
+                              ? Row(
+                                  children: [
+                                    Expanded(child: _deviceField()),
+                                    const SizedBox(width: 16),
+                                    Expanded(child: _threadsField()),
+                                  ],
+                                )
+                              : Column(
+                                  children: [_deviceField(), _threadsField()],
+                                ),
+                        ),
+                        _codecRuntimeField(),
+                        _schedulerField(),
+                        if (_flowShown) ..._flowFields(),
+                        if (_codecRuntime != 'ggml')
+                          TextField(
+                            key: const Key('codec_litert_path'),
+                            controller: _codecLitert,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: appStrings(context).settingsLiteRtPath,
+                              helperMaxLines: 5,
+                              helperText: _codecRuntime == null
+                                  ? appStrings(context).settingsLiteRtOptional
+                                  : appStrings(context).settingsLiteRtRequired,
+                            ),
+                          ),
+                        TextField(
+                          key: const Key('adaptive_buffer_ms'),
+                          controller: _adaptiveWait,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: appStrings(context).settingsAdaptiveWait,
+                            helperMaxLines: 5,
+                            helperText: appStrings(context)
+                                .settingsAdaptiveWaitHelp,
+                          ),
+                        ),
+                        TextField(
+                          key: const Key('playback_prebuffer_ms'),
+                          controller: _prebuffer,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: appStrings(context).settingsPrebuffer,
+                            helperMaxLines: 5,
+                            helperText: appStrings(context)
+                                .settingsPrebufferHelp,
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.info_outline),
+                          title: Text(appStrings(context).readerAbout),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => LicencePage(models: _models),
+                            ),
+                          ),
+                        ),
+                        ExpansionTile(
+                          key: const Key('cache_override'),
+                          tilePadding: EdgeInsets.zero,
+                          initiallyExpanded: _cache.text.trim().isNotEmpty,
+                          title: Text(appStrings(context).settingsCache),
+                          subtitle: Text(
+                            _cache.text.trim().isEmpty
+                                ? appStrings(context).settingsCacheDefault
+                                : appStrings(context).settingsCacheCustom,
+                          ),
+                          children: [
+                            if (Platform.isAndroid)
+                              Text(appStrings(context).settingsCacheSharedHelp),
+                            TextField(
+                              controller: _cache,
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                labelText: appStrings(context)
+                                    .settingsCachePath,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -921,230 +1232,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
-          ),
-    body: _document == null
-        ? Center(child: Text(_error ?? appStrings(context).settingsLoading))
-        : SingleChildScrollView(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 800),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (DisplayLanguageScope.maybeOf(context)
-                          case final displayLanguage?) ...[
-                        _displayLanguageField(displayLanguage),
-                        const SizedBox(height: 24),
-                      ],
-                      Text(
-                        appStrings(context).settingsModels,
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      Text(appStrings(context).settingsModelsHelp),
-                      const SizedBox(height: 8),
-                      if (_models.length > 6) ...[
-                        TextField(
-                          key: const Key('model_search'),
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.search),
-                            labelText: appStrings(context).settingsModelSearch,
-                          ),
-                          onChanged: (value) => setState(() {
-                            _modelQuery = value.trim().toLowerCase();
-                            _modelLimit = 12;
-                          }),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      if (_selectedModel != null &&
-                          !_shownModels.contains(_selectedModel))
-                        Text(
-                          appStrings(context).settingsModelSelected(
-                            _selectedModel!.displayTitle(appStrings(context)),
-                          ),
-                        ),
-                      if (_update case (:final older, :final newer)?)
-                        _updateOffer(older, newer),
-                      for (final model in _shownModels) _publishedChoice(model),
-                      if (_modelQuery.isNotEmpty && _matchingModels.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(appStrings(context).settingsNoModels),
-                        ),
-                      if (_matchingModels.length > _modelLimit)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            key: const Key('more_models'),
-                            onPressed: () => setState(() => _modelLimit += 12),
-                            child: Text(appStrings(context).settingsMoreModels),
-                          ),
-                        ),
-                      _modelChoice(
-                        'manual',
-                        appStrings(context).settingsManualModel,
-                        appStrings(context).settingsManualModelHelp,
-                      ),
-                      if (_selectedModel?.requiresVoice == true) ...[
-                        Text(appStrings(context).settingsPreparedVoiceHelp),
-                        if (_selectedModel?.engine == 'kitten-tts-2')
-                          Text(appStrings(context).settingsKittenLicense),
-                        _fileField(
-                          'voice',
-                          appStrings(context).settingsPreparedVoicePath,
-                          'published_voice_path',
-                          _voice,
-                          keepSource: true,
-                        ),
-                      ],
-                      if (_modelSource == 'manual') ...[
-                        DropdownButtonFormField<String>(
-                          key: const Key('engine'),
-                          initialValue: _engine,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: appStrings(context).settingsEngine,
-                          ),
-                          items: [
-                            DropdownMenuItem(
-                              value: null,
-                              child: Text(
-                                appStrings(context).settingsAutomatic,
-                              ),
-                            ),
-                            for (final engine in {
-                              ...widget.engines,
-                              if (_engine != null && _engine != 'fake')
-                                _engine!,
-                            })
-                              DropdownMenuItem(
-                                value: engine,
-                                child: Text(engineLabel(engine)),
-                              ),
-                            if (_engine == 'fake')
-                              DropdownMenuItem(
-                                value: 'fake',
-                                child: Text(
-                                  appStrings(context).settingsFakeSaved,
-                                ),
-                              ),
-                          ],
-                          onChanged: (value) => setState(() => _engine = value),
-                        ),
-                        Text(appStrings(context).settingsFilePickerHelp),
-                        _fileField(
-                          'model',
-                          appStrings(context).settingsModelPath,
-                          'model_path',
-                          _model,
-                        ),
-                        _fileField(
-                          'codec',
-                          appStrings(context).settingsCodecPath,
-                          'codec_path',
-                          _codec,
-                        ),
-                        _fileField(
-                          'voice',
-                          appStrings(context).settingsVoicePath,
-                          'voice_path',
-                          _voice,
-                        ),
-                      ],
-                      if (_picking) Text(appStrings(context).settingsPicking),
-                      const SizedBox(height: 24),
-                      Text(
-                        appStrings(context).settingsRuntime,
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      Text(appStrings(context).settingsRuntimeHelp),
-                      LayoutBuilder(
-                        builder: (context, constraints) =>
-                            constraints.maxWidth >= 560
-                            ? Row(
-                                children: [
-                                  Expanded(child: _deviceField()),
-                                  const SizedBox(width: 16),
-                                  Expanded(child: _threadsField()),
-                                ],
-                              )
-                            : Column(
-                                children: [_deviceField(), _threadsField()],
-                              ),
-                      ),
-                      _codecRuntimeField(),
-                      _schedulerField(),
-                      if (_flowShown) ..._flowFields(),
-                      if (_codecRuntime != 'ggml')
-                        TextField(
-                          key: const Key('codec_litert_path'),
-                          controller: _codecLitert,
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(
-                            labelText: appStrings(context).settingsLiteRtPath,
-                            helperText: _codecRuntime == null
-                                ? appStrings(context).settingsLiteRtOptional
-                                : appStrings(context).settingsLiteRtRequired,
-                          ),
-                        ),
-                      TextField(
-                        key: const Key('adaptive_buffer_ms'),
-                        controller: _adaptiveWait,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: appStrings(context).settingsAdaptiveWait,
-                          helperText: appStrings(context)
-                              .settingsAdaptiveWaitHelp,
-                        ),
-                      ),
-                      TextField(
-                        key: const Key('playback_prebuffer_ms'),
-                        controller: _prebuffer,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: appStrings(context).settingsPrebuffer,
-                          helperText: appStrings(context).settingsPrebufferHelp,
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.info_outline),
-                        title: Text(appStrings(context).readerLicences),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => LicencePage(models: _models),
-                          ),
-                        ),
-                      ),
-                      ExpansionTile(
-                        key: const Key('cache_override'),
-                        tilePadding: EdgeInsets.zero,
-                        initiallyExpanded: _cache.text.trim().isNotEmpty,
-                        title: Text(appStrings(context).settingsCache),
-                        subtitle: Text(
-                          _cache.text.trim().isEmpty
-                              ? appStrings(context).settingsCacheDefault
-                              : appStrings(context).settingsCacheCustom,
-                        ),
-                        children: [
-                          if (Platform.isAndroid)
-                            Text(appStrings(context).settingsCacheSharedHelp),
-                          TextField(
-                            controller: _cache,
-                            onChanged: (_) => setState(() {}),
-                            decoration: InputDecoration(
-                              labelText: appStrings(context).settingsCachePath,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+    ),
   );
 }
 

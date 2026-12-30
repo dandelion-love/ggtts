@@ -1,8 +1,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="voice_references" />
+        <exclude domain="file" path="open_book" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="voice_references" />
+        <exclude domain="file" path="open_book" />
     </device-transfer>
 </data-extraction-rules>

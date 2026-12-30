@@ -94,7 +94,7 @@ void main() {
   ) async {
     final harness = await Harness.start(tester, seedSalt: true);
     try {
-      expect(find.text('Seed: model default'), findsOneWidget);
+      expect(find.text('Voice variation: model default'), findsOneWidget);
       await readAndStop(harness, 1);
       expect(
         renderOf(renderRequests(harness).last),
@@ -136,7 +136,7 @@ void main() {
           tester
               .widget<ButtonStyleButton>(
                 find.ancestor(
-                  of: find.text('Roll'),
+                  of: find.text('Try another voice'),
                   matching: find.byWidgetPredicate(
                     (w) => w is ButtonStyleButton,
                   ),
@@ -318,7 +318,7 @@ void main() {
       pinnedVoices: store,
     );
     try {
-      await chooseVoice(tester, 'Pinned · Bright');
+      await chooseVoice(tester, 'Kept · Bright');
       expect(find.byKey(const Key('voice_description')), findsNothing);
       expect(
         find.text(
@@ -370,12 +370,12 @@ void main() {
         'an old man',
       );
       await tester.pumpAndSettle();
-      expect(find.text('Bright · seed $kept'), findsNothing);
+      expect(find.text('Bright · variation $kept'), findsNothing);
       expect(find.byKey(const Key('pin_voice')), findsOneWidget);
 
       // The selector brings the description back with the seed.
-      await chooseVoice(tester, 'Pinned · Bright');
-      expect(find.text('Bright · seed $kept'), findsOneWidget);
+      await chooseVoice(tester, 'Kept · Bright');
+      expect(find.text('Bright · variation $kept'), findsOneWidget);
       expect(
         tester
             .widget<TextField>(find.byKey(const Key('voice_description')))
@@ -414,7 +414,7 @@ void main() {
           'speaker': 'hk_voice_777',
           'story_id': 'ggtts-binding',
         });
-        expect(find.text('Calm 777 · seed $kept'), findsOneWidget);
+        expect(find.text('Calm 777 · variation $kept'), findsOneWidget);
 
         // Move away: another speaker and another seed.
         await chooseVoice(tester, 'hk_voice_343');
@@ -422,8 +422,8 @@ void main() {
         expect(shownSeed(tester), isNot(kept));
 
         // The selector brings the pinned voice back, speaker and seed.
-        await chooseVoice(tester, 'Pinned · Calm 777');
-        expect(find.text('Calm 777 · seed $kept'), findsOneWidget);
+        await chooseVoice(tester, 'Kept · Calm 777');
+        expect(find.text('Calm 777 · variation $kept'), findsOneWidget);
         await readAndStop(harness, 1);
         final request = renderRequests(harness).last;
         expect((request['load'] as Map)['load']['speaker'], 'hk_voice_777');
@@ -433,7 +433,7 @@ void main() {
         await nameIt(tester, 'Warm 777');
         expect(store.voices.single.name, 'Warm 777');
         expect(store.voices.single.seed, kept);
-        expect(find.text('Warm 777 · seed $kept'), findsOneWidget);
+        expect(find.text('Warm 777 · variation $kept'), findsOneWidget);
 
         await press(tester, 'delete_pin');
         expect(store.voices, isEmpty);
@@ -441,7 +441,7 @@ void main() {
         await tester.ensureVisible(find.byKey(const Key('voice')));
         await tester.tap(find.byKey(const Key('voice')));
         await tester.pumpAndSettle();
-        expect(find.text('Pinned · Warm 777'), findsNothing);
+        expect(find.text('Kept · Warm 777'), findsNothing);
       } finally {
         await harness.close();
       }
@@ -544,7 +544,7 @@ void main() {
       expect(renderOf(renderRequests(harness).last), contains('anchor_out'));
 
       // Choosing the pin gives its narrator back.
-      await chooseVoice(tester, 'Pinned · Narrator 1');
+      await chooseVoice(tester, 'Kept · Narrator 1');
       expect(shownSeed(tester), seed);
       await harness.tap('Render');
       await finishRead(harness, 3, 'done');
@@ -657,9 +657,9 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('voice')));
       await tester.tap(find.byKey(const Key('voice')));
       await tester.pumpAndSettle();
-      expect(find.text('Pinned · Kept'), findsWidgets);
-      expect(find.text('Pinned · Elsewhere'), findsNothing);
-      await tester.tap(find.text('Pinned · Kept').last);
+      expect(find.text('Kept · Kept'), findsWidgets);
+      expect(find.text('Kept · Elsewhere'), findsNothing);
+      await tester.tap(find.text('Kept · Kept').last);
       await tester.pumpAndSettle();
       await readAndStop(harness, 1);
       expect(renderOf(renderRequests(harness).last)['seed_salt'], '51');
@@ -688,8 +688,8 @@ void main() {
       for (var i = 0; i < 20 && store.lists < 1; i++) {
         await harness.tick();
       }
-      await chooseVoice(tester, 'Pinned · Kept');
-      expect(find.text('Kept · seed 51'), findsOneWidget);
+      await chooseVoice(tester, 'Kept · Kept');
+      expect(find.text('Kept · variation 51'), findsOneWidget);
 
       // The same model prepared again reloads the pins as new instances.
       final page =
@@ -702,18 +702,18 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await harness.tick();
       }
-      expect(find.text('Kept · seed 51'), findsOneWidget);
+      expect(find.text('Kept · variation 51'), findsOneWidget);
 
       await press(tester, 'rename_pin');
       await nameIt(tester, 'Renamed');
       expect(store.voices.single.name, 'Renamed');
-      expect(find.text('Renamed · seed 51'), findsOneWidget);
+      expect(find.text('Renamed · variation 51'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('voice')));
       await tester.tap(find.byKey(const Key('voice')));
       await tester.pumpAndSettle();
-      expect(find.text('Pinned · Renamed'), findsWidgets);
-      expect(find.text('Pinned · Kept'), findsNothing);
-      await tester.tap(find.text('Pinned · Renamed').last);
+      expect(find.text('Kept · Renamed'), findsWidgets);
+      expect(find.text('Kept · Kept'), findsNothing);
+      await tester.tap(find.text('Kept · Renamed').last);
       await tester.pumpAndSettle();
 
       await press(tester, 'delete_pin');
@@ -764,7 +764,7 @@ void main() {
       await press(tester, 'roll_seed');
       final rolled = '${shownSeed(tester)}';
       expect(
-        find.text('Audiobook export draws the book from this seed.'),
+        find.text('An exported audiobook uses this voice.'),
         findsOneWidget,
       );
       await tester.ensureVisible(find.byKey(const Key('export_book')));
@@ -776,6 +776,63 @@ void main() {
       expect(capturedRender!['render'] as Map, isNot(contains('seed_salt')));
       // The rolled seed reaches the book as its seed root (#1350).
       expect((capturedRender!['book'] as Map)['seed_root'], rolled);
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
+  testWidgets('the open EPUB is exported without asking for its file, also '
+      'after another was picked and stopped', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-open-');
+    final first = File('${temp.path}${Platform.pathSeparator}first.epub')
+      ..writeAsStringSync('first');
+    final second = File('${temp.path}${Platform.pathSeparator}second.epub')
+      ..writeAsStringSync('second');
+    final finished = Completer<void>();
+    String? exported;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) => finished.completeError(GgttsException(-5, 'stopped')),
+      (_) {},
+      (_, render, input, work, output, token) {
+        exported = input;
+        return finished.future;
+      },
+    );
+    final keeping = Completer<String?>();
+    var opened = 0;
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      offlineExportEnabled: true,
+      keepOpenBook: (_) async => opened++ == 0 ? first.path : keeping.future,
+      offlineBookPicker: () async => fail('the open book was asked for'),
+      offlineSavePicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.flac',
+      offlineExportFactory: () => job,
+    );
+    try {
+      final open = find.byTooltip('Open EPUB');
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(find.text('Change book'), findsOneWidget);
+      // Another book, stopped while its copy is being made.
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pump();
+      await harness.tap('Stop EPUB import');
+      keeping.complete(second.path);
+      await tester.pumpAndSettle();
+      expect(opened, 2);
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && exported == null; i++) {
+        await harness.tick();
+      }
+      expect(exported, first.path);
       await harness.tap('Stop export');
       await harness.waitText('Export stopped. Progress is kept for resuming.');
     } finally {
@@ -4232,6 +4289,7 @@ class Harness {
     Locale? locale,
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
+    Future<String?> Function(String snapshot)? keepOpenBook,
     PendingBookExport? pendingExport,
 
     /// Exports as on Android; the test answers the platform's channels.
@@ -4443,6 +4501,7 @@ class Harness {
           : null,
       offlineExportEnabledOverride: offlineExportEnabled,
       offlineBookPicker: offlineBookPicker,
+      keepOpenBookForTesting: keepOpenBook,
       pendingExportForTesting: pendingExport,
       androidExportForTesting: androidExport,
       sharedFolderPicker: sharedFolderPicker,

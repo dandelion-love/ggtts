@@ -573,8 +573,18 @@ void main() {
                     .widget<ListTile>(find.byKey(ValueKey('saved-${read.id}')))
                     .subtitle!
                 as Text;
-        String date(SavedRead read) => read.savedAt.toLocal().toString();
         final english = language == DisplayLanguage.english;
+        // The day and the minute, as the display language writes them.
+        String date(SavedRead read) {
+          final at = read.savedAt.toLocal();
+          final format = MaterialLocalizations.of(
+            tester.element(find.byKey(ValueKey('saved-${read.id}'))),
+          );
+          String two(int value) => value.toString().padLeft(2, '0');
+          return '${format.formatShortDate(at)} · '
+              '${two(at.hour)}:${two(at.minute)}';
+        }
+
         expect(subtitle(old).data, date(old));
         expect(
           subtitle(read).data,

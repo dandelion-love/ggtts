@@ -41,6 +41,29 @@ void main() {
     expect(find.text('sample'), findsNothing);
   });
 
+  testWidgets('a read is dated for a person, under one heading', (
+    tester,
+  ) async {
+    final library = FakeReads()..pending.clear();
+    library.reads.add(
+      SavedRead(
+        id: 'dated',
+        text: 'sample',
+        options: {},
+        audioPath: '',
+        missing: false,
+        savedAt: DateTime(2026, 12, 30, 7, 5, 9, 123),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: SavedReadsPage(library: library)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('07:05'), findsOneWidget);
+    expect(find.textContaining('07:05:09'), findsNothing);
+    expect(find.text('Saved reads'), findsOneWidget);
+  });
+
   testWidgets('opening the page rewrites a read in the pre-fix layout', (
     tester,
   ) async {

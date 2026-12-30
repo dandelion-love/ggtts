@@ -198,19 +198,19 @@ class _ReaderPreviewState extends State<ReaderPreview> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  hk ? '預覽：合成、聲音同時間都係模擬。撳「朗讀」會顯示即時朗讀狀態；靜默生成係靜音。' : 'Preview only. Synthesis, sound and timing are simulated. Speak shows live playback; Render prepares audio silently.',
+                  hk ? '預覽：合成、聲音及時間均為模擬。「朗讀」會顯示即時朗讀狀態；「生成錄音」不會播放聲音。' : 'Preview only. Synthesis, sound and timing are simulated. Speak shows live playback; Render prepares audio silently.',
                   style: theme.textTheme.bodySmall,
                 ),
                 if (widget.scenario == ReaderScenario.stop)
                   Text(
                     hk
-                        ? '撳停止，再選擇朗讀或靜默生成。'
+                        ? '按「停止」，再選擇「朗讀」或「生成錄音」。'
                         : 'Select Stop, then start Speak or Render again.',
                     style: theme.textTheme.bodySmall,
                   ),
                 if (widget.scenario == ReaderScenario.playbackError)
                   Text(
-                    hk ? '首次播放會模擬失敗。再撳播放重試。' : 'The first playback attempt simulates a failure. Select Play again to retry.',
+                    hk ? '首次播放會模擬失敗。再按「播放」重試。' : 'The first playback attempt simulates a failure. Select Play again to retry.',
                     style: theme.textTheme.bodySmall,
                   ),
                 const SizedBox(height: 16),

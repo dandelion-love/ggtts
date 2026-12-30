@@ -330,6 +330,15 @@ class Driver {
     await pump(300);
   }
 
+  /// The decoder is among the model card's technical details.
+  Future<String?> decoder() async {
+    final line = find.byKey(const Key('active_codec_runtime'));
+    if (line.evaluate().isEmpty) {
+      await tap(find.byKey(const Key('model_details')));
+    }
+    return text(line);
+  }
+
   Future<void> tap(Finder f) async {
     // A control inside the collapsed model card is found once it is opened.
     if (f.evaluate().isEmpty) await openModelCard();
@@ -1257,7 +1266,9 @@ void main() {
     final before = await dir.exists()
         ? dir.listSync().map((f) => f.path).toSet()
         : <String>{};
-    await d.tap(find.byTooltip('Benchmark current model'));
+    await d.tap(find.byKey(const Key('reader_menu')));
+    await d.pump(400);
+    await d.tap(find.text('Benchmark current model'));
     await d.tap(find.text('3 runs'));
     await d.waitAny(
       [find.text('Benchmark report')],
@@ -1300,7 +1311,9 @@ void main() {
     final before = await dir.exists()
         ? dir.listSync().map((f) => f.path).toSet()
         : <String>{};
-    await d.tap(find.byTooltip('Benchmark current model'));
+    await d.tap(find.byKey(const Key('reader_menu')));
+    await d.pump(400);
+    await d.tap(find.text('Benchmark current model'));
     await d.tap(find.text('Live-read profile'));
     await d.waitAny(
       [find.byKey(const ValueKey('live-benchmark-details'))],
@@ -2441,7 +2454,7 @@ void main() {
       await d.tap(find.text('ggml').last);
       await d.tap(find.text('Save settings'));
       await d.ready();
-      final decoder = d.text(find.byKey(const Key('active_codec_runtime')));
+      final decoder = await d.decoder();
       if (decoder != 'Decoder: ggml') {
         throw StateError('After choosing ggml the page shows "$decoder"');
       }

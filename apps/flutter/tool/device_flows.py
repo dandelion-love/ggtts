@@ -1422,11 +1422,12 @@ def record_baseline(report_paths, release: str, path: Path = BASELINES) -> int:
     return 0
 
 
-def make_epub(path: Path) -> None:
-    """A two-chapter EPUB 3 from the story fixture."""
-    lines = STORY.read_text(encoding="utf-8").strip().split("\n")
-    title, body = lines[0], [l for l in lines[1:] if l.strip()]
-    chapters = [("第一章", body[:3]), ("第二章", body[3:])]
+def make_epub(path: Path, title: str | None = None, chapters: list[tuple[str, list[str]]] | None = None) -> None:
+    """An EPUB 3 of `chapters`, by default two chapters from the story fixture."""
+    if chapters is None:
+        lines = STORY.read_text(encoding="utf-8").strip().split("\n")
+        title, body = lines[0], [l for l in lines[1:] if l.strip()]
+        chapters = [("第一章", body[:3]), ("第二章", body[3:])]
 
     def xhtml(name, paras):
         ps = "".join(f"<p>{p}</p>" for p in paras)
@@ -1452,7 +1453,7 @@ def make_epub(path: Path) -> None:
             "OEBPS/content.opf",
             '<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
             'unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
-            f'<dc:identifier id="id">ggtts-uiflows-story</dc:identifier><dc:title>{title}</dc:title>'
+            f'<dc:identifier id="id">{path.stem}</dc:identifier><dc:title>{title}</dc:title>'
             "<dc:language>yue</dc:language></metadata><manifest>"
             '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
             f"{manifest}</manifest><spine>{spine}</spine></package>",

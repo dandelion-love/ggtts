@@ -8,6 +8,8 @@ import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 
+import 'support/reader_menu.dart';
+
 class FakeStore extends SettingsStore {
   FakeStore([Map<String, Object?>? document])
     : document = document ?? {},
@@ -258,6 +260,7 @@ void main() {
     final load = loads.single['load'] as Map;
     expect(load['codec_runtime'], 'litert-cpu');
     expect(load['codec_litert'], '/decoder.tflite');
+    await showModelDetails(tester);
     expect(find.text('Decoder: litert-cpu'), findsOneWidget);
   });
 
@@ -315,6 +318,7 @@ void main() {
     expect(store.document['load'], {'model': '/m.gguf'});
     expect(loads, hasLength(2));
     expect((loads.last['load'] as Map).containsKey('codec_runtime'), isFalse);
+    await showModelDetails(tester);
     expect(find.text('Decoder: ggml'), findsOneWidget);
     expect(find.byKey(const Key('use_default_decoder')), findsNothing);
   });

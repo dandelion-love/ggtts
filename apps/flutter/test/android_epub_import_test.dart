@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/android_book_export.dart';
 import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 
@@ -14,6 +15,32 @@ const valid =
     '''{"format":"ggtts-book-chapters/1","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"Hello"}],"chunks":[{"paragraph":0}]}]}''';
 
 void main() {
+  test(
+    'the open book is kept, one at a time, before its snapshot goes',
+    () async {
+      final root = await Directory.systemTemp.createTemp('ggtts-keep-');
+      addTearDown(() => root.delete(recursive: true));
+      final support = Directory('${root.path}/support');
+      final first = File('${root.path}/first')..writeAsStringSync('one');
+      final second = File('${root.path}/second')..writeAsStringSync('two');
+      final kept = await keepOpenBook(first.path, support);
+      first.deleteSync();
+      expect(File(kept!).readAsStringSync(), 'one');
+      // A second copy leaves the first alone until its book is the open one.
+      final next = await keepOpenBook(second.path, support);
+      expect(File(kept).readAsStringSync(), 'one');
+      await dropOpenBooks(support, open: next);
+      expect(File(kept).existsSync(), isFalse);
+      expect(File(next!).readAsStringSync(), 'two');
+      // A copy that fails costs the export its shortcut, not the open.
+      expect(await keepOpenBook('${root.path}/absent', support), isNull);
+      await dropOpenBooks(support);
+      expect(File(next).existsSync(), isFalse);
+      // Nothing kept yet is nothing to drop.
+      await dropOpenBooks(Directory('${root.path}/never'));
+    },
+  );
+
   test(
     'cancelled picker late result is cleaned without invoking native',
     () async {

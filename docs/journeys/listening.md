@@ -1,6 +1,6 @@
 # Listening assignments
 
-Open **Listening sessions**, enter the configured source URL and sign in. Choose an assigned session and then a clip. **Play clip** previews the supplied audio. **Prepare shared feedback page** packages that same audio and exact displayed text. The binding checks the opaque session and clip identities and the fetched FLAC hash. If an audio URL expires, the app asks the source for another and tries it once.
+This page is for people invited to a listening test. Open **More → Listening tests**, enter the configured source URL and sign in. Choose an assigned session and then a clip. **Play clip** previews the supplied audio. **Prepare shared feedback page** packages that same audio and exact displayed text. The binding checks the opaque session and clip identities and the fetched FLAC hash. If an audio URL expires, the app asks the source for another and tries it once.
 
 On Android, open the prepared page in the hosted WebView and return the result to Flutter. On desktop, open the generated HTML in a browser, export its JSON and paste it back into the app. Mark pronunciation errors on individual CJK characters, choose a verdict, and add item or page notes. Submit to return the annotations to the configured source. The adapter maps character ordinals to Unicode scalar ranges and preserves both notes.
 

@@ -1,7 +1,7 @@
 # App model and device benchmark
 
 The benchmark measures the normal Flutter reader and its software output. From
-an installed app, prepare the model, tap **Benchmark current model**, then
+an installed app, prepare the model, tap **More → Benchmark current model**, then
 choose three or ten measured runs. It plays a fixed Cantonese passage once as
 a warm-up, then the requested repetitions. The report is saved in the app's
 private support directory under `benchmarks/`; **Copy report** copies its JSON. To copy an earlier report, open the benchmark

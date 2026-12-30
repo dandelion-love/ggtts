@@ -232,6 +232,23 @@ installer screens, foldable layouts or arm64.
 - **Android 11 closes the app** when it is allowed to install others. The update is still offered when it opens again.
 - **"Could not check for updates"** can be GitHub's limit for one address. The script tries again for about nine minutes.
 
+## Walk the main paths on an Android emulator
+
+This opens the built app as a new person would: it downloads the default model into a folder it picks, speaks, renders,
+saves, opens an EPUB, starts an export and opens every page. It then repeats the main screens in Hong Kong Chinese and
+with larger text. A person reads the result: it checks that each step can be reached, not that the wording is good.
+
+After the setup in the section above, with 8 GB for the emulator:
+
+```bash
+apps/flutter/tool/start_emulator.sh 36 8192
+python3 apps/flutter/tool/happy_path.py --apk /tmp/apks/real.apk --out /tmp/happy-path
+```
+
+It takes about an hour and downloads 1.8 GB. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
+screen reader would hear, steps whose control was not found, and touch targets under 48 dp. In CI it runs only when
+`happy_path.py` changes, and keeps the same files under **Artifacts** for 14 days.
+
 ## Offline live read timing replay
 
 An opt-in `device_flows.py --flows live-benchmark` output can be packaged and replayed

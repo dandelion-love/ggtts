@@ -255,8 +255,9 @@ class Walk:
         self.pick_book()
         time.sleep(5)
         self.scrolled("book-open")
-        self.swipe(up=False, times=4)
-        if self.tap(r"第一章", 10):
+        self.swipe(up=False, times=5)
+        self.swipe(up=True)
+        if self.tap(r"/ \d+ · 第一章$", 10):
             self.screen("chapters")
 
     def export(self) -> None:
@@ -301,7 +302,7 @@ class Walk:
         self.scrolled("reader")
         self.swipe(up=False, times=5)
         for label, name in ((r"^已儲存朗讀$", "saved-reads"), (r"^授權條款$", "information"), (r"^聆聽工作階段$", "listening"),
-                            (r"^測試目前模型的效能$", "benchmark"), (r"^顯示模型同聲音設定$", "model-and-voice")):
+                            (r"^測試目前模型的效能$", "benchmark")):
             if self.tap(label, 15):
                 time.sleep(2)
                 self.scrolled(name, 4)

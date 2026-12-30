@@ -138,6 +138,17 @@ class Device:
         self.shell(f"input tap {node['x']} {node['y']}")
         time.sleep(1)
 
+    def press(self, pattern: str, then: str, seconds: float = 90) -> None:
+        """Tap until what it opens shows: a tap while the app starts up can go nowhere."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.find(then):
+                return
+            if (node := self.find(pattern)) and node["enabled"]:
+                self.tap(node)
+            time.sleep(2)
+        self.wait(then, 5)
+
     def pid(self) -> str:
         return self.shell(f"pidof {PACKAGE}", check=False)
 
@@ -150,14 +161,7 @@ class Device:
 
     def open_settings(self) -> None:
         """The app section is at the top of Settings. The button does nothing while the reader starts up."""
-        end = time.monotonic() + 120
-        while time.monotonic() < end:
-            if self.find(r"^App version$"):
-                return
-            if (node := self.find(r"^Settings$")) and node["enabled"]:
-                self.tap(node)
-            time.sleep(1)
-        self.wait(r"^App version$", 5)
+        self.press(r"^Settings$", r"^App version$", 120)
 
     def fresh(self, apk: Path) -> None:
         # Android's prompt from an earlier part would stay on top.
@@ -205,8 +209,7 @@ class Run:
         latest = json.load(urllib.request.urlopen(request, timeout=60))["tag_name"][1:]
         d.fresh(self.apks / "real.apk")
         d.wait(r"^Licences$", 120)
-        d.tap(d.wait(r"^Licences$"))
-        d.wait(r"^ggtts 1\.1\.4$")
+        d.press(r"^Licences$", r"^ggtts 1\.1\.4$")
         d.wait(r"^Build 100100499$")
         d.shot("information-page")
         self.check("the information page shows the version and build", True)
@@ -216,8 +219,7 @@ class Run:
         self.check("no update is offered before a check", d.find("is available") is None)
         self.ask(latest)
         d.shot("offer")
-        d.tap(d.wait(r"^Update$"))
-        d.wait("Allow ggtts to install apps")
+        d.press(r"^Update$", "Allow ggtts to install apps")
         d.shot("permission-needed")
         self.check("permission is asked for before the download", True)
 

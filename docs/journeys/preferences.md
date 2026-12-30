@@ -32,7 +32,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Choose Hong Kong Traditional Chinese | — | [Choose Hong Kong Traditional Chinese](preferences.feature#L10) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget remount with the same preference store. | — |
 | Fall back to English | — | [Fall back to English](preferences.feature#L16) | [Flutter](../../apps/flutter/test/display_language_test.dart#L23) — Tag parser check. Corrupt preference file handling has a separate widget case. | — |
 | Switch while paused and resume | — | [Switch while paused and resume](preferences.feature#L22) | [Source](../android/data/language-tabs9-v1.0.12/README.md#L5) — One isolated Tab S9 probe. It checks the recorded voice selection and playback position. | — |
-| View app licences | — | [View app licences](preferences.feature#L28) | [Flutter](../../apps/flutter/test/licence_page_test.dart#L26) — Widget test with a sample catalogue. Voice terms depend on the source. | — |
+| View app licences | — | [View app licences](preferences.feature#L28) | [Flutter](../../apps/flutter/test/licence_page_test.dart#L74) — Widget test with a sample catalogue. Voice terms depend on the source. | — |
 
 [Journey source](preferences.json) · [How to update](README.md)
 

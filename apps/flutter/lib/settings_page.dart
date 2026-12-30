@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'settings_store.dart';
 import 'app_strings.dart';
+import 'app_update.dart';
+import 'app_update_view.dart';
 import 'display_language.dart';
 import 'read_options.dart';
 import 'model_picker.dart';
@@ -31,6 +33,7 @@ class SettingsPage extends StatefulWidget {
     this.settleDocumentGrants = settleModelDocumentGrants,
     this.standIn,
     this.onChosen,
+    this.appUpdates,
   });
   final SettingsStore store;
   final List<String> devices;
@@ -67,6 +70,9 @@ class SettingsPage extends StatefulWidget {
   /// the page closes: that one is then meant, and not the older in its place.
   /// With `update`, they pressed the offer's button.
   final void Function(String id, {required bool update})? onChosen;
+
+  /// Updates of the app itself, held by the reader. Null where it has none.
+  final AppUpdateController? appUpdates;
 
   /// Test seam: Android's picker returns freshly imported app-owned files.
   final bool? pickedFilesAreOwned;
@@ -938,6 +944,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         _displayLanguageField(displayLanguage),
                         const SizedBox(height: 24),
                       ],
+                      if (widget.appUpdates case final updates?)
+                        AppUpdateSection(updates: updates),
                       Text(
                         appStrings(context).settingsModels,
                         style: Theme.of(context).textTheme.titleLarge,

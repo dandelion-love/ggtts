@@ -8,6 +8,14 @@ For a new installation without any files, choose **Download model**. The publish
 
 Wait for preparation to finish with the selected voice before reading offline. If Android loses access, restore or reselect the folder and retry. If the installation stays unavailable, use the explicit **Download model again** action. It clears the unavailable entry, rechecks the folder and downloads missing files. A failed folder change preserves the prior settings and inventory. For a missing or invalid manual voice, return to Settings and supply a complete compatible set.
 
+### Update the Android app
+
+Open **Settings** and choose **Check for updates** under **App version**. If there is a newer release, choose **Update**. ggtts downloads the APK from its GitHub release and checks its size and SHA-256. Android then asks you to confirm. The first time, choose **Open Android settings** and allow ggtts to install apps. Keep ggtts open during the download. It does not start the installation while it is reading, playing or exporting, or after you leave Settings. In that case, return to Settings afterwards and choose **Install**. Saved reads and settings stay, but text you typed in the Reader does not, so copy it first.
+
+**Check once a day** is off by default. When it is on, ggtts asks GitHub for the latest version when it opens, at most once a day, and marks the Settings button if there is one. It never downloads an update by itself. On Windows, download new versions from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
+
+To see which version you have, tap the information icon in the Reader. The version and build number are at the top of the page.
+
 ### When a model has a newer version
 
 An update of the app does not change the model on your device. The reader goes on with the files you have, without a network. When there is a newer version, **Settings** shows one line above the models, such as "v0.0.6 adds Mandarin. 1.30 GB.", and an **Update** button. Nothing is downloaded before you press it, and only the files that changed are downloaded. If the update stops or fails, the reader goes on with the model you had.

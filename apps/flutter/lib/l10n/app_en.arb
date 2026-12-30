@@ -1877,5 +1877,71 @@
         "type": "String"
       }
     }
-  }
+  },
+  "appUpdateTitle": "App version",
+  "appUpdateVersion": "ggtts {version}",
+  "@appUpdateVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "appUpdateCheck": "Check for updates",
+  "appUpdateChecking": "Checking for updates…",
+  "appUpdateCurrent": "You have the latest version.",
+  "appUpdateAvailable": "ggtts {version} is available. {size} MB. Copy any text you typed in the Reader first: the update does not keep it.",
+  "@appUpdateAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "appUpdateDownloading": "Downloading the update: {received} of {total} MB. Keep ggtts open.",
+  "@appUpdateDownloading": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "appUpdateStop": "Stop download",
+  "appUpdateReady": "ggtts {version} is ready to install. Your saved reads and settings stay. Text typed in the Reader does not.",
+  "@appUpdateReady": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "appUpdateInstall": "Install",
+  "appUpdateInstalling": "Confirm the update in Android’s window. ggtts closes to finish installing.",
+  "appUpdateAllow": "Open Android settings",
+  "appUpdateCheckFailed": "Could not check for updates. Check the connection, or try again later.",
+  "appUpdateDownloadFailed": "The download did not finish. Try again.",
+  "appUpdateUnverified": "The download did not match the published file, so it was not installed. Try again.",
+  "appUpdateStorage": "There is not enough free storage for the update. Free some space and try again.",
+  "appUpdatePermission": "Allow ggtts to install apps, then return here and try again. If ggtts closed, open Settings again.",
+  "appUpdateConflict": "Android refused the update because it conflicts with the installed app.",
+  "appUpdateInstallFailed": "Android could not install the update. Try again.",
+  "appUpdateAutomatic": "Check once a day",
+  "appUpdateAutomaticHelp": "Asks GitHub for the latest version when ggtts opens. Nothing is downloaded until you choose Update.",
+  "appBuildNumber": "Build {build}",
+  "@appBuildNumber": {
+    "placeholders": {
+      "build": {
+        "type": "String"
+      }
+    }
+  },
+  "appBuildUnreleased": "Development build",
+  "appUpdatePreparing": "Preparing the update for Android…",
+  "appUpdateBusy": "The update was not started because ggtts was in use or Settings was closed. Stop any reading or playback, then choose Install."
 }

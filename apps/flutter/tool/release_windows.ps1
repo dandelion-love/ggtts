@@ -9,7 +9,7 @@ param(
 # the tagged commit and ci.yml on pull requests that touch the Flutter build.
 $ErrorActionPreference = 'Stop'
 $app = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-& (Join-Path $PSScriptRoot 'build_windows.ps1')
+& (Join-Path $PSScriptRoot 'build_windows.ps1') -ReleaseTag $Tag
 $bundle = Join-Path $app 'build/windows/x64/runner/Release'
 foreach ($need in @('ggtts_app.exe', 'ggtts_ffi.dll', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat')) {
     $f = Join-Path $bundle $need

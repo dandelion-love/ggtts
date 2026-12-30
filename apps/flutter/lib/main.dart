@@ -26,6 +26,7 @@ import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'read_progress.dart';
 import 'app_strings.dart';
+import 'app_update.dart';
 import 'voice_references.dart';
 import 'narrators.dart';
 import 'pinned_voices.dart';
@@ -1668,6 +1669,7 @@ class ReadPage extends StatefulWidget {
     this.systemEngine,
     this.replayPlayerForTesting,
     this.openReaderUi,
+    this.appUpdates,
     this.completedAudioForTesting,
   });
   final Future<Map<String, Object?>> Function(Map<String, Object?>)? prepare;
@@ -1782,6 +1784,9 @@ class ReadPage extends StatefulWidget {
   /// play area is one row (#1388). Null: the app's, shared through
   /// [DisplayLanguageScope], or the default file when there is no app.
   final Future<SettingsStore> Function()? openReaderUi;
+
+  /// Test seam: updates of the app, which only Android has otherwise.
+  final AppUpdateController? appUpdates;
 
   /// Stands in for the completed read's audio output; tests pass their own.
   @visibleForTesting
@@ -2254,6 +2259,42 @@ class _ReadPageState extends State<ReadPage>
         : DisplayLanguageScope.maybeOf(context)?.ui ??
               ReaderUiPreferences(displaySettingsStore);
     _readerUiLoad = _loadReaderUi();
+    final ui = _readerUi!;
+    unawaited(_appUpdates?.start(load: ui.load, save: ui.update));
+  }
+
+  /// Updates of the app itself, on Android only.
+  late final AppUpdateController? _appUpdates =
+      widget.appUpdates ??
+      (Platform.isAndroid
+          ? AppUpdateController(
+              folder: () async => Directory(
+                '${(await getTemporaryDirectory()).path}/app-update',
+              ),
+              mayInterrupt: () =>
+                  mounted &&
+                  _settingsOpening &&
+                  !_busy &&
+                  !_benchmarking &&
+                  !_replayActive &&
+                  _completedPlayer.currentState?.playing != true &&
+                  WidgetsBinding.instance.lifecycleState ==
+                      AppLifecycleState.resumed,
+            )
+          : null);
+
+  /// Marks a Settings button while a newer version of the app is known.
+  Widget _settingsIcon(IconData icon) {
+    final updates = _appUpdates;
+    if (updates == null) return Icon(icon);
+    return ListenableBuilder(
+      listenable: updates,
+      builder: (context, _) => Badge(
+        key: const Key('app_update_badge'),
+        isLabelVisible: updates.update != null,
+        child: Icon(icon),
+      ),
+    );
   }
 
   /// The reader's UI preferences: the play area's one-row choice (#1388) and
@@ -8906,6 +8947,7 @@ class _ReadPageState extends State<ReadPage>
               schedulers: schedulersOf(_schema),
               engines: _libraryModelEngines(),
               standIn: _standIn,
+              appUpdates: _appUpdates,
               onChosen: (id, {required update}) =>
                   chosen = (id: id, update: update),
             ),
@@ -8961,6 +9003,7 @@ class _ReadPageState extends State<ReadPage>
 
   @override
   void dispose() {
+    _appUpdates?.dispose();
     _diagnostics?.close();
     _diagnosticPlayer?.dispose();
     _sharedInbox?.close();
@@ -9197,7 +9240,7 @@ class _ReadPageState extends State<ReadPage>
                   onPressed: _busy || _savingStreamChoice
                       ? null
                       : _openSettings,
-                  icon: const Icon(Icons.settings),
+                  icon: _settingsIcon(Icons.settings),
                 ),
               ],
             ),

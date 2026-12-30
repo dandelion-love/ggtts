@@ -1413,6 +1413,8 @@ jobs:
           flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
           # An app update keeps the model that is there, and a newer one is fetched only when asked for (#1428).
           flutter test --no-pub test/model_update_test.dart test/shared_model_release_update_test.dart test/settings_page_test.dart
+          # Updating the app from its release: what is accepted, the download's checks, and Settings.
+          flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook
@@ -1505,5 +1507,5 @@ jobs:
           GGML_PORTABLE: "1"
         run: |
           flutter config --enable-windows-desktop
-          ./apps/flutter/tool/release_windows.ps1 -Tag v0.0.0-ci -Out dist
+          ./apps/flutter/tool/release_windows.ps1 -Tag v0.0.1-rc.1 -Out dist
           Get-ChildItem dist

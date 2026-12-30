@@ -1,13 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_build.dart';
 import 'app_strings.dart';
 import 'model_catalog.dart';
 import 'model_labels.dart';
 
 class LicencePage extends StatelessWidget {
-  const LicencePage({super.key, required this.models});
+  const LicencePage({
+    super.key,
+    required this.models,
+    this.loadBuild = loadAppBuild,
+  });
 
   final List<PublishedModel> models;
+  final Future<AppBuild> Function() loadBuild;
 
   @override
   Widget build(BuildContext context) {
@@ -18,6 +24,7 @@ class LicencePage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            AppBuildHeader(load: loadBuild),
             const _Notice(title: 'ggtts · MIT', file: 'LICENSE'),
             const _Notice(title: 'Apache-2.0', file: 'Apache-2.0.txt'),
             _Notice(title: strings.licenceThirdParty, file: 'THIRD_PARTY.md'),

@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/app_build.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/licence_page.dart';
 import 'package:ggtts_app/main.dart';
@@ -21,6 +23,52 @@ void main() {
         File('../../$path').readAsLinesSync(),
       );
     }
+  });
+
+  testWidgets('the information page starts with the version and build', (
+    tester,
+  ) async {
+    Future<void> show(AppBuild app) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LicencePage(
+            key: UniqueKey(),
+            models: const [],
+            loadBuild: () async => app,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show((version: '1.1.6', build: '100100699'));
+    expect(find.text('ggtts 1.1.6'), findsOneWidget);
+    expect(find.text('Build 100100699'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('ggtts 1.1.6')).dy,
+      lessThan(tester.getTopLeft(find.text('ggtts · MIT')).dy),
+    );
+    await show((version: null, build: null));
+    expect(find.text('Development build'), findsOneWidget);
+  });
+
+  testWidgets('Android names its installed version and build', (tester) async {
+    const channel = MethodChannel('ggtts/app_update');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => {'version': '1.1.6', 'build': '100100699'},
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect(await loadAppBuild(android: true), (
+      version: '1.1.6',
+      build: '100100699',
+    ));
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) => throw MissingPluginException(),
+    );
+    expect(await loadAppBuild(android: true), (version: null, build: null));
   });
 
   testWidgets('Reader opens offline licences and model sources', (

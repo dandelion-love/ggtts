@@ -2,6 +2,7 @@
 param(
     [switch]$Cuda,
     [switch]$Diagnostics,
+    [string]$ReleaseTag,
     [string]$TargetDir
 )
 # Requires Rust x86_64-pc-windows-msvc, Flutter, Visual Studio C++ tools,
@@ -40,6 +41,15 @@ try {
         try {
             $flutterArgs = @('build', 'windows', '--release')
             if ($Diagnostics) { $flutterArgs += '--dart-define=GGTTS_DIAGNOSTICS=true' }
+            # The version and build number the information page shows, numbered as tool/android_version.py does.
+            # Any other tag, and a local build, shows as unreleased.
+            if ($ReleaseTag -cmatch '^v(\d{1,2})\.(\d{1,3})\.(\d{1,3})(?:-rc\.(\d{1,2}))?$') {
+                $slot = if ($Matches[4]) { [long]$Matches[4] } else { 99 }
+                $number = (([long]$Matches[1] * 1000 + [long]$Matches[2]) * 1000 + [long]$Matches[3]) * 100 + $slot
+                $flutterArgs += "--dart-define=GGTTS_APP_VERSION=$($ReleaseTag.Substring(1))"
+                $flutterArgs += "--dart-define=GGTTS_APP_BUILD=$number"
+                Write-Host "App version $($ReleaseTag.Substring(1)), build $number"
+            }
             & flutter @flutterArgs
             if ($LASTEXITCODE -ne 0) { throw "Flutter build failed ($LASTEXITCODE)." }
         } finally { Pop-Location }

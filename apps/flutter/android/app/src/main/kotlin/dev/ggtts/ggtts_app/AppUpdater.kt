@@ -32,7 +32,7 @@ import java.security.MessageDigest
 object AppUpdater {
     const val NAME = "ggtts/app_update"
     private const val PUBLISHED_ID = "dev.ggtts.ggtts_app"
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** One install asked for by the reader, answered once. Read and written on the main thread. */
     private class Pending(val result: MethodChannel.Result, var session: Int? = null)

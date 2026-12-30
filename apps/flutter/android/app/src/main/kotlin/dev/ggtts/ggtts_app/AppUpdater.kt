@@ -1,0 +1,194 @@
+// The reader's update of itself, on the ggtts/app_update channel. The reader finds and downloads the release APK
+// (lib/app_update.dart); this side hands it to Android's PackageInstaller:
+// - info: the installed version, whether this is the published app (a release APK can replace no other), and whether
+//   the person lets ggtts install apps.
+// - ask: Android's "Install unknown apps" page for ggtts.
+// - install {path, size, sha256}: only a file in the app's own cache/app-update folder. Its bytes are hashed while they
+//   are copied into the install session, so what Android gets is what was checked. Android then asks the person to
+//   confirm. The answer comes when the install ends without replacing the app (cancelled, conflict, storage,
+//   unverified, failed); a successful one ends this process.
+package dev.ggtts.ggtts_app
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+
+object AppUpdater {
+    const val NAME = "ggtts/app_update"
+    private const val PUBLISHED_ID = "dev.ggtts.ggtts_app"
+    private val main = Handler(Looper.getMainLooper())
+
+    /** One install asked for by the reader, answered once. Read and written on the main thread. */
+    private class Pending(val result: MethodChannel.Result, var session: Int? = null)
+
+    private var pending: Pending? = null
+
+    fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) {
+        val context = activity.applicationContext
+        when (call.method) {
+            "info" -> result.success(mapOf(
+                "version" to runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull(),
+                "updatable" to updatable(
+                    context.packageName, context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0),
+                "may_install" to mayInstall(context),
+            ))
+            "ask" -> try {
+                val page = if (Build.VERSION.SDK_INT >= 26) {
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                } else {
+                    Intent(Settings.ACTION_SECURITY_SETTINGS)
+                }
+                activity.startActivity(page)
+                result.success(null)
+            } catch (_: Exception) {
+                result.error("ask", "Android's install settings are unavailable", null)
+            }
+            "install" -> {
+                val path = call.argument<String>("path")
+                val size = call.argument<Number>("size")?.toLong()
+                val sha256 = call.argument<String>("sha256")
+                if (path == null || size == null || sha256 == null) {
+                    result.error("invalid", "Update unavailable", null)
+                } else {
+                    install(context, File(path), size, sha256, result)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    internal fun updatable(packageName: String, debuggable: Boolean) = packageName == PUBLISHED_ID && !debuggable
+
+    /** Before Android 8 the choice is one switch for the whole device, which Android itself raises when it is off. */
+    private fun mayInstall(context: Context) =
+        Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+
+    /** The reader's own download, and not a path out of its folder. */
+    internal fun inUpdateFolder(file: File, cache: File): Boolean =
+        file.canonicalFile.parentFile == File(cache, "app-update").canonicalFile
+
+    /** Copies [input] and says whether it was exactly [size] bytes with this SHA-256. */
+    internal fun copyChecked(input: InputStream, output: OutputStream, size: Long, sha256: String): Boolean {
+        val hash = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(1 shl 16)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            copied += read
+            if (copied > size) return false
+            hash.update(buffer, 0, read)
+            output.write(buffer, 0, read)
+        }
+        return copied == size && hash.digest().joinToString("") { "%02x".format(it) } == sha256
+    }
+
+    /** The reader's name for a session that ended without replacing the app. */
+    internal fun end(status: Int): String = when (status) {
+        PackageInstaller.STATUS_FAILURE_ABORTED -> "cancelled"
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> "conflict"
+        PackageInstaller.STATUS_FAILURE_STORAGE -> "storage"
+        else -> "failed"
+    }
+
+    private fun finish(which: Pending, end: String) {
+        if (pending !== which) return
+        pending = null
+        which.result.success(end)
+    }
+
+    private fun install(context: Context, file: File, size: Long, sha256: String, result: MethodChannel.Result) {
+        // Asked again while Android's question is out of sight: the earlier one ends and its session goes.
+        pending?.let { finish(it, "cancelled") }
+        val mine = Pending(result)
+        pending = mine
+        Thread({
+            val installer = context.packageManager.packageInstaller
+            var id: Int? = null
+            val end = try {
+                installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
+                if (!inUpdateFolder(file, context.cacheDir) || !file.isFile) {
+                    "unverified"
+                } else {
+                    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                    params.setAppPackageName(context.packageName)
+                    params.setSize(size)
+                    val created = installer.createSession(params)
+                    id = created
+                    val whole = installer.openSession(created).use { session ->
+                        session.openWrite("ggtts.apk", 0, size).use { output ->
+                            val same = file.inputStream().use { copyChecked(it, output, size, sha256) }
+                            if (same) session.fsync(output)
+                            same
+                        }
+                    }
+                    if (whole) null else "unverified"
+                }
+            } catch (_: IOException) {
+                "storage"
+            } catch (_: Exception) {
+                "failed"
+            }
+            main.post {
+                val session = id
+                if (end != null || session == null || pending !== mine) {
+                    session?.let { runCatching { installer.abandonSession(it) } }
+                    finish(mine, end ?: "failed")
+                } else try {
+                    mine.session = session
+                    installer.openSession(session).use { it.commit(answer(context, session).intentSender) }
+                } catch (_: Exception) {
+                    runCatching { installer.abandonSession(session) }
+                    finish(mine, "failed")
+                }
+            }
+        }, "ggtts-app-update").start()
+    }
+
+    /** Android fills in the session's status, so the intent is mutable; it names this app's own receiver. */
+    private fun answer(context: Context, session: Int): PendingIntent = PendingIntent.getBroadcast(
+        context, session, Intent(context, AppUpdateReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
+    )
+
+    internal fun answered(context: Context, intent: Intent) {
+        val mine = pending ?: return
+        if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != mine.session) return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_SUCCESS) return
+        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            finish(mine, end(status))
+            return
+        }
+        @Suppress("DEPRECATION")
+        val question = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        try {
+            context.startActivity(requireNotNull(question).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            finish(mine, "failed")
+        }
+    }
+}
+
+/** Hears from Android's installer. Not exported: only this app's own PendingIntent reaches it. */
+class AppUpdateReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = AppUpdater.answered(context.applicationContext, intent)
+}

@@ -2278,8 +2278,12 @@ class _ReadPageState extends State<ReadPage>
                   !_benchmarking &&
                   !_replayActive &&
                   _completedPlayer.currentState?.playing != true &&
-                  WidgetsBinding.instance.lifecycleState ==
-                      AppLifecycleState.resumed,
+                  // On the screen. Inactive is too: a system dialog or the
+                  // notification shade takes the focus for a moment.
+                  const {
+                    AppLifecycleState.resumed,
+                    AppLifecycleState.inactive,
+                  }.contains(WidgetsBinding.instance.lifecycleState),
             )
           : null);
 

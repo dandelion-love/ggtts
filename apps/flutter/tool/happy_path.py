@@ -305,7 +305,7 @@ class Walk:
         self.tap(r"M4B audiobook", 20)
         if self.until(r"use this folder", 20, PICKER):
             self.pick_folder(MODELS)
-        self.until(r"^Audiobook exported", 1200)
+        self.until(r"^Audiobook (exported|saved as)", 1200)
         self.screen("exported")
         folder = self.d.shell(f"ls -l /sdcard/Documents/{MODELS}")
         print(f"FILES {[line for line in folder.splitlines() if '.m4b' in line]}", flush=True)

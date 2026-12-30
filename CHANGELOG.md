@@ -17,7 +17,7 @@ that a merge places under a released heading is caught.
 
 **Clearer first steps on Android.** The first screen offers one main button, **Download model**, and says why Android asks for a folder. One progress bar covers the whole download. The book picker opens at Downloads, then where your last book was.
 
-**Exporting an audiobook.** With a book open, **Export audiobook** exports that book without asking for the file again. The format question says what M4B and FLAC are for, and the progress bar starts at zero.
+**Exporting an audiobook.** An export on Android now finishes. In earlier versions it could render the whole book and then stop with "Permission denied" (seen on an Android 16 emulator). With a book open, **Export audiobook** exports that book without asking for the file again. The format question says what M4B and FLAC are for, and the progress bar starts at zero.
 
 **Leaving Settings.** If you changed the model or an advanced option and go back without saving, the reader asks whether to save or discard the change.
 

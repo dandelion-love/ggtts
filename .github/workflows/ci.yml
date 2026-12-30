@@ -1580,44 +1580,17 @@ jobs:
           name: app-update-apks
           path: apks
       - name: Start the emulator
-        env:
-          API: ${{ matrix.api }}
         run: |
           set -euo pipefail
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          # avdmanager and the emulator otherwise look in different folders on this image.
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image="system-images;android-$API;google_apis;x86_64"
-          { yes || true; } | "$sdk/sdkmanager" --licenses > /dev/null
-          "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
-          echo no | "$sdk/avdmanager" create avd --name update --package "$image" --device pixel_6
-          nohup "$ANDROID_HOME/emulator/emulator" -avd update -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -memory 4096 -partition-size 8192 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator=$!
+          apps/flutter/tool/start_emulator.sh ${{ matrix.api }}
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          adb="$ANDROID_HOME/platform-tools/adb"
-          for _ in $(seq 200); do
-            kill -0 "$emulator" || { echo "::error::the emulator ended"; exit 1; }
-            booted=$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
-            [ "$booted" = 1 ] && break
-            sleep 3
-          done
-          [ "$booted" = 1 ]
-          for s in window_animation_scale transition_animation_scale animator_duration_scale; do
-            "$adb" shell settings put global "$s" 0
-          done
-          sleep 20
       - name: Update the app
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 apps/flutter/tool/update_flow.py --apks apks --out update-flow
-      - name: The emulator's log
-        if: failure()
-        run: tail -50 "$RUNNER_TEMP/emulator.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

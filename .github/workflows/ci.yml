@@ -1518,7 +1518,7 @@ jobs:
     # show it, the app's Android side, its version script, and these tests.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     outputs:
       changed: ${{ steps.changed.outputs.changed }}
       walk: ${{ steps.changed.outputs.walk }}
@@ -1549,8 +1549,27 @@ jobs:
           git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Android engine toolchain, for the walk
+        if: steps.changed.outputs.walk == 'true'
+        run: |
+          set -eu
+          rustup show active-toolchain || rustup toolchain install
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev ninja-build
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+          ndk="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          if [ ! -d "$ndk" ]; then
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
       - name: Build
         if: steps.changed.outputs.changed == 'true'
+        env:
+          # The walk reads and exports with the engine, so it gets this checkout's. The update loads no model.
+          ENGINE: ${{ steps.changed.outputs.walk == 'true' && 'checkout' || 'published' }}
         run: |
           set -eu
           export JAVA_HOME=$JAVA_HOME_21_X64

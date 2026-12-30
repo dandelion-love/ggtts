@@ -223,7 +223,7 @@ adb -s emulator-5554 emu kill
 
 `build_update_test.sh` changes the update address in the source while it builds the last two, and puts it back. The
 shipped app has no option for it. The engine libraries come from the published v1.1.5 APK, so an engine change is not
-tested here.
+tested, unless `ENGINE=checkout` builds them from this checkout. The walk needs that, and CI does it.
 
 The run checks the refusal of another key, the permission page, an altered download, a cancelled prompt, a prompt that
 was left and asked for again, and a complete update that keeps the app's files and settings. It does not cover Samsung's

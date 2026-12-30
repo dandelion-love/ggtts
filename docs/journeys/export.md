@@ -10,7 +10,7 @@ If you stop the export or reach Android’s background limit, choose **Continue 
 
 ### Windows
 
-Choose a new filename ending in **.flac** or **.m4b**. The app needs permission to create the output and its adjacent work directory. Choose **Stop export** to cancel. To resume, export again to the same path with the same book, voice, model, reading language and render settings. After an update of the model, that export too goes on with the version it was started with if its file is there and has the reading language. In another language every chapter is rendered again, so the book is never read partly in one language and partly in another. If the final file already exists, choose a new path.
+Choose a new filename ending in **.flac** or **.m4b**. On a drive without hard links, such as some USB drives, the export can still fail at the end, so choose an NTFS drive. The app needs permission to create the output and its adjacent work directory. Choose **Stop export** to cancel. To resume, export again to the same path with the same book, voice, model, reading language and render settings. After an update of the model, that export too goes on with the version it was started with if its file is there and has the reading language. In another language every chapter is rendered again, so the book is never read partly in one language and partly in another. If the final file already exists, choose a new path.
 
 [Render a single passage](reader.md) · [Book export and resume rules](../book.md)
 

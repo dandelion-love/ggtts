@@ -1512,8 +1512,8 @@ jobs:
 
   app-update-apks:
     name: App update test builds (x86_64, disposable key)
-    # The reader's in-app update runs on emulators when a change touches it: the updater, its Android side, the
-    # signing and version scripts, and these tests.
+    # The reader's in-app update runs on emulators when a change touches it: the updater, the pages and strings that
+    # show it, the app's Android side, its version script, and these tests.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1524,6 +1524,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
       - name: Does this change touch the update?
         id: changed
         env:
@@ -1531,7 +1532,7 @@ jobs:
         run: |
           set -euo pipefail
           files=$(git diff --name-only "$BASE_SHA...HEAD")
-          if grep -qE 'app_update|AppUpdater|AndroidManifest\.xml|android_version\.py|update_flow\.py|build_update_test\.sh|workflows/ci\.yml' <<< "$files"; then
+          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator))|workflows/ci\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

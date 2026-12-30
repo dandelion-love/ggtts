@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a disposable Android emulator for tool/update_flow.py and tool/happy_path.py, and wait until it has booted.
+# Start a disposable Android emulator for tool/update_flow.py, and wait until it has booted.
 #
 #   apps/flutter/tool/start_emulator.sh API [MEMORY_MB]     # such as 36, on emulator-5554
 #

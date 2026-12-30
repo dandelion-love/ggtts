@@ -141,6 +141,14 @@ void main() {
     }
   });
 
+  test('an app without the focus is on the screen, a hidden one is not', () {
+    expect(AppLifecycleState.values.where(appOnScreen), [
+      AppLifecycleState.resumed,
+      AppLifecycleState.inactive,
+    ]);
+    expect(appOnScreen(null), isFalse);
+  });
+
   test('only the reader APK of a published release is accepted', () {
     final found = AppUpdate.fromRelease(release());
     expect('${found.version}', '1.1.6');

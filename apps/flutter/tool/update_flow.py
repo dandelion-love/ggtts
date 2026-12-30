@@ -124,6 +124,16 @@ class Device:
                 return node
         return None
 
+    def absent(self, pattern: str, beside: str) -> bool:
+        """Whether nothing matches on a screen that was read: `beside` is there, so an empty answer is no answer."""
+        self.wait(beside, 30)
+        for _ in range(10):
+            nodes = self.nodes()
+            if any(re.search(beside, n["label"], re.I) for n in nodes):
+                return not any(re.search(pattern, n["label"], re.I) for n in nodes)
+            time.sleep(1)
+        raise Failed(f"the screen with {beside!r} could not be read")
+
     def wait(self, pattern: str, seconds: float = 60, package: str = PACKAGE) -> dict:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
@@ -140,13 +150,16 @@ class Device:
 
     def press(self, pattern: str, then: str, seconds: float = 90) -> None:
         """Tap until what it opens shows: a tap while the app starts up can go nowhere."""
-        end = time.monotonic() + seconds
+        end, taps = time.monotonic() + seconds, 0
         while time.monotonic() < end:
             if self.find(then):
+                if taps > 1:
+                    print(f"note {pattern} needed {taps} taps", flush=True)
                 return
             if (node := self.find(pattern)) and node["enabled"]:
                 self.tap(node)
-            time.sleep(2)
+                taps += 1
+            time.sleep(3)
         self.wait(then, 5)
 
     def pid(self) -> str:
@@ -216,7 +229,7 @@ class Run:
         d.shell("input keyevent BACK")
         d.open_settings()
         d.shot("settings")
-        self.check("no update is offered before a check", d.find("is available") is None)
+        self.check("no update is offered before a check", d.absent("is available", r"^App version$"))
         self.ask(latest)
         d.shot("offer")
         d.press(r"^Update$", "Allow ggtts to install apps")
@@ -299,9 +312,11 @@ class Run:
         d.shell("input keyevent HOME")
         time.sleep(2)
         d.start()
-        if not d.find(PROMPT, INSTALLER):
-            d.shot("back-without-the-prompt")
-            d.tap(d.wait(r"^Install$", 60))
+        # The app's own page must be back, with the prompt behind it. Otherwise asking again would not be tested.
+        d.wait(r"Confirm the update", 60)
+        self.check("the prompt was left", d.find(PROMPT, INSTALLER) is None)
+        d.shot("back-without-the-prompt")
+        d.tap(d.wait(r"^Install$", 60))
         d.wait(PROMPT, 120, INSTALLER)
         d.shot("android-prompt-again")
         self.check("the prompt can be asked for again after leaving it", True)
@@ -324,7 +339,7 @@ class Run:
         d.open_settings()
         d.wait(rf"^ggtts {re.escape(NEW)}$")
         d.shot("updated")
-        self.check("the new version no longer offers itself", d.find("is available") is None)
+        self.check("the new version no longer offers itself", d.absent("is available", rf"^ggtts {re.escape(NEW)}$"))
 
 
 def main() -> int:

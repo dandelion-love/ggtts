@@ -14,6 +14,8 @@ Open **Settings** and choose **Check for updates** under **App version**. If the
 
 **Check once a day** is off by default. When it is on, ggtts asks GitHub for the latest version when it opens, at most once a day, and marks the Settings button if there is one. It never downloads an update by itself. On Windows, download new versions from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
 
+To see which version you have, tap the information icon in the Reader. The version and build number are at the top of the page.
+
 ### When a model has a newer version
 
 An update of the app does not change the model on your device. The reader goes on with the files you have, without a network. When there is a newer version, **Settings** shows one line above the models, such as "v0.0.6 adds Mandarin. 1.30 GB.", and an **Update** button. Nothing is downloaded before you press it, and only the files that changed are downloaded. If the update stops or fails, the reader goes on with the model you had.

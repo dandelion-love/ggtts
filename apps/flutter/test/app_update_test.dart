@@ -84,7 +84,12 @@ class FakeDevice extends AppUpdateDevice {
 
   @override
   Future<AppInstallation> installation() async =>
-      (version: version, updatable: updatable, mayInstall: mayInstall);
+      (
+        version: version,
+        build: '100100599',
+        updatable: updatable,
+        mayInstall: mayInstall,
+      );
   @override
   Future<void> askToInstall() async => asks++;
   @override
@@ -493,6 +498,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('ggtts 1.1.5'), findsOneWidget);
+      expect(find.text('Build 100100599'), findsOneWidget);
       final daily = find.byKey(const Key('app_update_automatic'));
       expect(tester.widget<SwitchListTile>(daily).value, isFalse);
       await tester.tap(find.byKey(const Key('app_update_check')));

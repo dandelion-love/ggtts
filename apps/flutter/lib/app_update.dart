@@ -278,6 +278,7 @@ class AppUpdateSource {
 /// What Android says of the installed app.
 typedef AppInstallation = ({
   String? version,
+  String? build,
 
   /// This is the published app, which a release APK can replace: not a debug
   /// build or one under another application id.
@@ -302,6 +303,7 @@ class AppUpdateDevice {
     final info = await channel.invokeMapMethod<String, Object?>('info');
     return (
       version: info?['version'] as String?,
+      build: info?['build'] as String?,
       updatable: info?['updatable'] == true,
       mayInstall: info?['may_install'] == true,
     );
@@ -373,6 +375,10 @@ class AppUpdateController extends ChangeNotifier {
   AppUpdateProblem? get problem => _problem;
   AppVersion? _installed;
   AppVersion? get installed => _installed;
+  String? _build;
+
+  /// The installed build number, which Android orders versions by.
+  String? get build => _build;
   AppUpdate? _update;
 
   /// A release newer than the installed one, once a check has found it.
@@ -408,6 +414,7 @@ class AppUpdateController extends ChangeNotifier {
     try {
       final app = await device.installation();
       _installed = AppVersion.tryParse(app.version);
+      _build = app.build;
       _updatable = app.updatable && _installed != null;
     } on PlatformException {
       return;

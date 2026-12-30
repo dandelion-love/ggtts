@@ -1,6 +1,6 @@
 // The reader's update of itself, on the ggtts/app_update channel. The reader finds and downloads the release APK
 // (lib/app_update.dart); this side hands it to Android's PackageInstaller:
-// - info: the installed version, whether this is the published app (a release APK can replace no other), and whether
+// - info: the installed version and build number, whether this is the published app (a release APK can replace no other), and whether
 //   the person lets ggtts install apps.
 // - ask: Android's "Install unknown apps" page for ggtts.
 // - install {path, size, sha256}: only a file in the app's own cache/app-update folder. Its bytes are hashed while they
@@ -15,6 +15,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
@@ -43,9 +44,8 @@ object AppUpdater {
         val context = activity.applicationContext
         when (call.method) {
             "info" -> result.success(mapOf(
-                "version" to runCatching {
-                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                }.getOrNull(),
+                "version" to installed(context)?.versionName,
+                "build" to installed(context)?.let(::buildNumber),
                 "updatable" to updatable(
                     context.packageName, context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0),
                 "may_install" to mayInstall(context),
@@ -74,6 +74,14 @@ object AppUpdater {
             else -> result.notImplemented()
         }
     }
+
+    private fun installed(context: Context): PackageInfo? =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+
+    /** Android's version code, as text. */
+    @Suppress("DEPRECATION")
+    private fun buildNumber(info: PackageInfo): String =
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toString() else info.versionCode.toString()
 
     internal fun updatable(packageName: String, debuggable: Boolean) = packageName == PUBLISHED_ID && !debuggable
 

@@ -13,6 +13,8 @@ that a merge places under a released heading is caught.
 
 **Updating the Android reader from the app.** **Settings → App version** can check GitHub for a newer release, download it, check it against the published SHA-256 and hand it to Android, which asks you to confirm. The first time, Android also asks you to let ggtts install apps. **Check once a day** is off until you turn it on. Install the version that adds this by hand, as before.
 
+**Version and build number.** The information page (**ⓘ** in the Reader, or **Settings → Licences**) starts with the app's version and build number on Android and Windows.
+
 ## v1.1.5 (2026-12-29)
 
 **Choosing a model.** Settings now shows the version and bit depth of each Qwen3-TTS 1.7B model. For v0.0.6, expand the language list to see which languages the publisher lists for the 4-bit or 8-bit model. The update adds Mandarin. Existing installs keep their selected model. To switch from v0.0.5, choose **Settings → Models → Update**.

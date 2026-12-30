@@ -96,6 +96,7 @@ class AppUpdateSection extends StatelessWidget {
         children: [
           Text(text.appUpdateTitle, style: theme.textTheme.titleLarge),
           Text(text.appUpdateVersion('${updates.installed}')),
+          if (updates.build case final build?) Text(text.appBuildNumber(build)),
           if (status != null || problem != null)
             Semantics(
               liveRegion: updates.phase != AppUpdatePhase.downloading,

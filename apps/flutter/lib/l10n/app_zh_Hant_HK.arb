@@ -716,5 +716,7 @@
   "appUpdateConflict": "更新與已安裝的應用程式有衝突，Android 拒絕安裝。",
   "appUpdateInstallFailed": "Android 無法安裝更新。請再試一次。",
   "appUpdateAutomatic": "每日檢查一次",
-  "appUpdateAutomaticHelp": "開啟 ggtts 時向 GitHub 查詢最新版本。在你選擇「更新」之前，不會下載任何檔案。"
+  "appUpdateAutomaticHelp": "開啟 ggtts 時向 GitHub 查詢最新版本。在你選擇「更新」之前，不會下載任何檔案。",
+  "appBuildNumber": "組建編號 {build}",
+  "appBuildUnreleased": "開發版本"
 }

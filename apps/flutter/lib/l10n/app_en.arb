@@ -1932,5 +1932,14 @@
   "appUpdateConflict": "Android refused the update because it conflicts with the installed app.",
   "appUpdateInstallFailed": "Android could not install the update. Try again.",
   "appUpdateAutomatic": "Check once a day",
-  "appUpdateAutomaticHelp": "Asks GitHub for the latest version when ggtts opens. Nothing is downloaded until you choose Update."
+  "appUpdateAutomaticHelp": "Asks GitHub for the latest version when ggtts opens. Nothing is downloaded until you choose Update.",
+  "appBuildNumber": "Build {build}",
+  "@appBuildNumber": {
+    "placeholders": {
+      "build": {
+        "type": "String"
+      }
+    }
+  },
+  "appBuildUnreleased": "Development build"
 }

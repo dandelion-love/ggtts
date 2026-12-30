@@ -31,7 +31,7 @@ the app's copy. The original imported file stays in place. Saving leaves the rea
 For Qwen3-TTS, tap **Use** to prepare and select a reference. The [Android release recipe](../../scripts/release_android.sh)
 uses [android-icl](tool/icl/README.md) to include the encoder. A plain local `android` build omits that step.
 Kitten-TTS 2 requires a [prepared JSON voice](../../crates/ggtts-kitten/README.md#convert-prepare-render).
-VoxCPM2 can use a clip or a generated voice. Expand the model row to describe the voice, roll a new seed or pin a choice.
+VoxCPM2 can use a clip or a generated voice. Expand the model row to describe the voice, try another one or keep the one you like.
 
 ## Build
 
@@ -245,7 +245,7 @@ apps/flutter/tool/start_emulator.sh 36 8192
 python3 apps/flutter/tool/happy_path.py --apk /tmp/apks/real.apk --out /tmp/happy-path
 ```
 
-It takes about an hour and downloads 1.8 GB. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
+It takes about an hour and downloads 1.8 GB. `--print-images` also prints the screens that the [guides](../../docs/journeys/README.md) show, at the size they use. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
 screen reader would hear, steps whose control was not found, and touch targets under 48 dp. In CI it runs only when
 `happy_path.py` changes, and keeps the same files under **Artifacts** for 14 days.
 

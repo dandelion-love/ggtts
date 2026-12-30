@@ -15,7 +15,7 @@ Feature: Inspect a benchmark read
   @choose
   Scenario: Open Benchmark current model
     Given the model is ready
-    When I open the benchmark
+    When I open the benchmark from the menu
     Then the reader offers a benchmark run
 
   @fixed

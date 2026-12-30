@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 
 const _releases = 'https://github.com/dandelion-love/ggtts/releases/download';
 final appUpdateLatest = Uri.parse(
@@ -399,6 +400,11 @@ enum AppUpdateProblem {
   conflict,
   install,
 }
+
+/// Whether the app is on the screen. Inactive is too: a system dialog or the
+/// notification shade takes the focus for a moment.
+bool appOnScreen(AppLifecycleState? state) =>
+    state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
 
 /// The app's update state, held by the reader so that a download goes on when
 /// Settings closes.

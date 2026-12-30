@@ -1413,6 +1413,8 @@ jobs:
           flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
           # An app update keeps the model that is there, and a newer one is fetched only when asked for (#1428).
           flutter test --no-pub test/model_update_test.dart test/shared_model_release_update_test.dart test/settings_page_test.dart
+          # The labels and steps of the reader's main paths, and the pages behind them (#1457).
+          flutter test --no-pub test/main_path_labels_test.dart test/optimize_offer_test.dart test/device_profile_ui_test.dart test/codec_runtime_test.dart test/voice_selector_test.dart
           # Updating the app from its release: what is accepted, the download's checks, and Settings.
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart
 
@@ -1423,6 +1425,37 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
 
+#TEMP
+  temp-screens:
+    name: TEMPORARY screenshots and the whole Flutter suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          git clone -q --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout -q ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - working-directory: apps/flutter
+        run: |
+          set -eu
+          flutter precache --universal
+          flutter pub get
+          flutter gen-l10n
+          curl -fsSL -o "$RUNNER_TEMP/hk.ttf" 'https://raw.githubusercontent.com/notofonts/noto-cjk/main/google-fonts/NotoSansHK%5Bwght%5D.ttf'
+          mkdir "$RUNNER_TEMP/lib"
+          curl -fsSL https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/ggtts-v1.1.5-x86_64-linux-cpu-ggml-af97976.tar.gz | tar xz -C "$RUNNER_TEMP/lib"
+          lib=$(find "$RUNNER_TEMP/lib" -name libggtts_ffi.so | head -1)
+          FLUTTER_ROOT="$RUNNER_TEMP/flutter" GGTTS_LIB="$lib" flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.ttf" test/support/capture_reader.dart || true
+          for n in reader reader-focus; do echo "DOC $n $(base64 -w0 ../../docs/images/$n.png)"; done
+          flutter test --no-pub --reporter expanded > "$RUNNER_TEMP/all.txt" 2>&1 || true
+          grep -E '\[E\]|^\S+ \+[0-9]+.*(Some tests failed|All tests passed)' "$RUNNER_TEMP/all.txt" | cut -c1-240 || true
+          grep -A25 'EXCEPTION CAUGHT' "$RUNNER_TEMP/all.txt" | head -600 || true
+
+#TEMP
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
     # The release's app builds on every pull request that touches them: release.yml's android job runs
@@ -1512,8 +1545,8 @@ jobs:
 
   app-update-apks:
     name: App update test builds (x86_64, disposable key)
-    # The reader's in-app update runs on emulators when a change touches it: the updater, its Android side, the
-    # signing and version scripts, and these tests.
+    # The reader's in-app update runs on emulators when a change touches it: the updater, the pages and strings that
+    # show it, the app's Android side, its version script, and these tests.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1525,6 +1558,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
       - name: Does this change touch the update?
         id: changed
         env:
@@ -1533,7 +1567,7 @@ jobs:
           set -euo pipefail
           files=$(git diff --name-only "$BASE_SHA...HEAD")
           if grep -q 'tool/happy_path\.py' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -qE 'app_update|AppUpdater|AndroidManifest\.xml|android_version\.py|update_flow\.py|happy_path\.py|build_update_test\.sh|workflows/ci\.yml' <<< "$files"; then
+          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator|happy_path))|workflows/ci\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

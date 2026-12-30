@@ -30,7 +30,8 @@ Feature: Install and prepare a voice
   Scenario: Grant a folder and download
     Given Android has no installed model
     When I choose Download model and grant a folder
-    Then the app can install and prepare the selected release
+    Then the app says why it needs the folder and shows one progress bar for all the files
+    And it can install and prepare the selected release
 
   @verify
   Scenario: Verify published files

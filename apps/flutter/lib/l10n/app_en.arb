@@ -37,33 +37,53 @@
   "settingsFlowSteps": "Flow steps, {min} to {max} (blank for {own})",
   "@settingsFlowSteps": {
     "placeholders": {
-      "min": {"type": "int"},
-      "max": {"type": "int"},
-      "own": {"type": "int"}
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "own": {
+        "type": "int"
+      }
     }
   },
   "settingsFlowStepsHelp": "More steps take longer for each piece of audio.",
   "settingsFlowGuidance": "Flow guidance, {min} to {max} (blank for {own})",
   "@settingsFlowGuidance": {
     "placeholders": {
-      "min": {"type": "String"},
-      "max": {"type": "String"},
-      "own": {"type": "String"}
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      },
+      "own": {
+        "type": "String"
+      }
     }
   },
   "settingsFlowGuidanceHelp": "How strongly the audio follows the text. The lowest value turns guidance off and is faster.",
   "settingsFlowStepsRange": "Flow steps must be a whole number from {min} to {max}.",
   "@settingsFlowStepsRange": {
     "placeholders": {
-      "min": {"type": "int"},
-      "max": {"type": "int"}
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
     }
   },
   "settingsFlowGuidanceRange": "Flow guidance must be a number from {min} to {max}.",
   "@settingsFlowGuidanceRange": {
     "placeholders": {
-      "min": {"type": "String"},
-      "max": {"type": "String"}
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
     }
   },
   "referenceTranscriptOptional": "Optional for this model. If you add one, check every word against the audio.",
@@ -162,13 +182,13 @@
   "settingsCodecPath": "Codec file path (blank for default)",
   "settingsVoicePath": "Prepared voice file path (optional)",
   "settingsPicking": "Selecting or importing a file…",
-  "settingsRuntime": "Runtime",
-  "settingsRuntimeHelp": "Choose how the engine runs.",
+  "settingsRuntime": "Advanced",
+  "settingsRuntimeHelp": "Most people can leave these as they are.",
   "settingsLiteRtPath": "LiteRT decoder file path",
   "settingsLiteRtOptional": "Optional. With the decoder exported to LiteRT (.tflite), the fastest LiteRT runtime that loads decodes, GPU fp16 first; without one, ggml.",
   "settingsLiteRtRequired": "The codec decoder exported to LiteRT (.tflite), as an app-readable path.",
   "settingsAdaptiveWait": "Adaptive buffer wait (ms; blank or 0 = off)",
-  "settingsAdaptiveWaitHelp": "Optional gate wait, up to 20000 ms.",
+  "settingsAdaptiveWaitHelp": "Waits for this much audio before playing, up to 20000 ms, so that slow devices pause less.",
   "settingsPrebuffer": "Playback prebuffer in ms (blank or 0: off)",
   "settingsPrebufferHelp": "Optional, 0–20000. Requires a compatible output; may increase waiting.",
   "settingsCache": "Engine cache",
@@ -234,7 +254,7 @@
   "viewLeaveWarning": "Unsubmitted feedback remains in the browser and cannot be imported after leaving.",
   "viewStay": "Stay",
   "viewLeave": "Leave",
-  "viewSessions": "Listening sessions",
+  "viewSessions": "Listening tests",
   "viewRetry": "Retry pending",
   "viewSignOut": "Sign out",
   "viewUrl": "Source URL",
@@ -741,11 +761,11 @@
   "readerCustomModel": "Custom model",
   "readerPreparingModel": "Preparing model…",
   "readerModelNotReady": "Model not ready",
-  "readerModelReadyCompact": "Model ready",
+  "readerModelReadyCompact": "Ready",
   "readerChangeFolder": "Change model folder",
   "readerModelSettings": "Model settings",
   "readerBenchmarkTooltip": "Benchmark current model",
-  "readerListening": "Listening sessions",
+  "readerListening": "Listening tests",
   "readerSavedReads": "Saved reads",
   "readerLicences": "Licences",
   "readerSettings": "Settings",
@@ -762,8 +782,12 @@
   "readerDownloadInterrupted": "Download interrupted at {received} / {total} MB. Resume to continue from there.",
   "@readerDownloadInterrupted": {
     "placeholders": {
-      "received": {"type": "String"},
-      "total": {"type": "String"}
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
     }
   },
   "readerUseFastestScheduler": "Use the fastest available scheduler",
@@ -1037,7 +1061,13 @@
   },
   "readerReadToEnd": "Read to end of book",
   "readerCurrentChapterCharacters": "{count, plural, one{{count} character in this chapter} other{{count} characters in this chapter}}",
-  "@readerCurrentChapterCharacters": {"placeholders": {"count": {"type": "int"}}},
+  "@readerCurrentChapterCharacters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "readerChapterCharacters": "{count, plural, one{{count} character from this chapter} other{{count} characters from this chapter}}",
   "@readerChapterCharacters": {
     "placeholders": {
@@ -1726,7 +1756,9 @@
   "referenceInvalidHeader": "Could not read this {format} file: its header is missing or cut short. Try another file.",
   "@referenceInvalidHeader": {
     "placeholders": {
-      "format": {"type": "String"}
+      "format": {
+        "type": "String"
+      }
     }
   },
   "referenceInvalid": "Could not read this recording. Try another file.",
@@ -1756,8 +1788,8 @@
     }
   },
   "readerLowMemoryContinue": "Load anyway",
-  "readerSeedDefault": "Seed: model default",
-  "readerSeed": "Seed {seed}",
+  "readerSeedDefault": "Voice variation: model default",
+  "readerSeed": "Voice variation {seed}",
   "@readerSeed": {
     "placeholders": {
       "seed": {
@@ -1765,7 +1797,7 @@
       }
     }
   },
-  "readerPinnedSeed": "{name} · seed {seed}",
+  "readerPinnedSeed": "{name} · variation {seed}",
   "@readerPinnedSeed": {
     "placeholders": {
       "name": {
@@ -1776,13 +1808,13 @@
       }
     }
   },
-  "readerRollSeed": "Roll",
-  "readerPreviewSentence": "This is how the voice you rolled sounds.",
+  "readerRollSeed": "Try another voice",
+  "readerPreviewSentence": "This is how the new voice sounds.",
   "readerPreviewPlayed": "Preview played.",
-  "readerPinVoice": "Pin voice",
+  "readerPinVoice": "Keep this voice",
   "readerPinName": "Name",
   "readerPinSave": "Save",
-  "readerPinDefaultName": "{voice} · seed {seed}",
+  "readerPinDefaultName": "{voice} · variation {seed}",
   "@readerPinDefaultName": {
     "placeholders": {
       "voice": {
@@ -1793,7 +1825,7 @@
       }
     }
   },
-  "readerPinnedVoice": "Pinned · {name}",
+  "readerPinnedVoice": "Kept · {name}",
   "@readerPinnedVoice": {
     "placeholders": {
       "name": {
@@ -1802,9 +1834,9 @@
     }
   },
   "readerRenamePin": "Rename",
-  "readerDeletePin": "Delete pin",
-  "readerSeedExportNote": "Audiobook export draws the book from this seed.",
-  "readerGeneratedSeed": "Generated · seed {seed}",
+  "readerDeletePin": "Remove",
+  "readerSeedExportNote": "An exported audiobook uses this voice.",
+  "readerGeneratedSeed": "Generated · variation {seed}",
   "@readerGeneratedSeed": {
     "placeholders": {
       "seed": {
@@ -1943,5 +1975,44 @@
   },
   "appBuildUnreleased": "Development build",
   "appUpdatePreparing": "Preparing the update for Android…",
-  "appUpdateBusy": "The update was not started because ggtts was in use or Settings was closed. Stop any reading or playback, then choose Install."
+  "appUpdateBusy": "The update was not started because ggtts was in use or Settings was closed. Stop any reading or playback, then choose Install.",
+  "readerStopDownload": "Stop download",
+  "readerDownloadWhole": "{completed} / {total} MB",
+  "@readerDownloadWhole": {
+    "placeholders": {
+      "completed": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "readerDownloadWhy": "Download a voice to begin. Android then asks for a folder: the files stay there if you reinstall ggtts.",
+  "readerSpeakOrRender": "Speak plays while it generates. Render makes the whole recording first, to play when you like.",
+  "readerExportBookFormat": "Export “{book}” as",
+  "@readerExportBookFormat": {
+    "placeholders": {
+      "book": {
+        "type": "String"
+      }
+    }
+  },
+  "readerExportM4bHelp": "One small file for audiobook apps.",
+  "readerExportFlacHelp": "Full quality, for editing or archiving. Much larger.",
+  "readerAbout": "About ggtts",
+  "readerMore": "More",
+  "viewSessionsHelp": "Sign in to a listening test that someone has invited you to. You need the address and account they gave you.",
+  "settingsUnsaved": "Save your changes?",
+  "settingsUnsavedHelp": "The model and advanced options you changed are not saved yet.",
+  "settingsDiscard": "Discard changes",
+  "modelOwnRecording": "Uses your own recording",
+  "modelSmallTitle": "Hong Kong Cantonese · Qwen3-TTS 0.6B",
+  "modelSmallDetails": "Smaller pre-release · more reading errors",
+  "modelKittenTitle": "Hong Kong Cantonese · Kitten-TTS 2",
+  "modelKittenDetails": "Ternary · requires a prepared reference voice",
+  "modelVoxTitle": "Multilingual · VoxCPM2 2B",
+  "modelVoxDetails": "48 kHz · clones a voice from a clip",
+  "modelVoxSmallTitle": "Chinese and English · VoxCPM 1.5 0.8B",
+  "modelVoxSmallDetails": "44.1 kHz · smaller · clones a voice from a clip with its transcript"
 }

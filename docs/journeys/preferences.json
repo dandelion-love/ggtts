@@ -52,7 +52,7 @@
     },
     {
       "id": "licences",
-      "label": "View app licences",
+      "label": "View the version and licences",
       "example": "licences",
       "evidence": {
         "kind": "dart",
@@ -60,6 +60,17 @@
         "anchor": "Reader opens offline licences and model sources"
       },
       "limit": "Widget test with a sample catalogue. Voice terms depend on the source."
+    },
+    {
+      "id": "unsaved",
+      "label": "Leave Settings with a choice that is not saved",
+      "example": "unsaved",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/settings_page_test.dart",
+        "anchor": "discard leaves the stored settings alone"
+      },
+      "limit": "Widget tests for save, discard and staying on the page."
     }
   ],
   "edges": [
@@ -90,13 +101,18 @@
     ],
     [
       "default",
-      "Choose Licences",
+      "Choose About ggtts",
       "licences"
     ],
     [
       "select",
-      "Choose Licences",
+      "Choose About ggtts",
       "licences"
+    ],
+    [
+      "default",
+      "Choose a model and go back",
+      "unsaved"
     ]
   ]
 }

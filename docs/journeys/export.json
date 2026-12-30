@@ -24,7 +24,7 @@
       "evidence": {
         "kind": "source",
         "path": "apps/flutter/lib/main.dart",
-        "anchor": "final format = await _chooseExportFormat();"
+        "anchor": "final format = await _chooseExportFormat("
       },
       "limit": "Reader flow only. A device provider must grant folder access."
     },

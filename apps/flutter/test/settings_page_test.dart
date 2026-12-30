@@ -132,6 +132,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(model.existsSync(), isTrue);
   });
+  group('leaving with choices that are not saved', () {
+    Future<FakeStore> open(WidgetTester tester) async {
+      final store = FakeStore();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      SettingsPage(store: store, loadModels: testModels),
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      return store;
+    }
+
+    Future<void> change(WidgetTester tester) async {
+      await tester.tap(find.byKey(const Key('model_source_compact')));
+      await tester.pumpAndSettle();
+    }
+
+    final asked = find.byKey(const Key('unsaved_settings'));
+
+    testWidgets('nothing changed: it closes without asking', (tester) async {
+      await open(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(asked, findsNothing);
+      expect(find.byType(SettingsPage), findsNothing);
+    });
+
+    testWidgets('discard leaves the stored settings alone', (tester) async {
+      final store = await open(tester);
+      await change(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(asked, findsOneWidget);
+      await tester.tap(find.text('Discard changes'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(store.document, isEmpty);
+    });
+
+    testWidgets('save stores the choice and closes', (tester) async {
+      final store = await open(tester);
+      await change(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: asked, matching: find.text('Save settings')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(store.document, isNotEmpty);
+    });
+
+    testWidgets('a tap outside the question stays on the page', (tester) async {
+      await open(tester);
+      await change(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(asked, findsNothing);
+      expect(find.byType(SettingsPage), findsOneWidget);
+    });
+  });
+
   testWidgets('save stays available while browsing models', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

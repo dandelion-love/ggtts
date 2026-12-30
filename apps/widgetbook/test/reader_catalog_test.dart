@@ -175,7 +175,7 @@ void main() {
       );
       await tester.tap(find.text('使用示例文字'));
       await tester.pump();
-      await tester.tap(find.text('靜默生成'));
+      await tester.tap(find.text('生成錄音'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 900));
       expect(find.text('停止'), findsOneWidget);

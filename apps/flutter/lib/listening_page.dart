@@ -432,6 +432,8 @@ class _ListeningPageState extends State<ListeningPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_source == null) ...[
+                Text(_strings.viewSessionsHelp),
+                const SizedBox(height: 8),
                 TextField(
                   key: const Key('listening-source'),
                   controller: _url,

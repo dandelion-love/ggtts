@@ -25,8 +25,16 @@ Feature: Set the display language
     Then the source text and voice options are preserved and the same recording resumes
 
   @licences
-  Scenario: View app licences
+  Scenario: View the version and licences
     Given the Reader is open
-    When I choose Licences using the information button or Settings
-    Then I can read the app licence offline and browse package notices
+    When I choose About ggtts using the information button or Settings
+    Then I see the app version and build number
+    And I can read the app licence offline and browse package notices
     And expanding a published model shows the file licences and sources when available
+
+  @unsaved
+  Scenario: Leave Settings with a choice that is not saved
+    Given I chose another model in Settings
+    When I go back without saving
+    Then the app asks whether to save or discard the change
+    And closing the question keeps me in Settings

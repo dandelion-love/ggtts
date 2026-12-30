@@ -13,7 +13,15 @@ that a merge places under a released heading is caught.
 
 **Updating the Android reader from the app.** **Settings → App version** can check GitHub for a newer release, download it, check it against the published SHA-256 and hand it to Android, which asks you to confirm. The first time, Android also asks you to let ggtts install apps. **Check once a day** is off until you turn it on. Install the version that adds this by hand, as before.
 
-**Version and build number.** The information page (**ⓘ** in the Reader, or **Settings → Licences**) starts with the app's version and build number on Android and Windows.
+**Version and build number.** The information page (**ⓘ** in the Reader, or **Settings → About ggtts**) starts with the app's version and build number on Android and Windows.
+
+**Clearer first steps on Android.** The first screen offers one main button, **Download model**, and says why Android asks for a folder. One progress bar covers the whole download. The book picker opens at Downloads, then where your last book was.
+
+**Exporting an audiobook.** With a book open, **Export audiobook** exports that book without asking for the file again. The format question says what M4B and FLAC are for, and the progress bar starts at zero.
+
+**Leaving Settings.** If you changed the model or an advanced option and go back without saving, the reader asks whether to save or discard the change.
+
+**Names.** **Roll** and **Pin voice** are now **Try another voice** and **Keep this voice**. **Licences** is **About ggtts**. The benchmark and the listening tests are in the **More** menu. The decoder and device profile are under **Technical details** in the voice card. The model list describes every voice in the display language, and the Hong Kong Chinese labels use written Chinese throughout.
 
 ## v1.1.5 (2026-12-29)
 

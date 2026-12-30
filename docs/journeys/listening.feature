@@ -2,8 +2,8 @@ Feature: Listening assignments
 
   @signin
   Scenario: Sign in and choose an assignment
-    Given the listener has a configured source
-    When I sign in and select an assigned session
+    Given someone has invited me and given me an address and account
+    When I open Listening tests from the menu, sign in and select an assigned session
     Then I can select a clip from that session
 
   @play

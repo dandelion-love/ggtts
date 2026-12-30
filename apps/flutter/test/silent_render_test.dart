@@ -269,7 +269,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('朗讀'), findsOneWidget);
       expect(find.text('${passage.runes.length} 個字元'), findsOneWidget);
-      final render = find.text('靜默生成');
+      final render = find.text('生成錄音');
       await tester.ensureVisible(render);
       await tester.tap(render);
       await tester.pump();

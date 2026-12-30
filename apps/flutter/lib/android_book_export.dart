@@ -43,6 +43,22 @@ class AndroidBookExportPlace {
   }
 }
 
+/// Keeps the open book's EPUB in private storage, one at a time, so that it can
+/// be exported without asking for it again. Null where it cannot be kept: the
+/// book still opens, and the export then asks for the file.
+Future<String?> keepOpenBook(String snapshot, Directory support) async {
+  try {
+    final kept = File('${support.path}/open-book.epub');
+    final partial = File('${kept.path}.part');
+    await support.create(recursive: true);
+    await File(snapshot).copy(partial.path);
+    await partial.rename(kept.path);
+    return kept.path;
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// Where an export of the EPUB at [snapshot] works: `<root>/<sha256 prefix>/`.
 /// The EPUB is copied there once, so the picker's snapshot can be released.
 Future<AndroidBookExportPlace> keepEpubForExport(

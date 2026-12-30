@@ -9,7 +9,7 @@ larger text. For each screen it writes a screenshot and what a screen reader wou
 label and touch targets under 48 dp. A step whose control is missing is reported and the walk goes on.
 
 It judges nothing about wording: a person reads the screens. With --print-images each screenshot is also printed as a
-small JPEG in base64, for a run whose files cannot be fetched (needs Pillow). Only for an emulator that can be wiped.
+small JPEG in base64, for a run whose files cannot be fetched (needs Pillow), and the DOCS screens as full PNGs. Only for an emulator that can be wiped.
 """
 
 from __future__ import annotations
@@ -29,6 +29,11 @@ from update_flow import PACKAGE, Device, Failed
 MODELS = "ggtts-models"
 PICKER = r"documentsui"
 ANY = r"."
+# The screens that the guides in docs/journeys show.
+DOCS = {
+    "en-first-launch-settled", "en-model-choices", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
+    "en-exported", "en-voice-variation", "en-menu", "en-about",
+}
 
 
 class Walk:
@@ -71,6 +76,11 @@ class Walk:
             from PIL import Image
 
             image = Image.open(path).convert("RGB")
+            if name in DOCS:
+                full = image.resize((540, image.height * 540 // image.width), Image.LANCZOS)
+                data = io.BytesIO()
+                full.save(data, "PNG", optimize=True)
+                print(f"DOC {name} {base64.b64encode(data.getvalue()).decode()}", flush=True)
             image.thumbnail((420, 940))
             data = io.BytesIO()
             image.save(data, "JPEG", quality=60)
@@ -131,7 +141,7 @@ class Walk:
     def home(self) -> None:
         """The reader's first screen, whatever is open."""
         for _ in range(5):
-            if self.d.find(r"^(Benchmark current model|測試目前模型的效能)$"):
+            if self.d.find(r"^(More|更多)$"):
                 return
             self.back()
         self.d.start()
@@ -237,6 +247,8 @@ class Walk:
             self.tap(r"^Leave focus mode$", 10)
         if self.tap(r"^Show model and voice settings$", 10):
             self.scrolled("model-and-voice")
+            if self.tap(r"^Technical details$", 10):
+                self.screen("technical-details")
             self.swipe(up=False, times=5)
             if self.tap(r"^Voice\s+Model default$", 10) and self.tap(r"Add or manage voices", 10):
                 self.scrolled("voice-cloning")
@@ -274,14 +286,41 @@ class Walk:
         self.tap(r"^Stop export$", 20)
         self.until(r"Export stopped|Continue export", 180)
         self.scrolled("export-stopped", 3)
+        self.swipe(up=False, times=4)
+        if self.tap(r"^Continue export", 20):
+            self.until(r"^Audiobook exported", 1200)
+            self.screen("exported")
 
     def other_pages(self) -> None:
-        for label, name in ((r"^Settings$", "settings"), (r"^Licences$", "information"),
-                            (r"^Listening sessions$", "listening"), (r"^Benchmark current model$", "benchmark")):
-            if self.tap(label, 20):
+        if self.tap(r"^More$"):
+            self.screen("menu")
+            self.back()
+        for label, name in ((r"^Settings$", "settings"), (r"^About ggtts$", "about"),
+                            (r"^Listening tests$", "listening"), (r"^Benchmark current model$", "benchmark")):
+            if self.open(label):
                 time.sleep(2)
                 self.scrolled(name)
             self.home()
+
+    def open(self, label: str) -> bool:
+        """A page from the toolbar, or from its menu."""
+        if not self.d.find(label):
+            self.tap(r"^(More|更多)$")
+        return self.tap(label, 15)
+
+    def unsaved_settings(self) -> None:
+        """A choice that is not saved is asked about on the way out, and can be thrown away."""
+        self.tap(r"^Settings$")
+        time.sleep(2)
+        self.screen("model-choices")
+        for _ in range(8):
+            if self.d.find(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B"):
+                break
+            self.swipe(up=True)
+        if self.tap(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B", 10):
+            self.back()
+            self.screen("unsaved-settings")
+            self.tap(r"^Discard changes$", 10)
 
     def shared_text(self) -> None:
         self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
@@ -301,9 +340,9 @@ class Walk:
         self.home()
         self.scrolled("reader")
         self.swipe(up=False, times=5)
-        for label, name in ((r"^已儲存朗讀$", "saved-reads"), (r"^授權條款$", "information"), (r"^聆聽工作階段$", "listening"),
+        for label, name in ((r"^已儲存的朗讀$", "saved-reads"), (r"^關於 ggtts$", "about"), (r"^聆聽測試$", "listening"),
                             (r"^測試目前模型的效能$", "benchmark")):
-            if self.tap(label, 15):
+            if self.open(label):
                 time.sleep(2)
                 self.scrolled(name, 4)
             self.home()
@@ -339,7 +378,7 @@ def main() -> int:
     walk = Walk(device, args.print_images)
     device.fresh(args.apk)
     for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reader_controls", "shared_text", "book",
-                 "export", "other_pages", "hong_kong", "large_text"):
+                 "export", "other_pages", "unsaved_settings", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.
     small = {label: size for label, size in walk.targets.items() if min(size) < 47.5}

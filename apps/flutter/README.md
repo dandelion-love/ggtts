@@ -196,6 +196,42 @@ cd apps/flutter && flutter analyze && flutter test
 GGTTS_LIB=native/linux-x64/libggtts_ffi.so dart run tool/smoke.dart /tmp/spike.wav
 ```
 
+## Test the app's own update on an Android emulator
+
+This runs **Settings → App version** on real Android, through the app's screens and Android's. It uninstalls the reader
+and its data, so the script accepts only an emulator.
+
+CI runs it on Android 11, 14 and 16 for each pull request that touches the updater, in the **App update on Android** jobs.
+Each job prints its checks and keeps `report.json` and the screenshots for 14 days, under **Artifacts** on the run's page.
+
+To run it on a Linux computer with KVM:
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk   # with cmdline-tools/latest and NDK 27.2.12479018
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+apps/flutter/tool/build_update_test.sh /tmp/apks              # three test APKs; needs Flutter and JDK 21
+apps/flutter/tool/start_emulator.sh 36                        # the Android API level: 30, 34 or 36
+python3 apps/flutter/tool/update_flow.py --apks /tmp/apks --out /tmp/update-flow
+adb -s emulator-5554 emu kill
+```
+
+| APK | What it is for |
+| --- | --- |
+| `real.apk` | This checkout, numbered v1.1.4. It finds and downloads the published release from GitHub. Android must refuse it, because the test build has another signing key |
+| `old.apk` | Numbered v20.0.1. It asks this computer for updates instead of GitHub |
+| `new.apk` | Numbered v20.0.2. `old.apk` updates to it |
+
+`build_update_test.sh` changes the update address in the source while it builds the last two, and puts it back. The
+shipped app has no option for it. The engine libraries come from the published v1.1.5 APK, so an engine change is not
+tested here.
+
+The run checks the refusal of another key, the permission page, an altered download, a cancelled prompt, a prompt that
+was left and asked for again, and a complete update that keeps the app's files and settings. It does not cover Samsung's
+installer screens, foldable layouts or arm64.
+
+- **Android 11 closes the app** when it is allowed to install others. The update is still offered when it opens again.
+- **"Could not check for updates"** can be GitHub's limit for one address. The script tries again for about nine minutes.
+
 ## Offline live read timing replay
 
 An opt-in `device_flows.py --flows live-benchmark` output can be packaged and replayed

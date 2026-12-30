@@ -2278,8 +2278,7 @@ class _ReadPageState extends State<ReadPage>
                   !_benchmarking &&
                   !_replayActive &&
                   _completedPlayer.currentState?.playing != true &&
-                  WidgetsBinding.instance.lifecycleState ==
-                      AppLifecycleState.resumed,
+                  appOnScreen(WidgetsBinding.instance.lifecycleState),
             )
           : null);
 

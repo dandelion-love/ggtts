@@ -236,7 +236,10 @@ object AppUpdater {
         @Suppress("DEPRECATION")
         val question = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
         try {
-            context.startActivity(requireNotNull(question).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // A prompt the person left stays in its own task, and Android would bring that one back, for a session that
+            // is gone: answering it does nothing. CLEAR_TASK replaces it with this session's.
+            context.startActivity(requireNotNull(question)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         } catch (_: Exception) {
             finish(mine, "failed")
         }

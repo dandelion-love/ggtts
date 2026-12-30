@@ -1641,6 +1641,7 @@ class ReadPage extends StatefulWidget {
     this.benchmarkBeforeRunForTesting,
     this.sharedTextInbox,
     this.androidEpubImport,
+    this.keepOpenBookForTesting,
     this.followPlaybackOverride,
     this.followHandoffOverride,
     this.followRecoveryOverride,
@@ -1699,6 +1700,10 @@ class ReadPage extends StatefulWidget {
   final SharedTextInbox? sharedTextInbox;
   @visibleForTesting
   final AndroidEpubImport Function()? androidEpubImport;
+
+  /// Where the open book's EPUB is kept, given the picker's snapshot.
+  @visibleForTesting
+  final Future<String?> Function(String snapshot)? keepOpenBookForTesting;
   @visibleForTesting
   final bool? followPlaybackOverride;
   @visibleForTesting
@@ -3799,6 +3804,7 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           _text.text = book.text;
           _importedBook = book;
+          _openBookPath = null;
           _chapter = 0;
           _readToEnd = false;
           _followingRange = null;
@@ -5519,6 +5525,8 @@ class _ReadPageState extends State<ReadPage>
         _androidExportRoot(await readAppSupportDirectory()),
       );
       if (mounted) setState(() => _pendingExport = pending);
+      // No book is open after a restart, so none of its copies is of use.
+      await _dropOpenBooks();
     } on FileSystemException {
       // Nothing to continue.
     }
@@ -5538,6 +5546,11 @@ class _ReadPageState extends State<ReadPage>
     return _importedBook != null && path != null && File(path).existsSync()
         ? path
         : null;
+  }
+
+  Future<void> _dropOpenBooks() async {
+    if (!_exportsAsAndroid || _epubImporting) return;
+    await dropOpenBooks(await readAppSupportDirectory(), open: _openBookPath);
   }
 
   /// Android (#1350): the same ggtts-book export as Windows, worked in private
@@ -5853,11 +5866,11 @@ class _ReadPageState extends State<ReadPage>
     setState(() {
       _busy = true;
       _error = null;
-      _status = 'Choose an EPUB to export.';
+      // The open book is the one exported.
+      picked ??= _openBook;
+      if (picked == null) _status = 'Choose an EPUB to export.';
       _workStatus = false;
     });
-    // The open book is the one exported.
-    picked ??= _openBook;
     try {
       final bookPath =
           picked ?? await (widget.offlineBookPicker ?? _pickExportBook)();
@@ -5990,13 +6003,16 @@ class _ReadPageState extends State<ReadPage>
       ImportedBook? book;
       if (Platform.isAndroid || widget.androidEpubImport != null) {
         final operation =
-            widget.androidEpubImport?.call() ??
-            AndroidEpubImport(
-              keep: (path) async => file = await keepOpenBook(
-                path,
-                await readAppSupportDirectory(),
-              ),
-            );
+            widget.androidEpubImport?.call() ?? AndroidEpubImport();
+        final keep =
+            widget.keepOpenBookForTesting ??
+            (widget.androidEpubImport != null
+                ? null
+                : (String path) async =>
+                      keepOpenBook(path, await readAppSupportDirectory()));
+        if (keep != null) {
+          operation.keep = (path) async => file = await keep(path);
+        }
         _epubOperation = operation;
         book = await operation.run();
       } else {
@@ -6031,8 +6047,6 @@ class _ReadPageState extends State<ReadPage>
         });
       }
     } catch (error) {
-      // The kept copy is of the book that did not open.
-      if (file != null && file == _openBookPath) _openBookPath = null;
       if (mounted &&
           (!_epubCancelled ||
               error is EpubSnapshotCleanupException ||
@@ -6046,6 +6060,8 @@ class _ReadPageState extends State<ReadPage>
           _busy = false;
           _epubImporting = false;
         });
+        // The copy of the book before, or of one that did not open.
+        unawaited(_dropOpenBooks());
       }
     }
   }

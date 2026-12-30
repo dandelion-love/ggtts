@@ -192,6 +192,8 @@ class _SettingsPageState extends State<SettingsPage> {
   /// and the daily check are stored as they are chosen, and are not among them.
   Future<void> _leave() async {
     final opened = _openedChoices;
+    // The file being chosen belongs to this page.
+    if (_picking) return;
     if (_saving || opened == null || opened == _choices()) {
       Navigator.of(context).pop();
       return;

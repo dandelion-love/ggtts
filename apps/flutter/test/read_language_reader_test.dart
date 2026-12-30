@@ -773,7 +773,10 @@ void main() {
         expect(mandarin['text'], '你剛換的聲音，聽起來就是這樣。');
         expect(_sent(mandarin), 'cmn');
         await chooseLanguage(tester, 'en');
-        expect((await roll())['text'], 'This is how the voice you rolled sounds.');
+        expect(
+          (await roll())['text'],
+          'This is how the voice you rolled sounds.',
+        );
       } finally {
         await harness.close();
       }

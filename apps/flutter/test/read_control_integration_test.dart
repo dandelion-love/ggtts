@@ -783,6 +783,63 @@ void main() {
       temp.deleteSync(recursive: true);
     }
   });
+  testWidgets('the open EPUB is exported without asking for its file, also '
+      'after another was picked and stopped', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('ggtts-export-open-');
+    final first = File('${temp.path}${Platform.pathSeparator}first.epub')
+      ..writeAsStringSync('first');
+    final second = File('${temp.path}${Platform.pathSeparator}second.epub')
+      ..writeAsStringSync('second');
+    final finished = Completer<void>();
+    String? exported;
+    final job = OfflineBookExport.forTesting(
+      () => 7,
+      (token) => finished.completeError(GgttsException(-5, 'stopped')),
+      (_) {},
+      (_, render, input, work, output, token) {
+        exported = input;
+        return finished.future;
+      },
+    );
+    final keeping = Completer<String?>();
+    var opened = 0;
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      offlineExportEnabled: true,
+      keepOpenBook: (_) async => opened++ == 0 ? first.path : keeping.future,
+      offlineBookPicker: () async => fail('the open book was asked for'),
+      offlineSavePicker: () async =>
+          '${temp.path}${Platform.pathSeparator}book.flac',
+      offlineExportFactory: () => job,
+    );
+    try {
+      final open = find.byTooltip('Open EPUB');
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(find.text('Change book'), findsOneWidget);
+      // Another book, stopped while its copy is being made.
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pump();
+      await harness.tap('Stop EPUB import');
+      keeping.complete(second.path);
+      await tester.pumpAndSettle();
+      expect(opened, 2);
+      await tester.ensureVisible(find.byKey(const Key('export_book')));
+      await tester.tap(find.byKey(const Key('export_book')));
+      for (var i = 0; i < 100 && exported == null; i++) {
+        await harness.tick();
+      }
+      expect(exported, first.path);
+      await harness.tap('Stop export');
+      await harness.waitText('Export stopped. Progress is kept for resuming.');
+    } finally {
+      await harness.close();
+      temp.deleteSync(recursive: true);
+    }
+  });
   testWidgets('an audiobook export starts from the narrator the reader kept '
       'for the book', (tester) async {
     final temp = Directory.systemTemp.createTempSync('ggtts-export-narrator-');
@@ -4232,6 +4289,7 @@ class Harness {
     Locale? locale,
     bool? offlineExportEnabled,
     Future<String?> Function()? offlineBookPicker,
+    Future<String?> Function(String snapshot)? keepOpenBook,
     PendingBookExport? pendingExport,
 
     /// Exports as on Android; the test answers the platform's channels.
@@ -4443,6 +4501,7 @@ class Harness {
           : null,
       offlineExportEnabledOverride: offlineExportEnabled,
       offlineBookPicker: offlineBookPicker,
+      keepOpenBookForTesting: keepOpenBook,
       pendingExportForTesting: pendingExport,
       androidExportForTesting: androidExport,
       sharedFolderPicker: sharedFolderPicker,

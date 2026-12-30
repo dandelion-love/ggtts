@@ -26,11 +26,18 @@ void main() {
       final kept = await keepOpenBook(first.path, support);
       first.deleteSync();
       expect(File(kept!).readAsStringSync(), 'one');
-      expect(await keepOpenBook(second.path, support), kept);
-      expect(File(kept).readAsStringSync(), 'two');
-      expect(support.listSync(), hasLength(1));
+      // A second copy leaves the first alone until its book is the open one.
+      final next = await keepOpenBook(second.path, support);
+      expect(File(kept).readAsStringSync(), 'one');
+      await dropOpenBooks(support, open: next);
+      expect(File(kept).existsSync(), isFalse);
+      expect(File(next!).readAsStringSync(), 'two');
       // A copy that fails costs the export its shortcut, not the open.
       expect(await keepOpenBook('${root.path}/absent', support), isNull);
+      await dropOpenBooks(support);
+      expect(File(next).existsSync(), isFalse);
+      // Nothing kept yet is nothing to drop.
+      await dropOpenBooks(Directory('${root.path}/never'));
     },
   );
 

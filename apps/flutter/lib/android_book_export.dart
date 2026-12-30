@@ -43,19 +43,33 @@ class AndroidBookExportPlace {
   }
 }
 
-/// Keeps the open book's EPUB in private storage, one at a time, so that it can
-/// be exported without asking for it again. Null where it cannot be kept: the
-/// book still opens, and the export then asks for the file.
+Directory _openBooks(Directory support) =>
+    Directory('${support.path}/open_book');
+
+/// Keeps the EPUB at [snapshot] in private storage, so that the open book can
+/// be exported without asking for it again. Each copy has its own name: one
+/// made for a book that then does not open never stands in for the open one.
+/// Null where it cannot be kept: the book still opens, and the export then asks
+/// for the file.
 Future<String?> keepOpenBook(String snapshot, Directory support) async {
   try {
-    final kept = File('${support.path}/open-book.epub');
-    final partial = File('${kept.path}.part');
-    await support.create(recursive: true);
-    await File(snapshot).copy(partial.path);
-    await partial.rename(kept.path);
-    return kept.path;
+    final folder = _openBooks(support);
+    await folder.create(recursive: true);
+    final name = DateTime.now().microsecondsSinceEpoch;
+    return (await File(snapshot).copy('${folder.path}/$name.epub')).path;
   } on FileSystemException {
     return null;
+  }
+}
+
+/// Deletes the kept copies but [open], the open book's.
+Future<void> dropOpenBooks(Directory support, {String? open}) async {
+  try {
+    await for (final file in _openBooks(support).list()) {
+      if (file is File && file.path != open) await file.delete();
+    }
+  } on FileSystemException {
+    // None kept, or one that the next book opened removes.
   }
 }
 

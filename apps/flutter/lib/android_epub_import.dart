@@ -45,8 +45,9 @@ class AndroidEpubImport {
   static const _channel = MethodChannel('ggtts/epub_picker');
 
   /// Copies a readable book's snapshot before it is released, so that the open
-  /// book can be exported.
-  final Future<void> Function(String path)? keep;
+  /// book can be exported. The copy is made whether or not the import is then
+  /// stopped, so the caller drops one it does not use.
+  Future<void> Function(String path)? keep;
   final Future<Map<String, Object?>?> Function() _pick;
   final Future<bool?> Function(String) _release;
   final Future<void> Function() _cancelPicker;

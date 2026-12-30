@@ -141,7 +141,7 @@ void main() {
     (t) async {
       await openPage(t, 'voxcpm2', dir);
       await openMenu(t);
-      expect(entries(t), ['Generated · default seed', 'Harbour clip']);
+      expect(entries(t), ['Generated · default variation', 'Harbour clip']);
       await t.tapAt(Offset.zero);
       await t.pumpAndSettle();
 

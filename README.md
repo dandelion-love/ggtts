@@ -59,7 +59,7 @@ The default desktop render uses `hk-cantonese-1.7b` and speaker `hk_voice_343`. 
 ggtts 可以喺裝置上朗讀文字同 EPUB，亦可以匯出有章節標記嘅有聲書。[下載最新版本](https://github.com/dandelion-love/ggtts/releases/latest)後，Android 用戶請安裝 `flutter-android.apk`，Windows 用戶請解壓 `flutter-windows-x64.zip`。模型需要另行下載。
 
 1. 喺設定揀模型。想聽香港粵語或者普通話，可以先試標示「推薦」嘅 **Qwen3-TTS 1.7B v0.0.6**（**4 位元 · 多語言**）。Android 可以重用已有嘅模型資料夾。Kitten-TTS 2 需要預先準備好嘅聲音 JSON 檔。VoxCPM2 可以用文字描述聲音，亦可以用獲授權嘅錄音做參考。
-2. 貼上文字，或者開啟 EPUB 揀章節。展開模型嗰行可以轉聲線同**朗讀語言**，預設係粵語。撳 **朗讀** 可以邊生成邊聽，已有相符錄音時會重播。撳 **靜默生成** 會靜默生成新錄音，完成後再撳 **播放**。想專心睇書，可以用全螢幕模式。
+2. 貼上文字，或者開啟 EPUB 揀章節。展開模型嗰行可以轉聲線同**朗讀語言**，預設係粵語。撳 **朗讀** 可以邊生成邊聽，已有相符錄音時會重播。撳 **生成錄音** 會靜靜生成新錄音，完成後再撳 **播放**。想專心睇書，可以用全螢幕模式。
 3. 匯出整本書時，揀 **M4B** 可以保留章節標記，亦可以揀 **FLAC**。Android 可以喺背景匯出，中斷後可以繼續。
 
 [切換顯示語言](docs/journeys/preferences.md) · [設定 Android 系統朗讀](docs/journeys/system.md) · [使用指南](docs/journeys/README.md) · [版本紀錄](CHANGELOG.md)

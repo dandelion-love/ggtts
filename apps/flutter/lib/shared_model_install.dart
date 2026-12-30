@@ -119,13 +119,22 @@ Future<SharedModelInventory> installSharedModel({
             onOverall?.call(finished + received, overall);
           },
         );
+      } on ModelDownloadInterrupted catch (error, stack) {
+        // Said of the whole download, as its progress was.
+        Error.throwWithStackTrace(
+          ModelDownloadInterrupted(
+            finished + error.received,
+            overall,
+            error.cause,
+          ),
+          stack,
+        );
       } catch (error, stack) {
         // A continued transfer that could not continue, or whose kept bytes
         // turned out not to belong to this file, is retried once from zero:
         // the failed transfer has already deleted its bytes.
         if (from > 0 &&
             error is! ModelTransferCancelled &&
-            error is! ModelDownloadInterrupted &&
             error is! ModelTransferCleanupFailure &&
             !cancellation.isCancelled) {
           throw _RestartFromZero(error, stack);

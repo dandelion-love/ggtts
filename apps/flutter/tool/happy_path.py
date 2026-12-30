@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Walk the reader's main paths on an Android emulator, as a person would after a fresh install.
+
+    python3 apps/flutter/tool/happy_path.py --apk real.apk --out DIR [--serial emulator-5554]
+
+It downloads the default model into a folder it picks through Android's own picker, speaks, renders, saves, opens an
+EPUB, starts an export and opens every page of the app, then repeats the main screens in Hong Kong Chinese and with
+larger text. For each screen it writes a screenshot and what a screen reader would hear, and lists controls without a
+label and touch targets under 48 dp. A step whose control is missing is reported and the walk goes on.
+
+It judges nothing about wording: a person reads the screens. With --print-images each screenshot is also printed as a
+small JPEG in base64, for a run whose files cannot be fetched (needs Pillow). Only for an emulator that can be wiped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import device_flows
+from update_flow import PACKAGE, Device, Failed
+
+MODELS = "ggtts-models"
+PICKER = r"documentsui"
+ANY = r"."
+
+
+class Walk:
+    def __init__(self, device: Device, print_images: bool):
+        self.d, self.print_images = device, print_images
+        self.density = int(re.findall(r"\d+", device.shell("wm density"))[-1]) / 160
+        self.screens: list[dict] = []
+        self.missing: list[str] = []
+        self.prefix = "en"
+
+    # What is on the screen
+
+    def screen(self, name: str) -> None:
+        name = f"{self.prefix}-{name}"
+        self.d.shot(name)
+        path = self.d.out / f"{self.d.shots:02d}-{name}.png"
+        xml = self.d.shell("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml >/dev/null 2>&1; cat /sdcard/w.xml", check=False)
+        labels, problems = [], []
+        for node in re.findall(r"<node [^>]*>", xml):
+            get = lambda key: (re.search(rf' {key}="([^"]*)"', node) or [None, ""])[1].replace("&#10;", " / ")
+            label = get("text") or get("content-desc") or get("hint")
+            box = list(map(int, re.findall(r"-?\d+", get("bounds"))))
+            if len(box) != 4:
+                continue
+            width, height = (box[2] - box[0]) / self.density, (box[3] - box[1]) / self.density
+            clickable = get("clickable") == "true"
+            if label:
+                kind = "button" if clickable else "text"
+                labels.append(f"[{kind}{'' if get('enabled') == 'true' else ', off'}] {label}")
+            if clickable and get("package") == PACKAGE and width > 0 and height > 0:
+                if not label:
+                    problems.append(f"no label: {get('class')} at {box}")
+                if min(width, height) < 47.5:
+                    problems.append(f"small target {width:.0f}x{height:.0f} dp: {label or box}")
+        self.screens.append({"screen": name, "labels": labels, "problems": problems})
+        print(f"SCREEN {json.dumps(self.screens[-1], ensure_ascii=False)}", flush=True)
+        if self.print_images and path.stat().st_size:
+            from PIL import Image
+
+            image = Image.open(path).convert("RGB")
+            image.thumbnail((420, 940))
+            data = io.BytesIO()
+            image.save(data, "JPEG", quality=60)
+            print(f"IMAGE {name} {base64.b64encode(data.getvalue()).decode()}", flush=True)
+
+    def scrolled(self, name: str, most: int = 6) -> None:
+        """The screen, then each further page of it until it stops moving."""
+        self.screen(name)
+        before = self.labels()
+        for page in range(2, most + 1):
+            self.swipe(up=True)
+            after = self.labels()
+            if after == before:
+                return
+            before = after
+            self.screen(f"{name}-{page}")
+
+    def labels(self) -> list[str]:
+        return [n["label"] for n in self.d.nodes() if n["label"]]
+
+    def swipe(self, up: bool, times: int = 1) -> None:
+        for _ in range(times):
+            a, b = (1500, 700) if up else (700, 1500)
+            self.d.shell(f"input swipe 540 {a} 540 {b} 500")
+            time.sleep(1)
+
+    # What a person does
+
+    def tap(self, pattern: str, seconds: float = 20, package: str = PACKAGE) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            node = self.d.find(pattern, package)
+            if node and node["enabled"]:
+                self.d.tap(node)
+                time.sleep(1)
+                return True
+            time.sleep(1)
+        self.missing.append(f"{self.prefix}: {pattern}")
+        print(f"MISSING {self.prefix}: {pattern}", flush=True)
+        self.screen("missing-" + re.sub(r"\W+", "-", pattern).strip("-")[:40])
+        return False
+
+    def until(self, pattern: str, seconds: float, package: str = PACKAGE) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.d.find(pattern, package):
+                return True
+            time.sleep(3)
+        self.missing.append(f"{self.prefix}: {pattern} after {seconds:.0f} s")
+        print(f"MISSING {self.prefix}: {pattern} after {seconds:.0f} s", flush=True)
+        self.screen("timeout-" + re.sub(r"\W+", "-", pattern).strip("-")[:40])
+        return False
+
+    def back(self) -> None:
+        self.d.shell("input keyevent BACK")
+        time.sleep(2)
+
+    def home(self) -> None:
+        """The reader's first screen, whatever is open."""
+        for _ in range(5):
+            if self.d.find(r"^(Benchmark current model|測試目前模型的效能)$"):
+                return
+            self.back()
+        self.d.start()
+        time.sleep(3)
+
+    def pick_folder(self, name: str) -> None:
+        self.until(r"use this folder", 30, PICKER)
+        self.screen("android-folder-picker")
+        for _ in range(10):
+            if self.d.find(rf"^Files in {name}$", PICKER) or (
+                self.d.find(rf"^{name}$", PICKER) and self.d.find(r"^No items$", PICKER)
+            ):
+                break
+            if node := self.d.find(rf"^{name}$", PICKER):
+                self.d.tap(node)
+            elif node := self.d.find(r"^Documents$", PICKER):
+                self.d.tap(node)
+            elif node := self.d.find(r"^Show roots$", PICKER):
+                self.d.tap(node)
+                if node := self.d.find(r"sdk_gphone|internal storage|Android SDK", PICKER):
+                    self.d.tap(node)
+            time.sleep(2)
+        self.tap(r"^use this folder$", 20, PICKER)
+        self.tap(r"^allow$", 20, ANY)
+
+    def step(self, name: str, action) -> None:
+        print(f"== {self.prefix} {name}", flush=True)
+        try:
+            action()
+        except (Failed, OSError, ValueError, KeyError) as error:
+            self.missing.append(f"{self.prefix}: {name}: {error}")
+            print(f"MISSING {self.prefix}: {name}: {error}", flush=True)
+        self.home()
+
+    # The paths
+
+    def first_launch(self) -> None:
+        time.sleep(3)
+        self.screen("first-launch")
+        self.until(r"^(Download model|Speak)$", 90)
+        self.scrolled("first-launch-settled")
+        self.swipe(up=False, times=4)
+
+    def get_model(self) -> None:
+        if not self.tap(r"^Download model$", 60):
+            return
+        self.pick_folder(MODELS)
+        time.sleep(6)
+        self.screen("download-started")
+        if self.d.find(r"^Allow$", ANY):
+            self.tap(r"^Allow$", 5, ANY)
+        time.sleep(10)
+        self.screen("downloading")
+        self.until(r"^Model ready|Resume download|Retry preparation|Technical details", 2400)
+        self.scrolled("model-ready")
+        self.swipe(up=False, times=4)
+
+    def speak(self) -> None:
+        if not self.tap(r"^Speak$", 60):
+            return
+        time.sleep(3)
+        self.screen("speak-started")
+        self.until(r"^Pause$|Save read", 300)
+        self.screen("speaking")
+        self.until(r"Save read", 900)
+        self.screen("speak-finished")
+        if self.tap(r"^Play completed read$|^Play$", 10):
+            self.screen("playing-finished-read")
+        self.tap(r"^Save read$", 30)
+        self.screen("read-saved")
+
+    def saved_reads(self) -> None:
+        self.tap(r"^Saved reads$")
+        time.sleep(2)
+        self.scrolled("saved-reads")
+
+    def render(self) -> None:
+        if not self.tap(r"^Render$", 30):
+            return
+        time.sleep(4)
+        self.screen("rendering")
+        self.until(r"Save read", 900)
+        self.screen("render-finished")
+        self.home()
+        self.tap(r"^Shrink the player to one row$", 10)
+        self.screen("player-collapsed")
+        self.tap(r"^Show all reading controls$", 10)
+        self.tap(r"^Discard read$", 20)
+        self.screen("read-discarded")
+
+    def reader_controls(self) -> None:
+        if self.tap(r"^Focus on the text$", 10):
+            self.screen("focus")
+            self.tap(r"^Leave focus mode$", 10)
+        if self.tap(r"^Show model and voice settings$", 10):
+            self.scrolled("model-and-voice")
+            self.swipe(up=False, times=5)
+            if self.tap(r"Add or manage voices", 10):
+                self.scrolled("voice-cloning")
+        self.home()
+        self.swipe(up=True, times=2)
+        if self.tap(r"^Advanced sound controls", 10):
+            self.scrolled("advanced")
+        self.swipe(up=False, times=5)
+
+    def book(self) -> None:
+        self.swipe(up=False, times=3)
+        if not self.tap(r"^(Open EPUB|Open book)$", 20):
+            return
+        self.until(r".", 20, PICKER)
+        self.screen("android-book-picker")
+        if not self.d.find(r"ggtts-uiflows-story", PICKER):
+            self.tap(r"^Show roots$", 5, PICKER)
+            self.tap(r"^Downloads$", 5, PICKER)
+        self.tap(r"ggtts-uiflows-story", 20, PICKER)
+        time.sleep(5)
+        self.scrolled("book-open")
+        self.swipe(up=False, times=4)
+        if self.tap(r"第一章", 10):
+            self.screen("chapters")
+
+    def export(self) -> None:
+        if not self.tap(r"^Export audiobook$", 20):
+            return
+        self.until(r".", 20, PICKER)
+        self.tap(r"ggtts-uiflows-story", 20, PICKER)
+        time.sleep(5)
+        self.screen("export-format")
+        self.tap(r"M4B audiobook", 20)
+        if self.until(r"use this folder", 20, PICKER):
+            self.pick_folder(MODELS)
+        time.sleep(8)
+        self.screen("exporting")
+        self.tap(r"^Stop export$", 20)
+        self.until(r"Export stopped|Continue export", 180)
+        self.scrolled("export-stopped", 3)
+
+    def other_pages(self) -> None:
+        for label, name in ((r"^Settings$", "settings"), (r"^Licences$", "information"),
+                            (r"^Listening sessions$", "listening"), (r"^Benchmark current model$", "benchmark")):
+            if self.tap(label, 20):
+                time.sleep(2)
+                self.scrolled(name)
+            self.home()
+
+    def shared_text(self) -> None:
+        self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
+                     f"'Shared from another app.' -n {PACKAGE}/.MainActivity")
+        time.sleep(3)
+        self.screen("shared-text")
+        self.tap(r"^Use shared text$", 10)
+        self.screen("shared-text-used")
+
+    def hong_kong(self) -> None:
+        self.tap(r"^Settings$")
+        self.tap(r"^English$|Display language", 20)
+        self.tap(r"繁體中文（香港）", 20)
+        time.sleep(3)
+        self.prefix = "hk"
+        self.scrolled("settings")
+        self.home()
+        self.scrolled("reader")
+        self.swipe(up=False, times=5)
+        for label, name in ((r"^已儲存朗讀$", "saved-reads"), (r"^授權條款$", "information"), (r"^聆聽工作階段$", "listening"),
+                            (r"^測試目前模型的效能$", "benchmark"), (r"^顯示模型同聲音設定$", "model-and-voice")):
+            if self.tap(label, 15):
+                time.sleep(2)
+                self.scrolled(name, 4)
+            self.home()
+            self.swipe(up=False, times=4)
+
+    def large_text(self) -> None:
+        self.prefix = "hk-large"
+        self.d.shell("settings put system font_scale 1.6")
+        time.sleep(5)
+        self.scrolled("reader")
+        self.swipe(up=False, times=6)
+        self.tap(r"^設定$", 20)
+        self.scrolled("settings", 4)
+        self.d.shell("settings put system font_scale 1.0")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--serial", default="emulator-5554")
+    parser.add_argument("--print-images", action="store_true")
+    args = parser.parse_args()
+    if not args.serial.startswith("emulator-"):
+        parser.error("only an emulator: this uninstalls the reader and its data")
+    args.out.mkdir(parents=True, exist_ok=True)
+    device = Device(args.serial, args.out)
+    book = args.out / device_flows.EPUB
+    device_flows.make_epub(book)
+    device.shell(f"mkdir -p /sdcard/Documents/{MODELS} /sdcard/Download")
+    device.adb("push", str(book), "/sdcard/Download/")
+    device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + book.name, check=False)
+    walk = Walk(device, args.print_images)
+    device.fresh(args.apk)
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reader_controls", "shared_text", "book",
+                 "export", "other_pages", "hong_kong", "large_text"):
+        walk.step(name, getattr(walk, name))
+    (args.out / "walk.json").write_text(
+        json.dumps({"screens": walk.screens, "missing": walk.missing}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"screens {len(walk.screens)}, missing steps {len(walk.missing)}", flush=True)
+    return 1 if walk.missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

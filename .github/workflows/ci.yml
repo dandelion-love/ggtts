@@ -1519,6 +1519,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       changed: ${{ steps.changed.outputs.changed }}
+      walk: ${{ steps.changed.outputs.walk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1531,7 +1532,8 @@ jobs:
         run: |
           set -euo pipefail
           files=$(git diff --name-only "$BASE_SHA...HEAD")
-          if grep -qE 'app_update|AppUpdater|AndroidManifest\.xml|android_version\.py|update_flow\.py|build_update_test\.sh|workflows/ci\.yml' <<< "$files"; then
+          if grep -q 'tool/happy_path\.py' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE 'app_update|AppUpdater|AndroidManifest\.xml|android_version\.py|update_flow\.py|happy_path\.py|build_update_test\.sh|workflows/ci\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -1621,4 +1623,64 @@ jobs:
         with:
           name: app-update-api-${{ matrix.api }}
           path: update-flow
+          retention-days: 14
+
+  reader-happy-path:
+    name: Reader happy paths on Android (API 36 emulator)
+    # Walks the built app from a fresh install, with the real default model. Its screens are for a person to read, so
+    # it runs only when the walk itself changes.
+    needs: app-update-apks
+    if: needs.app-update-apks.outputs.walk == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-update-apks
+          path: apks
+      - name: Start the emulator
+        env:
+          API: 36
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # avdmanager and the emulator otherwise look in different folders on this image.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-$API;google_apis;x86_64"
+          { yes || true; } | "$sdk/sdkmanager" --licenses > /dev/null
+          "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
+          echo no | "$sdk/avdmanager" create avd --name update --package "$image" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd update -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 8192 -partition-size 12288 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          for _ in $(seq 200); do
+            kill -0 "$emulator" || { echo "::error::the emulator ended"; exit 1; }
+            booted=$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            [ "$booted" = 1 ] && break
+            sleep 3
+          done
+          [ "$booted" = 1 ]
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$adb" shell settings put global "$s" 0
+          done
+          sleep 20
+      - name: Walk the app
+        run: |
+          python3 -m venv "$RUNNER_TEMP/walk"
+          "$RUNNER_TEMP/walk/bin/pip" install -q pillow==12.0.0
+          "$RUNNER_TEMP/walk/bin/python" apps/flutter/tool/happy_path.py --apk apks/real.apk --out happy-path --print-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reader-happy-path
+          path: happy-path
           retention-days: 14

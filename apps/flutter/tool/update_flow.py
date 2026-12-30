@@ -221,8 +221,8 @@ class Run:
             request.add_header("Authorization", f"Bearer {token}")
         latest = json.load(urllib.request.urlopen(request, timeout=60))["tag_name"][1:]
         d.fresh(self.apks / "real.apk")
-        d.wait(r"^Licences$", 120)
-        d.press(r"^Licences$", r"^ggtts 1\.1\.4$")
+        d.wait(r"^About ggtts$", 120)
+        d.press(r"^About ggtts$", r"^ggtts 1\.1\.4$")
         d.wait(r"^Build 100100499$")
         d.shot("information-page")
         self.check("the information page shows the version and build", True)
@@ -352,7 +352,16 @@ def main() -> int:
         parser.error("only an emulator: this uninstalls the reader and its data")
     args.out.mkdir(parents=True, exist_ok=True)
     device = Device(args.serial, args.out)
-    device.adb("root")
+    for attempt in range(5):
+        # A booted emulator can still drop its connection while it settles.
+        device.adb("wait-for-device")
+        try:
+            device.adb("root")
+            break
+        except Failed:
+            if attempt == 4:
+                raise
+            time.sleep(5)
     time.sleep(3)
     device.adb("wait-for-device")
     server = Server(args.apks / "new.apk")

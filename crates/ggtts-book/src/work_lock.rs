@@ -4,9 +4,25 @@ use std::path::Path;
 
 pub(crate) const LOCK_NAME: &str = ".ggtts-book.lock";
 
+/// The held lock. Dropping it unlocks, rather than leaving that to the file's close: a child process that another
+/// thread is starting holds a copy of every open file until it runs its program, and the lock would last as long as
+/// that copy (#956).
+pub(crate) struct WorkLock(#[cfg_attr(not(unix), allow(dead_code))] File);
+
+impl Drop for WorkLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor is open until this returns.
+            unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+}
+
 /// The lock file is deliberately persistent: deleting it could let another
 /// process lock a different inode while the first process is still active.
-pub(crate) fn acquire(dir: &Path) -> Result<File, String> {
+pub(crate) fn acquire(dir: &Path) -> Result<WorkLock, String> {
     let path = dir.join(LOCK_NAME);
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -32,7 +48,7 @@ pub(crate) fn acquire(dir: &Path) -> Result<File, String> {
     #[cfg(not(any(unix, windows)))]
     return Err("book work directory locking is unsupported on this platform".into());
     #[cfg(any(unix, windows))]
-    Ok(file)
+    Ok(WorkLock(file))
 }
 
 #[cfg(test)]
@@ -50,6 +66,24 @@ mod tests {
         std::fs::remove_file(dir.join(LOCK_NAME)).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
+    /// What a child process holds while another thread starts it: a copy of the open lock file.
+    #[test]
+    #[cfg(unix)]
+    fn a_released_lock_is_free_while_a_copy_of_its_file_is_open() {
+        let dir = std::env::temp_dir().join(format!("ggtts-book-lock-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = acquire(&dir).unwrap();
+        let copy = first.0.try_clone().unwrap();
+        assert!(acquire(&dir).is_err());
+        drop(first);
+        let again = acquire(&dir).unwrap();
+        // The copy closing later takes nothing from the new holder.
+        drop(copy);
+        assert!(acquire(&dir).is_err());
+        drop(again);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     #[ignore = "subprocess helper"]
     fn child_process_lock() {

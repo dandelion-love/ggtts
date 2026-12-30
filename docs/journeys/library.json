@@ -95,7 +95,11 @@
         "path": "apps/flutter/lib/saved_reads_page.dart",
         "anchor": "play(DeviceFileSource(read.audioPath))"
       },
-      "limit": "Playback call only. Audible output unverified."
+      "limit": "Playback call only. Audible output unverified.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-saved-reads.png"
+      }
     },
     {
       "id": "language",

@@ -3,14 +3,15 @@ Feature: Export an audiobook
   @choose
   Scenario: Choose the book and destination
     Given I have a compatible voice on Windows or Android
-    When I choose Export audiobook and select an EPUB
-    Then I can choose where to save the audiobook
+    When I choose Export audiobook
+    Then the open book is exported, or I select an EPUB if no book is open
+    And I can choose where to save the audiobook
     And the audiobook is read in the reading language
 
   @android
   Scenario: Choose a format and folder on Android
-    Given I selected an EPUB to export on Android
-    When I choose M4B or FLAC and grant access to a folder
+    Given I chose Export audiobook for a book on Android
+    When I read what each format is for, choose M4B or FLAC and grant access to a folder
     Then I can follow progress while the reader is in the background
 
   @continue

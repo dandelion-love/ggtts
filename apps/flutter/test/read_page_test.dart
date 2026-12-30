@@ -106,7 +106,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('Stop preparation'));
+    await tester.tap(find.byKey(const Key('stop_preparation')));
     await tester.pump();
     pending.completeError(
       ModelTemporaryFileCleanupFailure(
@@ -598,7 +598,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('Stop preparation'));
+      await tester.tap(find.byKey(const Key('stop_preparation')));
       await tester.pump();
       expect(controls.single.signals, 1);
       expect(controls.single.closes, 0);

@@ -141,7 +141,7 @@ void main() {
     (t) async {
       await openPage(t, 'voxcpm2', dir);
       await openMenu(t);
-      expect(entries(t), ['Generated · default seed', 'Harbour clip']);
+      expect(entries(t), ['Generated · default variation', 'Harbour clip']);
       await t.tapAt(Offset.zero);
       await t.pumpAndSettle();
 
@@ -156,9 +156,12 @@ void main() {
       );
       await t.ensureVisible(find.byKey(const Key('voice')));
       await t.pumpAndSettle();
-      expect(find.text('Generated · seed $seed').hitTestable(), findsOneWidget);
+      expect(
+        find.text('Generated · variation $seed').hitTestable(),
+        findsOneWidget,
+      );
       await openMenu(t);
-      expect(entries(t), ['Generated · seed $seed', 'Harbour clip']);
+      expect(entries(t), ['Generated · variation $seed', 'Harbour clip']);
 
       // A clip chosen from the menu is prepared, as Manage voices prepares it
       // for an engine that clones from the clip, and becomes the voice.
@@ -180,14 +183,17 @@ void main() {
       expect(File('${dir.path}/harbour.wav.voice.json').existsSync(), isTrue);
       await openMenu(t);
       // The clip in use is listed once, as the choice.
-      expect(entries(t), ['Harbour clip', 'Generated · seed $seed']);
+      expect(entries(t), ['Harbour clip', 'Generated · variation $seed']);
 
       // The generated voice can be chosen again.
       await t.tap(find.byKey(const Key('default_voice')).last);
       await t.pumpAndSettle();
       await t.ensureVisible(find.byKey(const Key('voice')));
       await t.pumpAndSettle();
-      expect(find.text('Generated · seed $seed').hitTestable(), findsOneWidget);
+      expect(
+        find.text('Generated · variation $seed').hitTestable(),
+        findsOneWidget,
+      );
     },
   );
 

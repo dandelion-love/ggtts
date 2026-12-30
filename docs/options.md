@@ -299,7 +299,7 @@ Three keys, three meanings; no key means two things.
 ([#1307](https://github.com/dandelion-love/ggtts/issues/1307)): one value for the whole plan, from which every chunk's
 seed is derived as above, so the same salt, text, model and settings give the same chunk seeds on every front end. The
 Flutter reader writes a read seed `N` as the salt `"N"` (`readSeedSalt`); unset keeps the seeds earlier reads used. Its
-Roll and Pin controls choose and keep that seed ([#1308](https://github.com/dandelion-love/ggtts/issues/1308)); a pinned
+**Try another voice** and **Keep this voice** choose and keep that seed ([#1308](https://github.com/dandelion-love/ggtts/issues/1308)); a kept
 voice stores the seed with the story id every binding render uses (`ggtts-binding`), since a chunk's seed depends on both.
 A book derives its seeds from `book.seed_root` and refuses `render.seed_salt`, so the reader's audiobook export reads with
 the default seeds.

@@ -9,6 +9,8 @@ import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/verified_model_transfer.dart';
 
+import 'support/reader_menu.dart';
+
 // "Optimize for this device" is offered only where it can succeed, and a
 // failure says why (#1301).
 
@@ -132,6 +134,7 @@ void main() {
         tester,
       ) async {
         await pump(tester, selected, profile: gpuReport);
+        await showModelDetails(tester);
         expect(find.text('Device profile: android-gpu (auto)'), findsOneWidget);
         expect(
           find.byKey(const Key('optimize_for_device')),
@@ -144,6 +147,7 @@ void main() {
       tester,
     ) async {
       await pump(tester, qwen, profile: cpuReport);
+      await showModelDetails(tester);
       expect(find.text('Device profile: android-cpu (auto)'), findsOneWidget);
       expect(find.byKey(const Key('optimize_for_device')), findsNothing);
     });

@@ -1641,6 +1641,7 @@ class ReadPage extends StatefulWidget {
     this.benchmarkBeforeRunForTesting,
     this.sharedTextInbox,
     this.androidEpubImport,
+    this.keepOpenBookForTesting,
     this.followPlaybackOverride,
     this.followHandoffOverride,
     this.followRecoveryOverride,
@@ -1699,6 +1700,10 @@ class ReadPage extends StatefulWidget {
   final SharedTextInbox? sharedTextInbox;
   @visibleForTesting
   final AndroidEpubImport Function()? androidEpubImport;
+
+  /// Where the open book's EPUB is kept, given the picker's snapshot.
+  @visibleForTesting
+  final Future<String?> Function(String snapshot)? keepOpenBookForTesting;
   @visibleForTesting
   final bool? followPlaybackOverride;
   @visibleForTesting
@@ -2185,6 +2190,10 @@ class _ReadPageState extends State<ReadPage>
   final _systemVoice = SystemVoiceHandoff();
   OfflineBookExport? _offlineExport;
 
+  /// How much of the running export is rendered, 0 to 1. Null until a chapter
+  /// is counted, and for an export that does not count them.
+  double? _exportShare;
+
   /// An Android export not yet published, offered as Continue export.
   PendingBookExport? _pendingExport;
   bool _offlineExportStopRequested = false;
@@ -2197,6 +2206,9 @@ class _ReadPageState extends State<ReadPage>
   bool _missingCachedModel = false;
   bool _missingSharedModel = false;
   bool _sharedFolderChosen = false;
+
+  /// No model folder has been chosen yet, and the model has to be downloaded.
+  bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
   SharedModelUnavailable? _unavailableSharedModel;
   // The last preparation's download stopped partway; Resume downloads again.
   bool _interruptedDownload = false;
@@ -2240,6 +2252,9 @@ class _ReadPageState extends State<ReadPage>
 
   /// The reader asked to see the whole model card after a model became ready.
   bool _modelExpanded = false;
+
+  /// The voice card names the decoder and the device profile.
+  bool _showModelDetails = false;
 
   /// The text block takes the screen, with one compact bar of read controls.
   bool _focusMode = false;
@@ -3789,6 +3804,7 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           _text.text = book.text;
           _importedBook = book;
+          _openBookPath = null;
           _chapter = 0;
           _readToEnd = false;
           _followingRange = null;
@@ -4328,9 +4344,9 @@ class _ReadPageState extends State<ReadPage>
                     Directory(load['cache_dir'] as String),
                   )
                 : httpsModelSource,
-            onProgress: (file, received, total) {
+            onOverall: (received, total) {
               if (!progressThrottle.shouldShow(
-                file.role,
+                model.id,
                 received,
                 total,
                 progressClock.elapsed,
@@ -4347,8 +4363,12 @@ class _ReadPageState extends State<ReadPage>
                     total / 1000000,
                     (received * 100 ~/ total).clamp(0, 100),
                     0,
+                    whole: true,
                   );
-                  _status = 'Preparing model files…';
+                  // The last bytes are followed by a check of the files.
+                  _status = received < total
+                      ? 'Downloading model…'
+                      : 'Preparing model files…';
                 });
               }
             },
@@ -4543,7 +4563,8 @@ class _ReadPageState extends State<ReadPage>
     // A typed codec path can be ready without a shared file binding.
     if (other == null ||
         (_sharedInstall &&
-            (_caps == null || (published != null && _sharedModelLoad == null)))) {
+            (_caps == null ||
+                (published != null && _sharedModelLoad == null)))) {
       return null;
     }
     final talker = await bookTalker(work);
@@ -5461,22 +5482,31 @@ class _ReadPageState extends State<ReadPage>
     return (load, book);
   }
 
-  Future<String?> _chooseExportFormat() {
+  /// [book] is the title of the open book, which is the one exported.
+  Future<String?> _chooseExportFormat(String? book) {
     final strings = appStrings(context);
     return showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text(strings.readerExportFormat),
+        title: Text(
+          book == null || book.isEmpty
+              ? strings.readerExportFormat
+              : strings.readerExportBookFormat(book),
+        ),
         children: [
-          SimpleDialogOption(
+          ListTile(
             key: const Key('export_format_m4b'),
-            onPressed: () => Navigator.pop(context, 'm4b'),
-            child: Text(strings.readerExportM4b),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            onTap: () => Navigator.pop(context, 'm4b'),
+            title: Text(strings.readerExportM4b),
+            subtitle: Text(strings.readerExportM4bHelp),
           ),
-          SimpleDialogOption(
+          ListTile(
             key: const Key('export_format_flac'),
-            onPressed: () => Navigator.pop(context, 'flac'),
-            child: Text(strings.readerExportFlac),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            onTap: () => Navigator.pop(context, 'flac'),
+            title: Text(strings.readerExportFlac),
+            subtitle: Text(strings.readerExportFlacHelp),
           ),
         ],
       ),
@@ -5495,6 +5525,8 @@ class _ReadPageState extends State<ReadPage>
         _androidExportRoot(await readAppSupportDirectory()),
       );
       if (mounted) setState(() => _pendingExport = pending);
+      // No book is open after a restart, so none of its copies is of use.
+      await _dropOpenBooks();
     } on FileSystemException {
       // Nothing to continue.
     }
@@ -5502,6 +5534,24 @@ class _ReadPageState extends State<ReadPage>
 
   bool get _exportsAsAndroid =>
       Platform.isAndroid || widget.androidExportForTesting;
+
+  /// The file of the last book opened. On Android it is a copy in private
+  /// storage ([keepOpenBook]): the picker's own goes after the import.
+  String? _openBookPath;
+
+  /// The open book's file, which Export audiobook exports. Null with no book
+  /// open, or where its file is gone: the picker then asks.
+  String? get _openBook {
+    final path = _openBookPath;
+    return _importedBook != null && path != null && File(path).existsSync()
+        ? path
+        : null;
+  }
+
+  Future<void> _dropOpenBooks() async {
+    if (!_exportsAsAndroid || _epubImporting) return;
+    await dropOpenBooks(await readAppSupportDirectory(), open: _openBookPath);
+  }
 
   /// Android (#1350): the same ggtts-book export as Windows, worked in private
   /// storage keyed by the book so Stop or a killed app resumes, and published
@@ -5511,16 +5561,25 @@ class _ReadPageState extends State<ReadPage>
     if (_busy) return;
     const picker = MethodChannel('ggtts/epub_picker');
     final before = _statusLine;
+    // The open book is the one exported.
+    final open = kept == null ? _openBook : null;
     setState(() {
       _busy = true;
       _error = null;
-      _status = 'Choose an EPUB to export.';
+      if (kept == null && open == null) _status = 'Choose an EPUB to export.';
       _workStatus = false;
     });
     String? handle;
     PendingBookExport? chosen;
     var place = kept;
     try {
+      if (open != null) {
+        place = await keepEpubForExport(
+          open,
+          _androidExportRoot(await readAppSupportDirectory()),
+        );
+        if (!mounted) return;
+      }
       if (place == null) {
         final picked = await picker.invokeMapMethod<String, Object?>('pick');
         if (picked == null || !mounted) return;
@@ -5533,7 +5592,9 @@ class _ReadPageState extends State<ReadPage>
       }
       final language = await _exportLanguage(() => _exportAndroidBook(place));
       if (language == null || !mounted) return;
-      final format = await _chooseExportFormat();
+      final format = await _chooseExportFormat(
+        open == null ? null : _importedBook?.title,
+      );
       if (format == null || !mounted) return;
       final tree = await _pickSharedFolder();
       if (tree == null || !mounted) return;
@@ -5652,6 +5713,7 @@ class _ReadPageState extends State<ReadPage>
       final job = widget.offlineExportFactory?.call() ?? OfflineBookExport();
       setState(() {
         _offlineExport = job;
+        _exportShare = null;
         _workStatus = true;
         _offlineExportStopRequested = false;
         _pendingExport = export;
@@ -5699,12 +5761,15 @@ class _ReadPageState extends State<ReadPage>
                   ),
                 );
                 if (mounted && !_offlineExportStopRequested) {
-                  setState(
-                    () => _status = strings.readerExportProgress(
+                  setState(() {
+                    _exportShare = progress.total > 0
+                        ? (progress.ready / progress.total).clamp(0.0, 1.0)
+                        : null;
+                    _status = strings.readerExportProgress(
                       progress.ready,
                       progress.total,
-                    ),
-                  );
+                    );
+                  });
                 }
               },
               onPublishing: () {
@@ -5801,7 +5866,9 @@ class _ReadPageState extends State<ReadPage>
     setState(() {
       _busy = true;
       _error = null;
-      _status = 'Choose an EPUB to export.';
+      // The open book is the one exported.
+      picked ??= _openBook;
+      if (picked == null) _status = 'Choose an EPUB to export.';
       _workStatus = false;
     });
     try {
@@ -5869,6 +5936,7 @@ class _ReadPageState extends State<ReadPage>
         started = true;
         setState(() {
           _offlineExport = job;
+          _exportShare = null;
           _workStatus = true;
           _offlineExportStopRequested = false;
           _status = 'Exporting audiobook. Progress is kept beside the output.';
@@ -5930,11 +5998,21 @@ class _ReadPageState extends State<ReadPage>
       _detailsErrorLabel = null;
       _showErrorDetails = false;
     });
+    String? file;
     try {
       ImportedBook? book;
       if (Platform.isAndroid || widget.androidEpubImport != null) {
         final operation =
             widget.androidEpubImport?.call() ?? AndroidEpubImport();
+        final keep =
+            widget.keepOpenBookForTesting ??
+            (widget.androidEpubImport != null
+                ? null
+                : (String path) async =>
+                      keepOpenBook(path, await readAppSupportDirectory()));
+        if (keep != null) {
+          operation.keep = (path) async => file = await keep(path);
+        }
         _epubOperation = operation;
         book = await operation.run();
       } else {
@@ -5949,12 +6027,21 @@ class _ReadPageState extends State<ReadPage>
               ))?.path
             : await widget.epubPicker!();
         if (path != null) book = await inspectEpub(path);
+        file = path;
       }
       if (book != null && mounted && !_epubCancelled) {
         setState(() {
           _text.text = book!.text;
           _importedBook = book;
+          _openBookPath = file;
           _chapter = 0;
+          // The book is what the person came for: fold the voice card above
+          // it, and drop a message about the text before it.
+          _modelExpanded = false;
+          if (_caps != null && _pendingToken == null) {
+            _status = 'Model ready.';
+            _workStatus = false;
+          }
           _readToEnd = false;
           _followingRange = null;
         });
@@ -5973,6 +6060,8 @@ class _ReadPageState extends State<ReadPage>
           _busy = false;
           _epubImporting = false;
         });
+        // The copy of the book before, or of one that did not open.
+        unawaited(_dropOpenBooks());
       }
     }
   }
@@ -9099,6 +9188,8 @@ class _ReadPageState extends State<ReadPage>
         widget.collapseModelWhenReady && _caps != null && !_preparing;
     final modelCollapsed = canCollapseModel && !_modelExpanded;
     final model = _selectedPublishedModel;
+    // With large text the name and state take a second line, not an ellipsis.
+    final foldedLines = MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 2 : 1;
     final modelLine = Row(
       key: const Key('model_line'),
       children: [
@@ -9114,13 +9205,13 @@ class _ReadPageState extends State<ReadPage>
                     strings.readerCustomModel,
               ].join(' · '),
               style: type.titleSmall,
-              maxLines: 1,
+              maxLines: foldedLines,
               overflow: TextOverflow.ellipsis,
             ),
             state: Text(
               modelStatus,
               key: const Key('model_state'),
-              maxLines: 1,
+              maxLines: foldedLines,
               overflow: TextOverflow.ellipsis,
               style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
             ),
@@ -9163,7 +9254,9 @@ class _ReadPageState extends State<ReadPage>
                   color: colors.onSurfaceVariant,
                 ),
               ),
-              if (_caps != null && _activeCodecRuntime != null)
+              if (_showModelDetails &&
+                  _caps != null &&
+                  _activeCodecRuntime != null)
                 Text(
                   strings.readerDecoder(_activeCodecRuntime!),
                   key: const Key('active_codec_runtime'),
@@ -9205,28 +9298,12 @@ class _ReadPageState extends State<ReadPage>
               title: const Text('ggtts'),
               actions: [
                 IconButton(
-                  tooltip: strings.readerBenchmarkTooltip,
-                  onPressed: _busy || _benchmarking ? null : _launchBenchmark,
-                  icon: const Icon(Icons.speed),
-                ),
-                IconButton(
-                  tooltip: strings.readerListening,
-                  onPressed: _busy
-                      ? null
-                      : () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const ListeningPage(),
-                          ),
-                        ),
-                  icon: const Icon(Icons.headphones),
-                ),
-                IconButton(
                   tooltip: strings.readerSavedReads,
                   onPressed: _busy ? null : _openReads,
                   icon: const Icon(Icons.library_music),
                 ),
                 IconButton(
-                  tooltip: strings.readerLicences,
+                  tooltip: strings.readerAbout,
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => LicencePage(models: _catalog),
@@ -9240,6 +9317,27 @@ class _ReadPageState extends State<ReadPage>
                       ? null
                       : _openSettings,
                   icon: _settingsIcon(Icons.settings),
+                ),
+                PopupMenuButton<VoidCallback>(
+                  key: const Key('reader_menu'),
+                  tooltip: strings.readerMore,
+                  onSelected: (open) => open(),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      enabled: !_busy && !_benchmarking,
+                      value: () => unawaited(_launchBenchmark()),
+                      child: Text(strings.readerBenchmarkTooltip),
+                    ),
+                    PopupMenuItem(
+                      enabled: !_busy,
+                      value: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const ListeningPage(),
+                        ),
+                      ),
+                      child: Text(strings.readerListening),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -9374,11 +9472,19 @@ class _ReadPageState extends State<ReadPage>
                                               ),
                                             if (_preparing)
                                               TextButton(
+                                                key: const Key(
+                                                  'stop_preparation',
+                                                ),
                                                 onPressed: _prepareStopped
                                                     ? null
                                                     : _stopPreparation,
                                                 child: Text(
-                                                  strings.readerStopPreparation,
+                                                  _downloadProgress?.whole ==
+                                                          true
+                                                      ? strings
+                                                            .readerStopDownload
+                                                      : strings
+                                                            .readerStopPreparation,
                                                 ),
                                               ),
                                             if (_busy && _control != null) ...[
@@ -9501,7 +9607,11 @@ class _ReadPageState extends State<ReadPage>
                                                       .titleSmall,
                                                 ),
                                                 Text(
-                                                  strings.readerDownloadFile(
+                                                  (_downloadProgress!.whole
+                                                      ? strings
+                                                            .readerDownloadWhole
+                                                      : strings
+                                                            .readerDownloadFile)(
                                                     _downloadProgress!
                                                         .completedMb
                                                         .toStringAsFixed(0),
@@ -9610,6 +9720,25 @@ class _ReadPageState extends State<ReadPage>
                                           ],
                                         ),
                                       ),
+                                      if (!_busy &&
+                                          !_replayActive &&
+                                          _caps != null &&
+                                          _error == null &&
+                                          _status == 'Model ready.' &&
+                                          !_queue.visible &&
+                                          _completedRead == null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: Text(
+                                            strings.readerSpeakOrRender,
+                                            key: const Key('speak_or_render'),
+                                            style: type.bodySmall?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
                                       if (_completedRead case final read?)
                                         Offstage(
                                           offstage: _busy || _benchmarking,
@@ -9661,6 +9790,8 @@ class _ReadPageState extends State<ReadPage>
                                                     _downloadProgress != null
                                                 ? _downloadProgress!.percent /
                                                       100
+                                                : _offlineExport != null
+                                                ? _exportShare
                                                 : _silentRead &&
                                                       (_plannedPieces ?? 0) > 0
                                                 ? (_silentPieces /
@@ -9670,9 +9801,13 @@ class _ReadPageState extends State<ReadPage>
                                             semanticsLabel:
                                                 _preparing &&
                                                     _downloadProgress != null
-                                                ? strings
-                                                      .readerCurrentFileDownload
-                                                : _silentRead
+                                                ? _downloadProgress!.whole
+                                                      ? strings
+                                                            .readerDownloadingModel
+                                                      : strings
+                                                            .readerCurrentFileDownload
+                                                : _silentRead &&
+                                                      _offlineExport == null
                                                 ? strings.readerRenderingAudio
                                                 : strings.readerWorking,
                                           ),
@@ -9938,16 +10073,22 @@ class _ReadPageState extends State<ReadPage>
                                           crossAxisAlignment:
                                               WrapCrossAlignment.center,
                                           children: [
-                                            Text(
-                                              _deviceProfile == null
-                                                  ? strings.readerProfilesNotSet
-                                                  : strings.readerDeviceProfile(
-                                                      _deviceProfile!.summary,
+                                            if (_showModelDetails)
+                                              Text(
+                                                _deviceProfile == null
+                                                    ? strings
+                                                          .readerProfilesNotSet
+                                                    : strings
+                                                          .readerDeviceProfile(
+                                                            _deviceProfile!
+                                                                .summary,
+                                                          ),
+                                                style: type.bodyMedium
+                                                    ?.copyWith(
+                                                      color: colors
+                                                          .onSurfaceVariant,
                                                     ),
-                                              style: type.bodyMedium?.copyWith(
-                                                color: colors.onSurfaceVariant,
                                               ),
-                                            ),
                                             if (_configureError != null)
                                               Text(
                                                 appStrings(context)
@@ -9970,6 +10111,20 @@ class _ReadPageState extends State<ReadPage>
                                                   strings.readerOptimize,
                                                 ),
                                               ),
+                                            TextButton(
+                                              key: const Key('model_details'),
+                                              onPressed: () => setState(
+                                                () => _showModelDetails =
+                                                    !_showModelDetails,
+                                              ),
+                                              child: Text(
+                                                _showModelDetails
+                                                    ? strings
+                                                          .readerHideModelDetails
+                                                    : strings
+                                                          .readerModelDetails,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       if (_optimizeNote != null)
@@ -10006,22 +10161,34 @@ class _ReadPageState extends State<ReadPage>
                                           ],
                                         ),
                                     ],
+                                    if (_firstSharedDownload && !_preparing)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: 4,
+                                          bottom: 8,
+                                        ),
+                                        child: Text(
+                                          strings.readerDownloadWhy,
+                                          key: const Key('download_why'),
+                                        ),
+                                      ),
                                     Wrap(
                                       spacing: 8,
                                       runSpacing: 8,
                                       children: [
-                                        if (_missingSharedModel ||
-                                            _unavailableSharedModel != null)
+                                        // Nothing here yet: the download leads,
+                                        // and the folder follows it.
+                                        if (!_firstSharedDownload &&
+                                            (_missingSharedModel ||
+                                                _unavailableSharedModel !=
+                                                    null))
                                           OutlinedButton.icon(
                                             onPressed: _busy
                                                 ? null
                                                 : _changeSharedFolder,
                                             icon: const Icon(Icons.folder_open),
                                             label: Text(
-                                              _missingSharedModel &&
-                                                      !_sharedFolderChosen
-                                                  ? strings.readerUseFolder
-                                                  : strings.readerChangeFolder,
+                                              strings.readerChangeFolder,
                                             ),
                                           ),
                                         if (_unavailableSharedModel != null)
@@ -10039,8 +10206,7 @@ class _ReadPageState extends State<ReadPage>
                                                 ? null
                                                 : _downloadModel,
                                             child: Text(
-                                              _missingSharedModel &&
-                                                      !_sharedFolderChosen
+                                              _firstSharedDownload
                                                   ? strings.readerDownloadModel
                                                   : strings
                                                         .readerDownloadMissing,
@@ -10104,8 +10270,17 @@ class _ReadPageState extends State<ReadPage>
                                               strings.readerUseDefaultDecoder,
                                             ),
                                           ),
+                                        if (_firstSharedDownload)
+                                          TextButton(
+                                            onPressed: _busy
+                                                ? null
+                                                : _changeSharedFolder,
+                                            child: Text(
+                                              strings.readerUseFolder,
+                                            ),
+                                          ),
                                         if (_missingCachedModel)
-                                          OutlinedButton(
+                                          TextButton(
                                             onPressed: _busy
                                                 ? null
                                                 : _openSettings,

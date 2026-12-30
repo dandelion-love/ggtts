@@ -1413,6 +1413,8 @@ jobs:
           flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
           # An app update keeps the model that is there, and a newer one is fetched only when asked for (#1428).
           flutter test --no-pub test/model_update_test.dart test/shared_model_release_update_test.dart test/settings_page_test.dart
+          # The labels and steps of the reader's main paths, and the pages behind them (#1457).
+          flutter test --no-pub test/main_path_labels_test.dart test/optimize_offer_test.dart test/device_profile_ui_test.dart test/codec_runtime_test.dart test/voice_selector_test.dart
           # Updating the app from its release: what is accepted, the download's checks, and Settings.
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart
 
@@ -1516,9 +1518,10 @@ jobs:
     # show it, the app's Android side, its version script, and these tests.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     outputs:
       changed: ${{ steps.changed.outputs.changed }}
+      walk: ${{ steps.changed.outputs.walk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1532,7 +1535,8 @@ jobs:
         run: |
           set -euo pipefail
           files=$(git diff --name-only "$BASE_SHA...HEAD")
-          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator))|workflows/ci\.yml' <<< "$files"; then
+          if grep -q 'tool/happy_path\.py' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator|happy_path))|workflows/ci\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -1545,8 +1549,27 @@ jobs:
           git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Android engine toolchain, for the walk
+        if: steps.changed.outputs.walk == 'true'
+        run: |
+          set -eu
+          rustup show active-toolchain || rustup toolchain install
+          git submodule update --init crates/ggtts-ggml-sys/ggml
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev ninja-build
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+          ndk="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          if [ ! -d "$ndk" ]; then
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
       - name: Build
         if: steps.changed.outputs.changed == 'true'
+        env:
+          # The walk reads and exports with the engine, so it gets this checkout's. The update loads no model.
+          ENGINE: ${{ steps.changed.outputs.walk == 'true' && 'checkout' || 'published' }}
         run: |
           set -eu
           export JAVA_HOME=$JAVA_HOME_21_X64
@@ -1595,4 +1618,40 @@ jobs:
         with:
           name: app-update-api-${{ matrix.api }}
           path: update-flow
+          retention-days: 14
+
+  reader-happy-path:
+    name: Reader happy paths on Android (API 36 emulator)
+    # Walks the built app from a fresh install, with the real default model. Its screens are for a person to read, so
+    # it runs only when the walk itself changes.
+    needs: app-update-apks
+    if: needs.app-update-apks.outputs.walk == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-update-apks
+          path: apks
+      - name: Start the emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          apps/flutter/tool/start_emulator.sh 36 8192
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Walk the app
+        run: |
+          python3 -m venv "$RUNNER_TEMP/walk"
+          "$RUNNER_TEMP/walk/bin/pip" install -q pillow==12.0.0
+          "$RUNNER_TEMP/walk/bin/python" apps/flutter/tool/happy_path.py --apk apks/real.apk --out happy-path --print-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reader-happy-path
+          path: happy-path
           retention-days: 14

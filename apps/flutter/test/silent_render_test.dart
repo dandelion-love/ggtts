@@ -262,14 +262,14 @@ void main() {
       ),
     );
     try {
-      await waitFor(find.text('模型已就緒。'));
+      await waitFor(find.text('模型就緒。'));
       final box = find.byKey(const Key('text'));
       final passage = List.filled(30, '呢段係公共測試文字。').join();
       await tester.enterText(box, passage);
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('朗讀'), findsOneWidget);
       expect(find.text('${passage.runes.length} 個字元'), findsOneWidget);
-      final render = find.text('靜默生成');
+      final render = find.text('生成錄音');
       await tester.ensureVisible(render);
       await tester.tap(render);
       await tester.pump();

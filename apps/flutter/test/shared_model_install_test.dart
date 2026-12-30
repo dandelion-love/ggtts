@@ -346,10 +346,12 @@ void main() {
           source: failingSource,
           destination: destination,
         ),
-        // A source that drops before its first byte is an interruption at 0.
+        // A source that drops before its first byte is an interruption at 0 of
+        // this file, and at the talker's 3 bytes of the whole download.
         throwsA(
           isA<ModelDownloadInterrupted>()
-              .having((e) => e.received, 'received', 0)
+              .having((e) => e.received, 'received', 3)
+              .having((e) => e.total, 'total', 5)
               .having((e) => e.cause, 'cause', isA<HttpException>()),
         ),
       );

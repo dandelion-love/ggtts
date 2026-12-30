@@ -280,11 +280,10 @@ class FoldedModelText extends StatelessWidget {
           420;
       final line = Row(
         children: [
-          Flexible(child: title),
+          Flexible(flex: 2, child: title),
           dot,
           if (name != null && inline) ...[name, dot],
           Flexible(child: state),
-          const Spacer(),
         ],
       );
       if (name == null || inline) return line;

@@ -1,9 +1,13 @@
 package dev.ggtts.ggtts_app
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
@@ -28,11 +32,19 @@ internal class EpubFilePicker(private val activity: Activity) {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "application/epub+zip"
                 putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/epub+zip", "application/octet-stream"))
+                // Android otherwise opens where the app last picked anything, which is the model folder. The first
+                // time it opens at Downloads, then where the last book was.
+                if (Build.VERSION.SDK_INT >= 26) putExtra(DocumentsContract.EXTRA_INITIAL_URI, start())
             }
             @Suppress("DEPRECATION")
             activity.startActivityForResult(intent, REQUEST)
         } catch (_: Exception) { finishError("Could not open the document picker.") }
     }
+
+    private val places get() = activity.getSharedPreferences("epub_picker", Context.MODE_PRIVATE)
+
+    private fun start(): Uri = places.getString(LAST, null)?.let(Uri::parse)
+        ?: DocumentsContract.buildDocumentUri("com.android.providers.downloads.documents", "downloads")
 
     fun result(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != REQUEST) return false
@@ -41,6 +53,7 @@ internal class EpubFilePicker(private val activity: Activity) {
         val uri = data?.data
         val cancel = cancellation
         if (uri == null || uri.scheme != "content" || cancel == null) { finishError("The selected document is unavailable."); return true }
+        places.edit().putString(LAST, uri.toString()).apply()
         try {
             worker.execute {
                 val outcome = runCatching {
@@ -72,5 +85,8 @@ internal class EpubFilePicker(private val activity: Activity) {
     fun release(handle: String?): Boolean = handle != null && PrivateEpubSnapshot.release(root, handle)
     fun close() { cancel(); worker.shutdownNow() }
     private fun finishError(message: String) { gate.finish(); val reply = pending; pending = null; cancellation = null; reply?.error("picker_failed", message, null) }
-    companion object { private const val REQUEST = 49313 }
+    companion object {
+        private const val REQUEST = 49313
+        private const val LAST = "last"
+    }
 }

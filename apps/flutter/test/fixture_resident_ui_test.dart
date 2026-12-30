@@ -83,7 +83,7 @@ void main() {
       ),
     );
     await waitText('Downloading: 1 of 2 MB (50%), 1.0 MB/s');
-    await tester.tap(find.text('Stop preparation'));
+    await tester.tap(find.byKey(const Key('stop_preparation')));
     await waitText('Model preparation stopped.');
     expect(find.text('Model ready.'), findsNothing);
     await tester.tap(find.text('Retry preparation'));

@@ -68,11 +68,19 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
   }
 
   /// The language [read] was made in, where it says so, and when it was saved.
-  String _made(AppLocalizations strings, SavedRead read) => [
-    if (recordedReadLanguage(read.options) case final language?)
-      strings.readerLanguageName(language),
-    read.savedAt.toLocal().toString(),
-  ].join(' · ');
+  String _made(AppLocalizations strings, SavedRead read) {
+    final at = read.savedAt.toLocal();
+    final format = MaterialLocalizations.of(context);
+    return [
+      if (recordedReadLanguage(read.options) case final language?)
+        strings.readerLanguageName(language),
+      format.formatShortDate(at),
+      format.formatTimeOfDay(
+        TimeOfDay.fromDateTime(at),
+        alwaysUse24HourFormat: true,
+      ),
+    ].join(' · ');
+  }
 
   @override
   void dispose() {
@@ -160,7 +168,9 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                         ),
                     ],
                     if (reads.isNotEmpty) ...[
-                      ListTile(title: Text(appStrings(context).viewSaved)),
+                      // The page's title says it, unless others are above.
+                      if (pending.isNotEmpty)
+                        ListTile(title: Text(appStrings(context).viewSaved)),
                       for (final read in reads)
                         ListTile(
                           key: ValueKey('saved-${read.id}'),

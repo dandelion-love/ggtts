@@ -86,13 +86,12 @@ class FakeDevice extends AppUpdateDevice {
   int copies = 0, discards = 0;
 
   @override
-  Future<AppInstallation> installation() async =>
-      (
-        version: version,
-        build: '100100599',
-        updatable: updatable,
-        mayInstall: mayInstall,
-      );
+  Future<AppInstallation> installation() async => (
+    version: version,
+    build: '100100599',
+    updatable: updatable,
+    mayInstall: mayInstall,
+  );
   @override
   Future<void> askToInstall() async => asks++;
   @override
@@ -365,20 +364,23 @@ void main() {
       expect(source.downloads, 0);
     });
 
-    test('the daily check runs once a day, and after a clock set back', () async {
-      stored = {appUpdateAutomaticPreference: true};
-      await started();
-      expect(source.checks, 1);
-      now = now.add(const Duration(hours: 23));
-      await started();
-      expect(source.checks, 1);
-      now = now.add(const Duration(hours: 1));
-      await started();
-      expect(source.checks, 2);
-      now = now.subtract(const Duration(days: 30));
-      await started();
-      expect(source.checks, 3);
-    });
+    test(
+      'the daily check runs once a day, and after a clock set back',
+      () async {
+        stored = {appUpdateAutomaticPreference: true};
+        await started();
+        expect(source.checks, 1);
+        now = now.add(const Duration(hours: 23));
+        await started();
+        expect(source.checks, 1);
+        now = now.add(const Duration(hours: 1));
+        await started();
+        expect(source.checks, 2);
+        now = now.subtract(const Duration(days: 30));
+        await started();
+        expect(source.checks, 3);
+      },
+    );
 
     test('a failed daily check is silent and tried again', () async {
       stored = {appUpdateAutomaticPreference: true};
@@ -464,22 +466,25 @@ void main() {
       expect(controller.problem, AppUpdateProblem.unverified);
     });
 
-    test('a found update is offered after a restart, until installed', () async {
-      stored = {appUpdateAutomaticPreference: true};
-      await started();
-      expect(source.checks, 1);
-      stored = (jsonDecode(jsonEncode(stored)) as Map).cast();
-      final again = await started();
-      expect(source.checks, 1);
-      expect(again.phase, AppUpdatePhase.available);
-      expect(again.update!.sha256, newer.sha256);
-      expect(again.update!.url.host, 'github.com');
-      device.version = '1.1.6';
-      expect((await started()).update, isNull);
-      device.version = '1.1.5';
-      stored[appUpdateFoundPreference] = {'version': '9.0.0', 'size': -1};
-      expect((await started()).update, isNull);
-    });
+    test(
+      'a found update is offered after a restart, until installed',
+      () async {
+        stored = {appUpdateAutomaticPreference: true};
+        await started();
+        expect(source.checks, 1);
+        stored = (jsonDecode(jsonEncode(stored)) as Map).cast();
+        final again = await started();
+        expect(source.checks, 1);
+        expect(again.phase, AppUpdatePhase.available);
+        expect(again.update!.sha256, newer.sha256);
+        expect(again.update!.url.host, 'github.com');
+        device.version = '1.1.6';
+        expect((await started()).update, isNull);
+        device.version = '1.1.5';
+        stored[appUpdateFoundPreference] = {'version': '9.0.0', 'size': -1};
+        expect((await started()).update, isNull);
+      },
+    );
 
     test('a stored offer is replaced by a newer one, or cleared', () async {
       stored = {appUpdateFoundPreference: newer.toJson()};
@@ -592,10 +597,7 @@ void main() {
       expect(tester.widget<SwitchListTile>(daily).value, isFalse);
       await tester.tap(find.byKey(const Key('app_update_check')));
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('ggtts 1.1.6 is available'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('ggtts 1.1.6 is available'), findsOneWidget);
       expect(find.byKey(const Key('app_update_check')), findsOneWidget);
       await tester.tap(find.byKey(const Key('app_update_download')));
       await tester.pumpAndSettle();

@@ -15,7 +15,11 @@
         "path": "apps/flutter/integration_test/app_flows_test.dart",
         "anchor": "'epub-chapter',"
       },
-      "limit": "The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform."
+      "limit": "The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-book-open.png"
+      }
     },
     {
       "id": "search",

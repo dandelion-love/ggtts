@@ -1,15 +1,18 @@
-/// The resolver reports progress for one file at a time, not the whole model.
+/// The resolver reports progress for one file at a time. An install into a
+/// shared folder knows the [whole] model's.
 class DownloadProgress {
   const DownloadProgress(
     this.completedMb,
     this.totalMb,
     this.percent,
-    this.speedMb,
-  );
+    this.speedMb, {
+    this.whole = false,
+  });
   final double completedMb;
   final double totalMb;
   final int percent;
   final double speedMb;
+  final bool whole;
 
   static DownloadProgress? parse(String notice) {
     final match = RegExp(

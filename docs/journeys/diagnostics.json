@@ -34,6 +34,10 @@
         "kind": "dart",
         "path": "apps/flutter/test/benchmark_test.dart",
         "anchor": "benchmark is launched from the normal reader UI"
+      },
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-menu.png"
       }
     },
     {

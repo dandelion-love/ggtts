@@ -15,6 +15,7 @@ import 'support/model_update.dart';
 import 'support/played_files.dart';
 import 'support/reader_language.dart'
     show languageControl, openLanguages, press, settle, textOf;
+import 'support/reader_menu.dart';
 
 // The app after an update whose catalogue gives the name `hk-cantonese-1.7b` to
 // a newer release (#1428), on what the app before the update left.
@@ -266,7 +267,10 @@ void main() {
                 () => phone.fetched.isNotEmpty,
                 'nothing is fetched',
               );
-              await press(harness.tester, find.text('Stop preparation'));
+              await press(
+                harness.tester,
+                find.byKey(const Key('stop_preparation')),
+              );
               phone.holdDownload!.complete();
             },
           ),
@@ -377,7 +381,7 @@ void main() {
       expect(phone.fetched, isEmpty);
       await press(tester, find.text('Download missing model files'));
       await _until(harness, () => phone.fetched.isNotEmpty, 'not fetched');
-      await press(tester, find.text('Stop preparation'));
+      await press(tester, find.byKey(const Key('stop_preparation')));
       phone.holdDownload!.complete();
       phone.holdDownload = null;
       await harness.waitText(
@@ -693,11 +697,11 @@ void main() {
           const PinnedVoice(name: 'Bright', model: plain, seed: 51),
         ]);
       final harness = await phone.start(tester);
-      expect(await _hasVoice(harness, 'Pinned · Bright'), isTrue);
+      expect(await _hasVoice(harness, 'Kept · Bright'), isTrue);
       await _openSettings(harness);
       await _pressUpdate(harness);
       await _ready(harness, talker6, phone.loaded);
-      expect(await _hasVoice(harness, 'Pinned · Bright'), isTrue);
+      expect(await _hasVoice(harness, 'Kept · Bright'), isTrue);
       await phone.close();
     });
 
@@ -844,48 +848,44 @@ void main() {
     }
 
     for (final kept in [true, false]) {
-      testWidgets(
-        'continues with a typed codec (older kept: $kept)',
-        (tester) async {
-          final phone = Phone()..engineCache.add(talker5);
-          phone.settings = {
-            'load': {
-              ...phone.settings['load'] as Map,
-              'codec': phone.typedCodec(),
-            },
-          };
-          leave(phone, talker5);
-          final harness = await phone.start(tester);
-          try {
-            expect(phone.loaded, [talker5]);
-            phone.engineCache.add(talker6);
-            await _openSettings(harness);
-            await _pressUpdate(harness);
-            await _ready(harness, talker6, phone.loaded);
-            if (!kept) phone.engineCache.remove(talker5);
-            await goOn(harness, phone);
-            final (talker, load) = phone.exports.single;
-            expect(talker?.filename, (kept ? talker5 : talker6).filename);
-            expect(phone.isOwn(load['codec']), isTrue);
-            final read = await readOnce(harness);
-            expect(phone.isOwn(read['codec']), isTrue);
-            expect(phone.exported(read.cast<String, Object?>()), talker6);
-            expect(phone.fetched, isEmpty);
-          } finally {
-            await phone.close();
-          }
-        },
-      );
+      testWidgets('continues with a typed codec (older kept: $kept)', (
+        tester,
+      ) async {
+        final phone = Phone()..engineCache.add(talker5);
+        phone.settings = {
+          'load': {
+            ...phone.settings['load'] as Map,
+            'codec': phone.typedCodec(),
+          },
+        };
+        leave(phone, talker5);
+        final harness = await phone.start(tester);
+        try {
+          expect(phone.loaded, [talker5]);
+          phone.engineCache.add(talker6);
+          await _openSettings(harness);
+          await _pressUpdate(harness);
+          await _ready(harness, talker6, phone.loaded);
+          if (!kept) phone.engineCache.remove(talker5);
+          await goOn(harness, phone);
+          final (talker, load) = phone.exports.single;
+          expect(talker?.filename, (kept ? talker5 : talker6).filename);
+          expect(phone.isOwn(load['codec']), isTrue);
+          final read = await readOnce(harness);
+          expect(phone.isOwn(read['codec']), isTrue);
+          expect(phone.exported(read.cast<String, Object?>()), talker6);
+          expect(phone.fetched, isEmpty);
+        } finally {
+          await phone.close();
+        }
+      });
     }
 
     testWidgets('disables Continue export while the typed codec model is not '
         'ready', (tester) async {
       final phone = Phone();
       phone.settings = {
-        'load': {
-          ...phone.settings['load'] as Map,
-          'codec': phone.typedCodec(),
-        },
+        'load': {...phone.settings['load'] as Map, 'codec': phone.typedCodec()},
       };
       leave(phone, talker5);
       final harness = await phone.start(
@@ -1152,7 +1152,7 @@ void main() {
         'load': {'model': plain, 'codec': desktop.own('mine')},
       };
       final harness = await desktop.start(tester);
-      expect(await _hasVoice(harness, 'Pinned · Bright'), isTrue);
+      expect(await _hasVoice(harness, 'Kept · Bright'), isTrue);
       await desktop.close();
       desktop.ui.writeAsStringSync(jsonEncode({'read_language': 'cmn'}));
       final again = await desktop.start(tester);
@@ -1337,7 +1337,7 @@ void main() {
       await press(tester, find.byKey(const Key('playback_diagnostics')));
       await tester.pumpAndSettle();
       // A benchmark is of the model that reads, not of the one it was made for.
-      await press(tester, find.byTooltip('Benchmark current model'));
+      await openBenchmark(tester);
       await tester.pumpAndSettle();
       await press(tester, find.text('Live-read profile'));
       await harness.waitFor('worker');

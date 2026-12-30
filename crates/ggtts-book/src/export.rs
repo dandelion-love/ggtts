@@ -154,15 +154,29 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Gives the finished file `from` the name `out`, which must not exist. A hard link does that in one step. Android
+/// refuses links to apps, and some filesystems have none: there, an empty file claims the name, which fails if it is
+/// taken, and the finished file is renamed over it. Neither way replaces a file that was there.
+fn publish_new(from: &Path, out: &Path, link: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+    match link(from, out) {
+        Err(e) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported) => {}
+        done => return done,
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(out)?;
+    std::fs::rename(from, out).inspect_err(|_| {
+        let _ = std::fs::remove_file(out);
+    })
+}
+
 /// Export to a new destination without overwriting an existing file. Work is
-/// written in an exclusively created sibling directory, then published with an
-/// atomic hard link. Filesystems without hard-link support are refused.
+/// written in an exclusively created sibling directory, then published as
+/// `publish_new` says.
 pub fn export_new_file(dir: &Path, out: &Path) -> Result<Value, String> {
     export_new_file_cancellable(dir, out, None)
 }
 
 /// As [`export_new_file`], polling an optional cancellation signal before
-/// publishing the finished output. A completed hard link is the commit point.
+/// publishing the finished output. Once published, it stays.
 pub fn export_new_file_cancellable(
     dir: &Path,
     out: &Path,
@@ -209,7 +223,7 @@ pub fn export_new_file_cancellable(
     if cancel.is_some_and(|signal| signal.is_cancelled()) {
         return Err("offline export cancelled".into());
     }
-    std::fs::hard_link(&scratch.result, out)
+    publish_new(&scratch.result, out, |from, to| std::fs::hard_link(from, to))
         .map_err(|e| format!("could not publish {} without overwriting: {e}", out.display()))?;
     report["file"] = out.to_string_lossy().into_owned().into();
     Ok(report)
@@ -451,7 +465,35 @@ fn export_with_cancel(
 
 #[cfg(test)]
 mod tests {
-    use super::timestamp;
+    use super::{publish_new, timestamp};
+    use std::io;
+    use std::path::Path;
+
+    /// Android gives an app no hard links, so the finished book is published without one (#1459).
+    #[test]
+    fn a_book_is_published_where_links_are_refused_and_replaces_nothing() {
+        let dir = std::env::temp_dir().join(format!("ggtts-publish-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, out) = (dir.join("result.m4b"), dir.join("book.m4b"));
+        let refused = |_: &Path, _: &Path| Err(io::ErrorKind::PermissionDenied.into());
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&out, b"existing").unwrap();
+        let taken = publish_new(&from, &out, refused).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&out).unwrap(), b"existing");
+        std::fs::remove_file(&out).unwrap();
+        publish_new(&from, &out, refused).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"new");
+        assert!(!from.exists());
+        // A rename that fails leaves no empty file under the final name.
+        std::fs::remove_file(&out).unwrap();
+        assert!(publish_new(&from, &out, refused).is_err());
+        assert!(!out.exists());
+        // Any other failure of the link is the answer.
+        let other = |_: &Path, _: &Path| Err(io::Error::other("disk"));
+        assert_eq!(publish_new(&from, &out, other).unwrap_err().to_string(), "disk");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn timestamps() {

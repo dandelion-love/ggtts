@@ -10,7 +10,10 @@
 # The address is changed in a copy of lib/app_update.dart for the length of the build and put back afterwards: the
 # shipped app has no option for it. All three are signed with this machine's debug key, so old.apk can be updated to
 # new.apk, and Android must refuse the published APK over real.apk. The engine libraries come from the published
-# v1.1.5 APK, checked against its SHA-256: no model is loaded here, and building them takes longer than the test.
+# v1.1.5 APK, checked against its SHA-256: the update loads no model, and building them takes longer than its test.
+#
+# ENGINE=checkout builds them from this checkout instead (tool/build_native.sh android: Rust, cargo-ndk and the NDK).
+# tool/happy_path.py needs that: it reads and exports with the engine, and must not judge an older one.
 set -euo pipefail
 app=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:?OUT}
@@ -21,15 +24,27 @@ source=$app/lib/app_update.dart
 cp "$source" "$work/app_update.dart"
 trap 'cp "$work/app_update.dart" "$source"; rm -rf "$work"' EXIT
 
-curl --fail --silent --show-error --location --retry 4 --proto '=https' -o "$work/release.apk" \
-    https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/ggtts-v1.1.5-flutter-android.apk
-echo "a5c7b6736091af5ff6892cd017f6639d27691434093b1c1d197c45ebb9eb58af  $work/release.apk" | sha256sum -c -
-libs=$app/android/app/src/main/jniLibs/x86_64
-mkdir -p "$libs"
-for lib in libggtts_ffi.so libc++_shared.so libLiteRt.so libLiteRtClGlAccelerator.so; do
-    unzip -p "$work/release.apk" "lib/x86_64/$lib" > "$libs/$lib"
-    test -s "$libs/$lib"
-done
+engine=${ENGINE:-published}
+if [ "$engine" = checkout ]; then
+    "$app/tool/build_native.sh" android
+    # The emulator is x86_64, and these APKs are for it alone.
+    rm -rf "$app/android/app/src/main/jniLibs/arm64-v8a"
+    test -s "$app/android/app/src/main/jniLibs/x86_64/libggtts_ffi.so"
+elif [ "$engine" = published ]; then
+    curl --fail --silent --show-error --location --retry 4 --proto '=https' -o "$work/release.apk" \
+        https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/ggtts-v1.1.5-flutter-android.apk
+    echo "a5c7b6736091af5ff6892cd017f6639d27691434093b1c1d197c45ebb9eb58af  $work/release.apk" | sha256sum -c -
+    libs=$app/android/app/src/main/jniLibs/x86_64
+    mkdir -p "$libs"
+    for lib in libggtts_ffi.so libc++_shared.so libLiteRt.so libLiteRtClGlAccelerator.so; do
+        unzip -p "$work/release.apk" "lib/x86_64/$lib" > "$libs/$lib"
+        test -s "$libs/$lib"
+    done
+else
+    echo "build_update_test: ENGINE is published or checkout, not $engine" >&2
+    exit 1
+fi
+echo "build_update_test: $engine engine $(sha256sum "$app/android/app/src/main/jniLibs/x86_64/libggtts_ffi.so")"
 
 build() { # TAG NAME
     local flags

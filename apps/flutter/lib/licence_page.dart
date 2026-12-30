@@ -19,7 +19,7 @@ class LicencePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = appStrings(context);
     return Scaffold(
-      appBar: AppBar(title: Text(strings.readerLicences)),
+      appBar: AppBar(title: Text(strings.readerAbout)),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),

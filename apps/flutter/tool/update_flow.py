@@ -251,7 +251,7 @@ class Run:
                 prompted = True
                 d.shot("android-prompt-published")
                 d.tap(button)
-            elif bad := d.find("did not finish|did not match|not enough free|could not install"):
+            elif bad := d.find("did not finish|did not match|not enough free|could not install|was not started"):
                 self.check("the published APK is downloaded and verified", False, bad["label"])
             time.sleep(2)
         node = d.wait("Android refused", 30)
@@ -348,6 +348,7 @@ def main() -> int:
             part()
         except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
             problems[name] = str(error)
+            print("focus " + device.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False), flush=True)
             print(f"FAIL {name}: {error}", flush=True)
             (args.out / f"{name}-logcat.txt").write_bytes(device.adb("logcat", "-d", "-t", "3000", check=False))
     report = {"android": device.shell("getprop ro.build.version.release"), "sdk": device.shell("getprop ro.build.version.sdk"),

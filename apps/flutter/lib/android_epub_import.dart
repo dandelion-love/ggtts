@@ -31,6 +31,7 @@ class AndroidEpubImport {
     Future<bool?> Function(String)? release,
     Future<void> Function()? cancelPicker,
     AndroidEpubInspection Function()? inspector,
+    this.keep,
   }) : _pick =
            pick ?? (() => _channel.invokeMapMethod<String, Object?>('pick')),
        _release =
@@ -42,6 +43,11 @@ class AndroidEpubImport {
        _inspector = inspector ?? AndroidEpubInspection.new;
 
   static const _channel = MethodChannel('ggtts/epub_picker');
+
+  /// Copies a readable book's snapshot before it is released, so that the open
+  /// book can be exported. The copy is made whether or not the import is then
+  /// stopped, so the caller drops one it does not use.
+  Future<void> Function(String path)? keep;
   final Future<Map<String, Object?>?> Function() _pick;
   final Future<bool?> Function(String) _release;
   final Future<void> Function() _cancelPicker;
@@ -68,6 +74,7 @@ class AndroidEpubImport {
           final inspection = _inspector();
           _activeInspection = inspection;
           book = await inspection.inspect(path);
+          if (!_cancelled) await keep?.call(path);
         }
       }
     } catch (error, stack) {

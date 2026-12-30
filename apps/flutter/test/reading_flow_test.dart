@@ -16,6 +16,7 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/saved_reads.dart';
 
 import 'read_timing_fixture.dart';
+import 'support/reader_menu.dart';
 
 Future<Map<String, Object?>> _ready(Map<String, Object?> _) async => {
   'schema': <String, Object?>{},
@@ -423,7 +424,10 @@ void main() {
         }
 
         worker!.send('loaded');
-        for (final (event, count) in [('missingClock', 8), ('futureClock', 9)]) {
+        for (final (event, count) in [
+          ('missingClock', 8),
+          ('futureClock', 9),
+        ]) {
           worker!.send(event);
           final progress = find.textContaining('Piece 0 of $count');
           for (var i = 0; i < 100 && progress.evaluate().isEmpty; i++) {
@@ -624,7 +628,7 @@ void main() {
           find.byKey(const Key('text')),
           'Keep this draft',
         );
-        await tester.tap(find.byTooltip('Benchmark current model'));
+        await openBenchmark(tester);
         await tester.pumpAndSettle();
         await tester.tap(find.text('3 runs'));
         await tester.pump();
@@ -670,20 +674,7 @@ void main() {
         );
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
-        for (
-          var i = 0;
-          i < 200 &&
-              tester
-                      .widget<IconButton>(
-                        find.widgetWithIcon(IconButton, Icons.speed),
-                      )
-                      .onPressed ==
-                  null;
-          i++
-        ) {
-          await tick();
-        }
-        await tester.tap(find.byTooltip('Benchmark current model'));
+        await openBenchmark(tester);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Previous reports'));
         for (
@@ -761,7 +752,7 @@ void main() {
             ),
           );
           await _prepare(tester);
-          await tester.tap(find.byTooltip('Benchmark current model'));
+          await openBenchmark(tester);
           await tester.pumpAndSettle();
           await tester.tap(find.text('3 runs'));
           await tester.pump();
@@ -847,7 +838,7 @@ void main() {
         ),
       );
       await _prepare(tester);
-      await tester.tap(find.byTooltip('Benchmark current model'));
+      await openBenchmark(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('3 runs'));
       await tester.pump();
@@ -1012,7 +1003,7 @@ void main() {
         );
         await _prepare(tester);
         await tester.enterText(find.byKey(const Key('text')), privateInput);
-        await tester.tap(find.byTooltip('Benchmark current model'));
+        await openBenchmark(tester);
         await tester.pumpAndSettle();
         await tester.tap(find.text('Previous reports'));
         for (

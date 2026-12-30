@@ -31,20 +31,24 @@ void main() {
           ),
         ),
       );
-      for (var i = 0; i < 100 && find.text('授權條款').evaluate().isEmpty; i++) {
+      for (
+        var i = 0;
+        i < 100 && find.text('關於 ggtts').evaluate().isEmpty;
+        i++
+      ) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
         await tester.pump();
       }
       expect(
-        find.text('授權條款'),
+        find.text('關於 ggtts'),
         findsOneWidget,
         reason: 'Settings must expose Licences',
       );
-      await tester.ensureVisible(find.text('授權條款'));
+      await tester.ensureVisible(find.text('關於 ggtts'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('授權條款'));
+      await tester.tap(find.text('關於 ggtts'));
       await tester.pumpAndSettle();
 
       expect(find.text('此模型沒有提供檔案授權資料。'), findsOneWidget);

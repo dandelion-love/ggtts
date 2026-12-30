@@ -2,7 +2,7 @@
   "../images/reader.png": {
     "kind": "Simulation",
     "source": "apps/flutter/test/support/capture_reader.dart",
-    "sha256": "3ceffd6bd26cad2e65befe62fed899473421048e5175fcececc4a8397bfdaae0"
+    "sha256": "5084d38d9e62d7e4ccdd13afcdac61252861cc5db479e547dc1c74f1412df882"
   },
   "../images/reader-focus.png": {
     "kind": "Simulation",
@@ -48,5 +48,45 @@
     "kind": "Fold5",
     "source": "docs/journeys/system.md",
     "sha256": "b95376a3591552ae3cf3b7bb7dfffd4d14b475179ba288fb86e6b38b825522ab"
+  },
+  "walk-first-launch.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "2ca645b58c61cd1e58df271cbb66f91e13b5a2633bb16bc2933493c037cdd47e"
+  },
+  "walk-model-choices.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "3db158a176b0971e45f3ef88b18335f90b49d748fc018ac474a336dfb0149c0a"
+  },
+  "walk-saved-reads.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "43ee6b9f2dea8eebd70ba70dfee2cff84b1f1b5330dbcd9fdf02f4c4edd19544"
+  },
+  "walk-book-open.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "8587d11bdabbbae72e7a8844adff77671c02078e8281f37c73a588c6ed8cbdbf"
+  },
+  "walk-menu.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "f364f01edb1d5af56d084022027a1225169562a92ce47ff46df2f8729f1a322d"
+  },
+  "walk-about.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "3325a2db8b45001f46ca1fd18422dfbe98b53b6648c8e31f1aacb5d52391a9c9"
+  },
+  "walk-unsaved-settings.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "ae42161d3ecb013369f117f79ffc7788cf401891322ea01422f2b052b18d005d"
+  },
+  "walk-export-format.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "125cfa2f6793ef64dce5e2c02ee85794f5cd9324c15a3067d83d100b268769e1"
   }
 }

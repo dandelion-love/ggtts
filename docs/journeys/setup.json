@@ -15,7 +15,11 @@
         "path": "apps/flutter/test/settings_page_test.dart",
         "anchor": "compact published model is selectable and survives reopening"
       },
-      "limit": "Injected catalog and settings."
+      "limit": "Injected catalog and settings.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-model-choices.png"
+      }
     },
     {
       "id": "offer",
@@ -59,7 +63,11 @@
         "path": "apps/flutter/integration_test/app_flows_test.dart",
         "anchor": "flow('fresh-install',"
       },
-      "limit": "Fresh-install integration fixture. A declaration does not establish a run on this revision."
+      "limit": "Fresh-install integration fixture. A declaration does not establish a run on this revision.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-first-launch.png"
+      }
     },
     {
       "id": "verify",

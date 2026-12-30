@@ -74,6 +74,10 @@ Future<SharedModelInventory> installSharedModel({
   ModelSource source = httpsModelSource,
   ModelDestination destination = _androidDestination,
   void Function(PublishedModelFile file, int received, int total)? onProgress,
+
+  /// The bytes of every file this install fetches, together: received, and the
+  /// total.
+  void Function(int received, int total)? onOverall,
   bool Function(PublishedModelFile file)? wants,
   Future<void> Function(Uri tree)? retirePartials,
 }) async {
@@ -87,8 +91,13 @@ Future<SharedModelInventory> installSharedModel({
       debugPrint('ggtts: kept partial cleanup failed: $error');
     }
   }
-  for (final file in inventory.missingFilesFor(tree, model)) {
-    if (wants != null && !wants(file)) continue;
+  final missing = [
+    for (final file in inventory.missingFilesFor(tree, model))
+      if (wants == null || wants(file)) file,
+  ];
+  final overall = missing.fold(0, (sum, file) => sum + file.sizeBytes);
+  var finished = 0;
+  for (final file in missing) {
     if (cancellation.isCancelled) throw const ModelTransferCancelled();
     Future<Uri> attempt() async {
       final transaction = await destination(tree, file);
@@ -105,8 +114,20 @@ Future<SharedModelInventory> installSharedModel({
           })(),
           transaction: transaction,
           cancellation: cancellation,
-          onProgress: (received, total) =>
-              onProgress?.call(file, received, total),
+          onProgress: (received, total) {
+            onProgress?.call(file, received, total);
+            onOverall?.call(finished + received, overall);
+          },
+        );
+      } on ModelDownloadInterrupted catch (error, stack) {
+        // Said of the whole download, as its progress was.
+        Error.throwWithStackTrace(
+          ModelDownloadInterrupted(
+            finished + error.received,
+            overall,
+            error.cause,
+          ),
+          stack,
         );
       } catch (error, stack) {
         // A continued transfer that could not continue, or whose kept bytes
@@ -114,7 +135,6 @@ Future<SharedModelInventory> installSharedModel({
         // the failed transfer has already deleted its bytes.
         if (from > 0 &&
             error is! ModelTransferCancelled &&
-            error is! ModelDownloadInterrupted &&
             error is! ModelTransferCleanupFailure &&
             !cancellation.isCancelled) {
           throw _RestartFromZero(error, stack);
@@ -130,6 +150,7 @@ Future<SharedModelInventory> installSharedModel({
       if (cancellation.isCancelled) throw const ModelTransferCancelled();
       uri = await attempt();
     }
+    finished += file.sizeBytes;
     inventory = inventory.record(tree, model, file, uri);
     await store.save(inventory);
     // Publication is atomic from the transfer's perspective. Record the

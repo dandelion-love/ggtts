@@ -264,6 +264,8 @@ class Run:
         d = self.d
         d.fresh(self.apks / "old.apk")
         d.shell(f"appops set {PACKAGE} REQUEST_INSTALL_PACKAGES allow")
+        time.sleep(2)
+        d.start()  # Android 11 ends the app when this is granted
         d.open_settings()
         self.check("nothing is requested before the person asks", server.requests == [], server.requests)
         self.ask(NEW)

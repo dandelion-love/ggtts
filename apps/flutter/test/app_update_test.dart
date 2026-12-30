@@ -193,13 +193,19 @@ void main() {
       onReceived: onReceived ?? (_) {},
     );
 
+    HttpOverrides? stub;
     setUp(() async {
+      // The widget tests below replace every HttpClient with one that answers
+      // 400. These talk to a server of their own on this machine.
+      stub = HttpOverrides.current;
+      HttpOverrides.global = null;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) => answer!(request));
       folder = Directory.systemTemp.createTempSync('ggtts-app-update-');
       file = File('${folder.path}/app-update/ggtts-update.apk');
     });
     tearDown(() async {
+      HttpOverrides.global = stub;
       await server.close(force: true);
       folder.deleteSync(recursive: true);
     });

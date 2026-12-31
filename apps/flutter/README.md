@@ -222,7 +222,7 @@ adb -s emulator-5554 emu kill
 | `new.apk` | Numbered v20.0.2. `old.apk` updates to it |
 
 `build_update_test.sh` changes the update address in the source while it builds the last two, and puts it back. The
-shipped app has no option for it. The engine libraries come from the published v1.1.5 APK, so an engine change is not
+shipped app has no option for it. The engine libraries come from the published v1.1.6 APK, so an engine change is not
 tested, unless `ENGINE=checkout` builds them from this checkout. The walk needs that, and CI does it.
 
 The run checks the refusal of another key, the permission page, an altered download, a cancelled prompt, a prompt that

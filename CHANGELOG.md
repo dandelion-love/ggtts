@@ -39,7 +39,7 @@ that a merge places under a released heading is caught.
 
 **Known limitation.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)).
 
-**Device checks.** The final version was released without a completed phone test. An earlier candidate with the same app code passed all 14 functional checks on a Galaxy Z Fold3. Both that run and the unfinished final run missed the speed limits for some text lengths. The Fold5 and Tab S9 were unavailable. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/benchmark-waiver.md) list what was and was not tested. This release makes no speed claim.
+**Device checks.** The final version was released without a completed phone test. An earlier candidate with the same app code passed all 14 functional checks on a Galaxy Z Fold3. Both that run and the unfinished final run missed the speed limits for some text lengths. The Fold5 and Tab S9 were unavailable. The [device check exceptions](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.1.5/benchmark-waiver.md) list what was and was not tested. This release makes no speed claim.
 
 ## v1.1.4 (2026-12-25)
 
@@ -47,7 +47,7 @@ that a merge places under a released heading is caught.
 
 **Known limitation.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). The update makes no speed claim.
 
-**Benchmark coverage.** The Galaxy Z Fold5 and Tab S9 were unavailable for this release. The [reference benchmark exception](https://github.com/dandelion-love/ggtts/releases/download/v1.1.4/benchmark-waiver.md) covers only their missing reports and attachments. The Fold3 still has to meet the functional and speed requirements.
+**Benchmark coverage.** The Galaxy Z Fold5 and Tab S9 were unavailable for this release. The [reference benchmark exception](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.1.4/benchmark-waiver.md) covers only their missing reports and attachments. The Fold3 still has to meet the functional and speed requirements.
 
 **Updating the app.** New installs use v0.0.6. Existing installs keep v0.0.5 and can keep reading offline. Saved reads still play. Unfinished audiobooks normally resume with the original model if its files are still available. On Android, choose a custom codec with the file picker. [Typing its path](https://github.com/dandelion-love/ggtts/issues/1436) can cause the rest of a book to use the newer model after an update. To add Mandarin, choose **Settings → Models → Update**. With the shared files in place, the download is 1.30 GB for the 4-bit model or 2.04 GB for the 8-bit model. The app reuses the codec and its LiteRT files. If the download stops or fails, you can still use v0.0.5. Both versions remain available after the update ([#1428](https://github.com/dandelion-love/ggtts/issues/1428)).
 
@@ -77,7 +77,7 @@ On Android, the released codec is now recognised when the app gives it as a file
 
 `ggtts-render` now creates the `--stream` file after the model has loaded. Before, a model that failed to load, or that refused `--language`, left the stream of an earlier run empty. A `--stream` path that cannot be created is therefore reported after the load.
 
-Correction to the v1.1.3 notes: their Galaxy Z Fold3 speed figures came from an earlier build. On the released build, Qwen3-TTS texts of 15, 20 and 25 characters missed the limits set for them in the release check (median real-time factors of 1.49, 1.59 and 1.30), and texts of 30, 60, 100, 150 and 240 characters met theirs (1.45, 0.99, 0.64, 0.73 and 0.67). The [release page](https://github.com/dandelion-love/ggtts/releases/tag/v1.1.3) has the corrected figures.
+Correction to the v1.1.3 notes: their Galaxy Z Fold3 speed figures came from an earlier build. On the released build, Qwen3-TTS texts of 15, 20 and 25 characters missed the limits set for them in the release check (median real-time factors of 1.49, 1.59 and 1.30), and texts of 30, 60, 100, 150 and 240 characters met theirs (1.45, 0.99, 0.64, 0.73 and 0.67). The [release page](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.1.3/release-page.md) has the corrected figures.
 
 - **C ABI, Python and Kotlin:** the capability statement and each release in the model catalogue gain `languages`, `languages_missing`, `languages_unchecked` and `languages_defect`. A refused language is an argument error that names `load.language`, or `render.read_language` when a read asked for it. The render document takes `render.read_language`. The ABI version stays 22.
 - **C ABI:** a release in the model catalogue that is a newer version of another one has `updates`: the older one's `id`, what the newer one `adds`, and the `files` the update downloads with their `size_bytes`.
@@ -176,7 +176,7 @@ On Android, a LiteRT runtime (`litert-cpu`, `litert-gpu`, `litert-gpu-fp16`) no 
 
 ### Measured speed
 
-On an unfolded Galaxy Z Fold3, all 14 device flows pass on this release candidate (ad21f65d). They download every engine's model into a picked folder, then read, replay and save from it, and they import a voice clip as WAV and as FLAC. The maintainer waived the live-read speed limits and the Galaxy Z Fold5 and Galaxy Tab S9 benchmarks for this release. Speed figures for other phones are not claimed. See the [results and exception](https://github.com/dandelion-love/ggtts/releases/download/v1.1.0/benchmark-waiver.md).
+On an unfolded Galaxy Z Fold3, all 14 device flows pass on this release candidate (ad21f65d). They download every engine's model into a picked folder, then read, replay and save from it, and they import a voice clip as WAV and as FLAC. The maintainer waived the live-read speed limits and the Galaxy Z Fold5 and Galaxy Tab S9 benchmarks for this release. Speed figures for other phones are not claimed. See the [results and exception](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.1.0/benchmark-waiver.md).
 
 VoxCPM on a phone is much slower than real time: on the Galaxy Z Fold3, VoxCPM2's 4-bit model takes about 5.7 seconds per second of audio, so a live read pauses while it renders. Render a passage, then play it.
 
@@ -374,7 +374,7 @@ These measurements come from earlier candidate builds, before the voice cloning 
 
 The reported retained onset and shortages are timeline estimates. No acoustic measurements were taken.
 
-[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/releases/download/v1.0.12/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.12/benchmarks/releases/v1.0.12/README.md)
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.12/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.12/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.12/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.12/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.12/benchmarks/releases/v1.0.12/README.md)
 
 ## v1.0.11 (2026-12-17)
 
@@ -435,14 +435,14 @@ Both devices completed the 24-passage reference profile after cooling and a warm
 
 Retained onset and delivery shortages are software estimates. Speaker presentation remains unknown.
 
-[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.11/benchmarks/releases/v1.0.11/README.md)
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.11/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.11/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.11/benchmark-screens.zip) · [Offline timing replay](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.11/timing-replay.zip) · [Reference guide and verification](https://github.com/dandelion-love/ggtts/blob/v1.0.11/benchmarks/releases/v1.0.11/README.md)
 
 ## v1.0.10 (2026-12-13)
 
 ### Added
 
 - **See why a read paused.** Open Advanced sound controls and turn on Playback diagnostics before a read, or reopen a saved live benchmark result. Select a piece to see which passage it covers, when audio arrived and how much playable audio remained. The chart identifies the voice, decoder and source when recorded. The timing trace carries counts and events. It excludes reader text and audio.
-- **Replay the benchmark offline.** Download the [timing bundle](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/timing-replay.zip), extract it and open `timing-replay-replayed/index.html`. Select a device and passage to compare the chart with its table and JSON. The [guide](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/README.md) includes the verification command. No phone or model is needed.
+- **Replay the benchmark offline.** Download the [timing bundle](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.10/timing-replay.zip), extract it and open `timing-replay-replayed/index.html`. Select a device and passage to compare the chart with its table and JSON. The [guide](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/README.md) includes the verification command. No phone or model is needed.
 - **C ABI 20** adds `ggtts_render_opts_timing_cancellable` for versioned timing events alongside the existing PCM callback. See the [binding notes](https://github.com/dandelion-love/ggtts/blob/v1.0.10/docs/bindings/c.md).
 
 ### Measured speed
@@ -454,7 +454,7 @@ On the default 24-passage profile the Galaxy Z Fold5 reached its first retained 
 - **Fold5** recorded estimated shortages of 1,130 ms on `hk-015-c` and 854 ms on `hk-100-b`. The benchmark completed. The separate fresh-install short read failed its speed comparison at RTF 1.37 against 1.09 for v1.0.9.
 - **Tab S9** recorded a 229 ms estimated shortage on `hk-100-b`. It has no stored per-read speed baseline. Both devices exceeded 10 s on `hk-030-b`.
 
-[Fold5 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-screens.zip) · [Manifest](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay/manifest.json) · [Overview](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/index.html) · [Fold5 chart](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/reads/fold5/reference-1/hk-100-b.svg) · [Tab S9 chart](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/reads/tabs9/reference-1/hk-100-b.svg)
+[Fold5 JSON](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.10/benchmark-fold5.json) · [Tab S9 JSON](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.10/benchmark-tabs9.json) · [Screenshots](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.10/benchmark-screens.zip) · [Manifest](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay/manifest.json) · [Overview](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/index.html) · [Fold5 chart](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/reads/fold5/reference-1/hk-100-b.svg) · [Tab S9 chart](https://github.com/dandelion-love/ggtts/blob/v1.0.10/benchmarks/releases/v1.0.10/timing-replay-replayed/reads/tabs9/reference-1/hk-100-b.svg)
 
 ## v1.0.9 (2026-12-12)
 
@@ -548,7 +548,7 @@ Every size is under its RTF bar, and no read paused for more than 0.8 s after fi
 
 **Known issue: the ggml decoder voice starts late and pauses.** That optional path runs slower than real time (RTF 2.7), so a live read of it waits 15 to 18 s for first audio and then stops for about 18 s mid-read. Its first audio also varies from run to run: the same code gave 15.2 s at rc `e080855d` and 17.9 s at rc `a6a27786`, a 2.7 s spread, against 15.0 s in v1.0.8. Buffering the whole read when the plan predicts RTF above 1 is [#1027](https://github.com/dandelion-love/ggtts/issues/1027). The default voices and decoder are not affected.
 
-**Reference results.** The live-read benchmark profile (`live-read-1`), run cold on a Galaxy Z Fold5 and a Galaxy Tab S9 from a fresh install, is attached to this release: [benchmark-fold5.json](https://github.com/dandelion-love/ggtts/releases/download/v1.0.9/benchmark-fold5.json), [benchmark-tabs9.json](https://github.com/dandelion-love/ggtts/releases/download/v1.0.9/benchmark-tabs9.json) and the details-view screenshots in [benchmark-screens.zip](https://github.com/dandelion-love/ggtts/releases/download/v1.0.9/benchmark-screens.zip) (also under `benchmarks/releases/v1.0.9/`). Median RTF by size, 15 to 240 characters: Fold5 1.09, 1.12, 0.85, 1.02, 0.62, 0.50, 0.71, 0.51; Tab S9 0.94, 0.95, 0.71, 0.85, 0.56, 0.45, 0.57, 0.46. No read on either device paused for more than 0.45 s after first audio.
+**Reference results.** The live-read benchmark profile (`live-read-1`), run cold on a Galaxy Z Fold5 and a Galaxy Tab S9 from a fresh install, is in the repository: [benchmark-fold5.json](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.9/benchmark-fold5.json), [benchmark-tabs9.json](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.9/benchmark-tabs9.json) and the details-view screenshots in [benchmark-screens.zip](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.0.9/benchmark-screens.zip). Median RTF by size, 15 to 240 characters: Fold5 1.09, 1.12, 0.85, 1.02, 0.62, 0.50, 0.71, 0.51; Tab S9 0.94, 0.95, 0.71, 0.85, 0.56, 0.45, 0.57, 0.46. No read on either device paused for more than 0.45 s after first audio.
 
 **Release gate.** CPU (fmt, clippy, build and test, from CI on `a6a27786`) and the Qwen GPU stage passed. Kitten's GPU stage is incomplete, as in earlier releases. Every device flow ran on a clean build of `a6a27786`, and the device stage is recorded as waived for one read: without the waiver it fails only on the ggml decoder voice's first audio, 17.9 s against the 15.2 s baseline (allowed +1.5 s). The code is identical to the baselined run at `e080855d`, which gave 15.2 s for the same read (a 2.7 s spread), and every default-path read passed. The allowance for that read is to be revisited with [#1027](https://github.com/dandelion-love/ggtts/issues/1027).
 

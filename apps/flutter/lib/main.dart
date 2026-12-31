@@ -1579,8 +1579,11 @@ class _NativePrepareCancellation implements PrepareCancellation {
 }
 
 class SharedModelMissing implements Exception {
-  const SharedModelMissing({this.hasFolder = false});
+  const SharedModelMissing({this.hasFolder = false, this.presentBytes = 0});
   final bool hasFolder;
+
+  /// The size of the model's files that are in the folder already.
+  final int presentBytes;
 }
 
 class _SharedFolderCancelled implements Exception {
@@ -1600,6 +1603,13 @@ class SharedModelUnavailable implements Exception {
 
   /// The other release of the same name, whose files did not open either.
   final String? alsoTried;
+
+  /// Android no longer lets the app open the folder, so nothing is known about
+  /// the files in it (#1485). `SharedFolderAccess.kt` names this error.
+  bool get accessLost => switch (cause) {
+    PlatformException(code: 'folder_access') => true,
+    _ => false,
+  };
   @override
   String toString() => 'Shared model files could not be opened: $cause';
 }
@@ -1912,6 +1922,8 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "Model preparation cleanup failed." => text.readerPrepareCleanupFailure,
   "The shared model files are unavailable. Choose another folder or download them again." =>
     text.readerSharedModelsUnavailable,
+  "Android needs your permission to open the model folder again." =>
+    text.readerFolderAccessLost,
   "This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings." =>
     text.readerPublishedModelsUnavailable,
   "The prepared voice could not be used. Choose another voice in model settings." =>
@@ -2210,6 +2222,9 @@ class _ReadPageState extends State<ReadPage>
   /// No model folder has been chosen yet, and the model has to be downloaded.
   bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
   SharedModelUnavailable? _unavailableSharedModel;
+
+  /// The size of the missing model's files that need no download.
+  int _presentBytes = 0;
   // The last preparation's download stopped partway; Resume downloads again.
   bool _interruptedDownload = false;
   String? _modelLocation;
@@ -4376,7 +4391,18 @@ class _ReadPageState extends State<ReadPage>
         );
       },
     );
-    if (done.needsDownload) throw const SharedModelMissing(hasFolder: true);
+    if (done.needsDownload) {
+      final missing = {
+        for (final file in done.inventory.missingFilesFor(tree, model))
+          file.role,
+      };
+      throw SharedModelMissing(
+        hasFolder: true,
+        presentBytes: model.files!
+            .where((file) => !file.optional && !missing.contains(file.role))
+            .fold(0, (sum, file) => sum + file.sizeBytes),
+      );
+    }
     if (done.storage == RoomCheck.skipped) {
       debugPrint('ggtts: free storage unknown; check before download skipped');
     }
@@ -4894,6 +4920,33 @@ class _ReadPageState extends State<ReadPage>
         : null;
   }
 
+  /// What downloading the missing files of [model] fetches.
+  int _missingBytes(PublishedModel model) {
+    final update = _updateBytes;
+    if (update != null) return update;
+    final all =
+        _deviceProfile?.installBytes(model) ?? _publishedInstallBytes(model);
+    return _presentBytes < all ? all - _presentBytes : all;
+  }
+
+  /// Asks to download the model just chosen in Settings, whose files are not
+  /// here (#1486). A no goes back to the older release where that is here.
+  Future<void> _offerChosenModel() async {
+    final model = _selectedPublishedModel;
+    if (model == null || !_missingCachedModel || _firstSharedDownload) return;
+    final yes = await confirmModelDownload(
+      context,
+      model: model,
+      bytes: _missingBytes(model),
+    );
+    if (!mounted) return;
+    if (yes) return _downloadModel();
+    if (_wanted == model.id && olderRelease(model, _catalog) != null) {
+      _wanted = null;
+      await _prepare(offline: true);
+    }
+  }
+
   /// The missing files' button, and Resume after an interrupted download.
   Future<void> _downloadModel() =>
       _updateInterrupted || _kept.containsKey(_wanted)
@@ -4927,6 +4980,7 @@ class _ReadPageState extends State<ReadPage>
       _missingSharedModel = false;
       _sharedFolderChosen = false;
       _unavailableSharedModel = null;
+      _presentBytes = 0;
       _interruptedDownload = false;
       _updateInterrupted = false;
       _codecRuntimeRefused = false;
@@ -5179,6 +5233,9 @@ class _ReadPageState extends State<ReadPage>
                 error is SharedModelMissing ||
                 (offline && isMissingCachedModel(error));
             _missingSharedModel = error is SharedModelMissing;
+            _presentBytes = error is SharedModelMissing
+                ? error.presentBytes
+                : 0;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
             _errorDetails = _missingCachedModel ? null : error.toString();
@@ -5187,6 +5244,8 @@ class _ReadPageState extends State<ReadPage>
             _schedulerRefused = isSchedulerRefusal(error);
             _error = _missingCachedModel
                 ? null
+                : error is SharedModelUnavailable && error.accessLost
+                ? 'Android needs your permission to open the model folder again.'
                 : error is SharedModelUnavailable
                 ? 'The shared model files are unavailable. Choose another folder or download them again.'
                 : error is ModelStorageTooSmall
@@ -5257,7 +5316,10 @@ class _ReadPageState extends State<ReadPage>
       if (folder != null) {
         var inventory = await store.load();
         final unavailable = _unavailableSharedModel;
-        if (unavailable != null && unavailable.tree == folder) {
+        // With the permission back, the documents noted there are the ones.
+        if (unavailable != null &&
+            unavailable.tree == folder &&
+            !unavailable.accessLost) {
           // A provider may have replaced a document under the same name.
           for (final model in [unavailable.model, ?unavailable.alsoTried]) {
             inventory = inventory.forget(folder, model);
@@ -9067,20 +9129,17 @@ class _ReadPageState extends State<ReadPage>
           if (mounted) setState(() => _busy = false);
         }
         if (!mounted) return;
-        // Chosen in place of the release it updates, it alone is meant. Chosen
-        // after another model, its name means what it does when the app starts:
-        // the older release, where the person has that one (#1428).
-        final replaced = _catalog
-            .where((model) => model.id == chosen?.id)
-            .firstOrNull
-            ?.updates
-            ?.id;
-        _wanted = chosen?.update == true || replaced == before?.id
-            ? chosen?.id
-            : null;
-        await (chosen?.update == true
-            ? _takeUpdate()
-            : _prepare(offline: true));
+        // A newer release chosen there is the one that is meant, whatever was
+        // in use before, and never the older one in its place (#1486).
+        _wanted = chosen?.id;
+        if (chosen?.update == true) {
+          await _takeUpdate();
+          return;
+        }
+        await _prepare(offline: true);
+        if (mounted && (chosen != null || before?.id != _namedRelease?.id)) {
+          await _offerChosenModel();
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -9169,12 +9228,7 @@ class _ReadPageState extends State<ReadPage>
         ? strings.readerPreparingModel
         : _missingCachedModel && _selectedPublishedModel != null
         ? strings.readerModelSize(
-            ((_updateBytes ??
-                        _deviceProfile?.installBytes(
-                          _selectedPublishedModel!,
-                        ) ??
-                        _publishedInstallBytes(_selectedPublishedModel!)) /
-                    1000000000)
+            (_missingBytes(_selectedPublishedModel!) / 1000000000)
                 .toStringAsFixed(2),
           )
         : _caps == null
@@ -10172,13 +10226,40 @@ class _ReadPageState extends State<ReadPage>
                                           key: const Key('download_why'),
                                         ),
                                       ),
+                                    if (_unavailableSharedModel?.accessLost ??
+                                        false)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: 4,
+                                          bottom: 8,
+                                        ),
+                                        child: Text(
+                                          strings.readerFolderAccessWhy,
+                                          key: const Key('folder_access_why'),
+                                        ),
+                                      ),
                                     Wrap(
                                       spacing: 8,
                                       runSpacing: 8,
                                       children: [
                                         // Nothing here yet: the download leads,
                                         // and the folder follows it.
-                                        if (!_firstSharedDownload &&
+                                        // Only a permission is missing: asking
+                                        // for it is the one thing that helps.
+                                        if (_unavailableSharedModel
+                                                ?.accessLost ??
+                                            false)
+                                          FilledButton.icon(
+                                            key: const Key('allow_folder'),
+                                            onPressed: _busy
+                                                ? null
+                                                : _changeSharedFolder,
+                                            icon: const Icon(Icons.folder_open),
+                                            label: Text(
+                                              strings.readerAllowFolder,
+                                            ),
+                                          )
+                                        else if (!_firstSharedDownload &&
                                             (_missingSharedModel ||
                                                 _unavailableSharedModel !=
                                                     null))
@@ -10191,7 +10272,9 @@ class _ReadPageState extends State<ReadPage>
                                               strings.readerChangeFolder,
                                             ),
                                           ),
-                                        if (_unavailableSharedModel != null)
+                                        if (_unavailableSharedModel != null &&
+                                            !_unavailableSharedModel!
+                                                .accessLost)
                                           OutlinedButton(
                                             onPressed: _busy
                                                 ? null
@@ -10223,7 +10306,11 @@ class _ReadPageState extends State<ReadPage>
                                               strings.readerResumeDownload,
                                             ),
                                           )
-                                        else if (_caps == null && !_preparing)
+                                        else if (_caps == null &&
+                                            !_preparing &&
+                                            !(_unavailableSharedModel
+                                                    ?.accessLost ??
+                                                false))
                                           FilledButton(
                                             onPressed: _busy
                                                 ? null

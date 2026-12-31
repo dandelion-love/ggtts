@@ -22,15 +22,37 @@
       }
     },
     {
+      "id": "versions",
+      "label": "Choose another version or size",
+      "example": "versions",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/settings_page_test.dart",
+        "anchor": "one card holds every version and size, and looking at them downloads nothing ($locale)"
+      },
+      "limit": "English and Traditional Chinese widget tests with stand-in files."
+    },
+    {
+      "id": "ask",
+      "label": "Be asked before a download",
+      "example": "ask",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/test/model_update_test.dart",
+        "anchor": "testWidgets('that read with another model is asked before the newer one '"
+      },
+      "limit": "App test with stand-in Android channels and small files. No real download or phone."
+    },
+    {
       "id": "offer",
       "label": "See that a newer version is available",
       "example": "offer",
       "evidence": {
         "kind": "dart",
         "path": "apps/flutter/test/settings_page_test.dart",
-        "anchor": "inspect both editions without switching or downloading ($locale)"
+        "anchor": "is offered with the size of what it downloads"
       },
-      "limit": "English and Traditional Chinese widget tests with two model versions and small stand-in files."
+      "limit": "Widget test with two releases and injected sizes."
     },
     {
       "id": "update",
@@ -125,6 +147,17 @@
       "limit": "Recorded Windows inference for one model and short passage."
     },
     {
+      "id": "allow",
+      "label": "Allow the model folder again",
+      "example": "allow",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/shared_model_recovery_ui_test.dart",
+        "anchor": "a lost folder permission is asked for again"
+      },
+      "limit": "Injected storage. The emulator walk repeats it with a reinstalled app and restored files."
+    },
+    {
       "id": "recover",
       "label": "Recover the previous selection",
       "example": "recover",
@@ -148,6 +181,31 @@
     }
   ],
   "edges": [
+    [
+      "catalog",
+      "Open Version and size",
+      "versions"
+    ],
+    [
+      "versions",
+      "Save selection",
+      "ask"
+    ],
+    [
+      "catalog",
+      "Files missing",
+      "ask"
+    ],
+    [
+      "ask",
+      "Download",
+      "verify"
+    ],
+    [
+      "ask",
+      "Not now",
+      "ready"
+    ],
     [
       "catalog",
       "The model has a newer version",
@@ -262,6 +320,16 @@
       "manual",
       "Correct rejected input",
       "catalog"
+    ],
+    [
+      "ready",
+      "App reinstalled",
+      "allow"
+    ],
+    [
+      "allow",
+      "Same folder allowed",
+      "ready"
     ]
   ]
 }

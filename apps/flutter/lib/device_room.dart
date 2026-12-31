@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import 'app_strings.dart';
 import 'l10n/app_localizations.dart';
+import 'model_catalog.dart';
+import 'model_labels.dart';
 
 /// What the device says is free: storage in a shared model folder, and
 /// memory. Each answer is null where the platform cannot say (no handler, a
@@ -124,6 +126,39 @@ Future<bool> confirmLowMemory(
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             child: Text(text.readerLowMemoryContinue),
+          ),
+        ],
+      );
+    },
+  );
+  return go ?? false;
+}
+
+/// Asks before [bytes] of [model] are downloaded.
+Future<bool> confirmModelDownload(
+  BuildContext context, {
+  required PublishedModel model,
+  required int bytes,
+}) async {
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      final text = appStrings(context);
+      return AlertDialog(
+        key: const Key('confirm_model_download'),
+        title: Text(text.readerChosenModelTitle(model.displayTitle(text))),
+        content: Text(
+          text.readerChosenModelBody((bytes / 1000000000).toStringAsFixed(2)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(text.readerNotNow),
+          ),
+          FilledButton(
+            key: const Key('confirm_model_download_button'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(text.readerDownload),
           ),
         ],
       );

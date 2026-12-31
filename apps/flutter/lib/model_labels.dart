@@ -38,6 +38,10 @@ extension ModelLabels on PublishedModel {
     return [name, variant].join(stacked ? '\n' : ' · ');
   }
 
+  /// The model without its version and size, which the picker offers apart.
+  String displayFamily(AppLocalizations strings) =>
+      edition?.family ?? displayTitle(strings);
+
   String displayDetails(AppLocalizations strings) {
     if (edition == null) {
       final text = strings.catalogText(id);

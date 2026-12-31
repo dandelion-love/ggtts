@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/main/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).
+
 ## v1.1.7 (2026-12-31)
 
 **ggtts on Apple Silicon Macs.** This release adds a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: in four test runs, GitHub's shared 3-core Mac took 2.7 to 4.2 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/v1.1.7/docs/bindings/c.md#open-a-download-on-a-mac).

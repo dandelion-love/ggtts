@@ -52,7 +52,7 @@ ggtts-render --models
 ggtts-render --text "我哋聽日一齊去海邊睇日落。" --out sunset.flac
 ```
 
-The default desktop render uses `hk-cantonese-1.7b` and speaker `hk_voice_343`. The first run downloads about 1.59 GB and checks the files against their pinned hashes. Use `--offline` to require cached files. See [terminal rendering](docs/journeys/terminal.md), [options](docs/options.md) and [existing audio measurements](docs/journeys/measure.md).
+The default desktop render uses `hk-cantonese-1.7b` and speaker `hk_voice_343`. The first run downloads about 1.59 GB and checks the files against their pinned hashes. Use `--offline` to require cached files. See [terminal rendering](docs/journeys/terminal.md), [options](docs/options.md) and [existing audio measurements](docs/journeys/measure.md). To measure your computer, run `ggtts-render --benchmark`, and [share the result](docs/share-a-benchmark.md) if you like.
 
 ## 繁體中文
 

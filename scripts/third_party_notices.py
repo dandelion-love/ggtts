@@ -49,7 +49,7 @@ SHIPPED_LIBRARIES = ("ggtts_ffi",)
 FEATURE_SETS = ((), ("ggtts-cli/ggml", "ggtts-ffi/ggml"), ("ggtts-cli/bindgen", "ggtts-ffi/ggml"),
                 ("ggtts-cli/cuda",))
 # The targets archives are released for. A dependency that no released target compiles is not linked.
-TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
+TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin")
 # The Android library (scripts/android_build.sh app packs it into the AAR, with this list): ggtts-ffi's cdylib with
 # the engines and the JNI entry points, for arm64 Android.
 ANDROID_NOTICES = ROOT / "licenses" / "android-crates.txt"

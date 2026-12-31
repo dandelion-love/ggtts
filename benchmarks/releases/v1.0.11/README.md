@@ -82,7 +82,7 @@ The verifier regenerates and checks the offline reports without a phone or model
 
 ## Release timings
 
-Published December 17, 2026 UTC. The table comes from the promotion gate receipt and the attested release timing asset. [Promotion gate receipt](https://github.com/dandelion-love/ggtts/issues/1057/artifacts/3) and [published timing JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.11/release-timings.json).
+Published December 17, 2026 UTC. The table comes from the promotion gate receipt and the attested release timing asset. [Promotion gate receipt](https://github.com/dandelion-love/ggtts/issues/1057/artifacts/3) and [published timing JSON](release-timings.json).
 
 The device gate passed all 12 functional flows. The maintainer waived two Fold5 speed comparisons for this release. [Promotion gate receipt](https://github.com/dandelion-love/ggtts/issues/1057/artifacts/3).
 

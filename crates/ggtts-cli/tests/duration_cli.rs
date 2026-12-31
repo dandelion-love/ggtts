@@ -262,3 +262,14 @@ fn explicit_duration_shares_fresh_report_dir_spelled_absolute() {
 fn explicit_duration_shares_fresh_report_dir_spelled_with_dot_dot() {
     shared_fresh_report_dir("dot-dot", &|_| PathBuf::from("e.report/../e.report/duration.json"));
 }
+
+/// The working directory may be reached through a symlink, as macOS's temporary directory always is.
+#[cfg(unix)]
+#[test]
+fn explicit_duration_shares_fresh_report_dir_spelled_through_a_symlink() {
+    shared_fresh_report_dir("symlink", &|dir| {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(dir, &link).unwrap();
+        link.join("e.report/duration.json")
+    });
+}

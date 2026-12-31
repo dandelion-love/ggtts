@@ -91,8 +91,7 @@ RTF and first audio, then every read. **Copy report** copies the `ggtts-live-ben
 `benchmarks/` beside the passage benchmark's and listed under **Previous reports**.
 
 To compare a phone with the reference phones, run the profile and set its details view beside the release's
-reference results: `benchmarks/releases/<version>/` in this repository, and the same files attached to the GitHub
-release.
+reference results in `benchmarks/releases/<version>/` in this repository.
 
 `device_flows.py --flows live-benchmark` runs the profile on a connected phone as an opt-in flow, outside the release
 gate. It writes the report to `live-benchmark.json` and the details view, a page at a time, to `live-details-N.png`.

@@ -41,7 +41,7 @@ one on every change that could break it, so the examples match the code.
 | | C | Kotlin / Android | Python |
 |---|---|---|---|
 | [Release packages](https://github.com/dandelion-love/ggtts/releases/latest) | Desktop archive with `lib/` and `include/ggtts.h` | Android arm64 AAR with the Kotlin class and JNI libraries | Platform wheel |
-| Platforms of the released files | Linux x86-64 (glibc 2.35+), Windows x86-64 | Android arm64-v8a. Build JNI locally for desktop JVM tests. | Linux x86-64 (`manylinux_2_35`), Windows x86-64 (`win_amd64`) |
+| Platforms of the released files | Linux x86-64 (glibc 2.35+), Windows x86-64, macOS 14+ arm64 | Android arm64-v8a. Build JNI locally for desktop JVM tests. | Linux x86-64 (`manylinux_2_35`), Windows x86-64 (`win_amd64`), macOS arm64 (`macosx_14_0_arm64`) |
 | Load | `ggtts_load_with(...)` | `Ggtts.load(...)` | `ggtts.load(...)` |
 | Engines | `qwen3-tts`, `kitten-tts-2`, `voxcpm`, `fake` subject to build features | the same | the same |
 | No model given (Qwen3-TTS) | The default model | The default model | The default model |

@@ -1,0 +1,36 @@
+{
+  "schema": "ggtts-release-timings/1",
+  "tag": "v1.1.4",
+  "commit": "e7f733ade9b4f749befad9c312defc182de2accc",
+  "run": "https://github.com/dandelion-love/ggtts/actions/runs/51870719331",
+  "stages": {
+    "promotion": {
+      "started": "2026-12-25T16:12:56Z",
+      "finished": "2026-12-26T00:26:26Z",
+      "source": "git",
+      "pr": 1438,
+      "commit": "e7f733ade9b4f749befad9c312defc182de2accc"
+    },
+    "changelog": {
+      "started": "2026-12-25T11:59:08Z",
+      "finished": "2026-12-25T12:41:19Z",
+      "source": "git",
+      "pr": 1437,
+      "commit": "552ecc9f8c1e47d40757eab51aab7a4f42ce44df"
+    },
+    "release_build": {
+      "started": "2026-12-26T00:26:47Z",
+      "finished": "2026-12-26T01:17:16Z",
+      "source": "release workflow"
+    },
+    "asset_upload": {
+      "started": "2026-12-26T01:17:41Z",
+      "finished": "2026-12-26T01:18:01Z",
+      "source": "release workflow"
+    }
+  },
+  "notes": [
+    "Times are UTC. The device and CUDA gates are recorded in the promotion's rc-gate.json, not here: render both files together (scripts/release_timings.py render rc-gate.json release-timings.json).",
+    "release_build runs from the tag's push to the start of the publish job, so it includes the smoke jobs; asset_upload is scripts/publish_release.sh. This file's own attestation and upload come after it."
+  ]
+}

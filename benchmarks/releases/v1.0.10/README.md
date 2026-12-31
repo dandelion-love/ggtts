@@ -7,7 +7,7 @@
 | [Galaxy Z Fold5](timing-replay-replayed/reads/fold5/reference-1/hk-100-b.svg) | 8,029 ms | 854 ms | 760 ms | [JSON](timing-replay-replayed/reads/fold5/reference-1/hk-100-b.json) |
 | [Galaxy Tab S9](timing-replay-replayed/reads/tabs9/reference-1/hk-100-b.svg) | 6,305 ms | 229 ms | 167 ms | [JSON](timing-replay-replayed/reads/tabs9/reference-1/hk-100-b.json) |
 
-Download [timing-replay.zip](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/timing-replay.zip), extract it, then open `timing-replay-replayed/index.html`. Select the device and fixture. Choose a piece to highlight its planned words. The blue tick marks when the piece was needed. The dot marks its arrival. The table reports exact values. A gap in this model estimates starvation at the delivery boundary. Speaker presentation remains unknown.
+Download [timing-replay.zip](timing-replay.zip), extract it, then open `timing-replay-replayed/index.html`. Select the device and fixture. Choose a piece to highlight its planned words. The blue tick marks when the piece was needed. The dot marks its arrival. The table reports exact values. A gap in this model estimates starvation at the delivery boundary. Speaker presentation remains unknown.
 
 **Decision.** Keep the shipped scheduling policy. [Six controlled runs](policy-comparison.md) found that earlier starts also introduced waits over 800 ms on both devices. Inspect the [paired measurements](policy-measurements.json) and [tracing overhead](trace-overhead.md).
 
@@ -124,9 +124,9 @@ These measurements describe timing and delivery metadata only. They do not estab
 
 ## Replay and files
 
-[timing replay overview](timing-replay-replayed/index.html) · [device summary](timing-replay-replayed/device-summary.json) · [outlier index](timing-replay-replayed/outlier-index.json) · [bundle manifest](timing-replay/manifest.json) · [bundle download](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/timing-replay.zip)
+[timing replay overview](timing-replay-replayed/index.html) · [device summary](timing-replay-replayed/device-summary.json) · [outlier index](timing-replay-replayed/outlier-index.json) · [bundle manifest](timing-replay/manifest.json) · [bundle download](timing-replay.zip)
 
-[Fold5 benchmark JSON](benchmark-fold5.json) · [Tab S9 benchmark JSON](benchmark-tabs9.json) · [all benchmark screenshots](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/benchmark-screens.zip)
+[Fold5 benchmark JSON](benchmark-fold5.json) · [Tab S9 benchmark JSON](benchmark-tabs9.json) · [all benchmark screenshots](benchmark-screens.zip)
 
 The timing replay bundle is text-free and hash-pinned. Its ZIP contains the Dart reducer, replay command, verifier, bundle, replayed pages, README and SHA-256 inventory. To verify offline, install Dart and Python 3, extract `timing-replay.zip`, then run one command from the extracted directory.
 
@@ -151,6 +151,6 @@ Total: 33:39:33 from the first recorded start to the last recorded end. The six 
 
 ## Artifacts and context
 
-[repository release overview](https://github.com/dandelion-love/ggtts/tree/v1.0.10/benchmarks/releases/v1.0.10) · [promotion #1054](https://github.com/dandelion-love/ggtts/pull/1054) · [#1035 gate receipt, artifact 14](https://github.com/dandelion-love/ggtts/issues/1035/artifacts/14) · [published release timings JSON](https://github.com/dandelion-love/ggtts/releases/download/v1.0.10/release-timings.json)
+[repository release overview](https://github.com/dandelion-love/ggtts/tree/v1.0.10/benchmarks/releases/v1.0.10) · [promotion #1054](https://github.com/dandelion-love/ggtts/pull/1054) · [#1035 gate receipt, artifact 14](https://github.com/dandelion-love/ggtts/issues/1035/artifacts/14) · [published release timings JSON](release-timings.json)
 
 Promotion completed with all 11 Fold5 functional flows passed. The maintainer waived the speed comparison only. Fresh-install RTF rose from 1.09 to 1.29. First handoff with the alternate voice took 21.0 s versus 15.2 s. For 30 characters, median RTF rose from 0.93 to 1.12 and median handoff from 8.3 to 10.0 s. The waiver does not change those measured results or the benchmark claims above. Release downloads were verified, and offline replay regenerated 147 outputs.

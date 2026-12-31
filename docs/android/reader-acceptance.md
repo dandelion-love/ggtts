@@ -34,7 +34,7 @@ The two historical digests are `5027de746a1b7c074dd1ef72719e8601734b0b2b7057bf9b
 
 ## Time budget
 
-The [release timings](https://github.com/dandelion-love/ggtts/releases/download/v1.0.13/release-timings.json) span 2h19m05s. The 10m13s host CUDA gate overlapped promotion. Adding it to elapsed time would double-count it.
+The [release timings](../../benchmarks/releases/v1.0.13/release-timings.json) span 2h19m05s. The 10m13s host CUDA gate overlapped promotion. Adding it to elapsed time would double-count it.
 
 | Stage | Elapsed | What controlled the finish |
 | --- | ---: | --- |

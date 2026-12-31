@@ -135,7 +135,7 @@ render() {
     trap 'rm -rf "$work"' RETURN
     local start=$SECONDS
     set +e
-    (cd "$work" && "$exe" --text "$LINE" --speaker "$SPEAKER" --device cpu --seed 20260905 "${offline[@]}" \
+    (cd "$work" && "$exe" --text "$LINE" --speaker "$SPEAKER" --device cpu --seed 20260905 ${offline[@]+"${offline[@]}"} \
         --out line.flac) > "$work/out.txt" 2> "$work/err.txt"
     code=$?
     set -e
@@ -167,7 +167,7 @@ render() {
         say "line.flac not decoded by ggtts-measure here (no python3 or no ggtts-measure); its STREAMINFO was read"
     fi
     set +e
-    (cd "$work" && "$exe" --text "$LINE" --speaker no_such_speaker --device cpu "${offline[@]}" --out refused.flac) \
+    (cd "$work" && "$exe" --text "$LINE" --speaker no_such_speaker --device cpu ${offline[@]+"${offline[@]}"} --out refused.flac) \
         > "$work/out.txt" 2> "$work/refused.txt"
     code=$?
     set -e

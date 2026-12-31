@@ -13,7 +13,7 @@ ggtts is not on PyPI. Each release from the first after v0.1.0-rc.10 ships its w
 |---|---|
 | `ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl` | Linux x86-64 with glibc 2.35 or newer (Ubuntu 22.04 or later) |
 | `ggtts-<version>-cp39-abi3-win_amd64.whl` | Windows x86-64 |
-| `ggtts-<version>-cp39-abi3-macosx_14_0_arm64.whl` | Apple Silicon Macs with macOS 14 or newer |
+| `ggtts-<version>-cp39-abi3-macosx_14_0_arm64.whl` | Apple Silicon Macs with macOS 14 or newer (tested on macOS 15) |
 
 One wheel serves every Python from 3.9. numpy is optional. Check a wheel, then install it:
 

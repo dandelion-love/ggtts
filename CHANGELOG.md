@@ -11,7 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**ggtts on Apple Silicon Macs.** Each release now has a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: GitHub's shared 3-core Mac took about 4 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/main/docs/bindings/c.md#open-a-download-on-a-mac).
+**ggtts on Apple Silicon Macs.** Each release now has a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: GitHub's shared 3-core Mac took about 4 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/main/docs/bindings/c.md#open-a-download-on-a-mac).
 
 ## v1.1.6 (2026-12-31)
 

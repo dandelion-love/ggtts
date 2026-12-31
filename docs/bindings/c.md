@@ -122,10 +122,11 @@ ggtts-cli/bindgen,ggtts-ffi/ggml`.
 ### Open a download on a Mac
 
 The macOS files are not signed with an Apple developer certificate or notarized, so macOS blocks them after a browser
-download. Check the archive first, then remove the mark that the browser put on it, before or after you unpack it:
+download. Check the archive first, then unpack it and remove the mark that the browser put on it:
 
 ```sh
 gh attestation verify ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>.tar.gz -R dandelion-love/ggtts
+tar xzf ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>.tar.gz
 xattr -dr com.apple.quarantine ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>
 ```
 

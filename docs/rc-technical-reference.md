@@ -196,7 +196,7 @@ an x86-64 CPU with AVX2, FMA, F16C and BMI2 (AVX-512 is not needed).
 | Linux, NVIDIA GPU of compute capability 8.6 or 8.9 (RTX 30xx, RTX 40xx) | `x86_64-linux-cuda` (`.tar.gz`) | `cuda`, or `cpu` | glibc 2.35 or newer (Ubuntu 22.04 or later), libgomp, **the NVIDIA driver and the CUDA 12.6 runtime and cuBLAS libraries**, findable by the dynamic loader. The libraries are not in the archive, and the binaries need them to start **even with `--device cpu`**. |
 | Linux, any other machine (no NVIDIA GPU, another GPU, or no CUDA runtime installed) | `x86_64-linux-cpu` (`.tar.gz`) | `cpu` | glibc 2.35 or newer (Ubuntu 22.04 or later), libgomp. No driver or CUDA. |
 | Windows | `x86_64-windows-cpu` (`.zip`) | `cpu` | No GPU or CUDA: no CUDA archive is released for Windows. |
-| Mac with Apple Silicon | `aarch64-macos-cpu` (`.tar.gz`) | `cpu` | macOS 14 or newer. It does not use the Mac's GPU. The files are not notarized: [open a download on a Mac](bindings/c.md#open-a-download-on-a-mac). |
+| Mac with Apple Silicon | `aarch64-macos-cpu` (`.tar.gz`) | `cpu` | macOS 14 or newer (tested on macOS 15). It does not use the Mac's GPU. The files are not notarized: [open a download on a Mac](bindings/c.md#open-a-download-on-a-mac). |
 
 Both Linux archives link glibc, libstdc++, libgcc_s and libgomp dynamically (see [Building](#building)). A minimal
 system (a slim container image, for one) may lack libgomp: install the `libgomp1` package (`apt-get install libgomp1`

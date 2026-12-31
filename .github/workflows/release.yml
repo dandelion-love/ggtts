@@ -41,7 +41,7 @@ jobs:
             archive: zip
             # the committed bindings are for x86_64 Linux only, so Windows generates its own
             features: ggtts-cli/bindgen,ggtts-ffi/ggml
-          # macOS arm64, CPU only. MACOSX_DEPLOYMENT_TARGET below is the oldest macOS it runs on, and
+          # macOS arm64, CPU only. MACOSX_DEPLOYMENT_TARGET above is the oldest macOS it runs on, and
           # scripts/check_macho.py refuses a packed file that needs a newer one.
           - os: macos-15
             target: aarch64-macos

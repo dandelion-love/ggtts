@@ -62,9 +62,10 @@ PROBES = {
 MACHINE_KEYS = ("gpu", "driver", "cuda_home", "cuda_toolkit", "rustflags", "cargo_encoded_rustflags")
 ENV_PATHS_ONLY = ("QWEN3_TTS_CPP", "QWEN3_TTS_BUILD")  # recorded by commit and library hash instead (below)
 
-# CI jobs that run what the gate's CPU stage runs (ci.yml): fmt and clippy, then build and test on both CPU hosts.
+# CI jobs that run what the gate's CPU stage runs (ci.yml): fmt and clippy, then build and test on the three CPU hosts.
 # None is selected by scripts/select_specialized_ci.py, so a skipped one is never "not required": it is not a pass.
-REQUIRED_CI_CHECKS = ("check (fmt, clippy)", "build-test (ubuntu-latest, CPU)", "build-test (windows-latest, CPU)")
+REQUIRED_CI_CHECKS = ("check (fmt, clippy)", "build-test (ubuntu-latest, CPU)", "build-test (windows-latest, CPU)",
+                      "build-test (macos-15, CPU)")
 CI_APP = "github-actions"
 
 # Python packages the instrument proof needs, by requirements file: a missing one turns a required instrument into

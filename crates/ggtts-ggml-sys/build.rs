@@ -21,6 +21,10 @@
 //! Android (`*-linux-android`, built with cargo-ndk): ggml links the NDK's libc++ (`c++_shared`), not libstdc++,
 //! and is built without OpenMP, which the NDK does not ship as `gomp`; ggml then uses its own thread pool.
 //!
+//! macOS (`*-apple-darwin`): ggml's own defaults there add its Metal and BLAS backends and link Accelerate, and pick up
+//! a Homebrew OpenMP when the build host has one. This crate links the CPU backend alone, so all four are off; ggml
+//! uses its own thread pool. Set `MACOSX_DEPLOYMENT_TARGET` for the oldest macOS the build runs on.
+//!
 //! **CPU variants (arm64 Android).** One phone CPU has dot product and int8 matrix instructions, the next has
 //! neither, and code compiled for the first crashes on the second. So `aarch64-linux-android` builds ggml as shared
 //! libraries with its CPU backend in every Android variant ggml defines (`GGML_BACKEND_DL`,
@@ -116,6 +120,12 @@ mod with_ggml {
         }
         if target.contains("android") {
             cfg.define("GGML_OPENMP", "OFF");
+        }
+        if target.contains("apple") {
+            println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+            for opt in ["GGML_METAL", "GGML_BLAS", "GGML_ACCELERATE", "GGML_OPENMP"] {
+                cfg.define(opt, "OFF");
+            }
         }
         if target.contains("msvc") {
             // The cmake crate sets CMAKE_<LANG>_FLAGS_RELEASE to its own flags (" -W0" here), which replaces CMake's

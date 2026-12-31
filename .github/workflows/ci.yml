@@ -18,6 +18,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
+  # As release.yml: the oldest macOS the macOS archive and wheel run on. Only a macOS build reads it.
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
 
 jobs:
   check:
@@ -131,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -141,7 +143,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo build --workspace --locked
       - name: Test (the pipeline cases print their summary)
-        run: cargo test --workspace --locked -- --nocapture
+        run: cargo test --workspace --locked --no-fail-fast -- --nocapture
       - run: cargo run --locked -p ggtts-cli --bin ggtts-render -- --version
 
   ggml:
@@ -704,6 +706,8 @@ jobs:
         run: python3 scripts/android_on_device/test_voxcpm_timing.py
       - name: cuda-compile is release.yml's cuda-build, line for line
         run: python3 scripts/select_specialized_ci.py --check-cuda-drift
+      - name: Test the macOS file check (a Homebrew library, a newer macOS and a build path are refused)
+        run: python3 scripts/test_check_macho.py
       - name: Test the glibc floor check (a planted Ubuntu 24.04 binary is refused, and nothing read is never a pass)
         run: python3 scripts/test_check_glibc_floor.py
       - name: Test the release version check (a wrong tag or commit, an unknown commit and a missing binary are refused)
@@ -1090,6 +1094,10 @@ jobs:
           - os: windows-latest
             target: x86_64-windows
             features: ggtts-cli/bindgen,ggtts-ffi/ggml
+          # macOS arm64, CPU only.
+          - os: macos-15
+            target: aarch64-macos
+            features: ggtts-cli/bindgen,ggtts-ffi/ggml
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -1137,7 +1145,7 @@ jobs:
       - run: git submodule update --init crates/ggtts-ggml-sys/ggml
       - name: Build ggtts-render and the Kitten tools exactly as release.yml does
         env:
-          LIBCLANG_PATH: ${{ runner.os == 'Windows' && 'C:\Program Files\LLVM\bin' || '' }}
+          LIBCLANG_PATH: ${{ runner.os == 'Windows' && 'C:\Program Files\LLVM\bin' || runner.os == 'macOS' && '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib' || '' }}
           GGML_PORTABLE: "1"
         run: cargo build --release --locked -p ggtts-cli -p ggtts-kitten -p ggtts-ffi --features "${{ matrix.features }}"
       - name: Verify the CPU build does not target the build host
@@ -1151,6 +1159,10 @@ jobs:
           grep -qx 'GGML_AVX512_VNNI:BOOL=OFF' "$cache"
           grep -qx 'GGML_AVX512_BF16:BOOL=OFF' "$cache"
           grep -qx 'GGML_AVX_VNNI:BOOL=OFF' "$cache"
+          if [ "$RUNNER_OS" = macOS ]; then
+            # The archive says it is a CPU build: none of ggml's macOS defaults may slip into it.
+            for opt in METAL BLAS ACCELERATE OPENMP; do grep -qx "GGML_$opt:BOOL=OFF" "$cache"; done
+          fi
       - name: Pack and smoke as release.yml does (the Kitten tools run --help from it, a C program renders on its library; a planted missing tool is red)
         env:
           EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -1165,6 +1177,19 @@ jobs:
           printf '{"ggtts": "%s", "ggtts_commit": "%s", "binaries": %s, "libraries": %s}\n' "$tag" "$GITHUB_SHA" \
             "$list" "$libs" > dist/release-ci/BUILDINFO.json
           scripts/package_and_smoke.sh smoke dist/release-ci "$tag"
+          if [ "$RUNNER_OS" = macOS ]; then
+            # Planted: a packed program that needs a library only the build host has is refused, naming it.
+            rm -rf dist/planted-macho; cp -r dist/release-ci dist/planted-macho
+            echo 'int planted(void) { return 0; }' > planted.c
+            echo 'int planted(void); int main(void) { return planted(); }' > planted-main.c
+            cc -dynamiclib -install_name /opt/planted/libplanted.dylib planted.c -o libplanted.dylib
+            cc planted-main.c libplanted.dylib -o dist/planted-macho/planted
+            if python3 scripts/check_macho.py --packed dist/planted-macho 2> macho.err; then
+              echo "::error::the macOS file check passed a program that needs a library of the build host"; exit 1
+            fi
+            cat macho.err
+            grep -F "planted needs /opt/planted/libplanted.dylib" macho.err
+          fi
           for b in ggtts-kitten-convert ggtts-kitten; do
             rm -rf dist/planted-kitten
             cp -r dist/release-ci dist/planted-kitten
@@ -1275,6 +1300,10 @@ jobs:
             python: "3.13"
             engines: bindgen
             libclang: C:\Program Files\LLVM\bin
+          - os: macos-15
+            python: "3.9"
+            engines: bindgen
+            libclang: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:

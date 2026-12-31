@@ -17,8 +17,9 @@
 # bundled libgomp's copyright file and the GPL-3 text it refers to, from the build host's libgomp1 package.
 #
 # `check` refuses a wheel whose name is not ggtts-<version>-cp39-abi3-<platform>.whl for TAG's version (the platform
-# manylinux_2_35_x86_64 or win_amd64), that lacks the package, the native module or a notice, or (Linux) that has an
-# ELF file needing more than Ubuntu 22.04's runtime (scripts/check_glibc_floor.py on every ELF in the wheel).
+# manylinux_2_35_x86_64, win_amd64 or macosx_14_0_arm64), that lacks the package, the native module or a notice, or (Linux) that has an
+# ELF file needing more than Ubuntu 22.04's runtime (scripts/check_glibc_floor.py on every ELF in the wheel), or (macOS)
+# a file scripts/check_macho.py refuses.
 #
 # `smoke` creates a venv with PYTHON (default python3, or python), installs WHEEL alone (no index, no numpy), and
 # passes when ggtts.VERSION is TAG, ggtts.ENGINES is exactly the four shipped engines (including both scripted
@@ -91,7 +92,7 @@ build() {
     is_linux && compat=(--compatibility manylinux_2_35)
     say "building the ggtts $version wheel with python,pyo3/extension-module,$engines"
     (cd "$crate" && GGTTS_RELEASE_VERSION=$tag GGML_PORTABLE=1 "$py" -m maturin build --release --locked \
-        --features "python,pyo3/extension-module,$engines" "${compat[@]}" --out "$out")
+        --features "python,pyo3/extension-module,$engines" ${compat[@]+"${compat[@]}"} --out "$out")
     ls -l "$out" >&2
 }
 
@@ -105,10 +106,10 @@ import re, sys, zipfile
 from pathlib import PurePosixPath
 wheel, version = sys.argv[1], sys.argv[2]
 name = PurePosixPath(wheel.replace("\\", "/")).name
-m = re.fullmatch(r"ggtts-([^-]+)-cp39-abi3-(manylinux_2_35_x86_64|win_amd64)\.whl", name)
+m = re.fullmatch(r"ggtts-([^-]+)-cp39-abi3-(manylinux_2_35_x86_64|win_amd64|macosx_14_0_arm64)\.whl", name)
 problems = []
 if not m:
-    problems.append(f"{name} is not ggtts-<version>-cp39-abi3-(manylinux_2_35_x86_64|win_amd64).whl")
+    problems.append(f"{name} is not ggtts-<version>-cp39-abi3-(manylinux_2_35_x86_64|win_amd64|macosx_14_0_arm64).whl")
 elif m.group(1) != version:
     problems.append(f"{name} has version {m.group(1)}; the tag's is {version}")
 files = set(zipfile.ZipFile(wheel).namelist())
@@ -139,6 +140,11 @@ PY
         done < <(find "$work" -type f)
         [ "${#elves[@]}" -ge 2 ] || die "expected the native module and the bundled libgomp as ELF files, found ${#elves[@]}"
         "$py" "$root/scripts/check_glibc_floor.py" "${elves[@]}" || die "an ELF file in the wheel needs more than Ubuntu 22.04's runtime"
+        rm -rf "$work"
+    elif [[ "$wheel" == *macosx* ]]; then
+        work=$(mktemp -d)
+        "$py" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$wheel" "$work"
+        "$py" "$root/scripts/check_macho.py" --packed "$work" || die "a file in the wheel would not load on a user's Mac"
         rm -rf "$work"
     fi
     say "ok: $(basename "$wheel") is the ggtts $version release wheel, with its notices"

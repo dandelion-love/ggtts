@@ -38,7 +38,7 @@
 #
 # The C library. `pack` also copies the ggtts-ffi library built beside BINARY into lib/ (libggtts_ffi.so on Linux;
 # ggtts_ffi.dll and its MSVC import library ggtts_ffi.dll.lib on Windows) and crates/ggtts-ffi/include/ggtts.h into
-# include/, and refuses when the library is missing (build it with `-p ggtts-ffi`). `libraries DIR` prints the files
+# include/ (libggtts_ffi.dylib on macOS), and refuses when the library is missing (build it with `-p ggtts-ffi`). `libraries DIR` prints the files
 # it put in lib/, for BUILDINFO's "libraries", which scripts/check_glibc_floor.py reads. `smoke` compiles
 # scripts/ffi_smoke.c against the packed include/ggtts.h and lib/ (cc, gcc or clang; GGTTS_CC overrides; on Windows
 # LLVM's clang, which links the import library), runs it with only the packed library on the loader's path, and passes
@@ -46,7 +46,8 @@
 # loads through ggtts_load_with and renders through ggtts_render. A missing header, library or import library fails
 # with "no <path> in", naming it; no C compiler fails too, since a skipped smoke is not a pass. On Windows it then runs
 # scripts/check_pe_imports.py --packed, which refuses an .exe or .dll that needs a DLL neither Windows, the Visual
-# C++ runtime nor the archive provides.
+# C++ runtime nor the archive provides. On macOS it runs scripts/check_macho.py --packed, which refuses a packed binary
+# or library that needs a library macOS does not ship, or a newer macOS than the release's floor.
 set -euo pipefail
 
 say() { echo "package_and_smoke: $*" >&2; }
@@ -59,7 +60,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 ffi_files() {
     case "$1" in
         .exe) echo "ggtts_ffi.dll ggtts_ffi.dll.lib" ;;
-        *) echo "libggtts_ffi.so" ;;
+        *) if [ "$(uname -s)" = Darwin ]; then echo "libggtts_ffi.dylib"; else echo "libggtts_ffi.so"; fi ;;
     esac
 }
 
@@ -166,6 +167,10 @@ ffi_smoke() {
                  env -u LD_LIBRARY_PATH ldd "$out" >&2; return 1; }
     fi
     say "ok on $path: a C program built against include/ggtts.h and lib/ loaded and rendered on the fake engine"
+    if [ "$(uname -s)" = Darwin ]; then
+        "${GGTTS_PYTHON:-python3}" "$root/scripts/check_macho.py" --packed "$dir" \
+            || { say "FAILED on $path: a packed binary or library does not run on the oldest supported macOS"; return 1; }
+    fi
     if [ "$ext" = .exe ]; then
         "${GGTTS_PYTHON:-python3}" "$root/scripts/check_pe_imports.py" --packed "$dir" \
             || { say "FAILED on $path: a packed .exe or .dll needs a DLL the archive does not provide"; return 1; }
@@ -182,7 +187,8 @@ archive() {
             elif command -v zip >/dev/null; then zip -qr "$dir.zip" "$dir"
             else python3 -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[1])' "$dir"
             fi ;;
-        tar.gz) tar -czf "$dir.tar.gz" "$dir" ;;
+        # COPYFILE_DISABLE: macOS's tar would add a ._ file beside each file that has extended attributes.
+        tar.gz) COPYFILE_DISABLE=1 tar -czf "$dir.tar.gz" "$dir" ;;
         *) say "archive kind must be zip or tar.gz, not $kind"; return 1 ;;
     esac
     say "archived $dir.$kind"

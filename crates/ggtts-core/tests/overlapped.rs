@@ -1630,7 +1630,8 @@ fn piece_stage_observations_follow_planted_delays_and_keep_delivery_order() {
         .collect::<Vec<_>>();
         (values, bits(&read.samples))
     };
-    let (stages, traced_pcm) = observe(90, 20, 40, true, true);
+    // Row 1 stops 400 ms after row 2, twenty decodes of room: a shared CI machine can hold a thread back past 70 ms.
+    let (stages, traced_pcm) = observe(400, 20, 40, true, true);
     let (old, untraced_pcm) = observe(0, 0, 0, false, false);
     assert_eq!(traced_pcm, untraced_pcm, "timing must preserve all PCM bits");
     let (no_row_callback, _) = observe(0, 0, 0, false, true);
@@ -1643,12 +1644,13 @@ fn piece_stage_observations_follow_planted_delays_and_keep_delivery_order() {
     }
     let offset = |i, name| stage(&stages, i, name)["offset_ms"].as_u64().unwrap();
     let duration = |i, name| stage(&stages, i, name)["duration_ms"].as_u64().unwrap();
-    assert!(offset(1, "row_completion") >= offset(2, "row_completion") + 89);
+    assert!(offset(1, "row_completion") >= offset(2, "row_completion") + 399);
     assert!(offset(2, "decode") + duration(2, "decode") < offset(1, "row_completion"));
     assert!(duration(2, "decode") >= 19);
     assert!(duration(2, "judge") >= 39);
     assert_eq!(offset(2, "ordered_wait"), offset(2, "decode") + duration(2, "decode"));
-    assert!(duration(2, "ordered_wait") >= 80);
+    // Row 2 waits its turn until row 1 is in: its wait covers the rest of the planted delay.
+    assert!(offset(2, "ordered_wait") + duration(2, "ordered_wait") >= offset(1, "row_completion"));
     assert!(offset(2, "ordered_wait") + duration(2, "ordered_wait") <= offset(2, "judge"));
     assert!(offset(2, "judge") + duration(2, "judge") <= offset(2, "piece_ready"));
     assert!(offset(2, "piece_ready") <= offset(2, "delivery"));

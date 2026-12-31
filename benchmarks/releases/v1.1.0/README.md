@@ -1,6 +1,6 @@
 # ggtts v1.1.0
 
-[Release](https://github.com/dandelion-love/ggtts/releases/tag/v1.1.0) · [Device results](https://github.com/dandelion-love/ggtts/issues/1248#issuecomment-7889649924) · [Qualification](https://github.com/dandelion-love/ggtts/issues/1248/artifacts/3) · [Published timings](https://github.com/dandelion-love/ggtts/releases/download/v1.1.0/release-timings.json)
+[Source](https://github.com/dandelion-love/ggtts/tree/v1.1.0) · [Device results](https://github.com/dandelion-love/ggtts/issues/1248#issuecomment-7889649924) · [Qualification](https://github.com/dandelion-love/ggtts/issues/1248/artifacts/3) · [Published timings](release-timings.json)
 
 All 14 functional checks passed on an unfolded Galaxy Z Fold3 on ad21f65d, including the every-engine and voice-clip import flows. Three short-read medians missed their targets (15, 20 and 60 characters). The [exception](benchmark-waiver.md) covers those misses and the missing Fold5 and Tab S9 benchmarks. The final release candidate f5e5b50d changed only release notes, the exception and its checksum, one release workflow condition, and regenerated journey doc line anchors. No speed is claimed for any phone but the Fold3.
 

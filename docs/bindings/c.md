@@ -86,6 +86,7 @@ callbacks and does not measure device presentation or audibility.
 | `ggtts-<tag>-x86_64-linux-cpu-ggml-<pin>.tar.gz` | `libggtts_ffi.so` | `include/ggtts.h` |
 | `ggtts-<tag>-x86_64-linux-cuda-ggml-<pin>.tar.gz` | `libggtts_ffi.so` (the CPU build: see [CUDA](#cuda)) | `include/ggtts.h` |
 | `ggtts-<tag>-x86_64-windows-cpu-ggml-<pin>.zip` | `ggtts_ffi.dll`, and `ggtts_ffi.dll.lib`, the import library you link against | `include/ggtts.h` |
+| `ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>.tar.gz` | `libggtts_ffi.dylib` | `include/ggtts.h` |
 
 Each archive's `BUILDINFO.json` lists the library under `"libraries"`. Check an archive before you use it:
 `gh attestation verify <file> -R dandelion-love/ggtts`.
@@ -99,7 +100,7 @@ cargo build --release --locked -p ggtts-ffi --features ggml     # target/release
 ```
 
 The header is `crates/ggtts-ffi/include/ggtts.h`. Without `--features ggml` the library has only the `fake` test
-engine. On Windows, build as the release does, which generates the ggml bindings and needs libclang
+engine. On Windows and macOS, build as the release does, which generates the ggml bindings and needs libclang
 (`LIBCLANG_PATH`): `cargo build --release --locked -p ggtts-cli -p ggtts-kitten -p ggtts-ffi --features
 ggtts-cli/bindgen,ggtts-ffi/ggml`.
 
@@ -113,11 +114,29 @@ ggtts-cli/bindgen,ggtts-ffi/ggml`.
   build command, by `scripts/check_pe_imports.py`): beyond Windows' own libraries, it needs `VCRUNTIME140.dll`,
   `VCRUNTIME140_1.dll`, `MSVCP140.dll` and `VCOMP140.dll` (OpenMP), all from that redistributable. MinGW is not
   tested.
+* **macOS:** Apple Silicon (arm64) and macOS 14 or newer. CI builds and tests on macOS 15. It renders on the CPU, not on
+  the Mac's GPU, and can be slower than real time: CI's shared 3-core machine took 2.7 to 4.2 s
+  for each second of speech.
+  The files need only libraries that macOS ships (`scripts/check_macho.py`). Intel Macs are not supported.
 * **Disk and network**, for Qwen3-TTS's default model: 1.59 GB, downloaded once, only if you allow it (below).
+
+### Open a download on a Mac
+
+The macOS files are not signed with an Apple developer certificate or notarized, so macOS blocks them after a browser
+download. Check the archive first, then unpack it and remove the mark that the browser put on it:
+
+```sh
+gh attestation verify ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>.tar.gz -R dandelion-love/ggtts
+tar xzf ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>.tar.gz
+xattr -dr com.apple.quarantine ggtts-<tag>-aarch64-macos-cpu-ggml-<pin>
+```
+
+A file downloaded with `curl` or `gh release download`, and a wheel installed with `pip`, carries no such mark.
 
 ## Build your program
 
-Linux. The library has no soname, so keep an rpath to `lib/`, or copy `libggtts_ffi.so` beside your program and link
+Linux and macOS. On macOS the library is `libggtts_ffi.dylib`, named by rpath: keep an rpath as below, or copy it beside
+your program and link with `-Wl,-rpath,@loader_path`. On Linux the library has no soname, so keep an rpath to `lib/`, or copy `libggtts_ffi.so` beside your program and link
 with `-Wl,-rpath,'$ORIGIN'`:
 
 ```sh

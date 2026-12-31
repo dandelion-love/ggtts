@@ -1,0 +1,32 @@
+# The form `ggtts-render --benchmark` links to and fills in (crates/ggtts-cli/src/benchmark.rs). The link names this
+# file and the `report` id, so released versions depend on both.
+name: Share a benchmark
+description: Share how fast ggtts runs on your computer.
+title: "[Benchmark] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public under your GitHub name.** The report should hold only your hardware, the ggtts version and the timings. Read it before you submit.
+
+        No result yet? Run `ggtts-render --benchmark` and open the link it prints. [How it works](https://github.com/dandelion-love/ggtts/blob/main/docs/share-a-benchmark.md)
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: The JSON that `ggtts-render --benchmark` printed.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything unusual about the run?
+      description: For example, on battery, a virtual machine, or other work running. You can leave this empty. Please don't attach audio.
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Before you submit
+      options:
+        - label: I have read the report, and I'm happy for it to be public.
+          required: true

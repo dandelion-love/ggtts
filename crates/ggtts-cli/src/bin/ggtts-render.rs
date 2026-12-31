@@ -168,6 +168,8 @@ impl Events for DeferredEnd<'_> {
     }
 }
 
+#[path = "../benchmark.rs"]
+mod benchmark;
 #[path = "../gguf_arch.rs"]
 mod gguf_arch;
 
@@ -208,7 +210,7 @@ const USAGE: &str = "usage: ggtts-render [--model M.gguf] [--codec C.gguf] [--of
 [--stream FILE|- [--stream-raw | --stream-level-seconds S] [--stream-format wav|s16le]] [--read-language auto|en|ru|zh|ja|ko|de|fr|es|it|pt|yue|cmn] (--text TEXT [--seed S] | --story FILE [--seed-salt S] [--edge-s X] [--chunk-ceiling N] [--first-chunk-ceiling N] [--split-at-sentence-end | --no-split-at-sentence-end] [--live-plan | --no-live-plan] [--pause-holds | --no-pause-holds] [--anchor | --no-anchor] [--anchor-clip FILE] [--anchor-out FILE] [--max-read-s S] [--max-gap-s S] [--max-first-audio-s S] [--rtf-tie F] [--redraw N [--judge asr-qwen,model=DIR]]) [--scheduler auto|sequential|overlapped|batched] [--batch-decode auto|whole|carried] [--stream-unit chunk|frame] \
 [--instrument NAME[,KEY=VALUE]...]... [--instruments FILE] [--require NAME]... \
 [--instrument-device cpu|cuda|auto] [--on-instrument-error continue|abort] [--instrument-timeout S] [--report DIR] [--run ID] \
-[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE [--timing-version 2|3]] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --configure [--profile P] [--device cpu|cuda] [--offline] [--log-format text|json]\n       ggtts-render --version";
+[--log-level error|warn|info|debug|trace] [--log-format text|json] [--timing-report FILE [--timing-version 2|3]] [--duration-report FILE]\n       ggtts-render --models\n       ggtts-render --configure [--profile P] [--device cpu|cuda] [--offline] [--log-format text|json]\n       ggtts-render --benchmark [--model NAME] [--device cpu|cuda] [--threads N] [--offline]\n       ggtts-render --version";
 
 /// Which stream to ask for, printed by `--help`.
 const STREAMS: &str = concat!(
@@ -249,6 +251,13 @@ fn configure(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Ve
     } else {
         ggtts_load::profile::configure_lines(&report)
     })
+}
+
+/// `--benchmark` (#1477): [`benchmark::run`] on this command line's options.
+fn run_benchmark(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+    let rest = benchmark::arguments(args)?;
+    let o = options_from(&rest, env).map_err(|r| refusal_message(&r, &rest))?;
+    benchmark::run(&rest, &o, &cache_for(&o)?)
 }
 
 /// The engine a render with no `--model` uses: the one whose default files `ggtts_models` pins.
@@ -1807,10 +1816,18 @@ fn main() -> ExitCode {
                 ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
             }
         },
+        Some("--benchmark") => match run_benchmark(&args, &env) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
+            }
+        },
         Some("-h") | Some("--help") => {
             println!("{USAGE}\n\n{STREAMS}");
             println!("{MODELS_HELP}");
             println!("{CONFIGURE_HELP}");
+            println!("{}", benchmark::HELP);
             println!("{INSTRUMENTS_HELP}");
             ExitCode::SUCCESS
         }
@@ -1945,7 +1962,13 @@ mod tests {
         use std::collections::BTreeSet;
         let usage: BTreeSet<&str> = USAGE
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .filter(|w| w.starts_with("--") && *w != "--version" && *w != "--models" && *w != "--configure")
+            .filter(|w| {
+                w.starts_with("--")
+                    && *w != "--version"
+                    && *w != "--models"
+                    && *w != "--configure"
+                    && *w != "--benchmark"
+            })
             .collect();
         // Each row by its first spelling, and a three-state boolean by its negative spelling too (`--no-<flag>`).
         let table: BTreeSet<&str> = options::TABLE

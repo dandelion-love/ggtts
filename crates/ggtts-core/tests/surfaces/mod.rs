@@ -46,6 +46,11 @@ pub const NOT_OPTIONS: &[(Surface, &str, &str)] = &[
         "a command: sets the install up for the device and saves the profile (#830)",
     ),
     (
+        Surface::Flag,
+        "--benchmark",
+        "a command: measures this computer's render speed and prints a report to share (#1477)",
+    ),
+    (
         Surface::Python,
         "progress",
         "a callback for download messages, not a value",

@@ -117,7 +117,7 @@ fn the_report_holds_the_listed_fields_and_nothing_private() {
     assert!(link.len() < 6000, "GitHub refuses a long address: {}", link.len());
     let form = std::fs::read_to_string(root().join(".github/ISSUE_TEMPLATE/benchmark.yml")).unwrap();
     assert!(
-        form.contains("id: report\n"),
+        form.lines().any(|l| l.trim() == "id: report"),
         "the form has the field that the link fills"
     );
     let _ = std::fs::remove_dir_all(home);

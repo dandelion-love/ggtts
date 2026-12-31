@@ -13,6 +13,8 @@ that a merge places under a released heading is caught.
 
 **ggtts on Apple Silicon Macs.** Each release now has a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: GitHub's shared 3-core Mac took about 4 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/main/docs/bindings/c.md#open-a-download-on-a-mac).
 
+**A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
+
 ## v1.1.6 (2026-12-31)
 
 **Updating the Android reader from the app.** **Settings → App version** can check GitHub for a newer release, download it, check it against the published SHA-256 and hand it to Android, which asks you to confirm. The first time, Android also asks you to let ggtts install apps. **Check once a day** is off until you turn it on. Install v1.1.6 itself by hand. Over v1.0.14 or later, your saved reads and settings stay. Android refuses it over v1.0.13 or earlier: [save what you need first](https://github.com/dandelion-love/ggtts/blob/v1.1.6/docs/android/signing.md), because uninstalling deletes the app's data.

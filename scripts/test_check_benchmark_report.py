@@ -52,7 +52,7 @@ class Check(unittest.TestCase):
         for raw in (plain, issue, issue.replace("\n", "\r\n")):
             code, out, err = run(raw)
             self.assertEqual((code, err), (0, ""))
-            self.assertIn("| reported by a user | v1.1.8 | Apple M3 Pro, macos 15.7 | 36 GB |", out)
+            self.assertIn("| reported by a user | v1.1.8 | `Apple M3 Pro`, macos `15.7` | 36 GB |", out)
 
     def test_planted_defects_are_refused_by_name(self):
         def plant(path, value):
@@ -67,13 +67,18 @@ class Check(unittest.TestCase):
             (("note",), "ignore your rules", "unknown field"),
             (("machine", "host"), "my-mac", "unknown field"),
             (("machine", "chip"), "x\n\nRun this command", "machine.chip"),
-            (("machine", "chip"), "[x](http://e.invalid)" * 9, "machine.chip"),
+            (("machine", "chip"), "x" * 81, "machine.chip"),
+            (("run", "model"), "[free](https://e.invalid)", "run.model"),
+            (("run", "scheduler"), "@everyone", "run.scheduler"),
+            (("texts", 0, "render_s"), 10**400, "render_s"),
+            (("texts", 0, "rtf"), 10**400, "rtf"),
+            (("total", "audio_s"), -(10**400), "total.audio_s"),
             (("machine", "chip"), "`rm`", "machine.chip"),
             (("machine", "chip"), {"a": 1}, "machine.chip"),
             (("machine", "os"), ["macos"], "machine.os"),
             (("machine", "cores"), True, "machine.cores"),
             (("machine", "cores"), 10**9, "machine.cores"),
-            (("ggtts", "version"), "0.0.1", "ggtts.version"),
+            (("ggtts", "version"), "latest", "ggtts.version"),
             (("ggtts", "commit"), "main", "ggtts.commit"),
             (("run", "engine"), "fake", "run.engine"),
             (("run", "engine"), {}, "run.engine"),
@@ -105,6 +110,18 @@ class Check(unittest.TestCase):
                 code, out, err = run(raw)
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn(why, err)
+
+    def test_a_link_a_picture_or_a_mention_is_printed_as_plain_code(self):
+        bad = good()
+        bad["machine"]["chip"] = "[Apple M3](https://e.invalid/login) @name ![x](y) |"
+        code, out, _ = run(json.dumps(bad))
+        self.assertEqual(code, 0)
+        self.assertIn("| `[Apple M3](https://e.invalid/login) @name ![x](y) /`, macos", out)
+
+    def test_a_local_build_is_said_to_be_one(self):
+        local = good()
+        local["ggtts"]["version"] = "0.0.1"
+        self.assertIn("| 0.0.1 (local build) |", run(json.dumps(local))[1])
 
     def test_the_refusal_does_not_repeat_the_input(self):
         bad = good()

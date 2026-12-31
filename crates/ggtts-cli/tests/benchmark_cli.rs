@@ -28,6 +28,8 @@ fn benchmark(home: &Path, args: &[&str]) -> Output {
             ("COMPUTERNAME", "secrethost"),
             ("GGTTS_SECRET", "secretvalue"),
         ])
+        // A setting the report has no field for: it would fail the render, so a passing run shows it was removed.
+        .env("GGTTS_LOG_LEVEL", "not-a-level")
         .envs([("TMPDIR", &tmp), ("TMP", &tmp), ("TEMP", &tmp)])
         .output()
         .unwrap()
@@ -151,6 +153,32 @@ fn an_option_that_would_change_what_is_measured_is_refused() {
         assert!(
             err.contains("--benchmark takes only") && err.trim_end().ends_with(&format!("not {named}")),
             "{err}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Another engine's release is found by its name alone, and one that needs a voice says so before any download.
+#[test]
+fn a_released_model_is_taken_by_name_whatever_its_engine() {
+    let home = scratch("named");
+    let run = |name: &str| {
+        let r = Command::new(BIN)
+            .args(["--benchmark", "--offline", "--model", name])
+            .env("GGTTS_CACHE_DIR", home.join("empty"))
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(2));
+        String::from_utf8(r.stderr).unwrap()
+    };
+    for r in ggtts_models::RELEASES {
+        let err = run(r.name);
+        assert!(!err.contains("and the engine is"), "{}: {err}", r.name);
+        assert_eq!(
+            err.contains("needs a prepared voice"),
+            r.requires_voice,
+            "{}: {err}",
+            r.name
         );
     }
     let _ = std::fs::remove_dir_all(home);

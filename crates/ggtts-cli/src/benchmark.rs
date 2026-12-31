@@ -90,12 +90,30 @@ impl Drop for Scratch {
     }
 }
 
+/// Whether a variable could change how a render runs, so that two reports would differ in a way neither says. The
+/// cache's place is kept, since it only says where the model is.
+fn is_setting(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    (name.starts_with("GGTTS_") || name.starts_with("GGML_")) && name != ggtts_models::CACHE_ENV
+}
+
+/// The environment a benchmark reads its options from: without the settings its renders do not see.
+pub fn environment(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|_| !is_setting(name))
+}
+
 /// Renders `text` as `ggtts-render --story` does, streaming, and returns its timing report.
 fn time(program: &Path, args: &[String], dir: &Path, text: &Text) -> Result<Value, String> {
     let [story, audio, timing] = ["story.txt", "audio.wav", "timing.json"].map(|f| dir.join(f));
     // The first line of a story is its title, which is not read.
     std::fs::write(&story, format!("{}\n{}\n", text.id, text.text)).map_err(|e| format!("{}: {e}", story.display()))?;
-    let status = Command::new(program)
+    let mut render = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        if is_setting(&name.to_string_lossy()) {
+            render.env_remove(name);
+        }
+    }
+    let status = render
         .args(args)
         .args(["--log-level", "error", "--stream-raw", "--story"])
         .arg(&story)
@@ -148,8 +166,8 @@ fn line(value: &str) -> Option<String> {
     (!joined.is_empty()).then_some(joined)
 }
 
-/// The first line a command prints, or `None` when it is missing or fails.
-fn says(program: &str, args: &[&str]) -> Option<String> {
+/// What a command prints, or `None` when it is missing or fails.
+fn output(program: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -158,8 +176,20 @@ fn says(program: &str, args: &[&str]) -> Option<String> {
         .ok()?;
     out.status
         .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).lines().next().and_then(line))
-        .flatten()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The first line a command prints.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn says(program: &str, args: &[&str]) -> Option<String> {
+    output(program, args)?.lines().next().and_then(line)
+}
+
+/// The NVIDIA GPU's name, from one name a line. With GPUs of different names it is not known which one rendered.
+fn gpu(names: &str) -> Option<String> {
+    let mut names = names.lines().filter_map(line);
+    let first = names.next()?;
+    names.all(|n| n == first).then_some(first)
 }
 
 /// The value of `key` in a file of `key<separator>value` lines, unquoted.
@@ -213,7 +243,7 @@ fn machine(timing: &Value, device: &str) -> Value {
         "arch": std::env::consts::ARCH,
         "chip": chip,
         "gpu": (device == "cuda")
-            .then(|| says("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"]))
+            .then(|| output("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"]).and_then(|n| gpu(&n)))
             .flatten(),
         "cores": facts["physical_cores"].as_u64(),
         "performance_cores": facts["performance_cores"].as_u64(),
@@ -246,7 +276,14 @@ fn round(value: f64, places: i32) -> f64 {
 fn report(args: &options::Options, runs: &[(Text, Value)]) -> Value {
     let timing = &runs[0].1;
     let engine = timing["engine"].as_str().unwrap_or_default();
-    let device = args.load.device.as_deref().unwrap_or("cpu");
+    // A profile may set the device and the threads itself: `desktop-cuda` does, and `--configure` saves one.
+    let filled = &timing["profile"]["filled"];
+    let device = args
+        .load
+        .device
+        .as_deref()
+        .or(filled["load.device"].as_str())
+        .unwrap_or("cpu");
     let models: Vec<Value> = timing["models"].as_array().cloned().unwrap_or_default();
     let (mut audio, mut render) = (0.0, 0.0);
     let rows: Vec<Value> = runs
@@ -263,11 +300,11 @@ fn report(args: &options::Options, runs: &[(Text, Value)]) -> Value {
             })
         })
         .collect();
-    let threads = args.load.threads.map(|n| n as u64).or_else(|| {
-        timing["profile"]["filled"]["load.threads"]
-            .as_str()
-            .and_then(|n| n.parse().ok())
-    });
+    let threads = args
+        .load
+        .threads
+        .map(|n| n as u64)
+        .or_else(|| filled["load.threads"].as_str().and_then(|n| n.parse().ok()));
     json!({
         "format": "ggtts-benchmark/1",
         "ggtts": {
@@ -359,16 +396,19 @@ fn download_notice(release: &ggtts_models::Release, cache: &ggtts_models::Cache)
 /// Runs the benchmark: progress and advice on stderr, the report alone on stdout.
 pub fn run(rest: &[String], parsed: &options::Options, cache: &ggtts_models::Cache) -> Result<(), String> {
     let program = std::env::current_exe().map_err(|e| format!("this program's own path: {e}"))?;
-    let engine = match parsed.load.engine.as_str() {
-        "auto" => "qwen3-tts",
-        named => named,
-    };
+    let engine = parsed.load.engine.as_str();
     let named = ggtts_models::select(engine, parsed.load.model.as_deref()).map_err(|m| format!("--model: {m}"))?;
     let release = named.or_else(|| {
         (parsed.load.model.is_none())
-            .then(|| ggtts_models::defaults_for(engine))
+            .then(|| ggtts_models::defaults_for(if engine == "auto" { "qwen3-tts" } else { engine }))
             .flatten()
     });
+    if let Some(release) = release.filter(|r| r.requires_voice) {
+        return Err(format!(
+            "--benchmark cannot measure {}: it needs a prepared voice of your own, so its results would not compare",
+            release.name
+        ));
+    }
     if let Some(release) = release.filter(|_| !parsed.load.offline) {
         if let Some(notice) = download_notice(release, cache)? {
             eprintln!("{notice}");
@@ -440,6 +480,52 @@ mod tests {
             field("NAME=x\nPRETTY_NAME=\"Ubuntu 24.04\"\n", "PRETTY_NAME", '=').as_deref(),
             Some("Ubuntu 24.04")
         );
+    }
+
+    #[test]
+    fn the_device_is_the_one_that_rendered_whoever_chose_it() {
+        let of = |device: Option<&str>, filled: Value| {
+            let mut args = options::Options::default();
+            args.load.device = device.map(String::from);
+            let timing = json!({
+                "engine": "fake", "audio_seconds": 2.0, "render_ms": 1000, "models": [],
+                "profile": {"name": "desktop-cuda", "filled": filled}, "stream": {"first_audio_ms": 5},
+            });
+            let run = report(&args, &[(texts().remove(0), timing)])["run"].clone();
+            (run["device"].as_str().unwrap().to_string(), run["threads"].as_u64())
+        };
+        // `--profile desktop-cuda`, or the profile `--configure --device cuda` saved.
+        let cuda = json!({"load.device": "cuda", "load.threads": "4"});
+        assert_eq!(of(None, cuda), ("cuda".into(), Some(4)));
+        assert_eq!(of(Some("cuda"), json!({"load.threads": "4"})).0, "cuda");
+        assert_eq!(of(None, json!({})), ("cpu".into(), None));
+    }
+
+    #[test]
+    fn settings_in_the_environment_do_not_reach_a_render() {
+        for name in [
+            "GGTTS_CPU_REPACK",
+            "GGTTS_DEVICE",
+            "GGTTS_LOG_LEVEL",
+            "ggtts_cpu_pin",
+            "GGML_X",
+        ] {
+            assert!(is_setting(name), "{name}");
+        }
+        for name in ["GGTTS_CACHE_DIR", "PATH", "HOME", "CUDA_VISIBLE_DEVICES"] {
+            assert!(!is_setting(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_gpu_is_named_only_when_it_is_known() {
+        assert_eq!(
+            gpu("NVIDIA GeForce RTX 5070\n").as_deref(),
+            Some("NVIDIA GeForce RTX 5070")
+        );
+        assert_eq!(gpu("NVIDIA A100\nNVIDIA A100\n").as_deref(), Some("NVIDIA A100"));
+        assert_eq!(gpu("NVIDIA A100\nNVIDIA T4\n"), None);
+        assert_eq!(gpu(""), None);
     }
 
     #[test]

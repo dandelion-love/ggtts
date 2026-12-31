@@ -1,21 +1,27 @@
 # Share a benchmark
 
-`ggtts-render --benchmark` measures how fast your computer makes speech. You can then share the result, which helps us
-choose better defaults for hardware we don't have. It works on Linux, Windows and macOS.
+`ggtts-render --benchmark` measures how fast your computer makes speech. You can then share the result, which shows us
+how ggtts runs on hardware we don't have. It works on Linux, Windows and macOS.
 
 ## Run it
 
-1. [Install the command line tools](journeys/terminal.md).
+1. Download the command line archive for your computer from the
+   [latest release](https://github.com/dandelion-love/ggtts/releases/latest) and unpack it. On a Mac,
+   [allow it once](bindings/c.md#open-a-download-on-a-mac) if you used a browser. Then open a terminal in its folder.
 2. Plug in the charger and close other apps, so that nothing else slows the run.
 3. Run this:
 
    ```sh
-   ggtts-render --benchmark
+   ./ggtts-render --benchmark
    ```
 
 The first run downloads the default model, about 1.59 GB, unless you already have it. The benchmark then makes speech
 from eight Cantonese texts of 15 to 240 characters, after a warm-up that isn't counted. This usually takes 2 to 20
-minutes, depending on the processor. It shows the time left once the warm-up is done, and it doesn't play or keep the audio.
+minutes, depending on the processor. It shows the time left once the warm-up is done, and it doesn't play or keep the
+audio.
+
+Each text is made as it would be for listening, with the audio written as it is produced (`--stream`). Settings in
+`GGTTS_` environment variables are ignored, except for `GGTTS_CACHE_DIR`.
 
 These options are the only ones it takes:
 
@@ -23,11 +29,11 @@ These options are the only ones it takes:
 |---|---|
 | `--device cuda` | Measure an NVIDIA GPU with the CUDA build |
 | `--threads N` | Set the number of CPU threads |
-| `--model NAME` | Measure another [released model](model-downloads.md) (`ggtts-render --models` lists the names) |
+| `--model NAME` | Measure another [released model](model-downloads.md) (`ggtts-render --models` lists the names). Kitten-TTS can't be measured this way, because it needs a voice of your own |
 | `--codec FILE`, `--engine NAME`, `--profile NAME` | As for a [normal render](options.md) |
 | `--offline` | Don't download anything |
 
-Put `--benchmark` first. To keep the report in a file, add `> report.json`.
+Put `--benchmark` first, then any options. To keep the report in a file, add `> report.json`.
 
 ## Read the result
 
@@ -40,7 +46,7 @@ Run it twice if you can. If the two results differ by more than a few percent, s
 
 | Part | Contents |
 |---|---|
-| Computer | Operating system and version, processor name, number of cores, memory, and the GPU's name with `--device cuda` |
+| Computer | Operating system and version, processor name, number of cores, memory, and the GPU's name when an NVIDIA GPU was used |
 | ggtts | Version, source commit and ggml commit |
 | Run | Model name and file checksums, device, threads, profile and scheduler |
 | Results | For each text: its id, length, seconds of audio, seconds to make it, RTF and time to the first audio |

@@ -254,9 +254,9 @@ fn configure(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Ve
 }
 
 /// `--benchmark` (#1477): [`benchmark::run`] on this command line's options.
-fn run_benchmark(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+fn run_benchmark(args: &[String]) -> Result<(), String> {
     let rest = benchmark::arguments(args)?;
-    let o = options_from(&rest, env).map_err(|r| refusal_message(&r, &rest))?;
+    let o = options_from(&rest, &benchmark::environment).map_err(|r| refusal_message(&r, &rest))?;
     benchmark::run(&rest, &o, &cache_for(&o)?)
 }
 
@@ -1816,7 +1816,7 @@ fn main() -> ExitCode {
                 ExitCode::from(ggtts_instruments::runner::EXIT_RENDER_FAILED)
             }
         },
-        Some("--benchmark") => match run_benchmark(&args, &env) {
+        Some("--benchmark") => match run_benchmark(&args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");

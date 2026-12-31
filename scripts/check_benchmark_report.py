@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SIZES = ROOT / "crates/ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json"
 LIMIT = 16 * 1024  # bytes of input: a report is about 2 KB
 LINE = re.compile(r"[ !#-;=?-\[\]-_a-~]{1,80}")
+NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 ENGINES = {"qwen3-tts", "kitten-tts-2", "voxcpm"}
@@ -57,7 +58,9 @@ def number(value, where, low, high, whole=False, null=False):
     if null and value is None:
         return
     kind = int if whole else (int, float)
-    need(isinstance(value, kind) and not isinstance(value, bool) and math.isfinite(value), f"{where} is not a number")
+    # An int is finite, and one too large for a float has no answer from isfinite.
+    need(isinstance(value, kind) and not isinstance(value, bool) and (isinstance(value, int) or math.isfinite(value)),
+         f"{where} is not a number")
     need(low <= value <= high, f"{where} is outside {low} to {high}")
 
 
@@ -91,7 +94,7 @@ def check(report):
     keys(report, "the report", ["format", "ggtts", "machine", "run", "texts", "total"])
     need(report["format"] == "ggtts-benchmark/1", "the format is not ggtts-benchmark/1")
     g = keys(report["ggtts"], "ggtts", ["version", "commit", "ggml"])
-    text(g["version"], "ggtts.version", re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?"))
+    text(g["version"], "ggtts.version", re.compile(r"v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc\.[0-9]{1,4})?"))
     text(g["commit"], "ggtts.commit", COMMIT)
     text(g["ggml"], "ggtts.ggml", COMMIT)
 
@@ -109,13 +112,13 @@ def check(report):
     need(isinstance(r["engine"], str) and r["engine"] in ENGINES, "run.engine is not a model engine")
     need(r["device"] in ("cpu", "cuda"), "run.device is not cpu or cuda")
     number(r["threads"], "run.threads", 1, 1024, whole=True, null=True)
-    text(r["profile"], "run.profile", null=True)
-    text(r["scheduler"], "run.scheduler", null=True)
-    text(r["model"], "run.model")
+    text(r["profile"], "run.profile", NAME, null=True)
+    text(r["scheduler"], "run.scheduler", NAME, null=True)
+    text(r["model"], "run.model", NAME)
     need(isinstance(r["files"], list) and 1 <= len(r["files"]) <= 8, "run.files is not a list of 1 to 8 files")
     for f in r["files"]:
         keys(f, "a file", ["role", "sha256"])
-        text(f["role"], "a file's role")
+        text(f["role"], "a file's role", NAME)
         text(f["sha256"], "a file's sha256", SHA256)
 
     sizes = {t["id"]: t["chars"] for t in json.loads(SIZES.read_text(encoding="utf-8"))}
@@ -141,8 +144,9 @@ def check(report):
     return report
 
 
-def cell(value):
-    return "not known" if value is None else str(value).replace("|", "/")
+def said(value):
+    """What the user's system said, as inline code: a link, an image or a mention in it stays plain text."""
+    return "not known" if value is None else "`" + value.replace("|", "/").strip() + "`"
 
 
 HEADER = ("| Source | ggtts | Computer | Memory | Model | Device | Threads | RTF |\n"
@@ -153,9 +157,11 @@ def row(report):
     m, r = report["machine"], report["run"]
     chip = m["gpu"] if r["device"] == "cuda" and m["gpu"] else m["chip"]
     memory = "not known" if m["memory_gb"] is None else f"{m['memory_gb']} GB"
-    cells = ["reported by a user", report["ggtts"]["version"], f"{cell(chip)}, {m['os']} {cell(m['os_version'])}",
-             memory, r["model"], r["device"], r["threads"], report["total"]["rtf"]]
-    return "| " + " | ".join(map(cell, cells)) + " |"
+    version = report["ggtts"]["version"]
+    cells = ["reported by a user", version if version.startswith("v") else f"{version} (local build)",
+             f"{said(chip)}, {m['os']} {said(m['os_version'])}", memory, r["model"], r["device"],
+             "not known" if r["threads"] is None else r["threads"], report["total"]["rtf"]]
+    return "| " + " | ".join(map(str, cells)) + " |"
 
 
 def main(args):

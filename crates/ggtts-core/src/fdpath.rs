@@ -124,7 +124,13 @@ mod tests {
             eprintln!("skipped: this user reads a mode-000 file (root?), so the reopen cannot be told apart");
             return;
         }
-        assert_eq!(reopen.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        // macOS has no /proc, so there the reopen finds no file at all. The descriptor is read all the same.
+        let refused = if cfg!(target_vendor = "apple") {
+            io::ErrorKind::NotFound
+        } else {
+            io::ErrorKind::PermissionDenied
+        };
+        assert_eq!(reopen.unwrap_err().kind(), refused);
         assert_eq!(read(&fd_path).unwrap(), b"GGUFsome bytes");
         // Read twice: each open rewinds, though the duplicates share one offset.
         let mut magic = [0u8; 4];

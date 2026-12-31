@@ -13,9 +13,9 @@ that a merge places under a released heading is caught.
 
 ## v1.1.7 (2026-12-31)
 
-**ggtts on Apple Silicon Macs.** This release adds a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: GitHub's shared 3-core Mac took about 4 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/v1.1.7/docs/bindings/c.md#open-a-download-on-a-mac).
+**ggtts on Apple Silicon Macs.** This release adds a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: in four test runs, GitHub's shared 3-core Mac took 2.7 to 4.2 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/v1.1.7/docs/bindings/c.md#open-a-download-on-a-mac).
 
-**Duration reports.** `ggtts-render --duration-report` now accepts a file inside a `--report` folder that you reach through a symlink. It was refused before.
+**Duration reports.** `ggtts-render --duration-report` now accepts a file inside a new `--report` folder that you reach through a symlink. It was refused before.
 
 **The readers for Android and Windows** have no new features in this version.
 

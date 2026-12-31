@@ -15,4 +15,4 @@ This release went out without a complete promotion gate. The maintainer approved
 
 **Not tested.** Installing the published v1.1.7 over a published earlier version, and an in-app update between two published versions.
 
-This release makes no speed claim. See the [release tracker](https://github.com/dandelion-love/ggtts/issues/1480) for the promotion evidence.
+This release makes no speed claim for phones or GPUs. See the [release tracker](https://github.com/dandelion-love/ggtts/issues/1480) for the promotion evidence.

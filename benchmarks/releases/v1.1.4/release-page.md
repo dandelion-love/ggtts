@@ -1,6 +1,6 @@
 # v1.1.4 release page
 
-The text of the GitHub release page, which holds corrections and measurements that the changelog does not. The release itself was removed on 31 December 2026, so its download links no longer work.
+The text of the GitHub release page, which holds corrections and measurements that the changelog does not. It was copied here on 31 December 2026, before superseded releases were removed, so its download links may no longer work.
 
 ---
 

@@ -11,7 +11,17 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**ggtts on Apple Silicon Macs.** Each release now has a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: GitHub's shared 3-core Mac took about 4 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/main/docs/bindings/c.md#open-a-download-on-a-mac).
+## v1.1.7 (2026-12-31)
+
+**ggtts on Apple Silicon Macs.** This release adds a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: in four test runs, GitHub's shared 3-core Mac took 2.7 to 4.2 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/v1.1.7/docs/bindings/c.md#open-a-download-on-a-mac).
+
+**Duration reports.** `ggtts-render --duration-report` now accepts a file inside a new `--report` folder that you reach through a symlink. It was refused before.
+
+**The readers for Android and Windows** have no new features in this version.
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In one test on an Android emulator, the in-app update stopped and said that ggtts was in use. If you see that message, stop any playback and choose **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The macOS files were tested on one of GitHub's shared Macs. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.7/benchmark-waiver.md) list what was and was not tested.
 
 ## v1.1.6 (2026-12-31)
 

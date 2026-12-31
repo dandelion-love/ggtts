@@ -143,7 +143,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo build --workspace --locked
       - name: Test (the pipeline cases print their summary)
-        run: cargo test --workspace --locked -- --nocapture
+        run: cargo test --workspace --locked --no-fail-fast -- --nocapture
       - run: cargo run --locked -p ggtts-cli --bin ggtts-render -- --version
 
   ggml:

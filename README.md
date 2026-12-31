@@ -18,10 +18,10 @@ Choose a file from the [latest release](https://github.com/dandelion-love/ggtts/
 | --- | --- |
 | Read on Android | `flutter-android.apk` for the reader and system speech. The separate `android-demo-debug.apk` demonstrates the Kotlin library. |
 | Read on Windows | `flutter-windows-x64.zip`. Extract the whole folder before launching the app. |
-| Render or measure from a terminal | The Linux x86-64 CPU or CUDA archive, Windows x86-64 CPU archive, or [Android arm64 command line](android/README.md) archive. |
-| Build an app | [C library and header](docs/bindings/c.md) in the desktop archives, [Android arm64 AAR](docs/bindings/kotlin-android.md), or [Python wheel](docs/bindings/python.md) for Linux or Windows. |
+| Render or measure from a terminal | The Linux x86-64 CPU or CUDA archive, Windows x86-64 CPU archive, macOS arm64 CPU archive for Apple Silicon Macs, or [Android arm64 command line](android/README.md) archive. |
+| Build an app | [C library and header](docs/bindings/c.md) in the desktop archives, [Android arm64 AAR](docs/bindings/kotlin-android.md), or [Python wheel](docs/bindings/python.md) for Linux, Windows or macOS. |
 
-The desktop archives, the wheels and the Windows reader need an x86-64 processor with AVX2, FMA, F16C and BMI2. On Windows they also need the Microsoft Visual C++ Redistributable for x64. On Linux they need glibc 2.35 or newer (Ubuntu 22.04 or later), and the archives need libgomp. The CUDA archive also needs the NVIDIA driver and the CUDA 12.6 runtime and cuBLAS libraries, even to run with `--device cpu`. See the [full requirements](docs/bindings/c.md#requirements).
+On Linux and Windows, the archives, the wheels and the Windows reader need an x86-64 processor with AVX2, FMA, F16C and BMI2. On Windows they also need the Microsoft Visual C++ Redistributable for x64. On Linux they need glibc 2.35 or newer (Ubuntu 22.04 or later), and the archives need libgomp. The CUDA archive also needs the NVIDIA driver and the CUDA 12.6 runtime and cuBLAS libraries, even to run with `--device cpu`. On a Mac they need Apple Silicon and macOS 14 or newer (tested on macOS 15), and render on the CPU only. The macOS files are not notarized by Apple, so [allow them once](docs/bindings/c.md#open-a-download-on-a-mac) after a browser download. See the [full requirements](docs/bindings/c.md#requirements).
 
 ## Quick start
 

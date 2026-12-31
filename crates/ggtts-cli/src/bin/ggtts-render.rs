@@ -674,8 +674,9 @@ fn render_with_loader(
 }
 
 /// `path` made absolute against the current directory with `.` and `..` resolved by name only, so two spellings of
-/// a directory that does not exist yet compare equal. Symlinks are not followed.
-fn lexical_absolute(path: &Path) -> PathBuf {
+/// a directory that does not exist yet compare equal, then the part of it that does exist with its symlinks followed
+/// (macOS's temporary directory is under `/var`, a symlink to `/private/var`).
+fn resolved_absolute(path: &Path) -> PathBuf {
     let mut out = if path.is_absolute() {
         PathBuf::new()
     } else {
@@ -688,6 +689,11 @@ fn lexical_absolute(path: &Path) -> PathBuf {
                 out.pop();
             }
             other => out.push(other),
+        }
+    }
+    for existing in out.ancestors() {
+        if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(existing), out.strip_prefix(existing)) {
+            return real.join(rest);
         }
     }
     out
@@ -951,7 +957,7 @@ fn render_with_models(
                 .clone()
                 .unwrap_or_else(|| out.with_extension("flac").with_extension("report"))
         });
-        if report_dir.as_deref().map(lexical_absolute) != Some(lexical_absolute(parent)) {
+        if report_dir.as_deref().map(resolved_absolute) != Some(resolved_absolute(parent)) {
             return Err(format!("--duration-report: {} is not a directory", parent.display()));
         }
     }

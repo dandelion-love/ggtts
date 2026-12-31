@@ -6,13 +6,14 @@ and Kotlin.
 
 ## Get it
 
-ggtts is not on PyPI. Each release from the first after v0.1.0-rc.10 ships two wheels on the
+ggtts is not on PyPI. Each release from the first after v0.1.0-rc.10 ships its wheels on the
 [releases page](https://github.com/dandelion-love/ggtts/releases), beside the archives:
 
 | Wheel | For |
 |---|---|
 | `ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl` | Linux x86-64 with glibc 2.35 or newer (Ubuntu 22.04 or later) |
 | `ggtts-<version>-cp39-abi3-win_amd64.whl` | Windows x86-64 |
+| `ggtts-<version>-cp39-abi3-macosx_14_0_arm64.whl` | Apple Silicon Macs with macOS 14 or newer (tested on macOS 15) |
 
 One wheel serves every Python from 3.9. numpy is optional. Check a wheel, then install it:
 
@@ -23,7 +24,8 @@ pip install ggtts-<version>-cp39-abi3-manylinux_2_35_x86_64.whl
 
 The wheels carry the Qwen3-TTS, Kitten-TTS 2 and VoxCPM engines and render on the CPU. The Linux wheel bundles the GNU OpenMP
 runtime (libgomp), so a minimal system needs nothing added. The wheels' ggml is built portable, as the archives' is,
-so they need the archives' CPU: x86-64 with AVX2, FMA, F16C and BMI2. The Windows wheel is built with MSVC like the
+so on Linux and Windows they need the archives' CPU: x86-64 with AVX2, FMA, F16C and BMI2. The macOS wheel needs nothing
+added. The Windows wheel is built with MSVC like the
 Windows archive; if `import ggtts` fails for a missing DLL, install the Microsoft Visual C++ Redistributable for x64,
 which the archive needs too.
 
@@ -35,7 +37,7 @@ git clone https://github.com/dandelion-love/ggtts && cd ggtts
 git submodule update --init crates/ggtts-ggml-sys/ggml
 pip install maturin
 cd crates/ggtts-py
-maturin build --release --features python,pyo3/extension-module,ggml   # Windows: bindgen in place of ggml (needs libclang)
+maturin build --release --features python,pyo3/extension-module,ggml   # Windows and macOS: bindgen in place of ggml (needs libclang)
 pip install target/wheels/ggtts-*.whl
 ```
 

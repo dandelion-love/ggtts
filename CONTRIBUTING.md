@@ -208,7 +208,7 @@ stage and the total for the release's README ([benchmarks/releases/README.md](be
 **What a gate run may take from earlier evidence.** Two stages need not rerun on every release candidate:
 
 * **The CPU stage** (fmt, clippy, build, test) is taken from CI when every required CI check run on the gated
-  commit concluded `success`: `check (fmt, clippy)` and `build-test` on Ubuntu and Windows, read with `gh api`.
+  commit concluded `success`: `check (fmt, clippy)` and `build-test` on Ubuntu, Windows and macOS, read with `gh api`.
   Skipped, cancelled, pending, absent or unreadable is not a pass, and the gate then runs the stage itself. The
   report's `cpu_source` says which. `--cpu-stage` always runs it.
 * **An engine's CUDA probe** is reused from the last passing report (`--previous`, by default the `--out` file it is

@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 const SIZES: &str = include_str!("../../ggtts-qwen3-tts/fixtures/sizes/hk-sizes.json");
 const FORM: &str = "https://github.com/dandelion-love/ggtts/issues/new?template=benchmark.yml";
 
-/// Speech per character of the fixture's texts, for the estimate only.
-const SECONDS_PER_CHAR: f64 = 0.22;
+/// Speech per character of these texts, for the estimate only: 183.6 s for their 637 on the default model.
+const SECONDS_PER_CHAR: f64 = 0.29;
 
 /// The options a benchmark takes: which model, and what it runs on. Everything else would make two reports differ in
 /// a way the report does not say.

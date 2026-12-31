@@ -115,7 +115,8 @@ ggtts-cli/bindgen,ggtts-ffi/ggml`.
   `VCRUNTIME140_1.dll`, `MSVCP140.dll` and `VCOMP140.dll` (OpenMP), all from that redistributable. MinGW is not
   tested.
 * **macOS:** Apple Silicon (arm64) and macOS 14 or newer. CI builds and tests on macOS 15. It renders on the CPU, not on
-  the Mac's GPU. The files need only libraries that macOS ships (`scripts/check_macho.py`). Intel Macs are not supported.
+  the Mac's GPU, and can be slower than real time: CI's shared 3-core machine took about 4 s for each second of speech.
+  The files need only libraries that macOS ships (`scripts/check_macho.py`). Intel Macs are not supported.
 * **Disk and network**, for Qwen3-TTS's default model: 1.59 GB, downloaded once, only if you allow it (below).
 
 ### Open a download on a Mac

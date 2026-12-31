@@ -4886,7 +4886,10 @@ class _ReadPageState extends State<ReadPage>
     await _prepare(offline: false);
     if (!mounted) return;
     final gone = _unavailableSharedModel;
-    if (_caps == null && gone != null && gone.model == newer) {
+    if (_caps == null &&
+        gone != null &&
+        gone.model == newer &&
+        !gone.accessLost) {
       // Its files were here once. Look for them again, or download them again.
       await _forgetSharedRelease(gone);
       if (!mounted) return;

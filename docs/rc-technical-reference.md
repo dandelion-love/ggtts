@@ -188,14 +188,15 @@ weights, a prepared Kitten voice, or `ffplay`. The examples were checked on Linu
 binary pipelines rather than a shell that converts piped output to text.
 #### Which archive to download
 
-Each release has three archives, named `ggtts-<tag>-<platform>-ggml-<ggml pin>`. All three need an x86-64 CPU with
-AVX2, FMA, F16C and BMI2 (AVX-512 is not needed).
+Each release has four desktop archives, named `ggtts-<tag>-<platform>-ggml-<ggml pin>`. The Linux and Windows ones need
+an x86-64 CPU with AVX2, FMA, F16C and BMI2 (AVX-512 is not needed).
 
 | Your machine | Archive | `--device` | What the machine must have |
 |---|---|---|---|
 | Linux, NVIDIA GPU of compute capability 8.6 or 8.9 (RTX 30xx, RTX 40xx) | `x86_64-linux-cuda` (`.tar.gz`) | `cuda`, or `cpu` | glibc 2.35 or newer (Ubuntu 22.04 or later), libgomp, **the NVIDIA driver and the CUDA 12.6 runtime and cuBLAS libraries**, findable by the dynamic loader. The libraries are not in the archive, and the binaries need them to start **even with `--device cpu`**. |
 | Linux, any other machine (no NVIDIA GPU, another GPU, or no CUDA runtime installed) | `x86_64-linux-cpu` (`.tar.gz`) | `cpu` | glibc 2.35 or newer (Ubuntu 22.04 or later), libgomp. No driver or CUDA. |
 | Windows | `x86_64-windows-cpu` (`.zip`) | `cpu` | No GPU or CUDA: no CUDA archive is released for Windows. |
+| Mac with Apple Silicon | `aarch64-macos-cpu` (`.tar.gz`) | `cpu` | macOS 14 or newer. It does not use the Mac's GPU. The files are not notarized: [open a download on a Mac](bindings/c.md#open-a-download-on-a-mac). |
 
 Both Linux archives link glibc, libstdc++, libgcc_s and libgomp dynamically (see [Building](#building)). A minimal
 system (a slim container image, for one) may lack libgomp: install the `libgomp1` package (`apt-get install libgomp1`
@@ -383,8 +384,8 @@ cargo test -p ggtts-core --test pipeline_cases -- --nocapture   # the pipeline c
 cargo run -p ggtts-cli --bin ggtts-render -- --version
 ```
 
-`rust-toolchain.toml` pins the Rust toolchain. CI runs `cargo fmt`, `clippy -D warnings`, the tests on Linux and
-Windows, and a planted change (the story chunk ceiling set to 44 must turn the pipeline cases red). Ordinary PRs do not
+`rust-toolchain.toml` pins the Rust toolchain. CI runs `cargo fmt`, `clippy -D warnings`, the tests on Linux,
+Windows and macOS, and a planted change (the story chunk ceiling set to 44 must turn the pipeline cases red). Ordinary PRs do not
 build the CUDA archive; the promotion PR into `main` builds and smokes it without a GPU, and the mandatory promotion gate exercises CUDA on a real GPU. A tag `v*` builds release archives named with the ggml pin, each
 with a `BUILDINFO.json` and a build provenance attestation (`gh attestation verify <file> -R dandelion-love/ggtts`).
 

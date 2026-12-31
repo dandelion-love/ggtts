@@ -16,6 +16,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The oldest macOS the macOS archive and wheel run on. Only a macOS build reads it.
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
 
 jobs:
   build:
@@ -38,6 +40,13 @@ jobs:
             exe: ".exe"
             archive: zip
             # the committed bindings are for x86_64 Linux only, so Windows generates its own
+            features: ggtts-cli/bindgen,ggtts-ffi/ggml
+          # macOS arm64, CPU only. MACOSX_DEPLOYMENT_TARGET below is the oldest macOS it runs on, and
+          # scripts/check_macho.py refuses a packed file that needs a newer one.
+          - os: macos-15
+            target: aarch64-macos
+            exe: ""
+            archive: tar.gz
             features: ggtts-cli/bindgen,ggtts-ffi/ggml
     runs-on: ${{ matrix.os }}
     # CI's release-build job runs this matrix's build command on every PR; keep the two matrices the same.
@@ -62,7 +71,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build ggtts-render with both engines (Qwen3-TTS, Kitten-TTS 2) on ggml, the Kitten tools, and the C library
         env:
-          LIBCLANG_PATH: ${{ runner.os == 'Windows' && 'C:\Program Files\LLVM\bin' || '' }}
+          LIBCLANG_PATH: ${{ runner.os == 'Windows' && 'C:\Program Files\LLVM\bin' || runner.os == 'macOS' && '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib' || '' }}
           GGTTS_RELEASE_VERSION: ${{ github.ref_name }}
           # Do not bake the build host instruction set into shipped CPU binaries.
           GGML_PORTABLE: "1"
@@ -204,6 +213,9 @@ jobs:
           - os: windows-latest
             target: x86_64-windows
             smoke: --render
+          - os: macos-15
+            target: aarch64-macos
+            smoke: --render
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -311,6 +323,11 @@ jobs:
             python: "3.13"
             engines: bindgen
             libclang: C:\Program Files\LLVM\bin
+          - os: macos-15
+            target: aarch64-macos
+            python: "3.9"
+            engines: bindgen
+            libclang: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -384,6 +401,9 @@ jobs:
             smoke: --render
           - os: windows-latest
             target: x86_64-windows
+            smoke: ""
+          - os: macos-15
+            target: aarch64-macos
             smoke: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

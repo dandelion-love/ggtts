@@ -10,7 +10,7 @@
 # The address is changed in a copy of lib/app_update.dart for the length of the build and put back afterwards: the
 # shipped app has no option for it. All three are signed with this machine's debug key, so old.apk can be updated to
 # new.apk, and Android must refuse the published APK over real.apk. The engine libraries come from the published
-# v1.1.5 APK, checked against its SHA-256: the update loads no model, and building them takes longer than its test.
+# v1.1.6 APK, checked against its SHA-256: the update loads no model, and building them takes longer than its test.
 #
 # ENGINE=checkout builds them from this checkout instead (tool/build_native.sh android: Rust, cargo-ndk and the NDK).
 # tool/happy_path.py needs that: it reads and exports with the engine, and must not judge an older one.
@@ -32,8 +32,8 @@ if [ "$engine" = checkout ]; then
     test -s "$app/android/app/src/main/jniLibs/x86_64/libggtts_ffi.so"
 elif [ "$engine" = published ]; then
     curl --fail --silent --show-error --location --retry 4 --proto '=https' -o "$work/release.apk" \
-        https://github.com/dandelion-love/ggtts/releases/download/v1.1.5/ggtts-v1.1.5-flutter-android.apk
-    echo "a5c7b6736091af5ff6892cd017f6639d27691434093b1c1d197c45ebb9eb58af  $work/release.apk" | sha256sum -c -
+        https://github.com/dandelion-love/ggtts/releases/download/v1.1.6/ggtts-v1.1.6-flutter-android.apk
+    echo "9747019f91db299102a261dae79780fe676da77cc799fe91f9c7044469ad4808  $work/release.apk" | sha256sum -c -
     libs=$app/android/app/src/main/jniLibs/x86_64
     mkdir -p "$libs"
     for lib in libggtts_ffi.so libc++_shared.so libLiteRt.so libLiteRtClGlAccelerator.so; do

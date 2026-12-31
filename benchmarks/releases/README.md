@@ -45,6 +45,7 @@ Each release's own notes say which it used. The scope of these releases:
 | v1.1.3 | speed; the promotion's `rc-gate.json` has the final scope | 13 of 13 passed on the Fold3, on 221fa1d4, without the fresh install | [benchmark-waiver.md](v1.1.3/benchmark-waiver.md) |
 | v1.1.5 | whole stage: device checks and speed; also the GPU rerun | waived on the final candidate; 14 of 14 passed on the Fold3, on ba6762ae, which missed its speed limits | [benchmark-waiver.md](v1.1.5/benchmark-waiver.md) |
 | v1.1.6 | whole stage: device checks and speed; also the GPU rerun | waived, no phone run; emulator checks only | [benchmark-waiver.md](v1.1.6/benchmark-waiver.md) |
+| v1.1.7 | whole stage: device checks and speed; also the GPU rerun | waived, no phone run; emulator checks and a shared Mac only | [benchmark-waiver.md](v1.1.7/benchmark-waiver.md) |
 
 ## Reference benchmarks only
 

@@ -946,8 +946,8 @@ def attach_engine(flows: list[dict], reads: list[dict[str, object]]) -> int:
 
 
 def check_leave_app(flows: list[dict]) -> None:
-    """Fails a passed live-leave-app flow unless the engine log shows its read stopped generating early: fewer pieces
-    than its chunk plan. Leaving the app interrupts the output, so a read that generated everything did so for nobody.
+    """Fails a passed live-leave-app flow unless the engine log shows its read was made to the end: every piece of its
+    chunk plan. A read plays on while another app is in front (#1516).
     Needs the engine record attach_engine() gave the read; without one the flow cannot be judged and fails."""
     for flow in flows:
         if flow.get("name") != "live-leave-app" or not flow.get("passed"):
@@ -957,9 +957,9 @@ def check_leave_app(flows: list[dict]) -> None:
         plan = engine.get("chunk_chars") if isinstance(engine, dict) else None
         pieces = engine.get("pieces") if isinstance(engine, dict) else None
         if not isinstance(plan, list) or not isinstance(pieces, int):
-            why = "no engine record for its read, so early stopping could not be checked"
-        elif pieces >= len(plan):
-            why = f"the engine made {pieces} of {len(plan)} planned pieces after the app left the screen"
+            why = "no engine record for its read, so playing on could not be checked"
+        elif pieces < len(plan):
+            why = f"the engine made only {pieces} of {len(plan)} planned pieces after the app left the screen"
         else:
             flow.setdefault("notes", []).append(f"leave the app: {pieces} of {len(plan)} planned pieces made")
             continue

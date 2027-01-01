@@ -42,6 +42,13 @@ Feature: Review Cantonese speech at a convenient time
       Then no partial file is offered as the completed read
       And I can start another read
 
+    @away
+    Scenario: Listen with another app open
+      Given a read is playing in the Android reader
+      When I open another app or turn the screen off
+      Then the read goes on to its end
+      And a notification lets me pause, resume or stop it
+
   Rule: Playback uses the completed file
     @review
     Scenario Outline: Review a phrase after <mode>

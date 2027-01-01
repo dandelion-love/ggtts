@@ -22,6 +22,9 @@ class PreviewAudio implements CompletedReadAudio {
   Stream<void> get completions => _completions.stream;
 
   @override
+  Future<Duration> position() async => _position;
+
+  @override
   Future<Duration> open(String path) async {
     if (failOpen) throw StateError('Simulated audio open failure');
     return length;

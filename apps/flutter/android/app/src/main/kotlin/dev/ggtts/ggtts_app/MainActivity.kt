@@ -51,9 +51,15 @@ class MainActivity : FlutterActivity() {
     private var closeActive: (() -> Unit)? = null
 
     override fun onStop() {
-        AndroidPlaybackBridge.interruptActive()
+        // A read with its service plays on (#1516). Without one (a benchmark, a voice preview, or a service that
+        // Android refused) the sound ends with the screen, as Android may stop the process at any moment.
+        if (ReadPlayback.silencesOnLeaving(this)) AndroidPlaybackBridge.interruptActive()
         super.onStop()
     }
+
+    /** Back on the reader's first page closes the app, and the read with it. While one plays on, leave it open. */
+    override fun popSystemNavigator(): Boolean =
+        if (ReadPlayback.playsOn(this)) moveTaskToBack(true) else super.popSystemNavigator()
 
     override fun onDestroy() {
         modelPicker.close()
@@ -61,6 +67,8 @@ class MainActivity : FlutterActivity() {
         sharedModelStorage?.close()
         sharedModelFolderPicker.close()
         closeActive?.invoke()
+        // This screen's read ends with it: nothing is left to make or control it, but sound already queued would play.
+        if (ReadPlayback.silencesOnLeaving(this) || ReadPlayback.playsOn(this)) AndroidPlaybackBridge.interruptActive()
         BackgroundWork.stopOf(this)
         super.onDestroy()
     }
@@ -162,6 +170,8 @@ class MainActivity : FlutterActivity() {
         val exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudiobookExportService.NAME)
         exportChannel.setMethodCallHandler { call, result -> AudiobookExportService.handle(this, call, result) }
         BackgroundWork.channels[BackgroundWorkKind.EXPORT] = exportChannel
+        val readChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ReadPlaybackService.NAME)
+        readChannel.setMethodCallHandler { call, result -> ReadPlayback.handle(this, readChannel, call, result) }
         val messengerForExport = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messengerForExport, SafAudiobookFolder.NAME, io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messengerForExport.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->

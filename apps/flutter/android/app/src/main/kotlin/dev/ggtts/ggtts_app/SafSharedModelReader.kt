@@ -16,9 +16,7 @@ internal class SafSharedModelReader(private val resolver: ContentResolver) : Sha
         val fileUri = Uri.parse(file.uri)
         require(treeUri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(treeUri))
         require(fileUri.scheme == ContentResolver.SCHEME_CONTENT && fileUri.authority == treeUri.authority)
-        check(resolver.persistedUriPermissions.any { it.uri == treeUri && it.isReadPermission }) {
-            "Persistent folder access is unavailable"
-        }
+        resolver.requireFolderAccess(treeUri)
         // Always use the tree-scoped URI, even if the stored document URI was
         // returned in direct form. Android enforces that its document ID is a
         // descendant of the granted tree when the provider opens it. The

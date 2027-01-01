@@ -1,4 +1,5 @@
 <full-backup-content>
     <exclude domain="file" path="voice_references" />
     <exclude domain="file" path="open_book" />
+    <exclude domain="file" path="audiobook_exports" />
 </full-backup-content>

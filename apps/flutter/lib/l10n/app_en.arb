@@ -762,6 +762,38 @@
   "readerPreparingModel": "Preparing model…",
   "readerModelNotReady": "Model not ready",
   "readerModelReadyCompact": "Ready",
+  "settingsModelVersions": "Version and size",
+  "settingsModelVersion": "Version",
+  "settingsLatestVersion": "{version} (latest)",
+  "@settingsLatestVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsModelSize": "Size",
+  "readerChosenModelTitle": "Download {model}?",
+  "@readerChosenModelTitle": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "readerChosenModelBody": "This model is not on this device yet. The download is {size} GB.",
+  "@readerChosenModelBody": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "readerNotNow": "Not now",
+  "readerPermissionNeeded": "Permission needed.",
+  "readerFolderAccessLost": "Android needs your permission to open the model folder again.",
+  "readerFolderAccessWhy": "This happens after ggtts is reinstalled. Your model files are not deleted. Choose the same folder to use them.",
+  "readerAllowFolder": "Allow folder access",
   "readerChangeFolder": "Change model folder",
   "readerModelSettings": "Model settings",
   "readerBenchmarkTooltip": "Benchmark current model",

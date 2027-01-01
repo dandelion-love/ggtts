@@ -157,10 +157,17 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
         return pauses
     }
 
+    /** The screen whose work this is. Sharing text from another app can open a second one in the same process. */
+    private var owner: Any? = null
+
+    /** Whether [screen] started what is running, so that the work ends with it. */
+    fun belongsTo(screen: Any): Boolean = running && owner === screen
+
     /** Start the service (true), or only retitle one already running (false). */
-    fun start(newTitle: String): Boolean {
+    fun start(newTitle: String, screen: Any? = null): Boolean {
         title = newTitle
         val starts = !running
+        if (starts) owner = screen
         running = true
         return starts
     }
@@ -177,7 +184,11 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
         val stops = running && begun
         running = false
         hold?.drop()
-        if (stops) stopping = true
+        owner = null
+        if (stops) {
+            begun = false
+            stopping = true
+        }
         return stops
     }
 
@@ -189,8 +200,10 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     /** The service is gone. A run that was started after the stop goes on: Android starts a new service for it. */
     fun destroyed() {
         val restarted = stopping && running
+        val screen = owner
         ended()
         running = restarted
+        if (restarted) owner = screen
     }
 
     /**
@@ -199,6 +212,7 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
      */
     fun ended() {
         running = false
+        owner = null
         begun = false
         stopping = false
         hold?.drop()
@@ -250,11 +264,13 @@ internal object BackgroundWork {
     }
 
     /**
-     * The screen's Flutter engine is gone for good, and the work with it: a service left behind would show progress
-     * that never moves.
+     * [screen]'s Flutter engine is gone for good, and its work with it: a service left behind would show progress that
+     * never moves. Another screen's work goes on.
      */
-    fun stopAll(context: Context) {
-        for ((kind, state) in states) if (state.stop()) context.stopService(Intent(context, serviceClass(kind)))
+    fun stopOf(screen: Activity) {
+        for ((kind, state) in states) {
+            if (state.belongsTo(screen) && state.stop()) screen.stopService(Intent(screen, serviceClass(kind)))
+        }
     }
 
     /** Android ended the service at its daily limit: pause work that pauses, and say so where the person sees it. */
@@ -292,7 +308,7 @@ internal object BackgroundWork {
                     val title = call.argument<String>("title") ?: ""
                     call.argument<String>("channel")?.takeIf { it.isNotBlank() }?.let { channelNames[kind] = it }
                     askPermission(activity)
-                    if (state.start(title)) {
+                    if (state.start(title, activity)) {
                         val intent = Intent(context, serviceClass(kind))
                             .putExtra(EXTRA_TITLE, title)
                             .putExtra(EXTRA_CHANNEL, channelNames.getValue(kind))

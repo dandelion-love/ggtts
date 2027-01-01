@@ -507,8 +507,6 @@ class AppUpdateController extends ChangeNotifier {
       return;
     }
     if (!_updatable || _disposed) return;
-    // An earlier run's, if the app ended without a word.
-    await notice?.stop();
     await notice?.clear();
     var stored = const <String, Object?>{};
     try {
@@ -560,7 +558,7 @@ class AppUpdateController extends ChangeNotifier {
     _apk = null;
     try {
       await notice?.clear();
-      if (apk != null && await apk.exists()) await apk.delete();
+      if (apk != null && apk.existsSync()) apk.deleteSync();
     } on FileSystemException {
       // The next download writes over it.
     }

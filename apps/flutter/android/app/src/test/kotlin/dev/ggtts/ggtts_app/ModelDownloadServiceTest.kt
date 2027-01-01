@@ -71,6 +71,21 @@ class ModelDownloadServiceTest {
     }
 
     @Test
+    fun work_ends_with_the_screen_that_started_it_and_no_other() {
+        val (first, second) = Any() to Any()
+        val state = BackgroundWorkState(BackgroundWorkKind.EXPORT)
+        assertTrue(state.start("The Outing", first))
+        assertTrue(state.belongsTo(first))
+        assertFalse(state.belongsTo(second))
+        state.began()
+        assertTrue(state.stop())
+        assertFalse(state.belongsTo(first))
+        assertTrue(state.start("Another", second))
+        state.destroyed() // the first service
+        assertTrue(state.belongsTo(second))
+    }
+
+    @Test
     fun a_download_started_while_the_last_service_goes_away_keeps_running() {
         val state = BackgroundWorkState()
         assertTrue(state.start("VoxCPM2 2B"))
@@ -79,6 +94,8 @@ class ModelDownloadServiceTest {
         assertTrue(state.start("Kitten"))
         state.destroyed() // the first service
         assertTrue("the second download still takes progress", state.accepts())
+        assertFalse("its service is not there yet, and stops itself", state.stop())
+        assertTrue(state.start("Kitten"))
         state.began()
         assertTrue(state.stop())
         state.destroyed()

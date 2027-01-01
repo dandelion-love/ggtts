@@ -1,5 +1,11 @@
 # Log
 
+## 2027-01-01
+
+- Removed the native demo app (#446). Its place as the example of the AAR is taken by `android/sample`. Two decisions
+  that described the demo say so. The measurement scripts in `scripts/android_on_device` now read models from
+  `/data/local/tmp/ggtts/models`, or from `GGTTS_MODELS`; they used the demo's own folder.
+
 ## 2026-12-18
 
 - Restated the cost model in generation steps (#1158), so an engine other than Qwen3-TTS can be planned against it.

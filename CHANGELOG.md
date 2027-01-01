@@ -11,7 +11,7 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
+**A small Android sample replaces the native demo.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be. Releases now carry `android-sample-debug.apk` instead of `android-demo-debug.apk`. To read or listen on Android, use the reader, `flutter-android.apk`. The old demo does not update to the sample: if you have it, save the recordings you want before you uninstall it. Its source is in the [v1.1.9 tag](https://github.com/dandelion-love/ggtts/tree/v1.1.9/android/demo). The sample has not been tried on a phone yet.
 
 ## v1.1.9 (2027-01-01)
 

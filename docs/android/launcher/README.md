@@ -31,7 +31,7 @@ colours. No home screen or private app list was captured.
 | SM-F946W | 7fabc2effec355a11da12f78bbacf952f8ca7231a3e3fa5c0d5d6d1a80fca030 |
 | SM-X710 | 9ec5597b7963b0b1987b5a32eaec08108d76e4b9049399ebaeb239da94221d5c |
 
-Run [the APK check](../../../scripts/check_launcher.py) separately on the Flutter
-release and native demo APKs. Verify published signing compatibility before
+Run [the APK check](../../../scripts/check_launcher.py) on the Flutter
+release APK. Verify published signing compatibility before
 updating a real installation. [Issue 1064](https://github.com/dandelion-love/ggtts/issues/1064)
 tracks that decision. The local test covers only updates signed with the same key.

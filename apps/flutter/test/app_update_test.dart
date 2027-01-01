@@ -24,7 +24,7 @@ Map<String, Object?> release({
     'draft': false,
     'prerelease': prerelease,
     'assets': [
-      {'name': 'ggtts-$tag-android-demo-debug.apk', 'size': 9},
+      {'name': 'ggtts-$tag-android-sample-debug.apk', 'size': 9},
       {
         'name': name,
         'size': size,

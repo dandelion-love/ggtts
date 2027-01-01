@@ -9,7 +9,7 @@ long-clickable or focusable (a button, a card, a text field, a spinner). TalkBac
 content description, a text field's hint, or, for a container, its children's text. A control with none of these is
 announced only as "button" or "unlabelled", and is reported here with its class, resource id and bounds.
 
-Nodes of other packages (the system bars, the keyboard) are ignored: only --package's (default ggtts.demo).
+Nodes of other packages (the system bars, the keyboard) are ignored: only --package's (default dev.ggtts.ggtts_app).
 
 Exit 0 when every control has a label, 1 when one does not, 2 on a usage error.
 """
@@ -59,16 +59,16 @@ def check(paths, package):
 
 
 PLANTED = """<hierarchy rotation="0">
-  <node class="android.widget.FrameLayout" package="ggtts.demo" clickable="false" focusable="false" bounds="[0,0][100,100]">
-    <node class="android.widget.ImageButton" package="ggtts.demo" clickable="true" focusable="true" text="" content-desc="" bounds="[0,0][10,10]"/>
-    <node class="android.widget.ImageButton" package="ggtts.demo" clickable="true" focusable="true" text="" content-desc="More options" bounds="[10,0][20,10]"/>
-    <node class="android.widget.FrameLayout" package="ggtts.demo" clickable="true" focusable="true" text="" content-desc="" bounds="[0,20][100,40]">
-      <node class="android.widget.TextView" package="ggtts.demo" clickable="false" focusable="false" text="hk_voice_343" bounds="[0,20][50,30]"/>
+  <node class="android.widget.FrameLayout" package="dev.ggtts.ggtts_app" clickable="false" focusable="false" bounds="[0,0][100,100]">
+    <node class="android.widget.ImageButton" package="dev.ggtts.ggtts_app" clickable="true" focusable="true" text="" content-desc="" bounds="[0,0][10,10]"/>
+    <node class="android.widget.ImageButton" package="dev.ggtts.ggtts_app" clickable="true" focusable="true" text="" content-desc="More options" bounds="[10,0][20,10]"/>
+    <node class="android.widget.FrameLayout" package="dev.ggtts.ggtts_app" clickable="true" focusable="true" text="" content-desc="" bounds="[0,20][100,40]">
+      <node class="android.widget.TextView" package="dev.ggtts.ggtts_app" clickable="false" focusable="false" text="hk_voice_343" bounds="[0,20][50,30]"/>
     </node>
-    <node class="android.widget.Spinner" package="ggtts.demo" clickable="true" focusable="true" text="" content-desc="" bounds="[0,50][100,60]">
-      <node class="android.widget.TextView" package="ggtts.demo" clickable="false" focusable="false" text="" bounds="[0,50][100,60]"/>
+    <node class="android.widget.Spinner" package="dev.ggtts.ggtts_app" clickable="true" focusable="true" text="" content-desc="" bounds="[0,50][100,60]">
+      <node class="android.widget.TextView" package="dev.ggtts.ggtts_app" clickable="false" focusable="false" text="" bounds="[0,50][100,60]"/>
     </node>
-    <node class="android.widget.EditText" package="ggtts.demo" clickable="true" focusable="true" text="" hint="What to read" bounds="[0,70][100,90]"/>
+    <node class="android.widget.EditText" package="dev.ggtts.ggtts_app" clickable="true" focusable="true" text="" hint="What to read" bounds="[0,70][100,90]"/>
   </node>
   <node class="android.widget.FrameLayout" package="com.android.systemui" clickable="true" focusable="true" text="" bounds="[0,0][1,1]"/>
 </hierarchy>"""
@@ -76,7 +76,7 @@ PLANTED = """<hierarchy rotation="0">
 
 def self_test():
     root = ET.fromstring(PLANTED)
-    found = unlabelled(root, "ggtts.demo")
+    found = unlabelled(root, "dev.ggtts.ggtts_app")
     classes = sorted(c for c, _, _ in found)
     # Flagged: the bare button and the spinner whose only child says nothing.
     # Not flagged: the described button, the card whose child has text, the hinted field, another package's node.
@@ -90,7 +90,7 @@ def self_test():
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("dumps", nargs="*")
-    p.add_argument("--package", default="ggtts.demo")
+    p.add_argument("--package", default="dev.ggtts.ggtts_app")
     p.add_argument("--self-test", action="store_true")
     a = p.parse_args()
     if a.self_test:

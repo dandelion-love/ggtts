@@ -16,7 +16,7 @@ Choose a file from the [latest release](https://github.com/dandelion-love/ggtts/
 
 | I want to… | Choose |
 | --- | --- |
-| Read on Android | `flutter-android.apk` for the reader and system speech. The separate `android-demo-debug.apk` demonstrates the Kotlin library. |
+| Read on Android | `flutter-android.apk` for the reader and system speech. The separate `android-sample-debug.apk` is a [small sample](android/sample/README.md) for developers who use the AAR. |
 | Read on Windows | `flutter-windows-x64.zip`. Extract the whole folder before launching the app. |
 | Render or measure from a terminal | The Linux x86-64 CPU or CUDA archive, Windows x86-64 CPU archive, macOS arm64 CPU archive for Apple Silicon Macs, or [Android arm64 command line](android/README.md) archive. |
 | Build an app | [C library and header](docs/bindings/c.md) in the desktop archives, [Android arm64 AAR](docs/bindings/kotlin-android.md), or [Python wheel](docs/bindings/python.md) for Linux, Windows or macOS. |

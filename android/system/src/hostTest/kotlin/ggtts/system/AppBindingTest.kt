@@ -1,12 +1,11 @@
-// The demo app's real binding seam (GgttsBinding, LoadRequest, Options) on the host JVM, over the C-ABI built for the
+// The Android apps' real binding seam (GgttsBinding, LoadRequest, Options) on the host JVM, over the C-ABI built for the
 // host (the fake engine): the app's request reaches the library as its options document. Plain Kotlin, no Android, so
 // scripts/kotlin_binding_test.sh compiles these three files beside the binding and runs this:
-//   java -Dggtts.lib=<libggtts_ffi.so> -cp <classes> ggtts.demo.AppBindingTestKt
-// Exits 0 when every check passes, 1 with the failures listed. The app's own JVM tests (android/demo/src/test) cover
-// the rest with a fake binding; this is the one place the app's documents meet the library.
-package ggtts.demo
+//   java -Dggtts.lib=<libggtts_ffi.so> -cp <classes> ggtts.system.AppBindingTestKt
+// Exits 0 when every check passes, 1 with the failures listed. The JVM tests (android/system/src/test) cover
+// the rest with a fake binding; this is the one place an app's documents meet the library.
+package ggtts.system
 
-import ggtts.system.*
 import ggtts.Ggtts
 import ggtts.GgttsException
 import java.security.MessageDigest

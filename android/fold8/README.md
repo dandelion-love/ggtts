@@ -1,6 +1,16 @@
-# ggtts Fold Lab 0.3.0
+# ggtts Fold Lab 0.4.0
 
 Fold8 CPU inference pilot for [#1506](https://github.com/dandelion-love/ggtts/issues/1506) and [#1507](https://github.com/dandelion-love/ggtts/issues/1507). The app interprets fixed Cantonese passages. Speech playback, live TTS contention and GitHub submission belong to later stories. There is no background report upload.
+
+## Test hybrid routing on Fold8 (#1524)
+
+Install the signed update over the existing Fold Lab app. Save any previous report before starting. Use **Fresh 24 · hybrid or d1** with d1-omni-600M Q8_0. Choose **d1 only**, then **Review & save JSON**. Repeat with **Hybrid** and save a second file. Leave the phone in the same charging and fold state. If repeating, cool down and reverse the order.
+
+Both arms use the original emotion-only question. Hybrid bypasses inference for an explicit speech tag immediately preceding a quotation. Unmatched lines go to d1. Both reports include the same tag control with neutral fallback. The older Rules score is a separate, narrower control. B31–B54 are original synthetic dialogue with five single-label examples per class and four ambiguous examples scored separately. The same author designed the rules and examples. These exploratory results need independent labels and more natural prose.
+
+The provisional ggtts-fold-hybrid/1 export includes routing, per-row route and tag_control, model_calls, skipped, and scores. Median time mixes rule and model rows. Use decision_ms, the sum of inference_ms across rows, for total decision work and inspect verify_ms and load_ms separately. Loading is still required. No end-to-end playback measurement is implied. Run `./test-inference.sh hybrid` with the host environment below for both arms.
+
+Optional **Prepare character voices** uses an installed LFM3 or MiniCPM5 model with fixed fictional notes for three characters. Run twice to compare first preparation and reuse. The cache key includes the build revision, model digest and full character prompt. Profiles stay local. This exercise uses a sample cast, with no automatic book import, speech synthesis or upload.
 
 ## Test prompt changes with one saved report
 
@@ -28,8 +38,8 @@ python3 test/compare_prompts.py build/host/check_prompts "$MODEL_DIR/d1-omni-600
 
 ## On your Fold8
 
-1. Open the signed APK in My Files. Update **ggtts Fold Lab** if 0.1.0 is already installed. The package is `dev.ggtts.fold8`. The regular ggtts reader and its files are separate.
-2. Choose **Get or manage models**. Start with **d1-omni-600M-Q8_0**. Allow notifications for transfer progress. Download over Wi-Fi or import the matching GGUF from the document picker. The app verifies length and SHA-256 before installation. Existing 0.1.0 model files can be reused. No vision or audio projectors are required.
+1. Open the signed APK in My Files. Update **ggtts Fold Lab** if an older test version is installed. The package is `dev.ggtts.fold8`. The regular ggtts reader and its files are separate.
+2. Choose **Get or manage models**. Start with **d1-omni-600M-Q8_0**. Allow notifications for transfer progress. Download over Wi-Fi or import the matching GGUF from the document picker. The app verifies length and SHA-256 before installation. Existing Fold Lab model files can be reused. No vision or audio projectors are required.
 3. When verification completes, tap **Run a model**, choose the installed file and select **4 cases**. Keep the app open. Review the predicted delivery in **Inspect case results**. The two controls can also run without a model.
 4. Use **Review & save JSON** before starting another run. Choose your own file location. Repeat with **24 cases**. Save each report separately. You can share these files manually. Generated descriptions and speaker names stay in local app storage and do not appear in the export. The JSON includes the device model and Android API level.
 5. Try **MiniCPM5-1B** or **LFM3-1.7B** to see generated Cantonese descriptions. For a fair comparison keep charging, temperature, background apps and screen state similar. The app never loads two models together.

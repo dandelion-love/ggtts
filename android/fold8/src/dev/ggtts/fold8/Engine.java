@@ -86,6 +86,37 @@ final class Engine implements AutoCloseable {
         return d;
     }
 
+    // Original fictional cast for the preparation benchmark. Never derive identity from gold
+    // labels.
+    static final String[] CAST = {"阿明", "阿晴", "阿德"};
+    private static final String[] NOTES = {"沉穩嘅電台主持，講解天氣。", "爽朗嘅導賞員，帶團行山。", "慢條斯理嘅老店東，介紹茶葉。"};
+
+    static String profilePrompt(int i) {
+        return "為粵語有聲書角色"
+                + CAST[i]
+                + "設計固定聲線。"
+                + NOTES[i]
+                + "只描述音色、音高同共鳴，唔好寫人名、對白、情緒或指令。只輸出二至二十四個繁體中文字。";
+    }
+
+    String profile(int i) throws JSONException {
+        if (decision || handle == 0) throw new IllegalStateException();
+        String grammar = "root ::= [一-鿿][一-鿿，、。]{1,23}\n";
+        JSONObject reply =
+                new JSONObject(
+                        new String(
+                                predict(
+                                        handle,
+                                        bytes(profilePrompt(i)),
+                                        bytes(grammar),
+                                        Generation.MAX_TOKENS,
+                                        -1),
+                                StandardCharsets.UTF_8));
+        if (reply.getBoolean("truncated")) throw new IllegalArgumentException("Incomplete profile");
+        return Generation.parse(CAST[i] + "|neutral|normal|normal|" + reply.getString("text"))
+                .description;
+    }
+
     public void close() {
         if (handle != 0) {
             close(handle);

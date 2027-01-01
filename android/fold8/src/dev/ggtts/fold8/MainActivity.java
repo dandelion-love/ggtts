@@ -44,7 +44,8 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresh = this::tick;
     private String revision;
-    private Fixtures suite;
+    private Fixtures suite, fresh;
+    private String freshHash;
     private String hash;
 
     private byte[] asset(String name) throws IOException {
@@ -84,6 +85,12 @@ public final class MainActivity extends Activity {
                 h.append(String.format(Locale.US, "%02x", b));
             hash = h.toString();
             suite = Fixtures.parse(new String(raw, StandardCharsets.UTF_8));
+            raw = asset("cantonese-hybrid-v1.json");
+            fresh = Fixtures.parse(new String(raw, StandardCharsets.UTF_8));
+            h.setLength(0);
+            for (byte b : MessageDigest.getInstance("SHA-256").digest(raw))
+                h.append(String.format(Locale.US, "%02x", b));
+            freshHash = h.toString();
             if (!running && prefs.contains(CURRENT)) {
                 prefs.edit()
                         .putString(CURRENT, Run.recover(prefs.getString(CURRENT, "")).toString())
@@ -161,7 +168,7 @@ public final class MainActivity extends Activity {
         frame = change;
         handler.removeCallbacks(refresh);
         page.removeAllViews();
-        line(page, "GGTTS    /    FOLD LAB     •     0.3.0", 13, GREEN, true);
+        line(page, "GGTTS    /    FOLD LAB     •     0.4.0", 13, GREEN, true);
         line(page, "Cantonese delivery", 29, INK, true);
         line(
                 page,
@@ -171,7 +178,7 @@ public final class MainActivity extends Activity {
                 MUTE,
                 false);
         if (error != null) line(page, error, 15, 0xff9f351d, true);
-        if (suite == null) return;
+        if (suite == null || fresh == null) return;
         boolean busy = running;
         String current = prefs.getString(CURRENT, null);
         if (current != null)
@@ -219,7 +226,8 @@ public final class MainActivity extends Activity {
                     if (j.has("predicted")) {
                         line(
                                 result,
-                                "Model macro F1   " + pct(j.getJSONObject("predicted"), "macro_f1"),
+                                "Emotion macro F1   "
+                                        + pct(j.getJSONObject("predicted"), "macro_f1"),
                                 20,
                                 WHITE,
                                 true);
@@ -233,16 +241,28 @@ public final class MainActivity extends Activity {
                                 14,
                                 WHITE,
                                 false);
+                        if (j.has("routing"))
+                            line(
+                                    result,
+                                    j.getString("routing")
+                                            + " · "
+                                            + j.getInt("model_calls")
+                                            + " model calls · tags only F1 "
+                                            + pct(j.getJSONObject("tag_control"), "macro_f1"),
+                                    14,
+                                    WHITE,
+                                    false);
+                        else
+                            line(
+                                    result,
+                                    "Model · speaker accuracy   "
+                                            + pct(j.getJSONObject("predicted"), "speaker_accuracy"),
+                                    14,
+                                    WHITE,
+                                    false);
                         line(
                                 result,
-                                "Model · speaker accuracy   "
-                                        + pct(j.getJSONObject("predicted"), "speaker_accuracy"),
-                                14,
-                                WHITE,
-                                false);
-                        line(
-                                result,
-                                "Model · false interventions   "
+                                "False interventions   "
                                         + pct(
                                                 j.getJSONObject("predicted"),
                                                 "false_intervention_rate"),
@@ -345,8 +365,11 @@ public final class MainActivity extends Activity {
                 MUTE,
                 false);
         action(files, "Get or manage models", false, () -> ModelPanel.open(this));
-        action(files, "Compare prompts · d1-600M", true, this::comparePrompts);
-        action(files, "Run a model", false, this::choose);
+        action(files, "Fresh 24 · hybrid or d1", true, () -> comparePrompts(true));
+        action(files, "Prepare character voices", false, () -> choose(true));
+        if (prefs.contains("cast")) line(files, prefs.getString("cast", ""), 14, INK, false);
+        action(files, "Compare prompts · d1-600M", true, () -> comparePrompts(false));
+        action(files, "Run a model", false, () -> choose(false));
         LinearLayout controls = card(WHITE);
         line(controls, "Controls only", 18, INK, true);
         line(controls, "Check the rules and neutral baseline without a download.", 14, MUTE, false);
@@ -366,7 +389,7 @@ public final class MainActivity extends Activity {
         return m;
     }
 
-    private void comparePrompts() {
+    private void comparePrompts(boolean hybrid) {
         if (ModelService.active != null) {
             toast("Wait for the transfer to finish.");
             return;
@@ -381,17 +404,26 @@ public final class MainActivity extends Activity {
             }
             ActivityManager.MemoryInfo m = memory();
             new AlertDialog.Builder(this)
-                    .setTitle("Compare four prompts")
+                    .setTitle(hybrid ? "Fresh 24 · emotion only" : "Compare four prompts")
                     .setMessage(
                             (m.lowMemory || m.availMem < f.bytes + 768L * 1024 * 1024
                                             ? "Low memory. Close other apps before starting.\n\n"
                                             : "")
-                                    + "Only emotion is measured. Each case runs the original"
-                                    + " question, a focused question, four examples and a"
-                                    + " rule-assisted cue translation. Save the previous report"
-                                    + " before continuing.")
-                    .setPositiveButton("24 cases", (d, w) -> start(false, f, true))
-                    .setNegativeButton("4 cases", (d, w) -> start(true, f, true))
+                                    + (hybrid
+                                            ? "Save each report before the next run. Compare"
+                                                  + " explicit speech tags with d1 fallback against"
+                                                  + " d1 on every line. Both include a tags-only"
+                                                  + " control."
+                                            : "Only emotion is measured. Each case runs the"
+                                                  + " original question, a focused question, four"
+                                                  + " examples and a rule-assisted cue translation."
+                                                  + " Save the previous report before continuing."))
+                    .setPositiveButton(
+                            hybrid ? "Hybrid" : "24 cases",
+                            (d, w) -> start(false, f, !hybrid, hybrid, false))
+                    .setNegativeButton(
+                            hybrid ? "d1 only" : "4 cases",
+                            (d, w) -> start(!hybrid, f, !hybrid, hybrid, true))
                     .setNeutralButton("Cancel", null)
                     .show();
         } catch (IOException | JSONException e) {
@@ -399,7 +431,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void choose() {
+    private void choose(boolean cast) {
         if (ModelService.active != null) {
             toast("Wait for the transfer or cancel it in Manage models.");
             return;
@@ -407,8 +439,9 @@ public final class MainActivity extends Activity {
         try {
             List<ModelFile> files = new ArrayList<>();
             for (ModelFile f : ModelFile.load(getAssets().open("models.json"), getFilesDir()))
-                if (f.target.isFile()) files.add(f);
+                if (f.target.isFile() && (!cast || !f.name.startsWith("d1-"))) files.add(f);
             if (files.isEmpty()) {
+                if (cast) toast("Install LFM3 or MiniCPM5 for character preparation");
                 ModelPanel.open(this);
                 return;
             }
@@ -421,6 +454,20 @@ public final class MainActivity extends Activity {
                             (d, i) -> {
                                 ModelFile f = files.get(i);
                                 ActivityManager.MemoryInfo m = memory();
+                                if (cast) {
+                                    new AlertDialog.Builder(this)
+                                            .setTitle("Prepare three fictional characters")
+                                            .setMessage(
+                                                    "Uses "
+                                                            + f.name
+                                                            + " locally. Reuse cached descriptions"
+                                                            + " when available. No audio will be"
+                                                            + " created.")
+                                            .setPositiveButton("Prepare", (x, y) -> prepare(f))
+                                            .setNegativeButton("Cancel", null)
+                                            .show();
+                                    return;
+                                }
                                 boolean low =
                                         m.lowMemory || m.availMem < f.bytes + 768L * 1024 * 1024;
                                 new AlertDialog.Builder(this)
@@ -446,6 +493,90 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void prepare(ModelFile file) {
+        if (running || ModelService.active != null) return;
+        running = true;
+        stop = false;
+        error = null;
+        phase("Checking character cache…");
+        new Thread(
+                        () -> {
+                            long start = System.nanoTime();
+                            try {
+                                StringBuilder summary = new StringBuilder(file.name);
+                                try (LazyEngine holder = new LazyEngine()) {
+                                    for (int i = 0; i < Engine.CAST.length; i++) {
+                                        if (stop) return;
+                                        String key =
+                                                "cast1/"
+                                                        + revision
+                                                        + "/"
+                                                        + file.sha
+                                                        + "/"
+                                                        + Engine.profilePrompt(i);
+                                        String text = prefs.getString(key, null);
+                                        boolean hit = text != null;
+                                        if (!hit) {
+                                            if (holder.engine == null) {
+                                                phase("Checking model…");
+                                                try (InputStream in =
+                                                        new FileInputStream(file.target)) {
+                                                    file.verify(
+                                                            in,
+                                                            null,
+                                                            n -> {
+                                                                if (stop)
+                                                                    throw new java.util.concurrent
+                                                                            .CancellationException();
+                                                            });
+                                                }
+                                                if (stop) return;
+                                                Engine.signal(false);
+                                                engineActive = true;
+                                                holder.engine = new Engine(file, THREADS);
+                                            }
+                                            phase("Preparing " + Engine.CAST[i]);
+                                            if (stop) return;
+                                            text = holder.engine.profile(i);
+                                            if (stop) return;
+                                            if (!prefs.edit().putString(key, text).commit())
+                                                throw new IOException();
+                                        }
+                                        summary.append("\n")
+                                                .append(Engine.CAST[i])
+                                                .append(hit ? " · cached · " : " · new · ")
+                                                .append(text);
+                                    }
+                                }
+                                summary.append("\n")
+                                        .append((System.nanoTime() - start) / 1000000)
+                                        .append(" ms total");
+                                if (!stop)
+                                    prefs.edit().putString("cast", summary.toString()).apply();
+                            } catch (Exception | LinkageError e) {
+                                if (!stop)
+                                    error =
+                                            "Character preparation failed. Check the model and"
+                                                + " retry.";
+                            } finally {
+                                engineActive = false;
+                                running = false;
+                                change++;
+                            }
+                        },
+                        "prepare-cast")
+                .start();
+        render();
+    }
+
+    private static class LazyEngine implements AutoCloseable {
+        Engine engine;
+
+        public void close() {
+            if (engine != null) engine.close();
+        }
+    }
+
     private void saveRun(Run run, JSONObject details) throws IOException {
         if (!prefs.edit()
                 .putString(CURRENT, run.report.toString())
@@ -455,10 +586,12 @@ public final class MainActivity extends Activity {
     }
 
     private void start(boolean smoke, ModelFile file) {
-        start(smoke, file, false);
+        start(smoke, file, false, false, false);
     }
 
-    private void start(boolean smoke, ModelFile file, boolean compare) {
+    private void start(
+            boolean smoke, ModelFile file, boolean compare, boolean hybrid, boolean baseline) {
+        Hybrid routing = new Hybrid();
         PromptTrial trial = compare ? new PromptTrial() : null;
         if (running) return;
         running = true;
@@ -472,9 +605,14 @@ public final class MainActivity extends Activity {
                             JSONObject details = new JSONObject();
                             String failure = "prepare";
                             try {
-                                run = new Run(suite, smoke, revision, hash);
+                                run =
+                                        new Run(
+                                                hybrid ? fresh : suite,
+                                                smoke,
+                                                revision,
+                                                hybrid ? freshHash : hash);
                                 JSONObject j = run.report;
-                                j.put("app_version", "0.3.0")
+                                j.put("app_version", "0.4.0")
                                         .put("android_api", Build.VERSION.SDK_INT);
                                 if (file != null) {
                                     j.put("schema", "ggtts-fold-inference/1")
@@ -497,6 +635,14 @@ public final class MainActivity extends Activity {
                                                     file.name.startsWith("d1-")
                                                             ? "d1-choice-1"
                                                             : Generation.VERSION);
+                                    if (hybrid)
+                                        j.put("schema", "ggtts-fold-hybrid/1")
+                                                .put("prompt", "d1-emotion-0")
+                                                .put(
+                                                        "routing",
+                                                        baseline
+                                                                ? "model-only"
+                                                                : "explicit-tags-v1");
                                     if (compare)
                                         j.put("schema", "ggtts-fold-prompts/1")
                                                 .put("prompt", "d1-emotion-ab-1")
@@ -551,6 +697,11 @@ public final class MainActivity extends Activity {
                                         if (e != null) {
                                             Fixtures.Case c = run.cases.get(index);
                                             JSONObject m = new JSONObject();
+                                            if (hybrid) {
+                                                routing.step(run, e, baseline, Debug::getPss);
+                                                saveRun(run, details);
+                                                continue;
+                                            }
                                             if (compare) {
                                                 for (int k = 0;
                                                         k < PromptTrial.ARMS.length && !stop;
@@ -617,10 +768,13 @@ public final class MainActivity extends Activity {
             JSONArray rows = j.getJSONArray("rows");
             StringBuilder s = new StringBuilder();
             JSONObject details = new JSONObject(prefs.getString(DETAILS, "{}"));
-            List<Fixtures.Case> cases = suite.cases("smoke".equals(j.getString("mode")));
+            List<Fixtures.Case> cases =
+                    (j.has("routing") ? fresh : suite).cases("smoke".equals(j.getString("mode")));
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject r = rows.getJSONObject(i);
-                s.append(r.getString("id"))
+                s.append(r.optString("route", ""))
+                        .append(" ")
+                        .append(r.getString("id"))
                         .append("   ·   ")
                         .append(
                                 r.has("arms")

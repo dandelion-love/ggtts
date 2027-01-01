@@ -1771,6 +1771,7 @@ void main() {
       final harness = await Harness.start(
         tester,
         book: true,
+        realPending: true,
         completedAudio: () {
           final audio = _PlayerAudio();
           made.add(audio);
@@ -1838,7 +1839,11 @@ void main() {
     });
 
     testWidgets('AC3: a render stays at its chapter', (tester) async {
-      final harness = await Harness.start(tester, book: true);
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+      );
       try {
         await openBook(harness);
         await harness.tap('Render');
@@ -1865,6 +1870,7 @@ void main() {
       final harness = await Harness.start(
         tester,
         book: true,
+        realPending: true,
         completedAudio: _PlayerAudio.new,
       );
       try {

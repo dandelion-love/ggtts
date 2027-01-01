@@ -7,7 +7,10 @@
 //! the same seed and resume contract as a complete plan.
 
 use crate::profile::Profile;
-use crate::text::{chunk, first_chunks, is_strip_space, strip, validate_speech, PlannedChunk};
+use crate::text::{
+    chunk, closes_sentence, first_chunks, is_strip_space, spaced, spaced_len, spaced_longest_clause, strip,
+    validate_speech, PlannedChunk,
+};
 
 /// The shortest ceiling a balanced plan ([`Profile::balance_rows`], #971) chunks a paragraph at: a few characters
 /// more than a clause of two or three words, so a short read is split at its clause marks and never into fragments.
@@ -31,11 +34,14 @@ pub fn balance_target<'a>(profile: &Profile, paragraphs: impl IntoIterator<Item 
 /// paragraph's longest clause and to [`BALANCE_FLOOR`], and never above `ceiling`. A clause is never hard-cut that
 /// `ceiling` would have kept whole.
 pub fn balanced_ceiling(profile: &Profile, text: &str, ceiling: usize, target: usize) -> usize {
-    let longest = text
-        .split(|c| profile.split_marks.contains(&c))
-        .map(|clause| strip(clause).chars().count())
-        .max()
-        .unwrap_or(0);
+    let longest = if spaced(text) {
+        spaced_longest_clause(strip(text))
+    } else {
+        text.split(|c| profile.split_marks.contains(&c))
+            .map(|clause| strip(clause).chars().count())
+            .max()
+            .unwrap_or(0)
+    };
     target.max(longest).max(BALANCE_FLOOR).min(ceiling)
 }
 
@@ -492,7 +498,7 @@ impl Piece {
     /// The piece a chunk of `text`, ending at `punct`, makes in a read by `profile`.
     pub fn of(profile: &Profile, text: &str, punct: &str, last_in_para: bool) -> Piece {
         let extra = if last_in_para { profile.para_extra_s } else { 0.0 };
-        let sentence = last_in_para || punct.chars().any(|c| profile.sentence_end_marks.contains(&c));
+        let sentence = last_in_para || closes_sentence(profile, punct);
         let hold_cap_s = if punct.is_empty() {
             0.0
         } else if sentence {
@@ -521,7 +527,12 @@ impl Piece {
 }
 
 /// The characters of `text` that are spoken: neither whitespace nor one of the profile's clause marks.
+///
+/// In a script that puts spaces between words, letters count as the Chinese characters they take as long to say as.
 pub fn spoken_chars(profile: &Profile, text: &str) -> usize {
+    if let Some(len) = spaced_len(text) {
+        return len;
+    }
     text.chars()
         .filter(|c| !is_strip_space(*c) && !profile.split_marks.contains(c))
         .count()
@@ -1315,6 +1326,14 @@ struct Head {
 /// clause mark (and any marks right after it) at least twice the ceiling in, so the clause after the longest first
 /// chunk is whole. All of `rest` when it has no such mark.
 fn lookahead<'t>(profile: &Profile, rest: &'t str, ceiling: usize) -> &'t str {
+    if spaced(rest) {
+        // Three letters or so to a Chinese character, and two chunks' room to place the first one's end.
+        let want = ceiling.saturating_mul(6).saturating_add(2);
+        return match rest.char_indices().skip(want).find(|(_, c)| is_strip_space(*c)) {
+            Some((end, _)) => &rest[..end],
+            None => rest,
+        };
+    }
     let want = ceiling.saturating_mul(2).saturating_add(2);
     for (n, (i, c)) in rest.char_indices().enumerate() {
         if n >= want && profile.split_marks.contains(&c) {
@@ -1354,6 +1373,9 @@ fn heads(profile: &Profile, rest: &str, ceiling: usize) -> Result<Vec<Head>, &'s
         }
         let end = if pieces.len() == 1 && all {
             rest.len()
+        } else if !mark.is_empty() && spaced(ahead) {
+            // Its chunks are the text itself, spaces and all.
+            (rest.len() - rest.trim_start_matches(is_strip_space).len()) + text.len()
         } else if mark.is_empty() {
             continue;
         } else {

@@ -5785,7 +5785,7 @@ fn every_front_end_knows_every_registered_engine() {
         }
     }
     // What each front end offers is the registry, no more and no less. The bindings offer `load.engine`'s values
-    // in the schema the library states (the Kotlin demo and the Flutter app read their lists from it).
+    // in the schema the library states (the Flutter app reads its list from it).
     let schema: serde_json::Value = serde_json::from_str(
         unsafe { CStr::from_ptr(ggtts_ffi::ggtts_options_schema()) }
             .to_str()

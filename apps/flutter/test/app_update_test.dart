@@ -184,7 +184,7 @@ void main() {
     for (final (reason, json) in <(String, Object?)>[
       ('a pre-release', release(prerelease: true)),
       ('another tag form', release(tag: 'nightly')),
-      ('no reader APK', release(name: 'ggtts-v1.1.6-android-demo.apk')),
+      ('no reader APK', release(name: 'ggtts-v1.1.6-android-sample-debug.apk')),
       ('a draft', release()..['draft'] = true),
       (
         'two reader APKs',

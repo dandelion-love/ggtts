@@ -1,6 +1,6 @@
 # Android launcher check
 
-The Flutter reader and demo now use the same 粵 artwork. On the Fold5 and Tab S9,
+The Flutter reader and the AAR sample use the same 粵 artwork. On the Fold5 and Tab S9,
 the launcher activity label changed from ggtts_app to ggtts. The stock launcher icon
 had neither an adaptive layer nor a monochrome layer.
 

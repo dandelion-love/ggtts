@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 /// the background. One implementation for every kind of work, each on its own
 /// channel and Android service (`BackgroundWorkService`):
 /// - a model download, on `ggtts/model_download` (the default);
-/// - an audiobook export, on `ggtts/book_export` ([bookExport]).
+/// - an audiobook export, on `ggtts/book_export` ([bookExport]);
+/// - an update of the app itself, on `ggtts/update_download` ([appUpdate]).
 /// Elsewhere, and if the platform refuses, the work runs as before, without it.
 class ModelDownloadNotice {
   const ModelDownloadNotice({
@@ -16,6 +17,11 @@ class ModelDownloadNotice {
   /// The notice for an audiobook export (#1351).
   static const bookExport = ModelDownloadNotice(
     channel: MethodChannel('ggtts/book_export'),
+  );
+
+  /// The notice for an update of the app itself (#1499).
+  static const appUpdate = ModelDownloadNotice(
+    channel: MethodChannel('ggtts/update_download'),
   );
 
   /// [title] names the model and [channel] the notification category, both
@@ -52,6 +58,14 @@ class ModelDownloadNotice {
   }
 
   Future<void> stop() => _say('stop');
+
+  /// After [stop]: a notice that the work is done and waits for the person.
+  /// Or, with [failed], that it ended without a result. Tapping it opens the
+  /// reader, and [clear] removes it.
+  Future<void> finished(String title, String text, {bool failed = false}) =>
+      _say('finished', {'title': title, 'text': text, 'failed': failed});
+
+  Future<void> clear() => _say('clear');
 
   Future<void> _say(String method, [Map<String, Object?>? arguments]) async {
     try {

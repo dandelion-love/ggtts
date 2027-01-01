@@ -2326,14 +2326,34 @@ class _ReadPageState extends State<ReadPage>
               folder: () async => Directory(
                 '${(await getTemporaryDirectory()).path}/app-update',
               ),
-              mayInterrupt: () =>
-                  mounted &&
-                  _settingsOpening &&
-                  !_busy &&
-                  !_benchmarking &&
-                  !_replayActive &&
-                  _completedPlayer.currentState?.playing != true &&
-                  appOnScreen(WidgetsBinding.instance.lifecycleState),
+              mayInterrupt: () {
+                final state = WidgetsBinding.instance.lifecycleState;
+                final held = !mounted || !_settingsOpening
+                    ? 'settings_closed'
+                    : _busy
+                    ? 'busy'
+                    : _benchmarking
+                    ? 'benchmark'
+                    : _replayActive
+                    ? 'replay'
+                    : _completedPlayer.currentState?.playing == true
+                    ? 'playing'
+                    : !appOnScreen(state)
+                    ? 'off_screen_${state?.name}'
+                    : null;
+                if (held != null) logUpdateHeld(held);
+                return held == null;
+              },
+              notice: ModelDownloadNotice.appUpdate,
+              words: (update) {
+                final strings = appStrings(context);
+                return (
+                  title: strings.appUpdateVersion('${update.version}'),
+                  channel: strings.appUpdateChannel,
+                  ready: strings.appUpdateReadyNotice,
+                  failed: strings.appUpdateFailedNotice,
+                );
+              },
             )
           : null);
 
@@ -4084,7 +4104,8 @@ class _ReadPageState extends State<ReadPage>
       final text = await _sharedInbox!.take();
       if (mounted && text != null) {
         setState(() => _sharedPending = text);
-        _bringIntoViewNext(_sharedOffer);
+        // Its buttons are off while the reader is busy: leave the page alone.
+        if (!_busy) _bringIntoViewNext(_sharedOffer);
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');

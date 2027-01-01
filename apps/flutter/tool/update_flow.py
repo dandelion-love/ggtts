@@ -191,6 +191,8 @@ class Device:
         self.shell("am force-stop com.google.android.packageinstaller; am force-stop com.android.packageinstaller")
         self.adb("uninstall", PACKAGE, check=False)
         self.adb("install", str(apk))
+        # Android 13 and later ask for this at the first download, over the page this test reads.
+        self.shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
         self.start()
 
 
@@ -268,6 +270,18 @@ class Run:
         self.check("the offer is still there after granting", True)
 
         d.tap(d.wait(r"^Update$"))
+        # Leave ggtts while it downloads: the download goes on, and a notification says when it is ready.
+        time.sleep(2)
+        d.shell("input keyevent HOME")
+        until = time.monotonic() + 900
+        notices = ""
+        while time.monotonic() < until and "Ready to install" not in notices:
+            time.sleep(5)
+            notices = d.shell(f"dumpsys notification --noredact | grep -A60 'pkg={PACKAGE}' | grep 'android.t'", check=False)
+        self.check("the download finishes in the background and says so", "Ready to install" in notices, notices[-300:])
+        d.start()
+        d.shot("downloaded-in-the-background")
+        d.tap(d.wait(r"^Install$", 60))
         # The published APK is about 220 MB. Android may refuse it before or after its prompt.
         end = time.monotonic() + 900
         prompted = False
@@ -386,7 +400,12 @@ def main() -> int:
             problems[name] = str(error)
             print("focus " + device.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False), flush=True)
             print(f"FAIL {name}: {error}", flush=True)
-            (args.out / f"{name}-logcat.txt").write_bytes(device.adb("logcat", "-d", "-t", "3000", check=False))
+            log = device.adb("logcat", "-d", "-t", "3000", check=False)
+            (args.out / f"{name}-logcat.txt").write_bytes(log)
+            # What held the update back (#1479), and what the app's window went through.
+            kept = [line for line in log.decode(errors="replace").splitlines()
+                    if "ggtts-update" in line or ("dev.ggtts" in line and ("ActivityTaskManager" in line or "PackageInstaller" in line)) or "ANR in" in line]
+            print("\n".join(["log:", *kept[-40:]]), flush=True)
     report = {"android": device.shell("getprop ro.build.version.release"), "sdk": device.shell("getprop ro.build.version.sdk"),
               "image": device.shell("getprop ro.build.fingerprint"), "checks": run.checks, "notes": run.notes, "problems": problems}
     (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

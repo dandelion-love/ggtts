@@ -8,6 +8,14 @@ See [the cost model](docs/android/knowledge/research/cost-model.md).
 - Before tuning a plan, say whether a change is per-step (helps every text) or per-plan (depends on the text), and check a per-plan change against the cost model.
 - Never split text off real clause marks.
 
+## Downloads
+
+The maintainer's standard from 1 January 2027: every download in the Android reader, updates of the app included, runs in the background.
+
+- It goes on when the person leaves the app or turns the screen off, as a foreground service with a progress notification. Use `ModelDownloadNotice` (`apps/flutter/lib/model_download_notice.dart`).
+- The service ends with the download, however it ends. If the person has something to do next, a notification says so.
+- A change that adds a download tests this. A download that cannot run in the background is a review finding.
+
 ## Human listening tests
 
 Before selecting or rendering samples for human judgment, use the installed `listen-tests` skill through `ggtts-listening`. This includes turning an existing benchmark into a listening comparison, handing off samples, collecting answers and deciding whether a faster setting sounds acceptable. Apply the same rule in worktrees and delegated tasks. Timing-only benchmarks and playback UI checks can proceed independently.

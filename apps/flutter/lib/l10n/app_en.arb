@@ -1969,7 +1969,7 @@
       }
     }
   },
-  "appUpdateDownloading": "Downloading the update: {received} of {total} MB. Keep ggtts open.",
+  "appUpdateDownloading": "Downloading the update: {received} of {total} MB. It goes on if you leave ggtts.",
   "@appUpdateDownloading": {
     "placeholders": {
       "received": {
@@ -1981,6 +1981,9 @@
     }
   },
   "appUpdateStop": "Stop download",
+  "appUpdateChannel": "App updates",
+  "appUpdateReadyNotice": "Ready to install. Open ggtts, then Settings.",
+  "appUpdateFailedNotice": "The download did not finish. Open ggtts, then Settings, to try again.",
   "appUpdateReady": "ggtts {version} is ready to install. Your saved reads and settings stay. Text typed in the Reader does not.",
   "@appUpdateReady": {
     "placeholders": {

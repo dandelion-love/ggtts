@@ -26,6 +26,8 @@ flowchart TD
   step_invalid["Stop highlighting on invalid timing"]
   step_restart["Read from the selected chapter"]
   step_audio["Play the audio a chapter has"]
+  step_fullScreen["Read in full screen"]
+  step_rendering["Look around while a chapter renders"]
   step_cleanup["Keep a failed restart stopped"]
   step_storybook["Listen to a book from start to end"]
   step_linux["Check Linux control availability"]
@@ -41,26 +43,32 @@ flowchart TD
   step_restart -->|Cleanup succeeds| step_follow
   step_restart -->|The chapter has audio| step_audio
   step_audio -->|Choose another chapter| step_restart
+  step_audio -->|Full screen| step_fullScreen
+  step_fullScreen -->|Leave full screen| step_audio
+  step_scope -->|Render| step_rendering
+  step_rendering -->|Recording ready| step_audio
   step_audio -->|Listen to the end| step_storybook
   step_restart -->|Cleanup fails| step_cleanup
   step_cleanup -->|Choose chapter again| step_search
 ```
 
-Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.
+Open **Journeys → Books** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Select an EPUB | — | [Select an EPUB](books.feature#L4) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2561) — The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform. | [Emulator](walk-book-open.png) [origin](../../apps/flutter/tool/happy_path.py) |
-| Search or choose a chapter | — | [Search or choose a chapter](books.feature#L10) | [Flutter](../../apps/flutter/test/chapter_picker_test.dart#L53) — Widget fixture with synthetic chapters. | — |
+| Select an EPUB | [Open a storybook](../../apps/widgetbook/lib/books.g.dart#L7) | [Select an EPUB](books.feature#L4) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2561) — The integration setup injects a picker or import fixture. It does not verify the native file chooser on each platform. | [Emulator](walk-book-open.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Search or choose a chapter | [Choose from the list](../../apps/widgetbook/lib/books.g.dart#L8) | [Search or choose a chapter](books.feature#L10) | [Flutter](../../apps/flutter/test/chapter_picker_test.dart#L53) — Widget fixture with synthetic chapters. | — |
 | Read one chapter or continue to the end | — | [Read one chapter or continue to the end](books.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1216) — Worker payload test with a 200,000-character later chapter. No device latency measurement. | — |
 | Follow the playback position | — | [Follow the playback position](books.feature#L23) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1409) — Injected playback evidence. No acoustic timing measurement. | [Simulation](../images/reader-focus.png) [origin](../../apps/flutter/test/support/capture_reader.dart) |
 | Browse and return to following | — | [Browse and return to following](books.feature#L29) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1409) — Widget check uses a synthetic head. | — |
 | Stop highlighting on invalid timing | — | [Stop highlighting on invalid timing](books.feature#L35) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1596) — Injected desktop output evidence. Sound can lag. | — |
-| Read from the selected chapter | — | [Read from the selected chapter](books.feature#L41) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1670) — Widget flow with fake audio and engine controls. | — |
-| Play the audio a chapter has | — | [Play the audio a chapter has](books.feature#L47) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1768) — Widget flow with a fake player. | — |
+| Read from the selected chapter | [Change chapter while it reads](../../apps/widgetbook/lib/books.g.dart#L9) | [Read from the selected chapter](books.feature#L41) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1670) — Widget flow with fake audio and engine controls. | — |
+| Play the audio a chapter has | [Chapters with audio](../../apps/widgetbook/lib/books.g.dart#L10) | [Play the audio a chapter has](books.feature#L47) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1768) — Widget flow with a fake player. | — |
+| Read in full screen | [Full screen](../../apps/widgetbook/lib/books.g.dart#L11) | [Move between chapters in full screen](books.feature#L59) | [Flutter](../../apps/widgetbook/test/books_test.dart#L89) — The story simulates the read. The app test and the emulator walk use the reader itself. | — |
+| Look around while a chapter renders | [Look around while it renders](../../apps/widgetbook/lib/books.g.dart#L12) | [Look at another chapter during a render](books.feature#L66) | [Flutter](../../apps/widgetbook/test/books_test.dart#L104) — The story simulates the render. The app test uses the reader with a fake engine. | — |
 | Keep a failed restart stopped | — | [Keep a failed restart stopped](books.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1645) — Injected cleanup failure. | — |
-| Listen to a book from start to end | — | [Listen to a book from start to end](books.feature#L59) | [Source](../../apps/flutter/tool/happy_path.py#L306) — An emulator with the real voice and two small storybooks. A speech recogniser reads the English back. Nobody listened, and no phone was used. | — |
-| Check Linux control availability | — | [Check Linux control availability](books.feature#L66) | Unverified — No supported Linux EPUB controls are demonstrated by the Windows and Android evidence. | — |
+| Listen to a book from start to end | — | [Listen to a book from start to end](books.feature#L73) | [Source](../../apps/flutter/tool/happy_path.py#L306) — An emulator with the real voice and two small storybooks. A speech recogniser reads the English back. Nobody listened, and no phone was used. | — |
+| Check Linux control availability | — | [Check Linux control availability](books.feature#L80) | Unverified — No supported Linux EPUB controls are demonstrated by the Windows and Android evidence. | — |
 
 [Journey source](books.json) · [How to update](README.md)
 

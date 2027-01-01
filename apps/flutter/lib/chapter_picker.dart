@@ -130,3 +130,66 @@ class _ChapterPickerState extends State<ChapterPicker> {
     );
   }
 }
+
+/// The chapter's name, which opens the list, between previous and next. The
+/// reader shows it above the text, and [quiet] in full screen.
+class ChapterBar extends StatelessWidget {
+  const ChapterBar({
+    super.key,
+    required this.titles,
+    required this.chapter,
+    required this.hasAudio,
+    required this.onChoose,
+    required this.onList,
+    this.quiet = false,
+  });
+  final List<String> titles;
+  final int chapter;
+  final bool hasAudio, quiet;
+  final ValueChanged<int> onChoose;
+  final VoidCallback onList;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appStrings(context);
+    final icon = Icon(
+      hasAudio ? Icons.headphones_outlined : Icons.menu_book_outlined,
+    );
+    final label = Text(
+      strings.readerChapterNumber(chapter + 1, titles.length, titles[chapter]),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return Row(
+      children: [
+        IconButton(
+          tooltip: strings.readerPreviousChapter,
+          onPressed: chapter > 0 ? () => onChoose(chapter - 1) : null,
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Expanded(
+          child: quiet
+              ? TextButton.icon(
+                  key: const Key('focus_chapter'),
+                  onPressed: onList,
+                  icon: icon,
+                  label: label,
+                )
+              : OutlinedButton.icon(
+                  key: const Key('chapter'),
+                  onPressed: onList,
+                  icon: icon,
+                  label: label,
+                ),
+        ),
+        IconButton(
+          tooltip: strings.readerNextChapter,
+          onPressed: chapter + 1 < titles.length
+              ? () => onChoose(chapter + 1)
+              : null,
+          icon: const Icon(Icons.chevron_right),
+        ),
+      ],
+    );
+  }
+}

@@ -3877,7 +3877,7 @@ class _ReadPageState extends State<ReadPage>
                       if (book != null)
                         Row(
                           children: [
-                            ..._chapterSteps(strings, book, quiet: true),
+                            Expanded(child: _chapterBar(book, quiet: true)),
                             exit,
                           ],
                         ),
@@ -6755,56 +6755,15 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
-  /// The chapter's name, which opens the list, between previous and next.
-  List<Widget> _chapterSteps(
-    AppLocalizations strings,
-    ImportedBook book, {
-    bool quiet = false,
-  }) {
-    final icon = Icon(
-      identical(book, _audioBook) && _chapterAudio.containsKey(_chapter)
-          ? Icons.headphones_outlined
-          : Icons.menu_book_outlined,
-    );
-    final label = Text(
-      strings.readerChapterNumber(
-        _chapter + 1,
-        book.chapterTitles.length,
-        book.chapterTitles[_chapter],
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
-    return [
-      IconButton(
-        tooltip: strings.readerPreviousChapter,
-        onPressed: _chapter > 0 ? () => _chooseChapter(_chapter - 1) : null,
-        icon: const Icon(Icons.chevron_left),
-      ),
-      Expanded(
-        child: quiet
-            ? TextButton.icon(
-                key: const Key('focus_chapter'),
-                onPressed: _showChapterPicker,
-                icon: icon,
-                label: label,
-              )
-            : OutlinedButton.icon(
-                key: const Key('chapter'),
-                onPressed: _showChapterPicker,
-                icon: icon,
-                label: label,
-              ),
-      ),
-      IconButton(
-        tooltip: strings.readerNextChapter,
-        onPressed: _chapter + 1 < book.chapterTitles.length
-            ? () => _chooseChapter(_chapter + 1)
-            : null,
-        icon: const Icon(Icons.chevron_right),
-      ),
-    ];
-  }
+  Widget _chapterBar(ImportedBook book, {bool quiet = false}) => ChapterBar(
+    titles: book.chapterTitles,
+    chapter: _chapter,
+    hasAudio:
+        identical(book, _audioBook) && _chapterAudio.containsKey(_chapter),
+    quiet: quiet,
+    onChoose: _chooseChapter,
+    onList: _showChapterPicker,
+  );
 
   /// Goes to a chapter, and takes what is sounding along (#1520): a read aloud
   /// stops and starts there, and where a recording plays, that chapter's plays
@@ -11004,12 +10963,7 @@ class _ReadPageState extends State<ReadPage>
                                             _importedBook!
                                                 .chapterTitles
                                                 .length) ...[
-                                      Row(
-                                        children: _chapterSteps(
-                                          strings,
-                                          _importedBook!,
-                                        ),
-                                      ),
+                                      _chapterBar(_importedBook!),
                                       if (identical(
                                             _importedBook,
                                             _audioBook,

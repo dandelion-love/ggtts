@@ -18,7 +18,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-Open **Journeys → Reader** or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
+Open **Journeys → Reader**, [**Journeys → Books**](../../docs/journeys/books.md) or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
 or Hong Kong Traditional Chinese under **Locale** (`en` or `zh-Hant-HK`), and Light or Dark
 under **Theme**. On a narrow window, use Widgetbook's bottom navigation to open
 the catalog and addons.
@@ -32,6 +32,18 @@ the catalog and addons.
 | **Completed Render** | Use the same transport on a completed silent render. |
 | **Stop and recover** | Stop the active read, wait for the stopped status, then start a new Speak or Render with the same passage. |
 | **Playback error and retry** | Select Play twice. The first attempt shows the localized playback error, and the second starts playback. |
+
+The **Books** stories open "The Lantern Cat" (燈籠貓 in Hong Kong Chinese), on the app's own chapter bar, chapter list,
+text and player:
+
+| Use case | What to try |
+| --- | --- |
+| **Open a storybook** | Start **Speak** on the contents, then go to the next chapter. |
+| **Choose from the list** | Open the list from the chapter's name. Two chapters have audio. |
+| **Change chapter while it reads** | Use previous, next or the list. The reading goes along. |
+| **Chapters with audio** | Press **Play**, then go to the next chapter. Its own recording plays. |
+| **Full screen** | Go to a chapter without audio and back. The player and **Speak** take turns. |
+| **Look around while it renders** | Choose another chapter. The render stays at its own. |
 
 The reader screen uses a simulated session. It shows delivery states and
 advances a silent 20-second playback clock through the production player's

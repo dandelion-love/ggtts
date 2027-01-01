@@ -55,6 +55,20 @@ Feature: Open and follow an EPUB
     When I attempt to restart at the selected chapter
     Then a new read does not begin
 
+  @fullscreen
+  Scenario: Move between chapters in full screen
+    Given one chapter has audio and full screen is open
+    When I go to a chapter without audio and back
+    Then Speak and Render are offered only where there is no audio
+    And the player of the chapter that has audio takes their place
+
+  @rendering
+  Scenario: Look at another chapter during a render
+    Given a chapter is being rendered
+    When I choose another chapter
+    Then the render goes on for its own chapter
+    And nothing starts to play
+
   @storybook
   Scenario: Listen to a book from start to end
     Given a storybook with a contents page, a word list and short chapters

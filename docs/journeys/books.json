@@ -3,12 +3,12 @@
   "component": "Books",
   "title": "Open and follow an EPUB",
   "surface": "Android · Windows",
-  "external": true,
   "start": "open",
   "nodes": [
     {
       "id": "open",
       "label": "Select an EPUB",
+      "story": "Open a storybook",
       "example": "open",
       "evidence": {
         "kind": "source",
@@ -24,6 +24,7 @@
     {
       "id": "search",
       "label": "Search or choose a chapter",
+      "story": "Choose from the list",
       "example": "search",
       "evidence": {
         "kind": "dart",
@@ -83,6 +84,7 @@
     {
       "id": "restart",
       "label": "Read from the selected chapter",
+      "story": "Change chapter while it reads",
       "example": "restart",
       "evidence": {
         "kind": "dart",
@@ -94,6 +96,7 @@
     {
       "id": "audio",
       "label": "Play the audio a chapter has",
+      "story": "Chapters with audio",
       "example": "audio",
       "evidence": {
         "kind": "dart",
@@ -101,6 +104,30 @@
         "anchor": "AC2, AC5: each chapter has and plays its own audio"
       },
       "limit": "Widget flow with a fake player."
+    },
+    {
+      "id": "fullScreen",
+      "label": "Read in full screen",
+      "story": "Full screen",
+      "example": "fullscreen",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/books_test.dart",
+        "anchor": "Full screen plays a chapter that has audio and reads one that has none"
+      },
+      "limit": "The story simulates the read. The app test and the emulator walk use the reader itself."
+    },
+    {
+      "id": "rendering",
+      "label": "Look around while a chapter renders",
+      "story": "Look around while it renders",
+      "example": "rendering",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/books_test.dart",
+        "anchor": "A render stays at its chapter while another one is on screen"
+      },
+      "limit": "The story simulates the render. The app test uses the reader with a fake engine."
     },
     {
       "id": "cleanup",
@@ -194,6 +221,26 @@
       "audio",
       "Choose another chapter",
       "restart"
+    ],
+    [
+      "audio",
+      "Full screen",
+      "fullScreen"
+    ],
+    [
+      "fullScreen",
+      "Leave full screen",
+      "audio"
+    ],
+    [
+      "scope",
+      "Render",
+      "rendering"
+    ],
+    [
+      "rendering",
+      "Recording ready",
+      "audio"
     ],
     [
       "audio",

@@ -50,6 +50,22 @@ const Question questions[] = {
 };
 constexpr int n_questions = sizeof(questions) / sizeof(questions[0]);
 
+// Keep the original speaker, pace and volume questions for comparability.
+const Question direction[] = {
+    {"pause", "Before the target, how should an audiobook narrator connect it to the context?",
+     {{"short", "immediate continuation or interruption"},
+      {"normal", "ordinary sentence break"},
+      {"long", "dramatic silence or scene transition"}}},
+    questions[1], questions[2], questions[3],
+    {"intent", "What is the main function of the target in this scene?",
+     {{"tell", "statement or narration"}, {"ask", "asking for information"},
+      {"urge", "command or request"}}},
+};
+static_assert(sizeof(direction) == sizeof(questions));
+const Question &task(int version, int i) {
+    return version == 8 ? direction[i] : questions[i];
+}
+
 bool cancelled(void *data) { return data && static_cast<std::atomic_bool *>(data)->load(); }
 
 void check(bool ok, const char *message) {
@@ -161,7 +177,7 @@ Prompt omni_prompt(const llama_vocab *vocab, const std::string &state, int versi
     Tokens prefix = tokenize(vocab, "<|startoftext|><|reserved_7|>");
     append(prefix, tokenize(vocab, state, false));
     for (int i = 0; i < (single ? 1 : n_questions); ++i) {
-        auto q = i == 0 ? emotion_question(version) : questions[i];
+        auto q = i == 0 && version != 8 ? emotion_question(version) : task(version, i);
         if (i == 0 && !note.empty())
             q.instruction = note + " " + q.instruction;
         const int n = int(q.choices.size());
@@ -307,7 +323,7 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
           "reserved d1 input token");
     auto *ctx = d->ctx.get();
     auto *vocab = llama_model_get_vocab(d->model.get());
-    check(version >= 0 && version <= 7 && (d->omni || (!version && !single)), "unsupported prompt");
+    check(version >= 0 && version <= 8 && (version != 8 || !single) && (d->omni || (!version && !single)), "unsupported prompt");
     auto p = d->omni ? omni_prompt(vocab, state, version, single,
                                    version == 7 ? stage_note(context, target) : "")
                      : packed_prompt(vocab, state);
@@ -342,7 +358,7 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
 
     Json decision, probabilities;
     for (int i = 0; i < (single ? 1 : n_questions); ++i) {
-        const auto &q = questions[i];
+        const auto &q = task(version, i);
         std::vector<double> scores;
         if (d->omni) {
             for (int output : p.outputs[i]) {

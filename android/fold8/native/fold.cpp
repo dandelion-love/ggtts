@@ -157,7 +157,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_ggtts_fold8_Engine_predict(JNIE
         auto *s = reinterpret_cast<Session *>(handle);
         std::string result = s->decision
                                  ? infer_decision(s->decision.get(), bytes(env, a), bytes(env, b),
-                                                  prompt < 0 ? 0 : prompt, prompt >= 0)
+                                                  prompt == -8 ? 8 : (prompt < 0 ? 0 : prompt), prompt >= 0)
                                  : s->generate(bytes(env, a), bytes(env, b), cap);
         auto out = env->NewByteArray(result.size());
         if (out)

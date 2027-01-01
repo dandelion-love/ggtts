@@ -18,16 +18,25 @@ final class Run {
     final JSONArray rows = new JSONArray();
 
     Run(Fixtures suite, boolean smoke, String revision, String hash) throws JSONException {
+        this(suite, smoke, revision, hash, suite.cases(smoke).size());
+    }
+
+    Run(Direction direction, String revision, String hash) throws JSONException {
+        this(null, false, revision, hash, direction.lines.size());
+    }
+
+    private Run(Fixtures suite, boolean smoke, String revision, String hash, int expected)
+            throws JSONException {
         this.suite = suite;
-        cases = suite.cases(smoke);
-        if (cases.isEmpty()) throw new IllegalArgumentException("Empty profile");
-        report.put("schema", "ggtts-fold-controls/1")
+        cases = suite == null ? Collections.emptyList() : suite.cases(smoke);
+        if (expected == 0) throw new IllegalArgumentException("Empty profile");
+        report.put("schema", suite == null ? Direction.SCHEMA : "ggtts-fold-controls/1")
                 .put("id", UUID.randomUUID().toString())
                 .put("mode", smoke ? "smoke" : "full")
                 .put("status", "running")
                 .put("source", revision)
                 .put("fixture_sha256", hash)
-                .put("expected", cases.size())
+                .put("expected", expected)
                 .put("rows", rows);
     }
 

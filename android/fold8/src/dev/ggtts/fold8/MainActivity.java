@@ -45,6 +45,8 @@ public final class MainActivity extends Activity {
     private final Runnable refresh = this::tick;
     private String revision;
     private Fixtures suite, fresh;
+    private Direction book;
+    private String bookHash;
     private String freshHash;
     private String hash;
 
@@ -91,6 +93,12 @@ public final class MainActivity extends Activity {
             for (byte b : MessageDigest.getInstance("SHA-256").digest(raw))
                 h.append(String.format(Locale.US, "%02x", b));
             freshHash = h.toString();
+            raw = asset("direction-v1.tsv");
+            book = new Direction(new String(raw, StandardCharsets.UTF_8));
+            h.setLength(0);
+            for (byte b : MessageDigest.getInstance("SHA-256").digest(raw))
+                h.append(String.format(Locale.US, "%02x", b));
+            bookHash = h.toString();
             if (!running && prefs.contains(CURRENT)) {
                 prefs.edit()
                         .putString(CURRENT, Run.recover(prefs.getString(CURRENT, "")).toString())
@@ -168,7 +176,7 @@ public final class MainActivity extends Activity {
         frame = change;
         handler.removeCallbacks(refresh);
         page.removeAllViews();
-        line(page, "GGTTS    /    FOLD LAB     •     0.4.0", 13, GREEN, true);
+        line(page, "GGTTS    /    FOLD LAB     •     0.5.0", 13, GREEN, true);
         line(page, "Cantonese delivery", 29, INK, true);
         line(
                 page,
@@ -204,6 +212,30 @@ public final class MainActivity extends Activity {
                     line(result, "Last stage   ·   " + j.optString("stage"), 14, WHITE, false);
                 if (j.has("model")) {
                     line(result, j.getString("model"), 14, WHITE, false);
+                    if (j.has("direction")) {
+                        line(result, "Correct / 24     ·     d1 vs rules", 15, WHITE, true);
+                        for (String axis : Direction.AXES) {
+                            JSONObject counts = j.getJSONObject("direction").getJSONObject(axis);
+                            line(
+                                    result,
+                                    axis
+                                            + "    "
+                                            + counts.getInt("model")
+                                            + " vs "
+                                            + counts.getInt("rules")
+                                            + (counts.getInt("changed_pairs") == 0
+                                                    ? ""
+                                                    : "\nBoth right out of "
+                                                            + counts.getInt("changed_pairs")
+                                                            + " pairs    "
+                                                            + counts.getInt("model_pairs")
+                                                            + " vs "
+                                                            + counts.getInt("rules_pairs")),
+                                    15,
+                                    WHITE,
+                                    false);
+                        }
+                    }
                     if (j.has("comparison")) {
                         line(result, "Emotion macro F1   ·   median time", 15, WHITE, true);
                         for (int idx = 0; idx < PromptTrial.ARMS.length; idx++) {
@@ -365,6 +397,7 @@ public final class MainActivity extends Activity {
                 MUTE,
                 false);
         action(files, "Get or manage models", false, () -> ModelPanel.open(this));
+        action(files, "Audiobook direction · 12 pairs", true, () -> comparePrompts(false, true));
         action(files, "Fresh 24 · hybrid or d1", true, () -> comparePrompts(true));
         action(files, "Prepare character voices", false, () -> choose(true));
         if (prefs.contains("cast")) line(files, prefs.getString("cast", ""), 14, INK, false);
@@ -390,6 +423,10 @@ public final class MainActivity extends Activity {
     }
 
     private void comparePrompts(boolean hybrid) {
+        comparePrompts(hybrid, false);
+    }
+
+    private void comparePrompts(boolean hybrid, boolean audiobook) {
         if (ModelService.active != null) {
             toast("Wait for the transfer to finish.");
             return;
@@ -403,6 +440,22 @@ public final class MainActivity extends Activity {
                 return;
             }
             ActivityManager.MemoryInfo m = memory();
+            if (audiobook) {
+                if (book == null) {
+                    toast("Missing direction cases");
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Audiobook direction")
+                        .setMessage(
+                                "24 lines · d1-600M and rules. Predict speaker, pace, volume, pause"
+                                    + " and intent. No audio. Save your previous report first.")
+                        .setPositiveButton(
+                                "Start", (d, w) -> start(false, f, false, false, false, true))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                return;
+            }
             new AlertDialog.Builder(this)
                     .setTitle(hybrid ? "Fresh 24 · emotion only" : "Compare four prompts")
                     .setMessage(
@@ -557,7 +610,7 @@ public final class MainActivity extends Activity {
                                 if (!stop)
                                     error =
                                             "Character preparation failed. Check the model and"
-                                                + " retry.";
+                                                    + " retry.";
                             } finally {
                                 engineActive = false;
                                 running = false;
@@ -591,6 +644,16 @@ public final class MainActivity extends Activity {
 
     private void start(
             boolean smoke, ModelFile file, boolean compare, boolean hybrid, boolean baseline) {
+        start(smoke, file, compare, hybrid, baseline, false);
+    }
+
+    private void start(
+            boolean smoke,
+            ModelFile file,
+            boolean compare,
+            boolean hybrid,
+            boolean baseline,
+            boolean audiobook) {
         Hybrid routing = new Hybrid();
         PromptTrial trial = compare ? new PromptTrial() : null;
         if (running) return;
@@ -606,13 +669,15 @@ public final class MainActivity extends Activity {
                             String failure = "prepare";
                             try {
                                 run =
-                                        new Run(
-                                                hybrid ? fresh : suite,
-                                                smoke,
-                                                revision,
-                                                hybrid ? freshHash : hash);
+                                        audiobook
+                                                ? new Run(book, revision, bookHash)
+                                                : new Run(
+                                                        hybrid ? fresh : suite,
+                                                        smoke,
+                                                        revision,
+                                                        hybrid ? freshHash : hash);
                                 JSONObject j = run.report;
-                                j.put("app_version", "0.4.0")
+                                j.put("app_version", "0.5.0")
                                         .put("android_api", Build.VERSION.SDK_INT);
                                 if (file != null) {
                                     j.put("schema", "ggtts-fold-inference/1")
@@ -635,6 +700,9 @@ public final class MainActivity extends Activity {
                                                     file.name.startsWith("d1-")
                                                             ? "d1-choice-1"
                                                             : Generation.VERSION);
+                                    if (audiobook)
+                                        j.put("schema", Direction.SCHEMA)
+                                                .put("prompt", "direction-1");
                                     if (hybrid)
                                         j.put("schema", "ggtts-fold-hybrid/1")
                                                 .put("prompt", "d1-emotion-0")
@@ -687,14 +755,22 @@ public final class MainActivity extends Activity {
                                     }
                                     if (e != null) saveRun(run, details);
                                     failure = "predict";
-                                    while (!stop && run.rows.length() < run.cases.size()) {
+                                    while (!stop && run.rows.length() < j.getInt("expected")) {
                                         int index = run.rows.length();
                                         phase(
                                                 "Running case "
                                                         + (index + 1)
                                                         + " of "
-                                                        + run.cases.size());
+                                                        + j.getInt("expected"));
                                         if (e != null) {
+                                            if (audiobook) {
+                                                String[] pair = book.lines.get(index);
+                                                JSONObject reply = e.direct(pair[1], pair[2]);
+                                                if (stop) break;
+                                                book.record(run, reply, Debug.getPss());
+                                                saveRun(run, details);
+                                                continue;
+                                            }
                                             Fixtures.Case c = run.cases.get(index);
                                             JSONObject m = new JSONObject();
                                             if (hybrid) {
@@ -772,6 +848,27 @@ public final class MainActivity extends Activity {
                     (j.has("routing") ? fresh : suite).cases("smoke".equals(j.getString("mode")));
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject r = rows.getJSONObject(i);
+                if (Direction.SCHEMA.equals(j.optString("schema"))) {
+                    String[] f = book.lines.get(i);
+                    s.append(f[0])
+                            .append("  ")
+                            .append(f[1])
+                            .append(f[2])
+                            .append("\nd1 / rules / reference\n");
+                    for (int k = 0; k < Direction.AXES.length; k++) {
+                        String axis = Direction.AXES[k];
+                        s.append(axis)
+                                .append("   ")
+                                .append(r.getJSONObject("model").getString(axis))
+                                .append(" / ")
+                                .append(r.getJSONObject("rules").getString(axis))
+                                .append(" / ")
+                                .append(f[k + 3])
+                                .append("\n");
+                    }
+                    s.append("\n");
+                    continue;
+                }
                 s.append(r.optString("route", ""))
                         .append(" ")
                         .append(r.getString("id"))

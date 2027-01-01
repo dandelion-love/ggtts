@@ -1,6 +1,16 @@
-# ggtts Fold Lab 0.4.0
+# ggtts Fold Lab 0.5.0
 
 Fold8 CPU inference pilot for [#1506](https://github.com/dandelion-love/ggtts/issues/1506) and [#1507](https://github.com/dandelion-love/ggtts/issues/1507). The app interprets fixed Cantonese passages. Speech playback, live TTS contention and GitHub submission belong to later stories. There is no background report upload.
+
+## Audiobook direction
+
+Install the signed Fold Lab update and keep the existing d1-omni-600M Q8_0 weights. Save your previous report. Select **Audiobook direction · 12 pairs** and keep the app in front. Open **Inspect case results** to compare the model, rules and editorial reference. Use **Review & save JSON** once for the full 24-line report.
+
+Each pair repeats one Cantonese line in different scenes. The five independent questions share one batched CPU call per line. They estimate speaker identity, pace, volume, pause **before** the target, and whether the line tells, asks or urges. The input consists only of preceding context and the target. Unknown speaker counts as a miss on these named or narrated cases.
+
+The provisional ggtts-fold-direction/1 JSON includes bounded predictions, controls and timings. The direction section counts correct lines per axis. For changed_pairs only, model_pairs and rules_pairs count how often both readings match. Intent stays fixed within each pair, so only line accuracy applies there. No text, model prose, or audio is exported. Use `./test-inference.sh direction` to run the same JNI path on host.
+
+D01–D24 are original synthetic Cantonese examples under the repository license. Columns in assets/direction-v1.tsv are ID, context, target and five labels in the order above. Labels are subjective, especially pauses and pace. The same author wrote the examples and cue rules. Punctuation directly signals most intents. This is an exploratory engineering check. Test independently labelled natural passages and listen to rendered speech before drawing conclusions about immersion.
 
 ## Test hybrid routing on Fold8 (#1524)
 

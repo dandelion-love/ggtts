@@ -122,6 +122,14 @@ final class Engine implements AutoCloseable {
                 .description;
     }
 
+    JSONObject direct(String context, String target) throws JSONException {
+        if (!decision || handle == 0) throw new IllegalStateException();
+        long start = System.nanoTime();
+        byte[] raw = predict(handle, bytes(context), bytes(target), 0, -8);
+        return new JSONObject(new String(raw, StandardCharsets.UTF_8))
+                .put("inference_ms", (System.nanoTime() - start) / 1e6);
+    }
+
     public void close() {
         if (handle != 0) {
             close(handle);

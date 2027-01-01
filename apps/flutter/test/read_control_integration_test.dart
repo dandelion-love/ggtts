@@ -1838,6 +1838,132 @@ void main() {
       }
     });
 
+    testWidgets('AC2: quick choices while a recording plays end at the last '
+        'one, which plays', (tester) async {
+      final made = <_PlayerAudio>[];
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        completedAudio: () {
+          final audio = _PlayerAudio();
+          made.add(audio);
+          return audio;
+        },
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await tester.ensureVisible(find.byKey(const Key('player_play')));
+        await tester.tap(find.byKey(const Key('player_play')));
+        await until(
+          harness,
+          () => made.isNotEmpty && made.last.calls.contains('resume'),
+          'the recording does not play',
+        );
+        final before = made.length;
+        await step(harness, 'Next chapter');
+        await step(harness, 'Previous chapter');
+        await until(
+          harness,
+          () => made.length > before && made.last.calls.contains('resume'),
+          'the last choice does not play',
+        );
+        expect(texts(harness), hasLength(1));
+        expect(find.text('1 / 2 · One'), findsOneWidget);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('AC3: a choice ends a paused read and starts nothing', (
+      tester,
+    ) async {
+      final harness = await Harness.start(tester, book: true);
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('audio');
+        await harness.waitButton('Pause');
+        await harness.tap('Pause');
+        await harness.waitButton('Resume');
+        await step(harness, 'Next chapter');
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+        for (var i = 0; i < 10; i++) {
+          await harness.tick();
+        }
+        expect(texts(harness), hasLength(1));
+        expect(find.text('2 / 2 · Two'), findsOneWidget);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('AC5: a chapter deleted in Saved reads has no audio', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await tester.tap(find.byTooltip('Saved reads'));
+        await until(
+          harness,
+          () => find.byType(SavedReadsPage).evaluate().isNotEmpty,
+          'Saved reads does not open',
+        );
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          final library = SavedReads(harness.root);
+          for (final read in await library.completedPending()) {
+            await library.discardPending(read.token);
+          }
+        });
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await until(
+          harness,
+          () => find.byKey(const Key('chapters_audio')).evaluate().isEmpty,
+          'the chapter still has audio',
+        );
+        expect(player, findsNothing);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('an unsaved text read keeps Save when a book is opened', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+      );
+      try {
+        await harness.speak();
+        await finish(harness);
+        await openBook(harness);
+        for (var i = 0; i < 10; i++) {
+          await harness.tick();
+        }
+        expect(find.text('Save read'), findsOneWidget);
+        await step(harness, 'Next chapter');
+        expect(player, findsNothing);
+      } finally {
+        await harness.close();
+      }
+    });
+
     testWidgets('AC3: a render stays at its chapter', (tester) async {
       final harness = await Harness.start(
         tester,

@@ -3172,16 +3172,32 @@ class _ReadPageState extends State<ReadPage>
     return _audioBookId;
   }
 
-  /// Looks for the recordings a book just opened has from before.
-  Future<void> _findBookAudio(ImportedBook book) async {
+  /// Whether the player on screen is the open chapter's own.
+  bool get _chapterPlayed {
+    final read = _completedRead;
+    return read != null &&
+        identical(_importedBook, _audioBook) &&
+        _chapterAudio[_chapter]?.token == read.token;
+  }
+
+  /// Looks for the recordings that [book] has. [again] after the library may
+  /// have changed: what it holds then replaces what was known.
+  Future<void> _findBookAudio(ImportedBook book, {bool again = false}) async {
     try {
       final id = _idOfBook(book);
       final found = await findChapterAudio(SavedReads(await _readRoot()), id);
       if (!mounted || !identical(book, _audioBook)) return;
       setState(() {
+        final known = _chapterAudio;
         // A chapter read since then has the newer recording.
-        _chapterAudio = {...found, ..._chapterAudio};
-        if (identical(book, _importedBook) && !_busy) _showChapterAudio();
+        _chapterAudio = again ? {...found} : {...found, ...known};
+        if (!identical(book, _importedBook) || _busy) return;
+        // An unsaved read from before the book keeps its player and its Save
+        // until a chapter is chosen.
+        final own =
+            _pendingToken == null ||
+            known.values.any((audio) => audio.token == _pendingToken);
+        if (own) _showChapterAudio();
       });
     } catch (_) {
       // Without the library no chapter is marked; reading works as before.
@@ -3763,8 +3779,7 @@ class _ReadPageState extends State<ReadPage>
     );
     // A chapter that has audio is played, not made again: its player takes the
     // place of Speak and Render (#1520).
-    final played =
-        book != null && _completedRead != null && !_busy && !_benchmarking;
+    final played = book != null && _chapterPlayed && !_busy && !_benchmarking;
     final exit = IconButton(
       key: const Key('leave_focus'),
       tooltip: strings.readerLeaveFocus,
@@ -6309,7 +6324,7 @@ class _ReadPageState extends State<ReadPage>
           }
           _readToEnd = false;
           _followingRange = null;
-          _showChapterAudio();
+          if (_pendingToken == null) _showChapterAudio();
         });
         unawaited(_findBookAudio(book));
       }
@@ -6793,14 +6808,16 @@ class _ReadPageState extends State<ReadPage>
   void _chooseChapter(int index) {
     if (index == _chapter) return;
     final player = _completedPlayer.currentState;
-    final playing = !_busy && player?.playing == true;
+    final sounding = !_busy && player?.sounding == true;
     _viewChapter(index);
-    if (playing) {
+    if (_handingOver) return;
+    if (sounding) {
+      _handingOver = true;
       unawaited(
         player!.interrupt().catchError((Object _) {}).whenComplete(() {
-          if (mounted && !_busy && _chapter == index) {
-            _startChapter(silent: false);
-          }
+          _handingOver = false;
+          // The chapter on screen now: a later choice counts.
+          if (mounted && !_busy) _startChapter(silent: false);
         }),
       );
     } else if (_restartChapter != null) {
@@ -6810,11 +6827,17 @@ class _ReadPageState extends State<ReadPage>
       _restartBook = _importedBook;
       _restartChapter = index;
       _stopReplay(forChapter: true);
+    } else if (_activeStartChapter != null && !_silentRead && _paused) {
+      // Nothing sounds: the paused read ends, and the chapter waits for Speak.
+      _stopRead();
     } else if (_activeStartChapter != null && !_silentRead) {
       // Before the read has its controls, it is moved once it has them.
       _restartAtChapter();
     }
   }
+
+  /// A recording is stopping for the chapter just chosen.
+  bool _handingOver = false;
 
   /// Plays the chapter on screen where it has audio, else makes it.
   void _startChapter({required bool silent}) {
@@ -6823,14 +6846,19 @@ class _ReadPageState extends State<ReadPage>
       return;
     }
     if (_chapterAudio[_chapter] == null) {
-      unawaited(_speak());
+      if (_caps != null) unawaited(_speak());
       return;
     }
-    final chapter = _chapter;
     setState(_showChapterAudio);
+    _handingOver = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_busy && _chapter == chapter) {
+      _handingOver = false;
+      if (!mounted || _busy) return;
+      if (_chapterPlayed) {
         _completedPlayer.currentState?.play();
+      } else if (_caps != null) {
+        // Another chapter, with no audio, was chosen in between.
+        unawaited(_speak());
       }
     });
   }
@@ -6838,9 +6866,13 @@ class _ReadPageState extends State<ReadPage>
   void _viewChapter(int index) {
     setState(() {
       _chapter = index;
-      if (!_busy) {
+      // A read shows its chapter's audio when it ends.
+      if (_activeStartChapter == null && !_benchmarking) {
         _showChapterAudio();
-        if (_completedRead == null && _caps != null && _error == null) {
+        if (!_busy &&
+            _completedRead == null &&
+            _caps != null &&
+            _error == null) {
           // Nothing of the other chapter's read is left to show.
           _status = 'Model ready.';
           _workStatus = false;
@@ -8290,8 +8322,10 @@ class _ReadPageState extends State<ReadPage>
             _chapter = restartChapter;
           } else if (startChapter != null &&
               !toEnd &&
-              _chapter != startChapter) {
-            // Another chapter is on screen: its own audio, not this read's.
+              (_chapter != startChapter ||
+                  _chapterAudio.containsKey(_chapter))) {
+            // The chapter on screen has its own audio: not this read's where
+            // it is another one, and the earlier one's where this one stopped.
             _showChapterAudio();
           }
           if (completedStatus != null) _status = completedStatus;
@@ -9286,7 +9320,8 @@ class _ReadPageState extends State<ReadPage>
                     )
                   : value,
           };
-          _pendingToken = null;
+          // Another chapter's read may be on screen by now.
+          if (_pendingToken == token) _pendingToken = null;
           _status = 'Read saved.';
         });
       }
@@ -9316,7 +9351,7 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           if (_completedRead?.token == token) _completedRead = null;
           _forgetChapterAudio([token]);
-          _pendingToken = null;
+          if (_pendingToken == token) _pendingToken = null;
           _status = 'Model ready.';
         });
         // Nothing of the read is left to show.
@@ -9380,6 +9415,10 @@ class _ReadPageState extends State<ReadPage>
         );
         await _refreshPending(reconcileCurrent: true);
         await _reconcileCompletedRead(library);
+        // A chapter's recording may have been saved or deleted there.
+        if (_importedBook case final book?) {
+          await _findBookAudio(book, again: true);
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());

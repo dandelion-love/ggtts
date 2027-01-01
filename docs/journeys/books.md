@@ -2,7 +2,7 @@
 
 Use **Open book** in Reader, or **Change book** beside the current title, and choose an EPUB. Select a chapter from the list or search by title. Clearing the search brings the current chapter back into view. By default **Speak** and **Render** use only the selected chapter. Turn on **Read to end of book** before starting to include later chapters. The character count reflects the selection. Opening another book resets this switch.
 
-Choose another chapter while you listen, from the list or with previous and next, and the reading moves there. The current read stops and cleans up before the next one starts. If cleanup fails, the app keeps the restart from starting. If a finished recording is playing, the chapter you choose plays its own recording, or is read when it has none. When nothing plays, choosing a chapter only shows it.
+Choose another chapter while you listen, from the list or with previous and next, and the reading moves there. The current read stops and cleans up before the next one starts. If cleanup fails, the app keeps the restart from starting. If a finished recording is playing, the chapter you choose plays its own recording, or is read when it has none. When nothing plays, choosing a chapter only shows it. If the read is paused, it ends, and the chapter waits for **Speak**.
 
 Each chapter keeps its own recording, and the player shows the one for the chapter on screen. The list marks the chapters that have audio, also when you open the book again. The app keeps the 20 newest recordings that you have not saved, so save those you want to keep.
 

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/main.dart' show cachedModelNeeds;
 import 'package:ggtts_app/pinned_voices.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 import 'package:ggtts_app/saved_reads_page.dart';
@@ -22,6 +23,17 @@ import 'support/reader_menu.dart';
 
 final _offer = find.byKey(const Key('model_update'));
 final _update = find.byKey(const Key('model_update_button'));
+final _download = find.byKey(const Key('confirm_model_download_button'));
+
+/// The question before the chosen model is downloaded.
+Future<void> _asked(Harness harness) async {
+  await _until(
+    harness,
+    () => _download.evaluate().isNotEmpty,
+    'the download is not asked about',
+  );
+  await harness.tester.pumpAndSettle();
+}
 
 Future<void> _openSettings(Harness harness) async {
   final open = find.byTooltip('Settings').first;
@@ -33,8 +45,26 @@ Future<void> _openSettings(Harness harness) async {
 
 Future<void> _choose(Harness harness, String card) async {
   await _openSettings(harness);
-  await press(harness.tester, find.byKey(Key('model_source_$card')));
-  await harness.tester.pumpAndSettle();
+  final tester = harness.tester;
+  // The 1.7B is one card. Another version of it is under that card.
+  final version = switch (card) {
+    older => 'v0.0.5',
+    'published' when _selected(tester) == older => 'v0.0.6',
+    _ => null,
+  };
+  if (version == null || ![older, 'published'].contains(_selected(tester))) {
+    await press(
+      tester,
+      find.byKey(Key('model_source_${card == older ? 'published' : card}')),
+    );
+    await tester.pumpAndSettle();
+  }
+  if (version != null) {
+    await press(tester, find.text('Version and size'));
+    await tester.pumpAndSettle();
+    await press(tester, find.byKey(Key('model_version_$version')));
+    await tester.pumpAndSettle();
+  }
   await press(harness.tester, find.text('Save settings'));
   await _settingsClosed(harness);
 }
@@ -59,7 +89,12 @@ String? _selected(WidgetTester tester) {
     if (key is ValueKey<String> &&
         key.value.startsWith('model_source_') &&
         widget.properties.selected == true) {
-      return key.value.substring('model_source_'.length);
+      final card = key.value.substring('model_source_'.length);
+      // The card's title names the version where it is not the latest.
+      return card == 'published' &&
+              widget.properties.label!.startsWith('Qwen3-TTS 1.7B v0.0.5')
+          ? older
+          : card;
     }
   }
   return null;
@@ -126,6 +161,41 @@ Completer<void> _heldFor(Duration time) {
 }
 
 void main() {
+  test('the size of a download is that of the files the engine misses', () {
+    const from = 'and offline mode does not download it from';
+    String missing(StandIn file) =>
+        '${file.role} ${file.filename} is not in the cache (/c) $from '
+        'https://example.com/${file.filename}';
+    final models = updatedCatalog();
+    // The codec is there already, so it is not counted.
+    expect(
+      cachedModelNeeds(
+        StateError(
+          'ggtts error -3: $older is in the cache and can be loaded now; '
+          '$plain needs a download: ${missing(talker6)} (downloading is off: '
+          'set load.offline to false to allow it)',
+        ),
+        models,
+      ),
+      (talker6.bytes.length, true),
+    );
+    expect(
+      cachedModelNeeds(
+        StateError('${missing(talker6)}; ${missing(codec)}'),
+        models,
+      ),
+      (talker6.bytes.length + codec.bytes.length, false),
+    );
+    // A file the catalogue does not have has no size, so none is claimed.
+    expect(
+      cachedModelNeeds(
+        StateError(missing(StandIn('talker', 'other.gguf'))),
+        models,
+      ),
+      (null, false),
+    );
+  });
+
   testWidgets('the phone in these tests is one the app before the update '
       'reads on', (tester) async {
     final phone = Phone()
@@ -377,9 +447,9 @@ void main() {
         ..holdDownload = Completer<void>();
       var harness = await phone.start(tester);
       await _choose(harness, 'published');
-      await harness.waitText('Download missing model files');
+      await _asked(harness);
       expect(phone.fetched, isEmpty);
-      await press(tester, find.text('Download missing model files'));
+      await press(tester, _download);
       await _until(harness, () => phone.fetched.isNotEmpty, 'not fetched');
       await press(tester, find.byKey(const Key('stop_preparation')));
       phone.holdDownload!.complete();
@@ -388,9 +458,14 @@ void main() {
         'The model was not updated. Your current model is still in use.',
       );
       expect(phone.loaded, [talker5, talker5]);
-      // Not asked for again, the choice ends with the app.
+      // Not now goes on with the old one, and so does the next start.
       await _choose(harness, 'published');
-      await harness.waitText('Download missing model files');
+      await _asked(harness);
+      await press(tester, find.text('Not now'));
+      await _until(harness, () => phone.loaded.length == 3, 'not reloaded');
+      await harness.waitSpeakReady();
+      expect(phone.loaded.last, talker5);
+      expect(phone.fetched, hasLength(1));
       harness = await phone.restart(tester);
       expect(phone.loaded.last, talker5);
       await phone.close();
@@ -409,16 +484,22 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('that read with another model goes on with the older files '
-        'when the plain name is chosen again', (tester) async {
+    testWidgets('that read with another model is asked before the newer one '
+        'is downloaded, never given the older silently', (tester) async {
       final phone = Phone()
         ..install(talker5)
+        ..serve([talker6])
         ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
       var harness = await phone.start(tester);
       expect(phone.loaded.last, talker5);
       await _choose(harness, 'compact');
       await _ready(harness, talkerSmall, phone.loaded);
+      final loads = phone.loaded.length;
       await _choose(harness, 'published');
+      await _asked(harness);
+      expect(phone.loaded, hasLength(loads));
+      expect(phone.fetched, isEmpty);
+      await press(tester, find.text('Not now'));
       await _ready(harness, talker5, phone.loaded);
       expect(phone.fetched, isEmpty);
       await _openSettings(harness);
@@ -427,6 +508,63 @@ void main() {
       await tester.pumpAndSettle();
       harness = await phone.restart(tester);
       expect(phone.loaded.last, talker5);
+      // And with a yes, it is downloaded and stays.
+      await _choose(harness, 'compact');
+      await _ready(harness, talkerSmall, phone.loaded);
+      await _choose(harness, 'published');
+      await _asked(harness);
+      await press(tester, _download);
+      await _ready(harness, talker6, phone.loaded);
+      expect(phone.fetched, [talker6.filename]);
+      harness = await phone.restart(tester);
+      expect(phone.loaded.last, talker6);
+      await phone.close();
+    });
+
+    testWidgets('with the older files in the folder but not noted finds them '
+        'after Not now', (tester) async {
+      final phone = Phone()
+        ..put([talker5])
+        ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'model': 'hk-cantonese-0.6b',
+        },
+      };
+      final harness = await phone.start(tester);
+      expect(phone.loaded, [talkerSmall]);
+      await _choose(harness, 'published');
+      await _asked(harness);
+      await press(tester, find.text('Not now'));
+      await _ready(harness, talker5, phone.loaded);
+      expect(phone.fetched, isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('with an older one it never loaded goes back to that when the '
+        'chosen download fails', (tester) async {
+      // No record of the older one: only its files say that it is there.
+      final phone = Phone()
+        ..install(talker5)
+        ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'model': 'hk-cantonese-0.6b',
+        },
+      };
+      final harness = await phone.start(tester);
+      expect(phone.loaded, [talkerSmall]);
+      await _choose(harness, 'published');
+      await _asked(harness);
+      await press(tester, _download);
+      await harness.waitText(
+        'The model was not updated. Your current model is still in use.',
+      );
+      expect(phone.loaded, [talkerSmall, talker5]);
+      await _openSettings(harness);
+      expect(_offer, findsOneWidget);
       await phone.close();
     });
 
@@ -592,8 +730,8 @@ void main() {
       phone.delete(codec);
       final harness = await phone.start(tester, until: 'Download model again');
       await _choose(harness, 'published');
-      await harness.waitText('Download missing model files');
-      await press(tester, find.text('Download missing model files'));
+      await _asked(harness);
+      await press(tester, _download);
       await _ready(harness, talker6, phone.loaded);
       expect(phone.fetched, [
         talker6.filename,
@@ -1203,8 +1341,8 @@ void main() {
       await desktop.close();
     });
 
-    testWidgets('that read with another model goes on with the older one when '
-        'the plain name is chosen again', (tester) async {
+    testWidgets('that read with another model is asked before the newer one is '
+        'downloaded, and Not now goes on with the older', (tester) async {
       final desktop = Desktop()
         ..cache.addAll([talker5, talkerSmall, codec])
         ..settings = {
@@ -1213,6 +1351,9 @@ void main() {
       var harness = await desktop.start(tester);
       expect(desktop.loaded.last, talkerSmall);
       await _choose(harness, 'published');
+      await _asked(harness);
+      expect(desktop.loaded, [talkerSmall]);
+      await press(tester, find.text('Not now'));
       await _ready(harness, talker5, desktop.loaded);
       harness = await desktop.restart(tester);
       expect(desktop.loaded.last, talker5);

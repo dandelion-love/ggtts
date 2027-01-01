@@ -195,13 +195,13 @@ Future<(FakeAudio, List<dynamic>)> runReader({
 }
 
 void main() {
-  test('buffered playback still emits the delivered PCM spectrum', () async {
+  test('buffered playback still reports the wait and length of each piece', () async {
     final (audio, messages) = await runReader(sampleCount: 1024);
     expect(audio.calls.first, 'buffered-init:1000');
     final metrics = messages.whereType<Map>().firstWhere(
       (m) => m.containsKey('pieceMetrics'),
     );
-    expect(metrics['spectrum'], hasLength(32));
+    expect(metrics['pieceMetrics'], hasLength(2));
   });
   test(
     'shared sink policy overrides trial value, including explicit off',

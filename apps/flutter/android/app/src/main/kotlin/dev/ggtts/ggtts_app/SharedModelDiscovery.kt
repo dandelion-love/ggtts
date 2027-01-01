@@ -11,7 +11,7 @@ internal fun findSharedModel(
 ): String? {
     val folder = Uri.parse(tree)
     require(folder.scheme == "content" && DocumentsContract.isTreeUri(folder))
-    check(resolver.persistedUriPermissions.any { it.uri == folder && it.isReadPermission })
+    resolver.requireFolderAccess(folder)
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(
         folder, DocumentsContract.getTreeDocumentId(folder),
     )

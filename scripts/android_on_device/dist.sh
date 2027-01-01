@@ -3,7 +3,7 @@
 # show whether the phone repeats itself. Same flags as the desktop half. Stops at the first failed render.
 set -e
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 QA="--model $M/qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf --codec $M/qwen-tokenizer-12hz-q8_0.gguf --speaker hk_voice_343"
 KA="--model $M/kitten-lm.gguf --codec $M/kitten-s3gen.gguf --voice $M/voice.json"
 one() { # NAME STORY ENGINE-ARGS...

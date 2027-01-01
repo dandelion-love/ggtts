@@ -8,6 +8,9 @@ generated: { by: claude-code/opus-5.5, at: 2026-11-12T12:05:00-07:00 }
 ---
 # Decision
 
+This was the native demo's rule. The demo was removed on 2027-01-01 ([#446](https://github.com/dandelion-love/ggtts/issues/446)).
+The Flutter reader has its own memory warning.
+
 Before a load, the demo compares the available memory (`ActivityManager.MemoryInfo.availMem`, and its `lowMemory`
 flag) with the engine's measured peak: 3.00 GB for Qwen3-TTS, 3.78 GB for Kitten-TTS 2 (corrected 2026-11-12 from 2.93 and 3.70, a KiB slip). Below that, or when the
 system reports low memory:
@@ -29,5 +32,4 @@ and leaves the choice to them.
 
 # Undo
 
-Make the check refuse instead of warn: one condition in `DemoController.speak`, and `EngineCosts.memoryWarning`'s
-wording.
+Nothing to undo: the code went with the demo.

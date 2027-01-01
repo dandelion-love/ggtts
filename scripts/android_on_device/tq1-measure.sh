@@ -3,7 +3,7 @@
 # S3Gen, voice, story, seed and 4 threads; alternating Q4_0, TQ1_0, Q4_0, TQ1_0 so warming affects both; a raw stream,
 # so first audio is the first chunk. Each run records its memory timeline (run-mem.sh) and the thermal status.
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 cat > tq1-story.txt <<'EOF'
 測試
 今日天氣好好，我哋去公園行下啦。

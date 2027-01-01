@@ -455,7 +455,7 @@ jobs:
           test "$n" -eq 1
 
   android:
-    name: build (android-arm64, the command line, AAR, demo APK and Flutter app)
+    name: build (android-arm64, the command line, AAR, sample APK and Flutter app)
     # The four Android files (scripts/release_android.sh): the native build is scripts/android_build.sh build, the
     # Flutter app apps/flutter/tool/build_app.sh android, on JDK 21 because the app's release lint fails on 17 (#538).
     # `check` refuses a set missing a file, so a tag never ships without its APK. Each APK and the AAR are checked

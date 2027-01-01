@@ -27,5 +27,6 @@ far from its cause.
 
 # Undo
 
-The checks live in `android/demo/src/main/kotlin/ggtts/demo/ModelImport.kt`, and the APK check in
-`scripts/android_build.sh`. Bundling a model would need a store that accepts the size, and a licence review.
+The APK check lives in `scripts/android_build.sh`. The import checks above were the native demo's, which was removed on
+2027-01-01 ([#446](https://github.com/dandelion-love/ggtts/issues/446)); the Flutter reader checks its imports in
+`PrivateModelImport.kt`. Bundling a model would need a store that accepts the size, and a licence review.

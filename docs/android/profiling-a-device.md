@@ -87,4 +87,6 @@ The driver accepts letters, digits, `_`, `-` and `.` in `TAG`, `VARIANT`, and th
 | `tq1-measure.sh`, `head-measure.sh`, `armfeat-measure.sh` | Kitten-TTS 2 comparisons (TQ1_0 against Q4_0, restricted output head, ARM feature flags), interleaved so warming affects both |
 | `run.sh`, `run-mem.sh` | run `ggtts-render` and record peak memory (`VmHWM`), and the memory timeline |
 
+The scripts that need a model look in `/data/local/tmp/ggtts/models` on the phone. Set `GGTTS_MODELS` to use another folder.
+
 They do not take a serial and are not pushed by the driver, which sends only `run.sh`, `run-mem.sh` and `frame-profile.sh`. Push them by hand with `adb -s SERIAL push` (a file name from inside its folder, as the driver does) and run them with `adb -s SERIAL shell`.

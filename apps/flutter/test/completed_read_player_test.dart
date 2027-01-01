@@ -164,6 +164,7 @@ void main() {
           home: Scaffold(
             body: CompletedReadPlayer(
               path: file.path,
+              enabled: true,
               createAudio: () => audio,
               notice: ReadPlaybackNotice(enabled: true),
             ),
@@ -1255,6 +1256,8 @@ class _SlowSeekAudio implements CompletedReadAudio {
   Stream<Duration> get positions => inner.positions;
   @override
   Stream<void> get completions => inner.completions;
+  @override
+  Future<Duration?> position() => inner.position();
   @override
   Future<Duration?> open(String path) => inner.open(path);
   @override

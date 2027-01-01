@@ -13,6 +13,8 @@ that a merge places under a released heading is caught.
 
 **Choosing a model.** **Settings** has one card for each model. The Qwen3-TTS 1.7B card gives you the recommended version, which is the latest in 4-bit. Older versions and the 8-bit files are under **Version and size** on the selected card. If the files of the model you choose are not on your device, the reader tells you the size and asks before it downloads them. Before, choosing v0.0.6 could load v0.0.5 without saying so ([#1486](https://github.com/dandelion-love/ggtts/issues/1486)).
 
+**Low memory on Android.** When a model may need more memory than the device has free, the reader is meant to warn you and let you decide. The warning could fail to open, and then the model did not load. It opens now ([#1485](https://github.com/dandelion-love/ggtts/issues/1485)).
+
 **After reinstalling on Android.** Android then no longer lets ggtts open your model folder. The reader now says so and offers **Allow folder access**. Choose the same folder, and your models load without a new download. Before, it said that the files were unavailable and offered to download them again ([#1485](https://github.com/dandelion-love/ggtts/issues/1485)).
 
 **Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/main/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).

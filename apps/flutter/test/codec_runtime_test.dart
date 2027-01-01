@@ -66,6 +66,7 @@ Future<void> pumpSettings(
     ),
   );
   await tester.pumpAndSettle();
+  await openAdvancedSettings(tester);
 }
 
 void main() {

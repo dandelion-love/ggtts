@@ -595,10 +595,14 @@ void main() {
       expect(find.text('Build 100100599'), findsOneWidget);
       final daily = find.byKey(const Key('app_update_automatic'));
       expect(tester.widget<SwitchListTile>(daily).value, isFalse);
+      await tester.ensureVisible(find.byKey(const Key('app_update_check')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('app_update_check')));
       await tester.pumpAndSettle();
       expect(find.textContaining('ggtts 1.1.6 is available'), findsOneWidget);
       expect(find.byKey(const Key('app_update_check')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('app_update_download')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('app_update_download')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('app_update_install')), findsOneWidget);
@@ -606,6 +610,8 @@ void main() {
       device.answer!.complete(AppInstallEnd.conflict);
       await tester.pumpAndSettle();
       expect(find.textContaining('Android refused'), findsOneWidget);
+      await tester.ensureVisible(daily);
+      await tester.pump();
       await tester.tap(daily);
       await tester.pumpAndSettle();
       expect(stored[appUpdateAutomaticPreference], isTrue);

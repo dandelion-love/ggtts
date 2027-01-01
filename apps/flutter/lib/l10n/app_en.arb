@@ -896,7 +896,7 @@
   "readerBookClosed": "Book closed.",
   "readerThreeRunsHelp": "A short passage, read 3 times after a warm-up.",
   "readerTenRunsHelp": "The same passage, 10 times. Steadier results.",
-  "readerLiveProfileHelp": "24 texts of different lengths, to compare with the phones in the release notes.",
+  "readerLiveProfileHelp": "24 texts of different lengths. Use the default model, voice and settings to compare with the phones in the release notes.",
   "readerThreeRuns": "3 runs",
   "readerTenRuns": "10 runs",
   "readerBenchmarkRunning": "Benchmark running",

@@ -399,7 +399,7 @@
   "readerBookClosed": "已關閉書籍。",
   "readerThreeRunsHelp": "暖機後朗讀一段短文 3 次。",
   "readerTenRunsHelp": "朗讀同一段短文 10 次，結果較穩定。",
-  "readerLiveProfileHelp": "朗讀 24 段長短不一的文字，以便與發行說明中的手機比較。",
+  "readerLiveProfileHelp": "朗讀 24 段長短不一的文字。如要與發行說明中的手機比較，請使用預設模型、聲線及設定。",
   "readerThreeRuns": "執行 3 次",
   "readerTenRuns": "執行 10 次",
   "readerBenchmarkRunning": "正在執行效能測試",

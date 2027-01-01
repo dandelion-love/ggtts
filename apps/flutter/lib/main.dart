@@ -2239,9 +2239,10 @@ class _ReadPageState extends State<ReadPage>
   bool _missingSharedModel = false;
   bool _sharedFolderChosen = false;
 
-  /// No model folder has been chosen yet, and the model has to be downloaded.
   /// From a first launch without any model until one has loaded.
   bool _settingUp = false;
+
+  /// No model folder has been chosen yet, and the model has to be downloaded.
   bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
   SharedModelUnavailable? _unavailableSharedModel;
 
@@ -2399,6 +2400,7 @@ class _ReadPageState extends State<ReadPage>
   /// Speak, Render and the language fit one line of a 360 dp phone with this.
   static const _playPadding = EdgeInsetsDirectional.fromSTEB(12, 0, 16, 0);
   final _errorCard = GlobalKey();
+  final _sharedOffer = GlobalKey(), _textInput = GlobalKey();
 
   ReadLanguage get _language => readLanguageOf(
     schema: _schema,
@@ -2459,6 +2461,12 @@ class _ReadPageState extends State<ReadPage>
       if (at != null) Scrollable.ensureVisible(at, alignmentPolicy: policy);
     }
   }
+
+  /// The same, once the next frame has laid [key] out.
+  void _bringIntoViewNext(GlobalKey key) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _bringIntoView(key);
+      });
 
   /// The language refusal on screen: another error since then replaces it.
   LanguageStop? get _shownLanguageRefusal =>
@@ -4074,7 +4082,10 @@ class _ReadPageState extends State<ReadPage>
     _sharedPolling = true;
     try {
       final text = await _sharedInbox!.take();
-      if (mounted && text != null) setState(() => _sharedPending = text);
+      if (mounted && text != null) {
+        setState(() => _sharedPending = text);
+        _bringIntoViewNext(_sharedOffer);
+      }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');
     } finally {
@@ -4099,6 +4110,7 @@ class _ReadPageState extends State<ReadPage>
       }
       _sharedPending = null;
     });
+    if (use) _bringIntoViewNext(_textInput);
     _pollSharedText();
   }
 
@@ -5142,6 +5154,7 @@ class _ReadPageState extends State<ReadPage>
       final runtime = loaded is Map ? loaded['codec_runtime'] : null;
       setState(() {
         _caps = caps;
+        _settingUp = false;
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
@@ -8975,6 +8988,8 @@ class _ReadPageState extends State<ReadPage>
           _pendingToken = null;
           _status = 'Model ready.';
         });
+        // Nothing of the read is left to show.
+        _queue.completed();
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
@@ -10185,11 +10200,14 @@ class _ReadPageState extends State<ReadPage>
                           children: [
                             // Waiting for a choice, so it comes first.
                             if (_sharedPending != null) ...[
-                              Text(
-                                strings.readerSharedPreview(
-                                  '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
+                              KeyedSubtree(
+                                key: _sharedOffer,
+                                child: Text(
+                                  strings.readerSharedPreview(
+                                    '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
+                                  ),
+                                  key: const Key('shared_text_preview'),
                                 ),
-                                key: const Key('shared_text_preview'),
                               ),
                               Wrap(
                                 children: [
@@ -10807,35 +10825,42 @@ class _ReadPageState extends State<ReadPage>
                                         height: _playerCollapsed
                                             ? _textBlockHeight(context)
                                             : null,
-                                        child: TextField(
-                                          key: const Key('text'),
-                                          controller: _text,
-                                          // The passage remains reading content when editing is locked.
-                                          style: TextStyle(
-                                            color: colors.onSurface,
-                                          ),
-                                          minLines: _playerCollapsed ? null : 4,
-                                          maxLines: _playerCollapsed
-                                              ? null
-                                              : 12,
-                                          expands: _playerCollapsed,
-                                          textAlignVertical:
-                                              TextAlignVertical.top,
-                                          keyboardType: TextInputType.multiline,
-                                          enabled: !_busy,
-                                          onChanged: (_) => setState(() {
-                                            _importedBook = null;
-                                          }),
-                                          decoration: InputDecoration(
-                                            labelText: strings.readerText,
-                                            labelStyle: TextStyle(
-                                              color: colors.onSurfaceVariant,
+                                        child: KeyedSubtree(
+                                          key: _textInput,
+                                          child: TextField(
+                                            key: const Key('text'),
+                                            controller: _text,
+                                            // The passage remains reading content when editing is locked.
+                                            style: TextStyle(
+                                              color: colors.onSurface,
                                             ),
-                                            filled: true,
-                                            fillColor:
-                                                colors.surfaceContainerHighest,
-                                            alignLabelWithHint: true,
-                                            border: const OutlineInputBorder(),
+                                            minLines: _playerCollapsed
+                                                ? null
+                                                : 4,
+                                            maxLines: _playerCollapsed
+                                                ? null
+                                                : 12,
+                                            expands: _playerCollapsed,
+                                            textAlignVertical:
+                                                TextAlignVertical.top,
+                                            keyboardType:
+                                                TextInputType.multiline,
+                                            enabled: !_busy,
+                                            onChanged: (_) => setState(() {
+                                              _importedBook = null;
+                                            }),
+                                            decoration: InputDecoration(
+                                              labelText: strings.readerText,
+                                              labelStyle: TextStyle(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                              filled: true,
+                                              fillColor: colors
+                                                  .surfaceContainerHighest,
+                                              alignLabelWithHint: true,
+                                              border:
+                                                  const OutlineInputBorder(),
+                                            ),
                                           ),
                                         ),
                                       ),

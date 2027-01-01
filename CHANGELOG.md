@@ -15,8 +15,8 @@ that a merge places under a released heading is caught.
 
 - **Finished reads:** **Play** is the main button. **Save read** and **Discard read** are smaller, above it.
 - **While a read starts:** the buffer state and "Piece 0 of 2" are gone. The buffer state is under **Details**. The time left is in whole seconds.
-- **First launch:** only the download and the folder choice show until a model is there.
-- **Shared text:** the offer to use it is at the top of the page.
+- **First launch:** the model card shows only the download and the folder choice until a model is there. You can already paste a text or open a book.
+- **Shared text:** the offer to use it is at the top of the page, and the page moves to it. When you use the text, the page moves to the text.
 - **Books:** **Close book** replaces **Paste** and **Clear** under a chapter. **Undo** brings the book back.
 - **Export audiobook** is on the page when a book is open. Without a book it is in the **More** menu.
 - **Settings:** **Advanced** is closed until you open it, unless you have changed something there. The app version is below the models, and at the top when a newer version is known.

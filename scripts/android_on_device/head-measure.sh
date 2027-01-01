@@ -4,7 +4,7 @@
 # per-op profile (op_profile, whole head) for both ggml builds and both LMs. Same S3Gen, voice, story and 4 threads
 # as tq1-measure.sh.
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 [ -f tq1-story.txt ] || { echo "tq1-story.txt missing" >&2; exit 1; }
 tail -n +2 tq1-story.txt > op-lines.txt
 cp ggtts-render-head ggtts-render

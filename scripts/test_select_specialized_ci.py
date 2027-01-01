@@ -388,7 +388,7 @@ class SelectionTest(unittest.TestCase):
     def test_event_and_path_rules(self):
         select = lambda paths: decide("pull_request", "rc", "feature", True, paths)
         self.assertEqual(select(["docs/readme.md"]), set())
-        self.assertEqual(select(["android/demo.kt"]), {"android", "binding"})
+        self.assertEqual(select(["android/sample.kt"]), {"android", "binding"})
         self.assertEqual(select(["scripts/package_and_smoke.sh"]), {"package"})
         self.assertEqual(select(["scripts/check_release_version.py"]), {"package"})
         self.assertEqual(select([".github/workflows/release.yml"]), {"package", "release", "python", "android"})
@@ -519,7 +519,7 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(select(["scripts/python_wheel.sh"]), {"python"})
         # The engines' own tests, the CLI and the docs do not reach the binding.
         for path in ("crates/ggtts-qwen3-tts/tests/frame_hook.rs", "crates/ggtts-core/tests/report.rs",
-                     "crates/ggtts-cli/src/bin/ggtts-measure.rs", "README.md", "android/demo.kt"):
+                     "crates/ggtts-cli/src/bin/ggtts-measure.rs", "README.md", "android/sample.kt"):
             self.assertNotIn("python", select([path]), path)
         self.assertIn("python", decide("pull_request", "main", "rc", True, []))
 

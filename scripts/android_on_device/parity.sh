@@ -4,7 +4,7 @@
 # the draw is fixed by the story's title and text. Stops at the first failed render.
 set -e
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 s=$1
 common="--threads 4 --trace-level 2 --stream-raw"
 rm -f qwen-$s.* kitten-$s.*

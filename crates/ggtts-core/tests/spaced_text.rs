@@ -94,7 +94,7 @@ fn a_word_longer_than_the_ceiling_and_marks_alone_still_plan() {
         texts(&QWEN3_TTS_PROFILE, &long, 45).concat().replace(' ', ""),
         long.replace(' ', "")
     );
-    let dots = format!("{} . . .", ENGLISH);
+    let dots = format!("{ENGLISH} . . .");
     assert!(texts(&QWEN3_TTS_PROFILE, &dots, 45)
         .last()
         .unwrap()

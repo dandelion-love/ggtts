@@ -490,6 +490,87 @@ class Walk:
         self.tap(r"^Use shared text$", 10)
         self.screen("shared-text-used")
 
+    def share(self, text: str) -> None:
+        self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
+                     f"'{text}' -n {PACKAGE}/.MainActivity")
+        time.sleep(3)
+        self.tap(r"^Use shared text$", 10)
+
+    def playback_service(self) -> bool:
+        services = self.d.shell(f"dumpsys activity services {PACKAGE}")
+        if "ACTIVITY MANAGER SERVICES" not in services:
+            raise Failed(f"the services could not be read: {services[:200]}")
+        return "ReadPlaybackService" in services
+
+    def playback_state(self) -> str:
+        """The read's state as Android's media controls have it, "NONE" without a session."""
+        sessions = self.d.shell("dumpsys media_session", check=False)
+        found = re.search(r"ggtts-read .*?state=PlaybackState \{state=(\w+)", sessions, re.S)
+        return found[1] if found else "NONE"
+
+    def expect(self, what: str, true, seconds: float = 30) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if true():
+                print(f"CHECK {what}", flush=True)
+                return True
+            time.sleep(2)
+        self.missing.append(f"{self.prefix}: {what} (media state {self.playback_state()})")
+        print(f"MISSING {self.missing[-1]}", flush=True)
+        self.screen("not-" + re.sub(r"\W+", "-", what)[:40])
+        return False
+
+    def background_read(self) -> None:
+        """A read plays on after the reader is left, under the notification's buttons, until its end or Stop."""
+        ui = r"^com\.android\.systemui$"
+        playing = lambda: self.playback_state() in ("PLAYING", "3")
+        self.share("今日天氣好好，我哋一齊去公園行下。行完之後去食飯。食完飯再去睇戲，套戲好長，要成三個鐘頭。"
+                   "睇完戲天都黑晒，我哋慢慢行返屋企，一路行一路傾偈。")
+        if not self.tap(r"^Speak$", 60) or not self.expect("the read starts to sound", playing, 900):
+            return
+        self.d.shell("input keyevent HOME")
+        time.sleep(3)
+        self.d.shell("cmd statusbar expand-notifications")
+        time.sleep(3)
+        self.screen("read-notification")
+        if self.tap(r"^Pause$", 20, ui):
+            self.expect("the notification pauses the read", lambda: self.playback_state() in ("PAUSED", "2"))
+            self.screen("read-notification-paused")
+        if self.tap(r"^(Play|Resume)$", 20, ui):
+            self.expect("the notification resumes the read", lambda: self.playback_state() in ("PLAYING", "3"))
+        self.d.shell("cmd statusbar collapse")
+        # A headset's button reaches the read through the media session.
+        self.d.shell("cmd media_session dispatch pause")
+        self.expect("a headset pauses the read", lambda: self.playback_state() in ("PAUSED", "2"))
+        self.d.shell("cmd media_session dispatch play")
+        self.expect("a headset resumes the read", lambda: self.playback_state() in ("PLAYING", "3"))
+        self.d.shell("input keyevent SLEEP")
+        time.sleep(5)
+        self.expect("the read goes on with the screen off", self.playback_service, 5)
+        self.expect("the service ends with the read", lambda: not self.playback_service(), 900)
+        self.d.shell("input keyevent WAKEUP; wm dismiss-keyguard")
+        time.sleep(2)
+        self.d.start()
+        self.until(r"Save read", 60)
+        self.screen("read-finished-in-background")
+        self.tap(r"^Discard read$", 20)
+
+        # Another read, ended from the notification.
+        if not self.tap(r"^Speak$", 60) or not self.expect("a second read starts to sound", playing, 900):
+            return
+        self.d.shell("input keyevent HOME")
+        time.sleep(2)
+        self.d.shell("cmd statusbar expand-notifications")
+        time.sleep(3)
+        if self.tap(r"^Stop$", 20, ui):
+            self.expect("Stop in the notification ends the read", lambda: not self.playback_service(), 180)
+        self.d.shell("cmd statusbar collapse")
+        self.d.start()
+        # A read that came to its end by itself offers Save read instead.
+        self.until(r"^Read stopped\.$", 60)
+        self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
+        self.screen("read-stopped-in-background")
+
     def reinstalled(self) -> None:
         """The app is removed and installed again, and Android's backup brings its files back: all but what it leaves
         out, and without the permission for the model folder. That is asked for, and nothing is downloaded again."""
@@ -569,7 +650,7 @@ def main() -> int:
         device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
     walk = Walk(device, args.print_images, args.apk)
     device.fresh(args.apk)
-    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "storybook", "storybook_hk", "book",
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "background_read", "storybook", "storybook_hk", "book",
                  "export", "export_to_the_end", "other_pages", "unsaved_settings", "reinstalled", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.

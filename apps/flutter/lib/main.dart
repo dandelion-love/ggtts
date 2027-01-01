@@ -45,6 +45,7 @@ import 'device_profile.dart';
 import 'device_room.dart';
 import 'download_progress.dart';
 import 'model_download_notice.dart';
+import 'read_playback_notice.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
@@ -1671,6 +1672,7 @@ class ReadPage extends StatefulWidget {
     this.offlineExportFactory,
     this.offlineBookInspector,
     this.bookExportNotice,
+    this.readPlaybackNotice,
     this.pendingExportForTesting,
     this.androidExportForTesting = false,
     this.systemEngine,
@@ -1775,6 +1777,10 @@ class ReadPage extends StatefulWidget {
 
   /// The Android export's background notice (#1351); tests pass their own.
   final ModelDownloadNotice? bookExportNotice;
+
+  /// Keeps a read playing after the listener leaves the app (#1516); tests
+  /// pass their own.
+  final ReadPlaybackNotice? readPlaybackNotice;
 
   /// An Android export left to continue, as if found at start; it offers
   /// Continue export on any platform, so a test can run the Android path.
@@ -2216,6 +2222,10 @@ class _ReadPageState extends State<ReadPage>
   bool _cancellable = false;
   bool _paused = false;
   bool _controlPending = false;
+
+  /// The running read's notification, which keeps it playing after the
+  /// listener leaves the app (#1516).
+  ReadPlaybackTurn? _playbackTurn;
   bool _busy = false;
   late final SystemEngine _systemEngine = widget.systemEngine ?? SystemEngine();
   // The voice a load in progress will hand to Android's text-to-speech once
@@ -7129,9 +7139,36 @@ class _ReadPageState extends State<ReadPage>
     String? completedStatus;
     String? endNotice;
     Map<String, Object?>? evidenceSummary;
+    // The notification offers Stop from the start, before there is a read to
+    // stop: it is kept until then.
+    var started = false, stopFirst = false;
     try {
       await _completedPlayer.currentState?.interrupt();
       if (!mounted) return;
+      // A benchmark and a voice preview end when the app is left: one
+      // measures the phone with the screen on, the other is a few seconds.
+      if (!silent && benchmarkText == null && previewText == null) {
+        final notice = widget.readPlaybackNotice ?? ReadPlaybackNotice.instance;
+        _playbackTurn = notice.begin(
+          appStrings(context),
+          title: book?.title ?? '',
+          onPlay: () {
+            if (_paused) unawaited(_togglePause());
+          },
+          onPause: () {
+            if (_audioReady && !_paused) unawaited(_togglePause());
+          },
+          onStop: () {
+            if (_replayActive) {
+              _stopReplay();
+            } else if (started) {
+              _stopRead();
+            } else {
+              stopFirst = true;
+            }
+          },
+        );
+      }
       final cache = await _cacheDir();
       if (!mounted) return;
       final readRoot = widget.readDirectory == null
@@ -7280,7 +7317,7 @@ class _ReadPageState extends State<ReadPage>
           )) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
-        if (saved != null) {
+        if (saved != null && !stopFirst) {
           final replayed = await _playReplay(saved, queueReadId);
           if (replayed != null) {
             completedStatus = replayed;
@@ -7337,7 +7374,13 @@ class _ReadPageState extends State<ReadPage>
         );
         if (!mounted) return;
       }
+      if (stopFirst) {
+        _queue.stopped();
+        completedStatus = 'Read stopped.';
+        return;
+      }
       _gate = ReadControlGate();
+      started = true;
       _cancellable = _caps?['cancellable'] == true;
       _audioReady = false;
       _paused = false;
@@ -8050,6 +8093,7 @@ class _ReadPageState extends State<ReadPage>
                   _status = 'Reading...';
                 }
               });
+              _playbackTurn?.show(ReadPhase.playing);
             }
             continue;
           }
@@ -8254,6 +8298,8 @@ class _ReadPageState extends State<ReadPage>
         _diagnosticEvidence = null;
       }
       _stopReadTicker();
+      _playbackTurn?.end();
+      _playbackTurn = null;
       if (benchmarkText == null) await _refreshPending();
       final restartBook = _restartBook;
       final restartChapter = _restartChapter;
@@ -9071,6 +9117,10 @@ class _ReadPageState extends State<ReadPage>
     _replayActive = true;
     _workStatus = false;
     _replayDone = done;
+    final stall = PlaybackStallWatch(
+      position: player.getCurrentPosition,
+      onStalled: _stopReplay,
+    );
     try {
       setState(() {
         _pendingToken = saved.pending ? saved.token : null;
@@ -9090,6 +9140,10 @@ class _ReadPageState extends State<ReadPage>
         playError ??= error;
       }
       if (playError == null && !done.isCompleted) {
+        // A replay has no Pause, here as in the reader.
+        _playbackTurn?.show(ReadPhase.playing, pausable: false);
+        final notice = widget.readPlaybackNotice ?? ReadPlaybackNotice.instance;
+        if (notice.enabled) stall.start();
         _firstAudioAfter = _readClock?.elapsed;
         _stopReadTicker();
         if (mounted) setState(() {});
@@ -9107,6 +9161,7 @@ class _ReadPageState extends State<ReadPage>
             _status = 'The saved audio did not play; rendering the read.';
           });
         }
+        _playbackTurn?.show(ReadPhase.preparing);
         return null;
       }
       if (_queueReadId == queueReadId) {
@@ -9116,6 +9171,7 @@ class _ReadPageState extends State<ReadPage>
       if (stopped) return 'Replay stopped.';
       return saved.pending ? 'Ready to save' : 'Replay complete.';
     } finally {
+      stall.stop();
       _replayActive = false;
       _replayDone = null;
       // A failed native creation can throw again on release. Cleanup must
@@ -9253,6 +9309,7 @@ class _ReadPageState extends State<ReadPage>
         _status = _paused ? 'Paused.' : 'Reading...';
       }
     });
+    _playbackTurn?.show(_paused ? ReadPhase.paused : ReadPhase.playing);
   }
 
   Future<void> _saveRead() async {
@@ -9572,6 +9629,8 @@ class _ReadPageState extends State<ReadPage>
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    _playbackTurn?.end();
+    _playbackTurn = null;
     try {
       _offlineExport?.cancel();
     } catch (error) {

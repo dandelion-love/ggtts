@@ -7,6 +7,7 @@ import 'dart:developer' show Timeline;
 import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart' show SemanticsNode;
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
@@ -30,6 +31,7 @@ import 'package:ggtts_app/android_epub_import.dart';
 import 'package:ggtts_app/android_epub_inspection.dart';
 import 'package:ggtts_app/android_book_export.dart';
 import 'package:ggtts_app/queue_monitor.dart';
+import 'package:ggtts_app/read_playback_notice.dart';
 
 import 'package:ggtts_app/shared_engine_session.dart';
 
@@ -2880,6 +2882,78 @@ void main() {
     await harness.close();
   });
 
+  testWidgets('a live read is paused, resumed and stopped outside the app', (
+    tester,
+  ) async {
+    const channel = MethodChannel('ggtts/read_playback');
+    final said = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final phase = (call.arguments as Map?)?['phase'];
+      said.add(phase == null ? call.method : '${call.method} $phase');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> press(String method) => messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall(method)),
+      (_) {},
+    );
+    final harness = await Harness.start(
+      tester,
+      playbackNotice: ReadPlaybackNotice(enabled: true),
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      expect(said, ['start preparing']);
+      await press('pause');
+      await harness.tick();
+      expect(
+        harness.events,
+        isNot(contains('pause')),
+        reason: 'nothing sounds yet',
+      );
+      harness.worker!.send('audio');
+      await harness.waitButton('Pause');
+      expect(said.last, 'phase playing');
+      await press('pause');
+      await harness.waitFor('pause');
+      await harness.waitText('Resume');
+      expect(said.last, 'phase paused');
+      await press('play');
+      await harness.waitButton('Pause');
+      expect(said.last, 'phase playing');
+      await press('stop');
+      await harness.waitFor('stop');
+      harness.worker!.send('stopped');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(said.last, 'stop');
+      expect(said.where((s) => s == 'stop'), hasLength(1));
+
+      // A Stop before there is a read to stop is kept: nothing is made.
+      said.clear();
+      await harness.speak();
+      expect(said, ['start preparing']);
+      await press('stop');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(said, ['start preparing', 'stop']);
+      expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+
+      // Render makes no sound, so it has no playback notice.
+      said.clear();
+      await harness.tap('Render');
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(said, isEmpty);
+    } finally {
+      await harness.close();
+    }
+  });
+
   testWidgets('pause then stop while rendering is stalled', (tester) async {
     final harness = await Harness.start(tester);
     await harness.speak();
@@ -4663,6 +4737,7 @@ class Harness {
     PinnedVoiceStore? pinnedVoices,
     bool? describing,
     CompletedReadAudio Function()? completedAudio,
+    ReadPlaybackNotice? playbackNotice,
     Future<SettingsStore> Function()? readerUi,
     bool throughReadApp = false,
     Size? viewSize,
@@ -4833,6 +4908,7 @@ class Harness {
       collapseModelWhenReady: collapseModelWhenReady,
       loadCatalogOverride: catalog == null ? null : () async => catalog,
       completedAudioForTesting: completedAudio,
+      readPlaybackNotice: playbackNotice,
       // Through ReadApp the page finds the app's preferences itself.
       openReaderUi: throughReadApp
           ? null
@@ -5393,6 +5469,8 @@ class _PlayerAudio implements CompletedReadAudio {
   Stream<Duration> get positions => positionEvents.stream;
   @override
   Stream<void> get completions => completionEvents.stream;
+  @override
+  Future<Duration?> position() async => null;
   @override
   Future<Duration?> open(String path) async {
     calls.add(path);

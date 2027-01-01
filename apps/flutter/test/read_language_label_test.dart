@@ -38,6 +38,8 @@ class _Audio implements CompletedReadAudio {
   @override
   Stream<void> get completions => const Stream.empty();
   @override
+  Future<Duration?> position() async => null;
+  @override
   Future<Duration?> open(String path) async => const Duration(seconds: 60);
   @override
   Future<void> resume() async {}

@@ -11,13 +11,23 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**Choosing a model.** **Settings** has one card for each model. The Qwen3-TTS 1.7B card gives you the recommended version, which is the latest in 4-bit. Older versions and the 8-bit files are under **Version and size** on the selected card. If the files of the model you choose are not on your device, the reader tells you the size and asks before it downloads them. Before, choosing v0.0.6 could load v0.0.5 without saying so ([#1486](https://github.com/dandelion-love/ggtts/issues/1486)).
+## v1.1.8 (2027-01-01)
 
-**Low memory on Android.** When a model may need more memory than the device has free, the reader is meant to warn you and let you decide. The warning could fail to open, and then the model did not load. It opens now ([#1487](https://github.com/dandelion-love/ggtts/pull/1487)).
+**Choosing a model.** **Settings** has one card for each model. The Qwen3-TTS 1.7B card gives you the recommended version, which is the latest in 4-bit. Older versions and the 8-bit files are under **Version and size** on the selected card. If the files of the model you choose are not on your device, the reader tells you the size and asks before it downloads them. Before, choosing v0.0.6 could load v0.0.5 without saying so ([#1486](https://github.com/dandelion-love/ggtts/issues/1486)).
 
 **After reinstalling on Android.** Android then no longer lets ggtts open your model folder. The reader now says so and offers **Allow folder access**. Choose the same folder, and your models load without a new download. Before, it said that the files were unavailable and offered to download them again ([#1485](https://github.com/dandelion-love/ggtts/issues/1485)).
 
-**Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/main/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).
+**Low memory on Android.** When a model may need more memory than the device has free, the reader is meant to warn you and let you decide. The warning could fail to open, and then the model did not load. It opens now ([#1487](https://github.com/dandelion-love/ggtts/pull/1487)).
+
+**Reading language.** A small button after **Render** shows the language of the next read, such as YUE for Cantonese or CMN for Mandarin. Tap it to choose another one that your model has ([#1493](https://github.com/dandelion-love/ggtts/issues/1493)).
+
+**A tidier play area.** The sentence about **Speak** and **Render** is gone. Press and hold either button to see what it does. The colored "Frequency samples" strip under the timings of a read is gone too ([#1492](https://github.com/dandelion-love/ggtts/issues/1492)).
+
+**Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/v1.1.8/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In two tests on an Android 14 emulator, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.8/benchmark-waiver.md) list what was and was not tested.
 
 ## v1.1.7 (2026-12-31)
 

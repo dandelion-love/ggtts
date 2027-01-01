@@ -22,7 +22,6 @@ import 'adaptive_trial_output.dart';
 import 'first_audio.dart';
 import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
-import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'read_progress.dart';
 import 'app_strings.dart';
@@ -492,7 +491,6 @@ Future<void> renderWithSession(
   AdaptiveTrialProducer? adaptiveProducer;
   var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
-  Pcm? spectrumPiece;
   int? streamStartUs;
   int? embeddedHoldAfterMs;
   var deliveredPieces = 0;
@@ -505,17 +503,9 @@ Future<void> renderWithSession(
       : null;
   final timings = ReadTimings(
     onPiece: (wait, audio) {
-      List<int>? spectrum;
-      try {
-        final piece = spectrumPiece;
-        if (piece != null) spectrum = sampleSpectrum(piece.samples, piece.rate);
-      } catch (_) {
-        // Visualization must never change reading.
-      }
       port.send({
         'pieceMetrics': [wait, audio],
         'embeddedHoldAfterMs': ?embeddedHoldAfterMs,
-        if (spectrum != null) 'spectrum': spectrum,
       });
     },
     sink: timingPort == null
@@ -706,7 +696,6 @@ Future<void> renderWithSession(
             adaptiveProducer?.beginPiece(piece);
             final deferEmpty =
                 adaptive && adaptiveProducer == null && piece.samples.isEmpty;
-            spectrumPiece = piece;
             try {
               void deliver() => timings.piece(
                 samples: piece.samples.length,
@@ -805,7 +794,6 @@ Future<void> renderWithSession(
                 recorder.piece(piece.rate, piece.samples.length, deliver);
               }
             } finally {
-              spectrumPiece = null;
               embeddedHoldAfterMs = null;
               deliveredPieces++;
             }
@@ -2405,6 +2393,9 @@ class _ReadPageState extends State<ReadPage>
   /// message shows, and how to ask for it again.
   ({LanguageStop stop, String error, VoidCallback again})? _languageRefusal;
   final _languageControl = GlobalKey(), _languageActions = GlobalKey();
+
+  /// Speak, Render and the language fit one line of a 360 dp phone with this.
+  static const _playPadding = EdgeInsetsDirectional.fromSTEB(12, 0, 16, 0);
   final _errorCard = GlobalKey();
 
   ReadLanguage get _language => readLanguageOf(
@@ -7700,7 +7691,6 @@ class _ReadPageState extends State<ReadPage>
                     message['embeddedHoldAfterMs'],
                     metrics[1] as int,
                   ),
-                  spectrum: validateSpectrum(message['spectrum']),
                   receivedAtMs: _readClock?.elapsedMilliseconds,
                 ),
               );
@@ -9501,8 +9491,11 @@ class _ReadPageState extends State<ReadPage>
                                                     strings.readerSpeakHint,
                                                 child: FilledButton.icon(
                                                   style: _pendingToken == null
-                                                      ? null
+                                                      ? FilledButton.styleFrom(
+                                                          padding: _playPadding,
+                                                        )
                                                       : FilledButton.styleFrom(
+                                                          padding: _playPadding,
                                                           backgroundColor:
                                                               Theme.of(context)
                                                                   .colorScheme
@@ -9534,6 +9527,10 @@ class _ReadPageState extends State<ReadPage>
                                                 message:
                                                     strings.readerRenderHint,
                                                 child: OutlinedButton.icon(
+                                                  style:
+                                                      OutlinedButton.styleFrom(
+                                                        padding: _playPadding,
+                                                      ),
                                                   onPressed:
                                                       !_busy &&
                                                           !_savingStreamChoice &&
@@ -9549,6 +9546,21 @@ class _ReadPageState extends State<ReadPage>
                                                     strings.readerRender,
                                                   ),
                                                 ),
+                                              ),
+                                            // The whole control is in the voice
+                                            // panel, which is folded as a rule.
+                                            if (language.selectable &&
+                                                language.shown != null &&
+                                                !_preparing &&
+                                                !_replayActive &&
+                                                !(_busy && _control != null))
+                                              ReaderLanguageCode(
+                                                language: language,
+                                                enabled:
+                                                    _languageKnown &&
+                                                    !_busy &&
+                                                    !_benchmarking,
+                                                onChoose: _chooseLanguage,
                                               ),
                                             if (_offlineExport != null)
                                               TextButton(
@@ -9810,25 +9822,6 @@ class _ReadPageState extends State<ReadPage>
                                           ],
                                         ),
                                       ),
-                                      if (!_busy &&
-                                          !_replayActive &&
-                                          _caps != null &&
-                                          _error == null &&
-                                          _status == 'Model ready.' &&
-                                          !_queue.visible &&
-                                          _completedRead == null)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                          ),
-                                          child: Text(
-                                            strings.readerSpeakOrRender,
-                                            key: const Key('speak_or_render'),
-                                            style: type.bodySmall?.copyWith(
-                                              color: colors.onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ),
                                       if (_completedRead case final read?)
                                         Offstage(
                                           offstage: _busy || _benchmarking,

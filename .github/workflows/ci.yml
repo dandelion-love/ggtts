@@ -731,6 +731,26 @@ jobs:
             exit 1
           fi
           cp "$RUNNER_TEMP/cp_requant.py" "$s/cp_requant.py"
+      - name: Test the LiteRT parity gates (a planted plain min, which passes NaN output, is red)
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/litert-parity"
+          "$RUNNER_TEMP/litert-parity/bin/pip" install -q numpy==2.2.6
+          py="$RUNNER_TEMP/litert-parity/bin/python"
+          "$py" scripts/litert/test_talker_parity.py
+          "$py" scripts/litert/test_cp_npu_parity.py
+          cp scripts/litert/talker_parity.py "$RUNNER_TEMP/talker_parity.py"
+          sed -i 's/^    return math.nan if any(math.isnan(v) for v in values) else min(values)$/    return min(values)/' scripts/litert/talker_parity.py
+          if cmp -s scripts/litert/talker_parity.py "$RUNNER_TEMP/talker_parity.py"; then echo "::error::the plant did not apply"; exit 1; fi
+          if "$py" scripts/litert/test_talker_parity.py > planted-parity.txt 2>&1; then
+            cat planted-parity.txt
+            echo "::error::the talker parity tests passed with a plain min, which lets NaN output through"
+            exit 1
+          fi
+          cat planted-parity.txt
+          grep -q '^FAILED (failures=' planted-parity.txt
+          cp "$RUNNER_TEMP/talker_parity.py" scripts/litert/talker_parity.py
+          rm planted-parity.txt
       - name: Test the promotion gate and its probes (a planted reuse fault in rc_gate.py is red)
         run: |
           set -u

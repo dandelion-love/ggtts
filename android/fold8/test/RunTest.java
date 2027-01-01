@@ -58,6 +58,26 @@ public final class RunTest {
         assert predicted.report.getDouble("median_ms") == 40;
         assert !predicted.report.toString().contains("說話低沉");
         assert !predicted.report.toString().contains("阿明");
+        Run trialRun = new Run(suite, false, "snapshot", "hash");
+        PromptTrial trial = new PromptTrial();
+        for (int i = 0; i < 24; i++) {
+            JSONObject arms = new JSONObject();
+            for (int k = 0; k < 4; k++) {
+                int arm = PromptTrial.arm(i, k);
+                arms.put(
+                        "" + arm,
+                        new JSONObject()
+                                .put("emotion", arm == 7 ? "angry" : "neutral")
+                                .put("inference_ms", i + arm));
+            }
+            assert arms.length() == 4;
+            trial.record(trialRun, arms, 90);
+            assert trialRun.report.has("comparison") == (i == 23);
+        }
+        JSONObject summary = trialRun.report.getJSONObject("comparison");
+        assert summary.getJSONObject("0").getDouble("median_ms") == 11.5;
+        assert summary.getJSONObject("7").getInt("false_interventions") == 5;
+        assert !summary.getJSONObject("4").has("speaker_accuracy");
         Run cancelled = new Run(suite, false, "snapshot", "hash");
         cancelled.step();
         cancelled.report.put("status", "cancelled");

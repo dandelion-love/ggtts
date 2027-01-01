@@ -161,12 +161,12 @@ public final class MainActivity extends Activity {
         frame = change;
         handler.removeCallbacks(refresh);
         page.removeAllViews();
-        line(page, "GGTTS    /    FOLD LAB     •     0.2.0", 13, GREEN, true);
+        line(page, "GGTTS    /    FOLD LAB     •     0.3.0", 13, GREEN, true);
         line(page, "Cantonese delivery", 29, INK, true);
         line(
                 page,
                 "Compare on-device text predictions with two controls. Voice descriptions are shown"
-                    + " locally. No audio is synthesized.",
+                        + " locally. No audio is synthesized.",
                 15,
                 MUTE,
                 false);
@@ -197,6 +197,25 @@ public final class MainActivity extends Activity {
                     line(result, "Last stage   ·   " + j.optString("stage"), 14, WHITE, false);
                 if (j.has("model")) {
                     line(result, j.getString("model"), 14, WHITE, false);
+                    if (j.has("comparison")) {
+                        line(result, "Emotion macro F1   ·   median time", 15, WHITE, true);
+                        for (int idx = 0; idx < PromptTrial.ARMS.length; idx++) {
+                            JSONObject o =
+                                    j.getJSONObject("comparison")
+                                            .getJSONObject("" + PromptTrial.ARMS[idx]);
+                            line(
+                                    result,
+                                    PromptTrial.LABELS[idx]
+                                            + "   "
+                                            + pct(o, "macro_f1")
+                                            + "   ·   "
+                                            + Math.round(o.getDouble("median_ms"))
+                                            + " ms",
+                                    15,
+                                    WHITE,
+                                    false);
+                        }
+                    }
                     if (j.has("predicted")) {
                         line(
                                 result,
@@ -321,12 +340,13 @@ public final class MainActivity extends Activity {
         line(
                 files,
                 "Download or import one GGUF first. Start with d1-600M. Save your report before"
-                    + " starting another run.",
+                        + " starting another run.",
                 14,
                 MUTE,
                 false);
         action(files, "Get or manage models", false, () -> ModelPanel.open(this));
-        action(files, "Run a model", true, this::choose);
+        action(files, "Compare prompts · d1-600M", true, this::comparePrompts);
+        action(files, "Run a model", false, this::choose);
         LinearLayout controls = card(WHITE);
         line(controls, "Controls only", 18, INK, true);
         line(controls, "Check the rules and neutral baseline without a download.", 14, MUTE, false);
@@ -344,6 +364,39 @@ public final class MainActivity extends Activity {
         ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
         getSystemService(ActivityManager.class).getMemoryInfo(m);
         return m;
+    }
+
+    private void comparePrompts() {
+        if (ModelService.active != null) {
+            toast("Wait for the transfer to finish.");
+            return;
+        }
+        try {
+            ModelFile f = ModelFile.load(getAssets().open("models.json"), getFilesDir())[0];
+            if (!f.name.startsWith("d1-omni-600M")) throw new IOException();
+            if (!f.target.exists()) {
+                toast("Install d1-omni-600M first");
+                ModelPanel.open(this);
+                return;
+            }
+            ActivityManager.MemoryInfo m = memory();
+            new AlertDialog.Builder(this)
+                    .setTitle("Compare four prompts")
+                    .setMessage(
+                            (m.lowMemory || m.availMem < f.bytes + 768L * 1024 * 1024
+                                            ? "Low memory. Close other apps before starting.\n\n"
+                                            : "")
+                                    + "Only emotion is measured. Each case runs the original"
+                                    + " question, a focused question, four examples and a"
+                                    + " rule-assisted cue translation. Save the previous report"
+                                    + " before continuing.")
+                    .setPositiveButton("24 cases", (d, w) -> start(false, f, true))
+                    .setNegativeButton("4 cases", (d, w) -> start(true, f, true))
+                    .setNeutralButton("Cancel", null)
+                    .show();
+        } catch (IOException | JSONException e) {
+            toast("Cannot open the model catalogue.");
+        }
     }
 
     private void choose() {
@@ -375,8 +428,8 @@ public final class MainActivity extends Activity {
                                         .setMessage(
                                                 (low
                                                                 ? "Low memory. Close other apps"
-                                                                      + " before running. Android"
-                                                                      + " may stop the run.\n\n"
+                                                                        + " before running. Android"
+                                                                        + " may stop the run.\n\n"
                                                                 : "")
                                                         + "CPU · 4 threads. Keep Fold Lab open."
                                                         + " Each run verifies the file and replaces"
@@ -402,6 +455,11 @@ public final class MainActivity extends Activity {
     }
 
     private void start(boolean smoke, ModelFile file) {
+        start(smoke, file, false);
+    }
+
+    private void start(boolean smoke, ModelFile file, boolean compare) {
+        PromptTrial trial = compare ? new PromptTrial() : null;
         if (running) return;
         running = true;
         stop = false;
@@ -416,7 +474,7 @@ public final class MainActivity extends Activity {
                             try {
                                 run = new Run(suite, smoke, revision, hash);
                                 JSONObject j = run.report;
-                                j.put("app_version", "0.2.0")
+                                j.put("app_version", "0.3.0")
                                         .put("android_api", Build.VERSION.SDK_INT);
                                 if (file != null) {
                                     j.put("schema", "ggtts-fold-inference/1")
@@ -439,6 +497,16 @@ public final class MainActivity extends Activity {
                                                     file.name.startsWith("d1-")
                                                             ? "d1-choice-1"
                                                             : Generation.VERSION);
+                                    if (compare)
+                                        j.put("schema", "ggtts-fold-prompts/1")
+                                                .put("prompt", "d1-emotion-ab-1")
+                                                .put(
+                                                        "arms",
+                                                        new JSONObject()
+                                                                .put("0", "original")
+                                                                .put("4", "focused")
+                                                                .put("5", "four_examples")
+                                                                .put("7", "cue_translation"));
                                     saveRun(run, details);
                                     phase("Checking model checksum…");
                                     failure = "verify";
@@ -483,6 +551,26 @@ public final class MainActivity extends Activity {
                                         if (e != null) {
                                             Fixtures.Case c = run.cases.get(index);
                                             JSONObject m = new JSONObject();
+                                            if (compare) {
+                                                for (int k = 0;
+                                                        k < PromptTrial.ARMS.length && !stop;
+                                                        k++) {
+                                                    int arm = PromptTrial.arm(index, k);
+                                                    phase(
+                                                            "Case "
+                                                                    + (index + 1)
+                                                                    + " · prompt "
+                                                                    + (k + 1)
+                                                                    + " of 4");
+                                                    JSONObject measurement = new JSONObject();
+                                                    e.infer(c, measurement, arm);
+                                                    m.put("" + arm, measurement);
+                                                }
+                                                if (stop) break;
+                                                trial.record(run, m, Debug.getPss());
+                                                saveRun(run, details);
+                                                continue;
+                                            }
                                             Fixtures.Decision d = e.infer(c, m);
                                             if (stop) break;
                                             details.put(c.id, d.toJson());
@@ -503,7 +591,7 @@ public final class MainActivity extends Activity {
                                                     + ("verify".equals(failure)
                                                             ? "Remove the file and download again."
                                                             : "Check free memory and retry. Save"
-                                                                  + " the report to diagnose.");
+                                                                    + " the report to diagnose.");
                                 if (run != null)
                                     try {
                                         run.report
@@ -534,10 +622,23 @@ public final class MainActivity extends Activity {
                 JSONObject r = rows.getJSONObject(i);
                 s.append(r.getString("id"))
                         .append("   ·   ")
-                        .append(r.optString("emotion", r.getString("rule")))
+                        .append(
+                                r.has("arms")
+                                        ? "Rules · " + r.getString("rule")
+                                        : r.optString("emotion", r.getString("rule")))
                         .append("\n");
                 if (i < cases.size() && cases.get(i).id.equals(r.getString("id")))
                     s.append(cases.get(i).context).append("\n").append(cases.get(i).target);
+                if (r.has("arms")) {
+                    for (int k = 0; k < PromptTrial.ARMS.length; k++) {
+                        JSONObject m =
+                                r.getJSONObject("arms").getJSONObject("" + PromptTrial.ARMS[k]);
+                        s.append("\n")
+                                .append(PromptTrial.LABELS[k])
+                                .append(" · ")
+                                .append(m.getString("emotion"));
+                    }
+                }
                 JSONObject d = details.optJSONObject(r.getString("id"));
                 if (d != null) {
                     s.append("\n")

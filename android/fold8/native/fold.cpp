@@ -151,11 +151,13 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_ggtts_fold8_Engine_open(JNIEnv *env,
 }
 extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_ggtts_fold8_Engine_predict(JNIEnv *env, jclass,
                                                                             jlong handle, jbyteArray a,
-                                                                            jbyteArray b, jint cap) {
+                                                                            jbyteArray b, jint cap,
+                                                                            jint prompt) {
     try {
         auto *s = reinterpret_cast<Session *>(handle);
         std::string result = s->decision
-                                 ? infer_decision(s->decision.get(), bytes(env, a), bytes(env, b))
+                                 ? infer_decision(s->decision.get(), bytes(env, a), bytes(env, b),
+                                                  prompt < 0 ? 0 : prompt, prompt >= 0)
                                  : s->generate(bytes(env, a), bytes(env, b), cap);
         auto out = env->NewByteArray(result.size());
         if (out)

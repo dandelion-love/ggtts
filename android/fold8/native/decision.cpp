@@ -84,11 +84,86 @@ struct Prompt {
 // Matches the text-only choice path of llama.cpp tools/server/server-decision.cpp
 // fill_task_d1omni, with the templates from conversion/lfm2.py. The 600M
 // bidirectional encoder masks attention and short convolutions by sequence.
-Prompt omni_prompt(const llama_vocab *vocab, const std::string &state) {
+// Different 600M questions are independent encoder sequences. Only the
+// emotion sequence receives demonstrations. Never multiply them by five.
+Question emotion_question(int version) {
+    if (!version)
+        return questions[0];
+    Question q{"emotion",
+               "只判斷目標句的朗讀情緒。旁白保持平靜，注意否定詞和當前講者。",
+               {{"neutral", "平靜、普通或旁白"},
+                {"sad", "傷心、哀痛"},
+                {"angry", "生氣、憤怒"},
+                {"fear", "驚慌、害怕"},
+                {"abstain", "無法判斷"}}};
+    if (version == 2)
+        q.instruction += "例如：低聲啜泣「佢走咗。」→sad；拍案大罵「出去！」→angry；嚇得發抖「有鬼！」→f"
+                         "ear；並沒有發火「可以。」→neutral。";
+    if (version == 3)
+        q.choices = {{"neutral", "平靜、旁白、沒有發怒、笑着說"},
+                     {"sad", "傷心、哭泣、落淚、懷念死者"},
+                     {"angry", "憤怒、斥責、大罵、發脾氣"},
+                     {"fear", "恐懼、發抖、遇到危險求救"},
+                     {"abstain", "無法判斷"}};
+    if (version >= 4 && version < 7) {
+        q = questions[0];
+        q.instruction = "What emotion does the speaker express in the target line? Use the preceding "
+                        "stage direction. Narration is neutral. Ignore negated cues.";
+        q.choices = {{"neutral", "calm or narrated"},
+                     {"sad", "crying, sorrow, grief"},
+                     {"angry", "anger, rage, scolding"},
+                     {"fear", "panic, fright, terror"},
+                     {"abstain", "ambiguous"}};
+        if (version == 5)
+            q.instruction += " Examples: 啜泣 → sad; 大罵 → angry; 嚇到震 → fear; 冇發火 → neutral.";
+        if (version == 6)
+            q.choices = {{"neutral", "calm, ordinary narration, 冇發怒"},
+                         {"sad", "sad, 哭, 傷心, 眼淚"},
+                         {"angry", "angry, 怒喝, 發火"},
+                         {"fear", "scared, 驚, 嚇到震"},
+                         {"abstain", "unclear"}};
+    }
+    if (version == 7) {
+        q = questions[0];
+        q.instruction = "What emotion is the target speaker expressing?";
+    }
+    return q;
+}
+// Translate stage directions for this English classifier. Ignore earlier
+// quotations and distinguish narrative targets from the adjacent dialogue.
+std::string stage_note(std::string context, const std::string &target) {
+    if (target.find("「") != 0)
+        return "The target is plain narration.";
+    const auto end = context.rfind("」");
+    if (end != std::string::npos)
+        context.erase(0, end + std::string("」").size());
+    for (const auto &entry : std::vector<std::pair<std::string, std::string>>{
+             {"冇怒喝", "speaks without raising their voice"},
+             {"沒有發火", "speaks calmly"},
+             {"怒喝", "shouts angrily"},
+             {"哭", "is crying"},
+             {"眼淚", "is in tears"},
+             {"流淚", "is weeping"},
+             {"驚", "is frightened"},
+             {"嚇", "is terrified"},
+             {"發火", "loses their temper"},
+             {"嬲", "is furious"},
+             {"冷笑", "sneers"},
+             {"笑住", "is smiling"}}) {
+        if (context.find(entry.first) != std::string::npos)
+            return "The speaker " + entry.second + ".";
+    }
+    return "";
+}
+Prompt omni_prompt(const llama_vocab *vocab, const std::string &state, int version, bool single,
+                   const std::string &note) {
     Prompt p;
     Tokens prefix = tokenize(vocab, "<|startoftext|><|reserved_7|>");
     append(prefix, tokenize(vocab, state, false));
-    for (const auto &q : questions) {
+    for (int i = 0; i < (single ? 1 : n_questions); ++i) {
+        auto q = i == 0 ? emotion_question(version) : questions[i];
+        if (i == 0 && !note.empty())
+            q.instruction = note + " " + q.instruction;
         const int n = int(q.choices.size());
         const int budget = std::max(96, 24 * n + 32);
         Tokens seq = prefix;
@@ -222,7 +297,8 @@ DecisionModel *open_decision(const std::string &path, int threads, std::atomic_b
     return d.release();
 }
 
-std::string infer_decision(DecisionModel *d, const std::string &context, const std::string &target) {
+std::string infer_decision(DecisionModel *d, const std::string &context, const std::string &target,
+                           int version, bool single) {
     check(d && !cancelled(d->cancel), "cancelled");
     check(!target.empty() && context.size() + target.size() <= 4096, "invalid d1 input size");
     const std::string state = "Context: " + context + "\nTarget: " + target;
@@ -231,7 +307,10 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
           "reserved d1 input token");
     auto *ctx = d->ctx.get();
     auto *vocab = llama_model_get_vocab(d->model.get());
-    auto p = d->omni ? omni_prompt(vocab, state) : packed_prompt(vocab, state);
+    check(version >= 0 && version <= 7 && (d->omni || (!version && !single)), "unsupported prompt");
+    auto p = d->omni ? omni_prompt(vocab, state, version, single,
+                                   version == 7 ? stage_note(context, target) : "")
+                     : packed_prompt(vocab, state);
     check(p.tokens.size() <= llama_n_ubatch(ctx), "d1 prompt exceeds single batch");
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx),
                                                                             llama_batch_ext_free);
@@ -262,7 +341,7 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
     check(status == 0, "d1 forward pass failed");
 
     Json decision, probabilities;
-    for (int i = 0; i < n_questions; ++i) {
+    for (int i = 0; i < (single ? 1 : n_questions); ++i) {
         const auto &q = questions[i];
         std::vector<double> scores;
         if (d->omni) {

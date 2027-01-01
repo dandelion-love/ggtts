@@ -14,7 +14,8 @@ final class Engine implements AutoCloseable {
 
     private static native long open(byte[] path, int kind, int threads);
 
-    private static native byte[] predict(long handle, byte[] first, byte[] second, int limit);
+    private static native byte[] predict(
+            long handle, byte[] first, byte[] second, int limit, int prompt);
 
     private static native void close(long handle);
 
@@ -38,16 +39,23 @@ final class Engine implements AutoCloseable {
     }
 
     Fixtures.Decision infer(Fixtures.Case c, JSONObject metrics) throws JSONException {
+        return infer(c, metrics, -1);
+    }
+
+    Fixtures.Decision infer(Fixtures.Case c, JSONObject metrics, int prompt) throws JSONException {
         if (handle == 0) throw new IllegalStateException("Closed");
+        if (!decision && prompt >= 0)
+            throw new IllegalArgumentException("Only d1 supports choice tests");
         long start = System.nanoTime();
         byte[] raw =
                 decision
-                        ? predict(handle, bytes(c.context), bytes(c.target), 0)
+                        ? predict(handle, bytes(c.context), bytes(c.target), 0, prompt)
                         : predict(
                                 handle,
                                 bytes(Generation.prompt(c)),
                                 bytes(Generation.GRAMMAR),
-                                Generation.MAX_TOKENS);
+                                Generation.MAX_TOKENS,
+                                -1);
         JSONObject reply = new JSONObject(new String(raw, StandardCharsets.UTF_8));
         metrics.put("input_tokens", reply.getInt("input_tokens"));
         Fixtures.Decision d;

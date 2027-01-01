@@ -1,6 +1,30 @@
-# ggtts Fold Lab 0.2.0
+# ggtts Fold Lab 0.3.0
 
 Fold8 CPU inference pilot for [#1506](https://github.com/dandelion-love/ggtts/issues/1506) and [#1507](https://github.com/dandelion-love/ggtts/issues/1507). The app interprets fixed Cantonese passages. Speech playback, live TTS contention and GitHub submission belong to later stories. There is no background report upload.
+
+## Test prompt changes with one saved report
+
+Open **Compare prompts · d1-600M** after installing the 600M model. Choose **24 cases** for 96 emotion decisions. The four-case option is for a quick wiring check. Each case rotates which variant runs first. Stay in the app and save the report before another run. **Run a model** still runs the original five questions.
+
+| Arm | Name | Change |
+|---|---|---|
+| 0 | Original | The 0.2.0 English question and answer choices |
+| 4 | Focused | Ask about the target speaker, narration and negation with more specific options |
+| 5 | Four examples | Add four labelled Cantonese cues to arm 4, leaving the options unchanged |
+| 7 | Cue translation | A small handwritten dictionary supplies an English stage direction when recognized. The model still chooses the emotion |
+
+Compare 4 against 5 to isolate the examples. Arm 7 is rule-assisted and can miss indirect cues or misread negation. None of these variants gets a reference label, case ID or earlier model decision as input. We have already examined the original 24 results. These comparisons are exploratory, and the dictionary in particular needs a fresh evaluation before deployment.
+
+The ggtts-fold-prompts/1 export groups all arms for each completed case. It reports median inference time by arm and removes speaker metrics for emotion-only models. The rule and neutral controls retain their own speaker scores. Prompt comparisons only compute emotion, without the four additional sequences used by the original benchmark. Compare timings within this mode. Host runs use fixed arm order and can be affected by unrelated CPU work.
+
+Reproduce with Python 3.11+ and the environment below. After configuring the host build, run:
+
+```sh
+cmake --build build/host --target check_prompts
+python3 test/compare_prompts.py build/host/check_prompts "$MODEL_DIR/d1-omni-600M-Q8_0.gguf" tune > tuning.json
+python3 test/compare_prompts.py build/host/check_prompts "$MODEL_DIR/d1-omni-600M-Q8_0.gguf" held > comparison.json
+./test-inference.sh prompts
+```
 
 ## On your Fold8
 

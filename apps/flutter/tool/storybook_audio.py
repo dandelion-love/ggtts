@@ -4,11 +4,11 @@
     python3 apps/flutter/tool/storybook_audio.py DIR
 
 DIR holds `NAME.flac` and `NAME.json` (`text` and `language`), as happy_path.py writes them. What was heard is printed
-beside the text. English fails under 70% of the words, which is what a voice that is cut in the middle of words gives.
+beside the text. English fails under 80% of the words, which is what a voice that is cut in the middle of words gives.
 Cantonese is only printed: the recogniser's characters differ from the book's too often to judge by.
 
 A recogniser says that the words can be made out. It does not say that the reading sounds good.
-Needs faster-whisper 1.2.1 with av 14.4.0: newer av releases no longer open files the way it asks.
+Needs faster-whisper 1.2.1 with av 16.1.0: newer av releases no longer open files the way it asks.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-LEAST = 0.7
+LEAST = 0.8
 
 
 def words(text: str) -> list[str]:

@@ -259,11 +259,11 @@ again later. A wrong state is a missing step, and fails the walk.
 `/tmp/happy-path/recordings` gets each chapter that was heard. A speech recogniser then reads the chapters back:
 
 ```bash
-pip install faster-whisper==1.2.1 av==14.4.0
+pip install faster-whisper==1.2.1 av==16.1.0
 python3 apps/flutter/tool/storybook_audio.py /tmp/happy-path/recordings
 ```
 
-It prints the text beside the words that it heard, and fails when it hears under 70% of the English words. It does not
+It prints the text beside the words that it heard, and fails when it hears under 80% of the English words. It does not
 say whether the reading sounds good. That takes a person.
 
 ## Offline live read timing replay

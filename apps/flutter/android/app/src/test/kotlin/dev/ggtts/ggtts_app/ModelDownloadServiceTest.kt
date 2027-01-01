@@ -93,10 +93,17 @@ class ModelDownloadServiceTest {
         assertEquals("2 of 5 chapters ready", BackgroundWorkKind.EXPORT.figures(2, 5, "2 of 5 chapters ready"))
         assertEquals("2 / 5", BackgroundWorkKind.EXPORT.figures(2, 5, " "))
         assertEquals("the two notices never replace each other",
-            2, BackgroundWorkKind.entries.map { it.notificationId }.toSet().size)
-        assertEquals(2, BackgroundWorkKind.entries.map { it.channelId }.toSet().size)
+            2 * BackgroundWorkKind.entries.size,
+            BackgroundWorkKind.entries.flatMap { listOf(it.notificationId, it.pausedNotificationId) }.toSet().size)
+        assertEquals(3, BackgroundWorkKind.entries.map { it.channelId }.toSet().size)
         assertEquals(ModelDownloadService.NAME, BackgroundWorkKind.DOWNLOAD.channel)
         assertEquals(AudiobookExportService.NAME, BackgroundWorkKind.EXPORT.channel)
+        // An update of the app is a download like a model's, on its own channel.
+        assertEquals("110 / 220 MB", BackgroundWorkKind.UPDATE.figures(110_000_000, 220_000_000, null))
+        assertEquals(AppUpdateDownloadService.NAME, BackgroundWorkKind.UPDATE.channel)
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            BackgroundWorkKind.UPDATE.serviceType(36))
+        assertFalse(BackgroundWorkKind.UPDATE.keepsCpuAwake)
     }
 
     /** An export's state with a counting hold, as the service gives it on Android. */

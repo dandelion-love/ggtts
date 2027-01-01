@@ -2344,6 +2344,15 @@ class _ReadPageState extends State<ReadPage>
                 if (held != null) logUpdateHeld(held);
                 return held == null;
               },
+              notice: ModelDownloadNotice.appUpdate,
+              words: (update) {
+                final strings = appStrings(context);
+                return (
+                  title: strings.appUpdateVersion('${update.version}'),
+                  channel: strings.appUpdateChannel,
+                  ready: strings.appUpdateReadyNotice,
+                );
+              },
             )
           : null);
 

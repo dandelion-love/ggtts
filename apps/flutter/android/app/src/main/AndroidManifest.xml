@@ -62,6 +62,11 @@
             android:name="dev.ggtts.ggtts_app.ModelDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- An update of the app being downloaded, kept alive while the reader is in the background. Not exported. -->
+        <service
+            android:name="dev.ggtts.ggtts_app.AppUpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- An audiobook export in progress, kept alive while the reader is in the background. Not exported. -->
         <service
             android:name="dev.ggtts.ggtts_app.AudiobookExportService"

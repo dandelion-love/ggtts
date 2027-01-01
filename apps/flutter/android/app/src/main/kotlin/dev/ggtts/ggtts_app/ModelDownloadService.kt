@@ -1,8 +1,9 @@
 // Long work as user-visible background work: a foreground service with a progress notification, so Android does not
-// stop the work once the reader leaves the screen. One implementation serves two kinds of work, each on its own
+// stop the work once the reader leaves the screen. One implementation serves three kinds of work, each on its own
 // channel and service, so their notifications and lifetimes stay apart:
 // - a model download, on ggtts/model_download (ModelDownloadService, type dataSync). Without it, a 1.5 GB download
 //   switched away from came back as "Connection closed while receiving data";
+// - an update of the app itself, on ggtts/update_download (AppUpdateDownloadService, type dataSync);
 // - an audiobook export, on ggtts/book_export (AudiobookExportService), which renders for minutes to hours: type
 //   mediaProcessing on Android 15 and later, dataSync before, where mediaProcessing does not exist.
 // Each channel takes:
@@ -12,6 +13,7 @@
 //   runs.
 // - progress {received, total, text?}: the notification's bar, and its figures (text, or the kind's own).
 // - stop: the service ends and its notification goes, whether the work finished, was cancelled or failed.
+// - finished {title, text}: after a stop, a notice that the work is done and waits for the person; clear removes it.
 // An export also holds a partial wake lock for exactly its service's life: a foreground service keeps the process, not
 // the CPU, and an export is CPU-bound rendering that would crawl with the screen off. When Android ends an export at
 // its daily limit for the type (onTimeout, about six hours a day from Android 15), the service tells the reader on its
@@ -60,6 +62,7 @@ internal enum class BackgroundWorkKind(
     val notificationId: Int,
 ) {
     DOWNLOAD("ggtts/model_download", "model_downloads", "Model downloads", "Model download", 0x6d64),
+    UPDATE("ggtts/update_download", "app_updates", "App updates", "App update", 0x7570),
     EXPORT("ggtts/book_export", "book_exports", "Audiobook exports", "Audiobook export", 0x6265);
 
     /** CPU-bound work holds a partial wake lock while it runs; a download waits on the network and does not. */
@@ -68,7 +71,10 @@ internal enum class BackgroundWorkKind(
     /** Work Android's daily limit ends is paused for the reader to continue, rather than ended without a word. */
     val pausesOnTimeout: Boolean get() = this == EXPORT
 
-    /** The paused notice's id, beside the running one's so the two never replace each other. */
+    /** Bytes from the network: the figures are megabytes and the icon is Android's download. */
+    val downloads: Boolean get() = this != EXPORT
+
+    /** The id of the paused or finished notice, beside the running one's so the two never replace each other. */
     val pausedNotificationId: Int get() = notificationId + 1
 
     /** The paused notice's words when the reader sent none. */
@@ -84,7 +90,7 @@ internal enum class BackgroundWorkKind(
     /** The figures under the title: the reader's own words when it sent them, else the kind's. */
     fun figures(received: Long, total: Long, text: String?): String = when {
         !text.isNullOrBlank() -> text
-        this == DOWNLOAD -> ModelDownloadNotice.figures(received, total)
+        downloads -> ModelDownloadNotice.figures(received, total)
         total > 0 -> "${received.coerceAtLeast(0)} / $total"
         else -> ""
     }
@@ -186,6 +192,7 @@ internal object BackgroundWork {
 
     private fun serviceClass(kind: BackgroundWorkKind): Class<out Service> = when (kind) {
         BackgroundWorkKind.DOWNLOAD -> ModelDownloadService::class.java
+        BackgroundWorkKind.UPDATE -> AppUpdateDownloadService::class.java
         BackgroundWorkKind.EXPORT -> AudiobookExportService::class.java
     }
 
@@ -214,22 +221,28 @@ internal object BackgroundWork {
         val state = states.getValue(kind)
         if (!state.timedOut()) return
         channels[kind]?.invokeMethod("timeout", null)
-        val open = service.packageManager.getLaunchIntentForPackage(service.packageName)
+        leave(service, kind, android.R.drawable.ic_media_pause, state.title,
+            state.pausedText?.takeIf { it.isNotBlank() } ?: kind.defaultPausedText)
+    }
+
+    /** A notice that stays after the work, and opens the reader when tapped. */
+    private fun leave(context: Context, kind: BackgroundWorkKind, icon: Int, title: String, text: String) {
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(service, kind.channelId)
+            Notification.Builder(context, kind.channelId)
         } else {
             @Suppress("DEPRECATION")
-            Notification.Builder(service)
+            Notification.Builder(context)
         }
         builder
-            .setSmallIcon(android.R.drawable.ic_media_pause)
-            .setContentTitle(state.title.ifEmpty { kind.defaultTitle })
-            .setContentText(state.pausedText?.takeIf { it.isNotBlank() } ?: kind.defaultPausedText)
+            .setSmallIcon(icon)
+            .setContentTitle(title.ifEmpty { kind.defaultTitle })
+            .setContentText(text)
             .setAutoCancel(true)
         if (open != null) {
-            builder.setContentIntent(PendingIntent.getActivity(service, 0, open, PendingIntent.FLAG_IMMUTABLE))
+            builder.setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
         }
-        manager(service).notify(kind.pausedNotificationId, builder.build())
+        manager(context).notify(kind.pausedNotificationId, builder.build())
     }
 
     private const val WAKE_CAP_MS = 24L * 60 * 60 * 1000
@@ -270,6 +283,15 @@ internal object BackgroundWork {
                 }
                 "stop" -> {
                     if (state.stop()) context.stopService(Intent(context, serviceClass(kind)))
+                    result.success(null)
+                }
+                "finished" -> {
+                    leave(context, kind, android.R.drawable.stat_sys_download_done,
+                        call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
+                    result.success(null)
+                }
+                "clear" -> {
+                    manager(context).cancel(kind.pausedNotificationId)
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -313,7 +335,7 @@ internal object BackgroundWork {
         val percent = ModelDownloadNotice.percent(received, total)
         return builder
             .setSmallIcon(
-                if (kind == BackgroundWorkKind.DOWNLOAD) android.R.drawable.stat_sys_download
+                if (kind.downloads) android.R.drawable.stat_sys_download
                 else android.R.drawable.ic_media_play
             )
             .setContentTitle(title.ifEmpty { kind.defaultTitle })
@@ -354,6 +376,16 @@ class ModelDownloadService : BackgroundWorkService(BackgroundWorkKind.DOWNLOAD) 
 
         fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) =
             BackgroundWork.handle(activity, BackgroundWorkKind.DOWNLOAD, call, result)
+    }
+}
+
+/** An update of the app itself being downloaded (#1499). */
+class AppUpdateDownloadService : BackgroundWorkService(BackgroundWorkKind.UPDATE) {
+    companion object {
+        const val NAME = "ggtts/update_download"
+
+        fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) =
+            BackgroundWork.handle(activity, BackgroundWorkKind.UPDATE, call, result)
     }
 }
 

@@ -191,6 +191,8 @@ class Device:
         self.shell("am force-stop com.google.android.packageinstaller; am force-stop com.android.packageinstaller")
         self.adb("uninstall", PACKAGE, check=False)
         self.adb("install", str(apk))
+        # Android 13 and later ask for this at the first download, over the page this test reads.
+        self.shell(f"pm grant {PACKAGE} android.permission.POST_NOTIFICATIONS", check=False)
         self.start()
 
 
@@ -268,6 +270,18 @@ class Run:
         self.check("the offer is still there after granting", True)
 
         d.tap(d.wait(r"^Update$"))
+        # Leave ggtts while it downloads: the download goes on, and a notification says when it is ready.
+        time.sleep(2)
+        d.shell("input keyevent HOME")
+        until = time.monotonic() + 900
+        notices = ""
+        while time.monotonic() < until and "Ready to install" not in notices:
+            time.sleep(5)
+            notices = d.shell(f"dumpsys notification --noredact | grep -A60 'pkg={PACKAGE}' | grep 'android.t'", check=False)
+        self.check("the download finishes in the background and says so", "Ready to install" in notices, notices[-300:])
+        d.start()
+        d.shot("downloaded-in-the-background")
+        d.tap(d.wait(r"^Install$", 60))
         # The published APK is about 220 MB. Android may refuse it before or after its prompt.
         end = time.monotonic() + 900
         prompted = False

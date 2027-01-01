@@ -1,6 +1,6 @@
 # ggtts v1.1.9 device check exceptions
 
-This release went out without a complete promotion gate. The maintainer approved each exception below, for v1.1.9 only ([decision](https://github.com/dandelion-love/ggtts/issues/1499)). An exception is not a pass.
+This release went out without a complete promotion gate. The maintainer approved each exception below, for v1.1.9 only ([decision](https://github.com/dandelion-love/ggtts/issues/1499#issuecomment-8275114107)). An exception is not a pass.
 
 **Phones and tablets.** No phone or tablet was tested. The Galaxy Z Fold3 functional and speed checks were waived, and there are no readings from the Galaxy Z Fold5 or Tab S9. This checksum-verified record replaces `benchmark-fold5.json`, `benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip`. No earlier measurements were substituted.
 
@@ -10,10 +10,10 @@ This release went out without a complete promotion gate. The maintainer approved
 
 **The Android reader.** It was checked only on emulators, which run x86_64 builds on a computer's processor with a test signing key.
 
-* [The reader's main paths on Android 16](https://github.com/dandelion-love/ggtts/actions/runs/53097804440/job/164427515296) passed at [b85cdac0](https://github.com/dandelion-love/ggtts/commit/b85cdac0b961beb5e4c7f13caef9f4e511c8fce2), with the new screens in English and Chinese. The main page and Settings were also opened in Chinese with large text.
-* After that, two small changes were made: the page no longer moves when text is shared during a read, and the device log names what holds an app update back. The release tracker records the checks of the promoted version.
-* The in-app update can stop and say that ggtts is in use when it is not. That happened again in this version's tests, on Android 14. The cause is not known ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
+* [The reader's main paths on Android 16](https://github.com/dandelion-love/ggtts/actions/runs/53097804440/job/164427515296) passed at [b85cdac0](https://github.com/dandelion-love/ggtts/commit/b85cdac0b961beb5e4c7f13caef9f4e511c8fce2). All the new screens were seen in English. In Chinese, only the main page with a loaded model, Settings and the benchmark question were seen, the first two also with large text.
+* After that, three changes were made: the page no longer moves when text is shared during a read, the device log names what holds an app update back, and an app update downloads in the background. The release tracker records the checks of the promoted version.
+* The in-app update can stop and say that ggtts is in use when it is not. That happened again on Android 14 when b85cdac0 was tested. The same test passed on Android [11](https://github.com/dandelion-love/ggtts/actions/runs/53097804440/job/164427515287) and [16](https://github.com/dandelion-love/ggtts/actions/runs/53097804440/job/164427515527). The cause is not known ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
 
-**Not tested.** Installing the published v1.1.9 over a published earlier version, an in-app update between two published versions, and the new screens with a screen reader.
+**Not tested.** Installing the published v1.1.9 over a published earlier version, an in-app update between two published versions, the new screens with a screen reader, and an update download with the screen off. On the emulators, ggtts was only sent to the background.
 
 This release makes no speed claim for phones or GPUs. See the [release tracker](https://github.com/dandelion-love/ggtts/issues/1499) for the promotion evidence.

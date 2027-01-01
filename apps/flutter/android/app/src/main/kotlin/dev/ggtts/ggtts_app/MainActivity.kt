@@ -154,6 +154,8 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result -> DeviceRoom.handle(applicationContext, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ModelDownloadService.NAME)
             .setMethodCallHandler { call, result -> ModelDownloadService.handle(this, call, result) }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AppUpdateDownloadService.NAME)
+            .setMethodCallHandler { call, result -> AppUpdateDownloadService.handle(this, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AppUpdater.NAME)
             .setMethodCallHandler { call, result -> AppUpdater.handle(this, call, result) }
         val exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudiobookExportService.NAME)

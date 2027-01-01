@@ -165,6 +165,13 @@ class _SettingsPageState extends State<SettingsPage> {
   /// The choice the page opened with.
   String? _openedWith;
 
+  /// Whether a newer app was known when the page opened: it then comes first.
+  /// It does not move while the page is open.
+  late final bool _updateFirst = widget.appUpdates?.update != null;
+
+  /// Whether the stored settings have a value of the advanced section.
+  bool _advancedSet = false;
+
   /// What Save would store, as one value, and what it was on opening.
   Object _choices() => jsonEncode([
     _modelSource,
@@ -239,9 +246,30 @@ class _SettingsPageState extends State<SettingsPage> {
     ].join(' ').toLowerCase().contains(_modelQuery);
   }
 
-  Iterable<PublishedModel> get _matchingModels => _models.where(_matchesModel);
-  Iterable<PublishedModel> get _shownModels =>
-      _matchingModels.take(_modelLimit);
+  /// The published models, one entry for all versions and sizes of a model
+  /// (#1486). Each entry is in the order of the catalogue: latest first.
+  List<List<PublishedModel>> get _families {
+    final families = <String, List<PublishedModel>>{};
+    for (final model in _models) {
+      final family = model.edition?.family;
+      families
+          .putIfAbsent(
+            family == null ? 'id|${model.id}' : '${model.engine}|$family',
+            () => [],
+          )
+          .add(model);
+    }
+    return families.values.toList();
+  }
+
+  /// The one a person gets who does not look at versions and sizes.
+  PublishedModel _leadOf(List<PublishedModel> family) =>
+      family.where((model) => model.isDefault).firstOrNull ?? family.first;
+
+  Iterable<List<PublishedModel>> get _matchingFamilies =>
+      _families.where((family) => family.any(_matchesModel));
+  Iterable<List<PublishedModel>> get _shownFamilies =>
+      _matchingFamilies.take(_modelLimit);
   PublishedModel? get _selectedModel => _publishedSource
       ? _models.where((m) => m.id == _modelSource).firstOrNull
       : null;
@@ -314,21 +342,138 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _publishedChoice(PublishedModel model) {
+  /// One card for a model. It shows the version and size that are selected;
+  /// where none is, those it gives: the recommended ones, or in a search the
+  /// first that match.
+  Widget _publishedChoice(List<PublishedModel> family) {
     final strings = appStrings(context);
+    final lead = _leadOf(family);
+    final selected = family.where((m) => m.id == _modelSource).firstOrNull;
+    final model =
+        selected ??
+        (_matchesModel(lead) ? lead : family.firstWhere(_matchesModel));
     return _modelChoice(
       model.id,
-      model.displayTitle(strings, stacked: true),
+      family.length > 1 && model == lead
+          ? model.displayFamily(strings)
+          : model.displayTitle(strings, stacked: true),
       model.displayDetails(strings),
+      name: lead.id,
       languages: model.listedLanguages(strings),
+      versions: selected != null && family.length > 1
+          ? _versionChoice(family, selected)
+          : null,
     );
   }
 
+  /// The other versions and sizes of the selected model, closed until asked
+  /// for: the recommended ones suit almost everyone.
+  Widget _versionChoice(List<PublishedModel> family, PublishedModel selected) {
+    final strings = appStrings(context);
+    final edition = selected.edition!;
+    final versions = {for (final model in family) model.edition!.version};
+    final sizes = [
+      for (final model in family)
+        if (model.edition!.version == edition.version) model,
+    ];
+    // Another version keeps the size where it has that one.
+    PublishedModel of(String version) {
+      final models = family.where((m) => m.edition!.version == version);
+      return models.where((m) => m.edition!.bits == edition.bits).firstOrNull ??
+          models.first;
+    }
+
+    return ExpansionTile(
+      key: const Key('model_versions'),
+      shape: const Border(),
+      dense: true,
+      minTileHeight: 48,
+      title: Text(
+        strings.settingsModelVersions,
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      subtitle: Text(
+        '${edition.version} · ${strings.modelPrecision(edition.bits)}',
+      ),
+      children: [
+        if (versions.length > 1) ...[
+          _optionHeading(strings.settingsModelVersion),
+          for (final version in versions)
+            _optionRow(
+              Key('model_version_$version'),
+              version == versions.first
+                  ? strings.settingsLatestVersion(version)
+                  : version,
+              version != versions.first &&
+                      of(version).languages?.missing.contains('cmn') == true
+                  ? strings.modelPrevious
+                  : null,
+              of(version).id,
+              selected: version == edition.version,
+            ),
+        ],
+        if (sizes.length > 1) ...[
+          _optionHeading(strings.settingsModelSize),
+          for (final model in sizes)
+            _optionRow(
+              Key('model_bits_${model.edition!.bits}'),
+              strings.modelPrecision(model.edition!.bits),
+              [
+                '${(model.sizeBytes / 1000000000).toStringAsFixed(2)} GB',
+                if (model.isDefault)
+                  strings.modelRecommended
+                else if (model.edition!.bits > sizes.first.edition!.bits)
+                  strings.modelLarger,
+              ].join(' · '),
+              model.id,
+              selected: model == selected,
+            ),
+        ],
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _optionHeading(String text) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Text(text, style: Theme.of(context).textTheme.labelMedium),
+    ),
+  );
+
+  Widget _optionRow(
+    Key key,
+    String title,
+    String? details,
+    String id, {
+    required bool selected,
+  }) => Semantics(
+    selected: selected,
+    inMutuallyExclusiveGroup: true,
+    child: ListTile(
+      key: key,
+      dense: true,
+      minTileHeight: 48,
+      leading: Icon(
+        selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+      ),
+      title: Text(title),
+      subtitle: details == null ? null : Text(details),
+      onTap: _picking || _saving
+          ? null
+          : () => setState(() => _modelSource = id),
+    ),
+  );
+
+  /// [name] is what the card is called where it stands for several releases.
   Widget _modelChoice(
     String value,
     String title,
     String description, {
+    String? name,
     List<String> languages = const [],
+    Widget? versions,
   }) {
     final strings = appStrings(context);
     final selected = _modelSource == value;
@@ -339,7 +484,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         children: [
           Semantics(
-            key: Key('model_source_${_choiceKey(value)}'),
+            key: Key('model_source_${_choiceKey(name ?? value)}'),
             container: true,
             label: '$title, $description',
             selected: selected,
@@ -382,6 +527,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 Text(languages.join(' · ')),
               ],
             ),
+          ?versions,
         ],
       ),
     );
@@ -475,6 +621,19 @@ class _SettingsPageState extends State<SettingsPage> {
         _adaptiveWait.text = output is Map
             ? output['adaptive_buffer_ms']?.toString() ?? ''
             : '';
+        _advancedSet =
+            _device != null ||
+            _codecRuntime != null ||
+            _scheduler != null ||
+            [
+              _threads,
+              _flowSteps,
+              _flowGuidance,
+              _prebuffer,
+              _adaptiveWait,
+              _cache,
+              _codecLitert,
+            ].any((field) => field.text.trim().isNotEmpty);
         _openedChoices = _choices();
       });
     } catch (_) {
@@ -1012,7 +1171,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           _displayLanguageField(displayLanguage),
                           const SizedBox(height: 24),
                         ],
-                        if (widget.appUpdates case final updates?)
+                        if (widget.appUpdates case final updates?
+                            when _updateFirst)
                           AppUpdateSection(updates: updates),
                         Text(
                           appStrings(context).settingsModels,
@@ -1020,7 +1180,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         Text(appStrings(context).settingsModelsHelp),
                         const SizedBox(height: 8),
-                        if (_models.length > 6) ...[
+                        if (_families.length > 6) ...[
                           TextField(
                             key: const Key('model_search'),
                             decoration: InputDecoration(
@@ -1036,7 +1196,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           const SizedBox(height: 8),
                         ],
                         if (_selectedModel != null &&
-                            !_shownModels.contains(_selectedModel))
+                            !_shownFamilies.any(
+                              (family) => family.contains(_selectedModel),
+                            ))
                           Text(
                             appStrings(context).settingsModelSelected(
                               _selectedModel!.displayTitle(appStrings(context)),
@@ -1044,14 +1206,14 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                         if (_update case (:final older, :final newer)?)
                           _updateOffer(older, newer),
-                        for (final model in _shownModels)
-                          _publishedChoice(model),
-                        if (_modelQuery.isNotEmpty && _matchingModels.isEmpty)
+                        for (final family in _shownFamilies)
+                          _publishedChoice(family),
+                        if (_modelQuery.isNotEmpty && _matchingFamilies.isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Text(appStrings(context).settingsNoModels),
                           ),
-                        if (_matchingModels.length > _modelLimit)
+                        if (_matchingFamilies.length > _modelLimit)
                           Align(
                             alignment: Alignment.centerLeft,
                             child: TextButton(
@@ -1137,62 +1299,109 @@ class _SettingsPageState extends State<SettingsPage> {
                         ],
                         if (_picking) Text(appStrings(context).settingsPicking),
                         const SizedBox(height: 24),
-                        Text(
-                          appStrings(context).settingsRuntime,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        Text(appStrings(context).settingsRuntimeHelp),
-                        LayoutBuilder(
-                          builder: (context, constraints) =>
-                              constraints.maxWidth >= 560
-                              ? Row(
-                                  children: [
-                                    Expanded(child: _deviceField()),
-                                    const SizedBox(width: 16),
-                                    Expanded(child: _threadsField()),
-                                  ],
-                                )
-                              : Column(
-                                  children: [_deviceField(), _threadsField()],
-                                ),
-                        ),
-                        _codecRuntimeField(),
-                        _schedulerField(),
-                        if (_flowShown) ..._flowFields(),
-                        if (_codecRuntime != 'ggml')
-                          TextField(
-                            key: const Key('codec_litert_path'),
-                            controller: _codecLitert,
-                            onChanged: (_) => setState(() {}),
-                            decoration: InputDecoration(
-                              labelText: appStrings(context).settingsLiteRtPath,
-                              helperMaxLines: 5,
-                              helperText: _codecRuntime == null
-                                  ? appStrings(context).settingsLiteRtOptional
-                                  : appStrings(context).settingsLiteRtRequired,
+                        if (widget.appUpdates case final updates?
+                            when !_updateFirst)
+                          AppUpdateSection(updates: updates),
+                        ExpansionTile(
+                          key: const Key('advanced_settings'),
+                          tilePadding: EdgeInsets.zero,
+                          shape: const Border(),
+                          // A value that is set is never hidden.
+                          initiallyExpanded: _advancedSet,
+                          title: Text(
+                            appStrings(context).settingsRuntime,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          subtitle: Text(
+                            appStrings(context).settingsRuntimeHelp,
+                          ),
+                          children: [
+                            LayoutBuilder(
+                              builder: (context, constraints) =>
+                                  constraints.maxWidth >= 560
+                                  ? Row(
+                                      children: [
+                                        Expanded(child: _deviceField()),
+                                        const SizedBox(width: 16),
+                                        Expanded(child: _threadsField()),
+                                      ],
+                                    )
+                                  : Column(
+                                      children: [
+                                        _deviceField(),
+                                        _threadsField(),
+                                      ],
+                                    ),
                             ),
-                          ),
-                        TextField(
-                          key: const Key('adaptive_buffer_ms'),
-                          controller: _adaptiveWait,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: appStrings(context).settingsAdaptiveWait,
-                            helperMaxLines: 5,
-                            helperText: appStrings(context)
-                                .settingsAdaptiveWaitHelp,
-                          ),
-                        ),
-                        TextField(
-                          key: const Key('playback_prebuffer_ms'),
-                          controller: _prebuffer,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: appStrings(context).settingsPrebuffer,
-                            helperMaxLines: 5,
-                            helperText: appStrings(context)
-                                .settingsPrebufferHelp,
-                          ),
+                            _codecRuntimeField(),
+                            _schedulerField(),
+                            if (_flowShown) ..._flowFields(),
+                            if (_codecRuntime != 'ggml')
+                              TextField(
+                                key: const Key('codec_litert_path'),
+                                controller: _codecLitert,
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(
+                                  labelText: appStrings(context)
+                                      .settingsLiteRtPath,
+                                  helperMaxLines: 5,
+                                  helperText: _codecRuntime == null
+                                      ? appStrings(context)
+                                            .settingsLiteRtOptional
+                                      : appStrings(context)
+                                            .settingsLiteRtRequired,
+                                ),
+                              ),
+                            TextField(
+                              key: const Key('adaptive_buffer_ms'),
+                              controller: _adaptiveWait,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: appStrings(context)
+                                    .settingsAdaptiveWait,
+                                helperMaxLines: 5,
+                                helperText: appStrings(context)
+                                    .settingsAdaptiveWaitHelp,
+                              ),
+                            ),
+                            TextField(
+                              key: const Key('playback_prebuffer_ms'),
+                              controller: _prebuffer,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: appStrings(context)
+                                    .settingsPrebuffer,
+                                helperMaxLines: 5,
+                                helperText: appStrings(context)
+                                    .settingsPrebufferHelp,
+                              ),
+                            ),
+                            ExpansionTile(
+                              key: const Key('cache_override'),
+                              tilePadding: EdgeInsets.zero,
+                              initiallyExpanded: _cache.text.trim().isNotEmpty,
+                              title: Text(appStrings(context).settingsCache),
+                              subtitle: Text(
+                                _cache.text.trim().isEmpty
+                                    ? appStrings(context).settingsCacheDefault
+                                    : appStrings(context).settingsCacheCustom,
+                              ),
+                              children: [
+                                if (Platform.isAndroid)
+                                  Text(
+                                    appStrings(context).settingsCacheSharedHelp,
+                                  ),
+                                TextField(
+                                  controller: _cache,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: InputDecoration(
+                                    labelText: appStrings(context)
+                                        .settingsCachePath,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                         ListTile(
                           leading: const Icon(Icons.info_outline),
@@ -1202,29 +1411,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               builder: (_) => LicencePage(models: _models),
                             ),
                           ),
-                        ),
-                        ExpansionTile(
-                          key: const Key('cache_override'),
-                          tilePadding: EdgeInsets.zero,
-                          initiallyExpanded: _cache.text.trim().isNotEmpty,
-                          title: Text(appStrings(context).settingsCache),
-                          subtitle: Text(
-                            _cache.text.trim().isEmpty
-                                ? appStrings(context).settingsCacheDefault
-                                : appStrings(context).settingsCacheCustom,
-                          ),
-                          children: [
-                            if (Platform.isAndroid)
-                              Text(appStrings(context).settingsCacheSharedHelp),
-                            TextField(
-                              controller: _cache,
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(
-                                labelText: appStrings(context)
-                                    .settingsCachePath,
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),

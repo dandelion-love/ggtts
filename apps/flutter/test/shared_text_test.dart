@@ -81,6 +81,40 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+  testWidgets('the page moves to shared text and to its offer', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final inbox = FakeSharedTextInbox()..send('first passage');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          sharedTextInbox: inbox,
+          loadSettings: () async => {},
+          prepare: (_) async => {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    void onScreen(Finder finder) {
+      final page = tester.getRect(find.byKey(const Key('reader_content')));
+      final top = tester.getRect(finder).top;
+      expect(top, greaterThanOrEqualTo(page.top));
+      expect(top, lessThan(page.bottom));
+    }
+
+    await tester.ensureVisible(find.text('Use shared text'));
+    await tester.tap(find.text('Use shared text'));
+    await tester.pumpAndSettle();
+    onScreen(find.byKey(const Key('text')));
+    // Another share arrives while the page shows its end.
+    await tester.ensureVisible(find.byKey(const Key('char_count')));
+    await tester.pumpAndSettle();
+    inbox.send('second passage');
+    await tester.pumpAndSettle();
+    onScreen(find.text('Shared text: second passage'));
+  });
   testWidgets('notification during initial empty poll is not lost', (
     tester,
   ) async {

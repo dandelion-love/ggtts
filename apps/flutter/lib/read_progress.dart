@@ -17,11 +17,12 @@ String readProgress(
   if (count >= total ||
       elapsedMs == null ||
       endMs == null ||
-      endMs <= elapsedMs) {
+      // Under a second it would say that nothing is left.
+      endMs - elapsedMs < 1000) {
     return progress;
   }
   return text.progressEstimate(
     progress,
-    ((endMs - elapsedMs) / 1000).toStringAsFixed(1),
+    ((endMs - elapsedMs) / 1000).ceil().toString(),
   );
 }

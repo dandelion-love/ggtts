@@ -37,6 +37,7 @@ Future<List<String>> runtimeLabels(WidgetTester tester) async {
       )
       .map((item) => (item.child as Text).data!)
       .toList();
+  await openAdvancedSettings(tester);
   await tester.ensureVisible(runtimeField);
   final field = tester.widget<DropdownButtonFormField<String>>(runtimeField);
   expect(field.decoration.labelText, 'Decoder runtime');
@@ -65,6 +66,7 @@ Future<void> pumpSettings(
     ),
   );
   await tester.pumpAndSettle();
+  await openAdvancedSettings(tester);
 }
 
 void main() {
@@ -341,6 +343,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('codec_runtime'));
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.tap(field);
       await tester.pumpAndSettle();

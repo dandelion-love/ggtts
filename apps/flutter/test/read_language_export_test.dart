@@ -18,6 +18,7 @@ import 'read_control_integration_test.dart' show Harness;
 import 'support/model_languages.dart';
 import 'support/reader_language.dart';
 import 'support/roboto.dart';
+import 'support/reader_menu.dart';
 
 // An audiobook export in the reading language (#1391), on a desktop and as on
 // Android, whose unfinished export goes on in the language it was begun in.
@@ -210,7 +211,7 @@ Future<void> _exportAndStop(
   required bool android,
 }) async {
   final count = exports.runs.length + 1;
-  await press(harness.tester, _export);
+  await tapExport(harness.tester);
   if (android) {
     await _chooseFormat(harness);
   }
@@ -351,7 +352,7 @@ void main() {
       );
       try {
         final before = resident.released;
-        await press(tester, _export);
+        await tapExport(tester);
         await _until(harness, () => textOf(tester, 'error') != null);
         await settle(harness);
         expect(
@@ -365,7 +366,15 @@ void main() {
         expect(resident.released, before);
         // The reader is as it was: another language and it exports.
         await harness.waitSpeakReady();
-        expect(tester.widget<OutlinedButton>(_export).onPressed, isNotNull);
+        await tester.tap(find.byKey(const Key('reader_menu')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(
+          tester.widget<PopupMenuItem<VoidCallback>>(_export).enabled,
+          isTrue,
+        );
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
       } finally {
         await harness.close();
       }
@@ -391,7 +400,7 @@ void main() {
         savePicker: () async => '${folder.path}/book.flac',
       );
       try {
-        await press(tester, _export);
+        await tapExport(tester);
         final anyway = find.byKey(const Key('language_read_anyway'));
         await _until(harness, () => anyway.evaluate().isNotEmpty);
         expect(
@@ -436,7 +445,7 @@ void main() {
         savePicker: () async => '${folder.path}/book.flac',
       );
       try {
-        await press(tester, _export);
+        await tapExport(tester);
         await settle(harness);
         expect(_format, findsNothing);
         expect(exports.runs, isEmpty);
@@ -473,7 +482,7 @@ void main() {
         savePicker: () async => '${folder.path}/book.flac',
       );
       try {
-        await press(tester, _export);
+        await tapExport(tester);
         if (android) await _until(harness, () => phone!.kept.isNotEmpty);
         await settle(harness);
         expect(_format, findsNothing);
@@ -868,13 +877,13 @@ void main() {
       },
     );
     try {
-      await press(tester, _export);
+      await tapExport(tester);
       await _until(harness, () => textOf(tester, 'error') != null);
       await harness.waitSpeakReady();
       expect(phone.kept, isEmpty);
       // Nor one whose format is not chosen.
       await chooseLanguage(tester, 'en');
-      await press(tester, _export);
+      await tapExport(tester);
       await _chooseNoFormat(harness);
       expect(phone.kept, isEmpty);
       // The copy of an unfinished export is that export's.
@@ -882,7 +891,7 @@ void main() {
       expect(phone.kept, ['book.epub', PendingBookExport.file]);
       // Its question has closed.
       await tester.pump(const Duration(milliseconds: 400));
-      await press(tester, _export);
+      await tapExport(tester);
       await _chooseNoFormat(harness);
       expect(phone.kept, ['book.epub', PendingBookExport.file]);
     } finally {

@@ -35,6 +35,7 @@ import 'package:ggtts_app/shared_engine_session.dart';
 import 'replay_player_fake.dart';
 import 'support/live_output.dart';
 import 'support/roboto.dart';
+import 'support/reader_menu.dart';
 
 class MemoryReaderSettings extends SettingsStore {
   MemoryReaderSettings(this.value) : super(File('unused'));
@@ -767,8 +768,7 @@ void main() {
         find.text('An exported audiobook uses this voice.'),
         findsOneWidget,
       );
-      await tester.ensureVisible(find.byKey(const Key('export_book')));
-      await tester.tap(find.byKey(const Key('export_book')));
+      await tapExport(tester);
       for (var i = 0; i < 100 && capturedRender == null; i++) {
         await harness.tick();
       }
@@ -827,8 +827,7 @@ void main() {
       keeping.complete(second.path);
       await tester.pumpAndSettle();
       expect(opened, 2);
-      await tester.ensureVisible(find.byKey(const Key('export_book')));
-      await tester.tap(find.byKey(const Key('export_book')));
+      await tapExport(tester);
       for (var i = 0; i < 100 && exported == null; i++) {
         await harness.tick();
       }
@@ -889,8 +888,7 @@ void main() {
       }
       final stored = narrators.listSync().whereType<File>().single;
 
-      await tester.ensureVisible(find.byKey(const Key('export_book')));
-      await tester.tap(find.byKey(const Key('export_book')));
+      await tapExport(tester);
       for (var i = 0; i < 100 && capturedRender == null; i++) {
         await harness.tick();
       }
@@ -936,8 +934,7 @@ void main() {
         ),
       );
       try {
-        await tester.ensureVisible(find.byKey(const Key('export_book')));
-        await tester.tap(find.byKey(const Key('export_book')));
+        await tapExport(tester);
         for (var i = 0; i < 100 && capturedRender == null; i++) {
           await harness.tick();
         }
@@ -986,8 +983,7 @@ void main() {
       offlineExportFactory: () => job,
     );
     try {
-      await tester.ensureVisible(find.byKey(const Key('export_book')));
-      await tester.tap(find.byKey(const Key('export_book')));
+      await tapExport(tester);
       for (var i = 0; i < 100 && calls.isEmpty; i++) {
         await harness.tick();
       }
@@ -1037,8 +1033,7 @@ void main() {
         },
       );
       try {
-        await tester.ensureVisible(find.byKey(const Key('export_book')));
-        await tester.tap(find.byKey(const Key('export_book')));
+        await tapExport(tester);
         for (
           var i = 0;
           i < 100 && find.byKey(const Key('error')).evaluate().isEmpty;
@@ -1191,19 +1186,7 @@ void main() {
         addTearDown(tester.view.reset);
         final harness = await Harness.start(tester, enlargedText: true);
         try {
-          await tester.ensureVisible(
-            find.byKey(const Key('advanced_controls')),
-          );
-          await tester.tap(find.byKey(const Key('advanced_controls')));
-          await tester.pumpAndSettle();
-          final diagnosticsSwitch = find.descendant(
-            of: find.byKey(const Key('playback_diagnostics')),
-            matching: find.byType(Switch),
-          );
-          await tester.ensureVisible(diagnosticsSwitch);
-          expect(diagnosticsSwitch.hitTestable(), findsOneWidget);
-          await tester.tap(diagnosticsSwitch);
-          await tester.pump();
+          await toggleDiagnostics(tester);
           await harness.speak();
           await harness.waitFor('worker');
           await tester.drag(
@@ -2127,11 +2110,7 @@ void main() {
       replayTesting: true,
     );
     try {
-      await tester.ensureVisible(find.byKey(const Key('advanced_controls')));
-      await tester.tap(find.byKey(const Key('advanced_controls')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('playback_diagnostics')));
-      await tester.tap(find.byKey(const Key('playback_diagnostics')));
+      await toggleDiagnostics(tester);
       await tester.pumpAndSettle();
       await harness.speak();
       await harness.waitFor('worker');
@@ -2522,6 +2501,9 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
+    // The output queue is for the details.
+    expect(find.text('Buffer stopped'), findsNothing);
+    await harness.tap('Details');
     expect(find.text('Buffer stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
@@ -3091,8 +3073,7 @@ void main() {
             await finishRead(harness);
             await harness.waitSpeakReady();
             await tapKey(harness, 'player_collapse');
-            await tester.ensureVisible(find.byKey(const Key('export_book')));
-            await tester.tap(find.byKey(const Key('export_book')));
+            await tapExport(tester);
             await waitUntil(harness, () => started);
             await waitFound(
               harness,
@@ -4129,7 +4110,7 @@ void main() {
           offlineExportFactory: failingExport,
         );
         try {
-          await tapKey(harness, 'export_book');
+          await tapExport(tester);
           await expectNoExportingLine(harness);
         } finally {
           await harness.close();
@@ -4185,7 +4166,7 @@ void main() {
         try {
           await waitFound(harness, collapsed);
           final idle = tester.getSize(collapsed).height;
-          await tapKey(harness, 'export_book');
+          await tapExport(tester);
           for (var i = 0; i < 20; i++) {
             await harness.tick();
           }

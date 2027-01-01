@@ -110,7 +110,7 @@ internal class SharedModelStorage(private val resolver: ContentResolver, private
                         val message = if (it.suppressed.isNotEmpty())
                             "Could not complete the shared model operation or its cleanup."
                         else "Could not complete the shared model operation."
-                        result.error("shared_storage", message, it.javaClass.simpleName)
+                        result.error(sharedStorageErrorCode(it), message, it.javaClass.simpleName)
                     })
                 }
             }

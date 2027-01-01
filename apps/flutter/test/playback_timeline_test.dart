@@ -56,34 +56,6 @@ void main() {
     );
   });
 
-  testWidgets('shows the latest piece sparse frequency samples', (
-    tester,
-  ) async {
-    final semantics = tester.ensureSemantics();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: PlaybackTimeline(
-            deliveries: [
-              const DeliveryTiming(200, 100),
-              DeliveryTiming(300, 1000, spectrum: List.filled(32, 100)),
-            ],
-          ),
-        ),
-      ),
-    );
-    expect(find.byKey(const Key('spectrum_2')), findsOneWidget);
-    expect(find.byKey(const Key('spectrum_1')), findsNothing);
-    expect(
-      find.bySemanticsLabel(
-        'Sparse frequency samples of delivered audio; four fixed frequencies, eight points',
-      ),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-    semantics.dispose();
-  });
-
   testWidgets('the panel opens with the read\'s real-time factor', (
     tester,
   ) async {

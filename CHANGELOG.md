@@ -11,7 +11,54 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**ggtts on Apple Silicon Macs.** Each release now has a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: GitHub's shared 3-core Mac took about 4 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/main/docs/bindings/c.md#open-a-download-on-a-mac).
+## v1.1.9 (2027-01-01)
+
+**Less on the screen.** Each screen of the reader now leads with the next step ([#1496](https://github.com/dandelion-love/ggtts/issues/1496)):
+
+- **Finished reads:** **Play** is the main button. **Save read** and **Discard read** are smaller, above it.
+- **While a read starts:** the buffer state and "Piece 0 of 2" are gone. The buffer state is under **Details**. The time left is in whole seconds.
+- **First launch:** the model card shows only the download and the folder choice until a model is there. You can already paste a text or open a book.
+- **Shared text:** the offer to use it is at the top of the page, and the page moves to it. When you use the text, the page moves to the text.
+- **Books:** **Close book** replaces **Paste** and **Clear** under a chapter. **Undo** brings the book back.
+- **Export audiobook** is on the page when a book is open. Without a book it is in the **More** menu.
+- **Settings:** **Advanced** is closed until you open it, unless you have changed something there. The app version is below the models, and at the top when a newer version is known.
+- **Playback diagnostics** is in the **More** menu, and the benchmark asks one short question.
+
+**Updating ggtts in the background.** On Android, the download of a new ggtts version goes on when you switch to another app. A notification shows its progress, and another one says when the update is ready to install. This works for updates you start from v1.1.9 or later. Model downloads already worked this way ([#1499](https://github.com/dandelion-love/ggtts/issues/1499)).
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In some tests on Android emulators, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.9/benchmark-waiver.md) list what was and was not tested.
+
+## v1.1.8 (2027-01-01)
+
+**Choosing a model.** **Settings** has one card for each model. The Qwen3-TTS 1.7B card gives you the recommended version, which is the latest in 4-bit. Older versions and the 8-bit files are under **Version and size** on the selected card. If the files of the model you choose are not on your device, the reader tells you the size and asks before it downloads them. Before, choosing v0.0.6 could load v0.0.5 without saying so ([#1486](https://github.com/dandelion-love/ggtts/issues/1486)).
+
+**After reinstalling on Android.** Android then no longer lets ggtts open your model folder. The reader now says so and offers **Allow folder access**. Choose the same folder, and your models load without a new download. Before, it said that the files were unavailable and offered to download them again ([#1485](https://github.com/dandelion-love/ggtts/issues/1485)).
+
+**Low memory on Android.** When a model may need more memory than the device has free, the reader is meant to warn you and let you decide. The warning could fail to open, and then the model did not load. It opens now ([#1487](https://github.com/dandelion-love/ggtts/pull/1487)).
+
+**Reading language.** A small button after **Render** shows the language of the next read, such as YUE for Cantonese or CMN for Mandarin. Tap it to choose another one that your model has ([#1493](https://github.com/dandelion-love/ggtts/issues/1493)).
+
+**A tidier play area.** The sentence about **Speak** and **Render** is gone. Press and hold either button to see what it does. The colored "Frequency samples" strip under the timings of a read is gone too ([#1492](https://github.com/dandelion-love/ggtts/issues/1492)).
+
+**Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/v1.1.8/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In two tests on an Android 14 emulator, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.8/benchmark-waiver.md) list what was and was not tested.
+
+## v1.1.7 (2026-12-31)
+
+**ggtts on Apple Silicon Macs.** This release adds a macOS arm64 archive (`aarch64-macos`) with `ggtts-render`, `ggtts-measure`, the Kitten tools and the C library, and a macOS arm64 Python wheel ([#1470](https://github.com/dandelion-love/ggtts/issues/1470)). They need macOS 14 or newer (tested on macOS 15) and render on the CPU. They do not use the Mac's GPU yet, and can be slower than real time: in four test runs, GitHub's shared 3-core Mac took 2.7 to 4.2 seconds for each second of speech. The files are not notarized by Apple, so macOS blocks them after a browser download until you [allow them once](https://github.com/dandelion-love/ggtts/blob/v1.1.7/docs/bindings/c.md#open-a-download-on-a-mac).
+
+**Duration reports.** `ggtts-render --duration-report` now accepts a file inside a new `--report` folder that you reach through a symlink. It was refused before.
+
+**The readers for Android and Windows** have no new features in this version.
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In one test on an Android emulator, the in-app update stopped and said that ggtts was in use. If you see that message, stop any playback and choose **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The macOS files were tested on one of GitHub's shared Macs. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.7/benchmark-waiver.md) list what was and was not tested.
 
 **A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
 

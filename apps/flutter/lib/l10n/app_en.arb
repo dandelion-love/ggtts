@@ -363,17 +363,8 @@
   },
   "viewDelivery": "Audio delivery timing",
   "viewAbout": "About audio timings",
-  "viewFrequencies": "Sparse frequency samples of delivered audio; four fixed frequencies, eight points",
   "viewLimit": "Showing up to the first 128 deliveries.",
-  "viewDeliveryHelp": "Generation time sums the waits for audio callbacks. The model loading is over before the first wait starts. Callback processing and output backpressure are excluded. Planned pauses are distinct from unexpected waits. Device playback is not measured. RTF is generation time over audio length. Values below 1 mean generation is faster than playback. This covers all measured deliveries. After first audio excludes the first wait. Adaptive RTF uses the slowest of the last three completed windows. The grid samples the latest piece at four frequencies from −80 to 0 dBFS.",
-  "viewSamples": "Frequency samples: 4k · 2k · 500 · 125 Hz (piece {piece})",
-  "@viewSamples": {
-    "placeholders": {
-      "piece": {
-        "type": "String"
-      }
-    }
-  },
+  "viewDeliveryHelp": "Generation time sums the waits for audio callbacks. The model loading is over before the first wait starts. Callback processing and output backpressure are excluded. Planned pauses are distinct from unexpected waits. Device playback is not measured. RTF is generation time over audio length. Values below 1 mean generation is faster than playback. This covers all measured deliveries. After first audio excludes the first wait. Adaptive RTF uses the slowest of the last three completed windows.",
   "viewRtf": "RTF {rate}: generation time {generation} for {duration} of audio",
   "@viewRtf": {
     "placeholders": {
@@ -762,6 +753,38 @@
   "readerPreparingModel": "Preparing model…",
   "readerModelNotReady": "Model not ready",
   "readerModelReadyCompact": "Ready",
+  "settingsModelVersions": "Version and size",
+  "settingsModelVersion": "Version",
+  "settingsLatestVersion": "{version} (latest)",
+  "@settingsLatestVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsModelSize": "Size",
+  "readerChosenModelTitle": "Download {model}?",
+  "@readerChosenModelTitle": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "readerChosenModelBody": "This model is not on this device yet. The download is {size} GB.",
+  "@readerChosenModelBody": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "readerNotNow": "Not now",
+  "readerPermissionNeeded": "Permission needed.",
+  "readerFolderAccessLost": "Android needs your permission to open the model folder again.",
+  "readerFolderAccessWhy": "This happens after ggtts is reinstalled. Your model files are not deleted. Choose the same folder to use them.",
+  "readerAllowFolder": "Allow folder access",
   "readerChangeFolder": "Change model folder",
   "readerModelSettings": "Model settings",
   "readerBenchmarkTooltip": "Benchmark current model",
@@ -819,7 +842,6 @@
   "readerAdvanced": "Advanced sound controls",
   "readerSteeringStreaming": "Steering and streaming",
   "readerDiagnostics": "Playback diagnostics",
-  "readerDiagnosticsHint": "Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.",
   "readerManualSteering": "Use saved or manual steering",
   "readerAngry": "Angry",
   "readerFearful": "Fearful",
@@ -870,6 +892,11 @@
   "readerPreviousReports": "Previous reports",
   "readerCancel": "Cancel",
   "readerLiveProfile": "Live-read profile",
+  "readerCloseBook": "Close book",
+  "readerBookClosed": "Book closed.",
+  "readerThreeRunsHelp": "A short passage, read 3 times after a warm-up.",
+  "readerTenRunsHelp": "The same passage, 10 times. Steadier results.",
+  "readerLiveProfileHelp": "24 texts of different lengths. Use the default model, voice and settings to compare with the phones in the release notes.",
   "readerThreeRuns": "3 runs",
   "readerTenRuns": "10 runs",
   "readerBenchmarkRunning": "Benchmark running",
@@ -1051,7 +1078,7 @@
   "readerWarmingUp": "Warming up",
   "readerTimingReused": "model reused",
   "readerTimingReady": "model ready",
-  "readerBenchmarkDescription": "The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.\n\nLive-read profile: reads 24 texts of 15 to 240 characters once each after a warm-up, with the default model, voice and settings, and reports silence, RTF and first audio per read, to compare with the reference phones in the release notes.",
+  "readerBenchmarkDescription": "Reads fixed Cantonese texts aloud and measures the speed. Keep the app open until it ends.",
   "readerCharacters": "{count, plural, one{{count} character} other{{count} characters}}",
   "@readerCharacters": {
     "placeholders": {
@@ -1849,6 +1876,14 @@
   "readerVoiceDescription": "Voice description",
   "readerVoiceDescriptionHint": "e.g. a calm, slow-speaking middle-aged man",
   "readerNoVoiceDescription": "This model does not take a voice description, so it is not used.",
+  "readerLanguageShown": "Reading language: {language}",
+  "@readerLanguageShown": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
   "readerReadingLanguage": "Reading language",
   "readerLanguageName": "{language, select, yue{Cantonese} cmn{Mandarin} zh{Chinese} en{English} ja{Japanese} ko{Korean} de{German} fr{French} ru{Russian} pt{Portuguese} es{Spanish} it{Italian} auto{No language set} other{{language}}}",
   "@readerLanguageName": {
@@ -1934,7 +1969,7 @@
       }
     }
   },
-  "appUpdateDownloading": "Downloading the update: {received} of {total} MB. Keep ggtts open.",
+  "appUpdateDownloading": "Downloading the update: {received} of {total} MB. It goes on if you leave ggtts.",
   "@appUpdateDownloading": {
     "placeholders": {
       "received": {
@@ -1946,6 +1981,9 @@
     }
   },
   "appUpdateStop": "Stop download",
+  "appUpdateChannel": "App updates",
+  "appUpdateReadyNotice": "Ready to install. Open ggtts, then Settings.",
+  "appUpdateFailedNotice": "The download did not finish. Open ggtts, then Settings, to try again.",
   "appUpdateReady": "ggtts {version} is ready to install. Your saved reads and settings stay. Text typed in the Reader does not.",
   "@appUpdateReady": {
     "placeholders": {
@@ -1990,7 +2028,6 @@
     }
   },
   "readerDownloadWhy": "Download a voice to begin. Android then asks for a folder: the files stay there if you reinstall ggtts.",
-  "readerSpeakOrRender": "Speak plays while it generates. Render makes the whole recording first, to play when you like.",
   "readerExportBookFormat": "Export “{book}” as",
   "@readerExportBookFormat": {
     "placeholders": {

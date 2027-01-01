@@ -13,7 +13,7 @@
       "evidence": {
         "kind": "source",
         "path": "docs/book.md",
-        "anchor": "On Windows, choose **Export audiobook**"
+        "anchor": "On Windows, choose **Export audiobook** in the **More** menu"
       },
       "limit": "Windows file chooser. Integration flows supply paths."
     },

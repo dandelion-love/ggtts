@@ -21,7 +21,7 @@ records the choice of framework.
 
 ## Voice references
 
-Open **Voice → Add or manage voices…** on the reader, even without a model.
+Once the first model is downloaded, open **Voice → Add or manage voices…** on the reader.
 Read a Cantonese prompt or choose an existing WAV, M4A, FLAC or MP3 recording
 (up to 32 MB, subject to device playback support). Listen back, correct the
 transcript and name the voice. Only use recordings you have permission to use.

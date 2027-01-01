@@ -37,7 +37,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Fall back to English | — | [Fall back to English](preferences.feature#L16) | [Flutter](../../apps/flutter/test/display_language_test.dart#L23) — Tag parser check. Corrupt preference file handling has a separate widget case. | — |
 | Switch while paused and resume | — | [Switch while paused and resume](preferences.feature#L22) | [Source](../android/data/language-tabs9-v1.0.12/README.md#L5) — One isolated Tab S9 probe. It checks the recorded voice selection and playback position. | — |
 | View the version and licences | — | [View the version and licences](preferences.feature#L28) | [Flutter](../../apps/flutter/test/licence_page_test.dart#L74) — Widget test with a sample catalogue. Voice terms depend on the source. | [Emulator](walk-about.png) [origin](../../apps/flutter/tool/happy_path.py) |
-| Leave Settings with a choice that is not saved | — | [Leave Settings with a choice that is not saved](preferences.feature#L36) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L173) — Widget tests for save, discard and staying on the page. | [Emulator](walk-unsaved-settings.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Leave Settings with a choice that is not saved | — | [Leave Settings with a choice that is not saved](preferences.feature#L36) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L174) — Widget tests for save, discard and staying on the page. | [Emulator](walk-unsaved-settings.png) [origin](../../apps/flutter/tool/happy_path.py) |
 
 [Journey source](preferences.json) · [How to update](README.md)
 

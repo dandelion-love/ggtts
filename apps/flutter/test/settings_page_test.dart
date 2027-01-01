@@ -14,6 +14,7 @@ import 'package:ggtts_app/read_options.dart';
 
 import 'support/model_update.dart'
     show earlierCatalog, older, plain, updatedCatalog;
+import 'support/reader_menu.dart';
 
 class FakeStore extends SettingsStore {
   FakeStore() : super(File('/unused'));
@@ -335,12 +336,14 @@ void main() {
       TextField,
       'Threads (blank for default)',
     );
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, 'not a number');
     await tester.tap(find.text('Save settings'));
     await tester.pumpAndSettle();
     expect(find.text('Threads must be a whole number.'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: 'validation error');
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
     await tester.ensureVisible(find.text('Save settings'));
@@ -362,6 +365,7 @@ void main() {
       TextField,
       'Threads (blank for default)',
     );
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
     await tester.tap(find.text('Save settings'));
@@ -410,6 +414,7 @@ void main() {
       TextField,
       'Threads (blank for default)',
     );
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
     tester.view.physicalSize = const Size(900, 640);
@@ -584,6 +589,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('playback_prebuffer_ms'));
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '20001');
       await tester.ensureVisible(find.text('Save settings'));
@@ -596,6 +602,7 @@ void main() {
       expect(store.document, {
         'output': {'stream': 'raw'},
       });
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '1200');
       await tester.ensureVisible(find.text('Save settings'));
@@ -656,6 +663,7 @@ void main() {
             widget is DropdownButtonFormField<String> &&
             widget.decoration.labelText == 'Device',
       );
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(device);
       await tester.tap(device);
       await tester.pumpAndSettle();
@@ -668,6 +676,31 @@ void main() {
     expect(await cudaEnabled(['cpu']), isFalse);
     await tester.pumpWidget(const SizedBox());
     expect(await cudaEnabled(['cpu', 'cuda']), isTrue);
+  });
+  testWidgets('the advanced part is closed until asked for, and open where a '
+      'value of it is stored', (tester) async {
+    for (final (load, open) in [
+      (<String, Object?>{}, false),
+      (<String, Object?>{'threads': 3}, true),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(
+            loadModels: testModels,
+            store: FakeStore()..document = {'load': load},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final threads = find.widgetWithText(
+        TextField,
+        'Threads (blank for default)',
+      );
+      expect(threads, open ? findsOneWidget : findsNothing);
+      await openAdvancedSettings(tester);
+      expect(threads, findsOneWidget);
+    }
   });
   testWidgets('edits persist settings in a scrollable form', (tester) async {
     final store = FakeStore();
@@ -682,6 +715,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(SingleChildScrollView), findsWidgets);
+    await openAdvancedSettings(tester);
     await tester.enterText(
       find.widgetWithText(TextField, 'Threads (blank for default)'),
       '3',
@@ -1074,6 +1108,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openAdvancedSettings(tester);
     expect(find.text('Flow steps, 1 to 100 (blank for 10)'), findsOneWidget);
     expect(find.text('Flow guidance, 1 to 10 (blank for 2)'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('flow_steps')), '500');
@@ -1320,6 +1355,7 @@ void main() {
         TextField,
         'Threads (blank for default)',
       );
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(threads);
       await tester.enterText(threads, '2');
       await press(tester, find.text('Save settings'));
@@ -1332,7 +1368,7 @@ void main() {
 void _modelEditions() {
   for (final locale in DisplayLanguage.values) {
     testWidgets(
-      'inspect both editions without switching or downloading ($locale)',
+      'one card holds every version and size, and looking at them downloads nothing ($locale)',
       (tester) async {
         tester.view.physicalSize = const Size(320, 700);
         tester.view.devicePixelRatio = 1;
@@ -1340,7 +1376,7 @@ void _modelEditions() {
         addTearDown(tester.view.resetDevicePixelRatio);
         final store = FakeStore();
         final testModelsForSearch = [
-          for (final id in ['other', 'another'])
+          for (final id in ['other', 'another', 'a', 'b', 'c', 'd'])
             PublishedModel(
               id: id,
               title: id,
@@ -1380,15 +1416,32 @@ void _modelEditions() {
         final eleven =
             eight +
             (zh ? ' · 日文 · 葡萄牙文 · 意大利文' : ' · Japanese · Portuguese · Italian');
-        for (final bits in [4, 8]) {
-          final precision = zh ? '$bits 位元' : '$bits-bit';
+        // One card for the model, showing the version in use.
+        final card = find.byKey(const Key('model_source_published'));
+        String title() =>
+            tester.widget<Semantics>(card).properties.label!.split(',').first;
+        final bitsOf = {4: zh ? '4 位元' : '4-bit', 8: zh ? '8 位元' : '8-bit'};
+        expect(title(), 'Qwen3-TTS 1.7B v0.0.5\n${bitsOf[4]}');
+        expect(find.byKey(const Key('model_source_$older')), findsNothing);
+        expect(find.byKey(const Key('model_version_v0.0.6')), findsNothing);
+        Future<void> press(Finder button) async {
+          await tester.ensureVisible(button);
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+        }
+
+        await press(find.text(zh ? '版本和大小' : 'Version and size'));
+        await press(find.byKey(const Key('model_bits_8')));
+        expect(title(), 'Qwen3-TTS 1.7B v0.0.5\n${bitsOf[8]}');
+        for (final bits in [8, 4]) {
+          // Another version keeps the size.
+          await press(find.byKey(const Key('model_version_v0.0.6')));
+          await press(find.byKey(Key('model_bits_$bits')));
           expect(
-            find.text('Qwen3-TTS 1.7B v0.0.6\n$precision · $multilingual'),
-            findsOneWidget,
-          );
-          expect(
-            find.text('Qwen3-TTS 1.7B v0.0.5\n$precision'),
-            findsOneWidget,
+            title(),
+            bits == 4
+                ? 'Qwen3-TTS 1.7B'
+                : 'Qwen3-TTS 1.7B v0.0.6\n${bitsOf[8]} · $multilingual',
           );
           final count = bits == 4 ? 8 : 11;
           final summary = find.text(
@@ -1400,20 +1453,21 @@ void _modelEditions() {
           await tester.tap(summary);
           await tester.pumpAndSettle();
           expect(find.text(bits == 4 ? eight : eleven), findsOneWidget);
-          final selected = tester.widget<Semantics>(
-            find.byKey(const Key('model_source_$older')),
-          );
-          expect(selected.properties.selected, isTrue);
+          expect(tester.widget<Semantics>(card).properties.selected, isTrue);
           expect(store.document, isEmpty);
           expect(tester.takeException(), isNull);
         }
+        // With another model selected, the card stands for the recommended one.
+        await press(find.byKey(const Key('model_source_other')));
+        expect(title(), 'Qwen3-TTS 1.7B');
+        expect(find.text(zh ? '版本和大小' : 'Version and size'), findsNothing);
         final search = find.byKey(const Key('model_search'));
         await tester.ensureVisible(search);
         await tester.enterText(search, zh ? '日文' : 'Japanese');
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('model_source_published')), findsNothing);
-        expect(find.byKey(const Key('model_source_$plain-q8')), findsOneWidget);
-        expect(find.textContaining('v0.0.5'), findsOneWidget);
+        // Found by what only the 8-bit file lists, it gives that one.
+        expect(title(), 'Qwen3-TTS 1.7B v0.0.6\n${bitsOf[8]} · $multilingual');
+        expect(find.byKey(const Key('model_source_another')), findsNothing);
         expect(store.document, isEmpty);
       },
     );

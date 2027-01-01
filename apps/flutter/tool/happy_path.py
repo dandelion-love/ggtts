@@ -32,14 +32,14 @@ PICKER = r"documentsui"
 ANY = r"."
 # The screens that the guides in docs/journeys show.
 DOCS = {
-    "en-first-launch-settled", "en-model-choices", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
+    "en-first-launch-settled", "en-model-choices", "en-model-versions", "en-folder-permission-lost", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
     "en-exported", "en-voice-variation", "en-menu", "en-about",
 }
 
 
 class Walk:
-    def __init__(self, device: Device, print_images: bool):
-        self.d, self.print_images = device, print_images
+    def __init__(self, device: Device, print_images: bool, apk: Path):
+        self.d, self.print_images, self.apk = device, print_images, apk
         self.density = int(re.findall(r"\d+", device.shell("wm density"))[-1]) / 160
         self.screens: list[dict] = []
         self.missing: list[str] = []
@@ -242,6 +242,11 @@ class Walk:
         self.tap(r"^Discard read$", 20)
         self.screen("read-discarded")
 
+    def reading_language(self) -> None:
+        if self.tap(r"^Reading language: ", 10):
+            self.screen("language-list")
+            self.back()
+
     def reader_controls(self) -> None:
         if self.tap(r"^Focus on the text$", 10):
             self.screen("focus")
@@ -335,6 +340,8 @@ class Walk:
         self.tap(r"^Settings$")
         time.sleep(2)
         self.screen("model-choices")
+        if self.tap(r"^Version and size", 10):
+            self.screen("model-versions")
         for _ in range(8):
             if self.d.find(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B"):
                 break
@@ -351,6 +358,34 @@ class Walk:
         self.screen("shared-text")
         self.tap(r"^Use shared text$", 10)
         self.screen("shared-text-used")
+
+    def reinstalled(self) -> None:
+        """The app is removed and installed again, and Android's backup brings its files back: all but what it leaves
+        out, and without the permission for the model folder. That is asked for, and nothing is downloaded again."""
+        files, kept, folder = f"/data/data/{PACKAGE}/files", "/data/local/tmp/ggtts-kept", f"/sdcard/Documents/{MODELS}"
+        self.d.adb("root")
+        time.sleep(5)
+        self.d.adb("wait-for-device")
+        self.d.shell(f"am force-stop {PACKAGE}; rm -rf {kept}; cp -a {files} {kept}")
+        self.d.shell(f"cd {kept} && rm -rf voice_references open_book audiobook_exports && ls shared-models.json")
+        before = self.d.shell(f"ls -l {folder}")
+        self.d.adb("uninstall", PACKAGE)
+        self.d.adb("install", str(self.apk))
+        self.d.shell(f"owner=$(stat -c %u /data/data/{PACKAGE}); rm -rf {files}; cp -a {kept} {files}; "
+                     f"chown -R $owner:$owner {files}; restorecon -R {files}; rm -rf {kept}")
+        self.d.start()
+        if not self.until(r"^Allow folder access$", 120):
+            return
+        self.screen("folder-permission-lost")
+        for wrong in (r"^Download model again$", r"^Retry preparation$"):
+            if self.d.find(wrong):
+                self.missing.append(f"{self.prefix}: {wrong} is shown although only the permission is lost")
+        self.tap(r"^Allow folder access$", 10)
+        self.pick_folder(MODELS)
+        if self.until(r"Model ready", 600):
+            self.screen("folder-allowed-again")
+        if self.d.shell(f"ls -l {folder}") != before:
+            self.missing.append(f"{self.prefix}: the model folder changed although nothing had to be downloaded")
 
     def hong_kong(self) -> None:
         self.tap(r"^Settings$")
@@ -399,10 +434,10 @@ def main() -> int:
     for file in (book, short):
         device.adb("push", str(file), "/sdcard/Download/")
         device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
-    walk = Walk(device, args.print_images)
+    walk = Walk(device, args.print_images, args.apk)
     device.fresh(args.apk)
-    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reader_controls", "shared_text", "book",
-                 "export", "export_to_the_end", "other_pages", "unsaved_settings", "hong_kong", "large_text"):
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "book",
+                 "export", "export_to_the_end", "other_pages", "unsaved_settings", "reinstalled", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.
     small = {label: size for label, size in walk.targets.items() if min(size) < 47.5}

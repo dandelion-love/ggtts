@@ -1,10 +1,10 @@
 # Install and prepare a voice
 
-Open **Settings**, choose a published model and save. The Qwen3-TTS 1.7B rows show the model version and bit depth. Expand the language count on either multilingual v0.0.6 row to compare the [publisher’s language lists](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF#asking-for-a-language) before downloading. Both include Cantonese, Mandarin and English. The 4-bit file lists eight languages. The 8-bit file adds Japanese, Portuguese and Italian. The reader can offer more choices than the publisher lists for a particular file. Cantonese is the default. The smaller 0.6B is a pre-release with more reading errors. For Kitten, select a prepared voice JSON before downloading. VoxCPM2 can start with a generated voice. Expand the model row after loading to choose a voice, use a saved clip, or describe the voice. [Reference setup](cloning.md) covers permission and transcripts.
+Open **Settings**, choose a published model and save. The Qwen3-TTS 1.7B card gives you the latest version in 4-bit, which suits most people. For the 8-bit file or an older version, select the card and open **Version and size**. If the files are not on your device, the reader tells you the size and asks before it downloads them. Expand the language count on the card to see the [publisher’s language lists](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF#asking-for-a-language) before downloading. Both v0.0.6 files include Cantonese, Mandarin and English. The 4-bit file lists eight languages. The 8-bit file adds Japanese, Portuguese and Italian. The reader can offer more choices than the publisher lists for a particular file. Cantonese is the default. The smaller 0.6B is a pre-release with more reading errors. For Kitten, select a prepared voice JSON before downloading. VoxCPM2 can start with a generated voice. Expand the model row after loading to choose a voice, use a saved clip, or describe the voice. [Reference setup](cloning.md) covers permission and transcripts.
 
 <img src="walk-first-launch.png" width="270" alt="First launch: a sentence about the folder, and one main button, Download model">
 
-On Android after reinstalling, choose **Use existing folder** in the Reader. Select the folder directly containing the published files. The app checks original filenames and ggtts-generated names against the expected size and SHA-256. A complete set loads offline. If any files are missing or different, choose **Download missing model files**. Existing files stay in place.
+After you reinstall ggtts on Android, the Reader may say that it needs permission to open the model folder again. Choose **Allow folder access** and pick the same folder. Your model files are still there, and nothing is downloaded again. If the Reader offers **Use existing folder** instead, choose that and select the folder directly containing the published files. The app checks original filenames and ggtts-generated names against the expected size and SHA-256. A complete set loads offline. If any files are missing or different, choose **Download missing model files**. Existing files stay in place.
 
 For a new installation without any files, choose **Download model**. Android asks you to choose a folder. The files stay there if you reinstall ggtts. One progress bar covers all the files. If you stop, files that have finished stay. The published download checks pinned sizes and hashes. Windows uses the engine cache or desktop paths. Android published downloads require a shared folder grant. Verified files already present can be reused, including eligible Android private-cache files copied into the shared folder. For manual selection, use the matching Qwen talker and codec, the Kitten LM, S3Gen and prepared voice, or the VoxCPM model GGUF. Android stores the selected provider document URIs. On Windows, select the local files by path.
 
@@ -12,7 +12,7 @@ Wait for preparation to finish with the selected voice before reading offline. I
 
 ### Update the Android app
 
-Open **Settings** and choose **Check for updates** under **App version**. If there is a newer release, choose **Update**. ggtts downloads the APK from its GitHub release and checks its size and SHA-256. Android then asks you to confirm. The first time, choose **Open Android settings** and allow ggtts to install apps. Keep ggtts open during the download. It does not start the installation while it is reading, playing or exporting, or after you leave Settings. In that case, return to Settings afterwards and choose **Install**. Saved reads and settings stay, but text you typed in the Reader does not, so copy it first.
+Open **Settings**, scroll to **App version** below the models, and choose **Check for updates**. If there is a newer release, choose **Update**. ggtts downloads the APK from its GitHub release and checks its size and SHA-256. Android then asks you to confirm. The first time, choose **Open Android settings** and allow ggtts to install apps. The download goes on if you switch to another app, and a notification shows its progress. It ends if you swipe ggtts away. ggtts does not start the installation while it is reading, playing or exporting, or after you leave Settings. In that case, a notification says that the update is ready. Return to Settings and choose **Install**. Saved reads and settings stay, but text you typed in the Reader does not, so copy it first.
 
 **Check once a day** is off by default. When it is on, ggtts asks GitHub for the latest version when it opens, at most once a day, and marks the Settings button if there is one. It never downloads an update by itself. On Windows, download new versions from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
 
@@ -22,7 +22,7 @@ To see which version you have, tap the information icon in the Reader. The versi
 
 An update of the app does not change the model on your device. The reader goes on with the files you have, without a network. When there is a newer version, **Settings** shows one line above the models, such as "v0.0.6 adds Mandarin. 1.30 GB.", and an **Update** button. Nothing is downloaded before you press it, and only the files that changed are downloaded. If the update stops or fails, the reader goes on with the model you had.
 
-After the update both versions are in the list, and you can choose either one. The app does not delete the old file. If you no longer want it, delete the file with v0.0.5 in its name from your model folder on Android. On Windows, [the download page](../model-downloads.md#moving-from-v005-to-v006) says where it is. Saved reads made with the old version still play.
+After the update you can go back to the older version under **Version and size** on the model's card. The app does not delete the old file. If you no longer want it, delete the file with v0.0.5 in its name from your model folder on Android. On Windows, [the download page](../model-downloads.md#moving-from-v005-to-v006) says where it is. Saved reads made with the old version still play.
 
 [File roles](../../android/README.md) · [Download pins and cache](../model-downloads.md) · [Read or render a passage](reader.md)
 
@@ -33,6 +33,8 @@ After the update both versions are in the list, and you can choose either one. T
 ```mermaid
 flowchart TD
   step_catalog["Choose a published model"]
+  step_versions["Choose another version or size"]
+  step_ask["Be asked before a download"]
   step_offer["See that a newer version is available"]
   step_update["Update the model"]
   step_keep["Go on after an update that did not finish"]
@@ -42,8 +44,14 @@ flowchart TD
   step_voice["Supply a prepared Kitten voice"]
   step_cache["Reuse verified files"]
   step_ready["Prepare the selected release"]
+  step_allow["Allow the model folder again"]
   step_recover["Recover the previous selection"]
   step_retry["Explicitly redownload"]
+  step_catalog -->|Open Version and size| step_versions
+  step_versions -->|Save selection| step_ask
+  step_catalog -->|Files missing| step_ask
+  step_ask -->|Download| step_verify
+  step_ask -->|Not now| step_ready
   step_catalog -->|The model has a newer version| step_offer
   step_offer -->|Press Update| step_update
   step_update -->|Stopped or failed| step_keep
@@ -67,24 +75,29 @@ flowchart TD
   step_recover -->|Choose redownload| step_retry
   step_retry -->|Install again| step_download
   step_manual -->|Correct rejected input| step_catalog
+  step_ready -->|App reinstalled| step_allow
+  step_allow -->|Same folder allowed| step_ready
 ```
 
 Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Choose a published model | — | [Choose a published model](setup.feature#L4) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L510) — Injected catalog and settings. | [Emulator](walk-model-choices.png) [origin](../../apps/flutter/tool/happy_path.py) |
-| See that a newer version is available | — | [See that a newer version is available](setup.feature#L10) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1335) — English and Traditional Chinese widget tests with two model versions and small stand-in files. | — |
-| Update the model | — | [Update the model](setup.feature#L17) | [Flutter](../../apps/flutter/test/model_update_test.dart#L203) — App test with stand-in Android channels and small files. No real download or phone. | — |
-| Go on after an update that did not finish | — | [Go on after an update that did not finish](setup.feature#L24) | [Source](../../apps/flutter/test/model_update_test.dart#L278) — One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels. | — |
-| Grant a folder and download | — | [Grant a folder and download](setup.feature#L30) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1210) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
-| Verify published files | — | [Verify published files](setup.feature#L37) | [Flutter](../../apps/flutter/test/android_shared_model_storage_test.dart#L151) — Mock channel. Real-provider revocation and recovery were not observed here. | — |
-| Supply matching local files | — | [Supply matching local files](setup.feature#L43) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L879) — Injected Android picker. Desktop path selection is documented separately. | — |
-| Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L49) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L421) — Widget checks selection, not reference recording or inference. | — |
-| Reuse verified files | — | [Reuse verified files](setup.feature#L55) | [Flutter](../../apps/flutter/test/shared_model_install_test.dart#L146) — Injected document lookup and persisted inventory. No physical provider run. | — |
-| Prepare the selected release | — | [Prepare the selected release](setup.feature#L62) | [Source](../flutter-reader-design.md#L23) — Recorded Windows inference for one model and short passage. | — |
-| Recover the previous selection | — | [Recover the previous selection](setup.feature#L68) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L123) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
-| Explicitly redownload | — | [Explicitly redownload](setup.feature#L74) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L203) — UI recovery with injected storage. | — |
+| Choose a published model | — | [Choose a published model](setup.feature#L4) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L515) — Injected catalog and settings. | [Emulator](walk-model-choices.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Choose another version or size | — | [Choose another version or size](setup.feature#L11) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1371) — English and Traditional Chinese widget tests with stand-in files. | — |
+| Be asked before a download | — | [Be asked before a download](setup.feature#L18) | [Source](../../apps/flutter/test/model_update_test.dart#L487) — App test with stand-in Android channels and small files. No real download or phone. | — |
+| See that a newer version is available | — | [See that a newer version is available](setup.feature#L25) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1255) — Widget test with two releases and injected sizes. | — |
+| Update the model | — | [Update the model](setup.feature#L32) | [Flutter](../../apps/flutter/test/model_update_test.dart#L273) — App test with stand-in Android channels and small files. No real download or phone. | — |
+| Go on after an update that did not finish | — | [Go on after an update that did not finish](setup.feature#L39) | [Source](../../apps/flutter/test/model_update_test.dart#L348) — One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels. | — |
+| Grant a folder and download | — | [Grant a folder and download](setup.feature#L45) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1203) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Verify published files | — | [Verify published files](setup.feature#L52) | [Flutter](../../apps/flutter/test/android_shared_model_storage_test.dart#L151) — Mock channel. Real-provider revocation and recovery were not observed here. | — |
+| Supply matching local files | — | [Supply matching local files](setup.feature#L58) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L913) — Injected Android picker. Desktop path selection is documented separately. | — |
+| Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L64) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L426) — Widget checks selection, not reference recording or inference. | — |
+| Reuse verified files | — | [Reuse verified files](setup.feature#L70) | [Flutter](../../apps/flutter/test/shared_model_install_test.dart#L146) — Injected document lookup and persisted inventory. No physical provider run. | — |
+| Prepare the selected release | — | [Prepare the selected release](setup.feature#L77) | [Source](../flutter-reader-design.md#L23) — Recorded Windows inference for one model and short passage. | — |
+| Allow the model folder again | — | [Allow the model folder again](setup.feature#L83) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L170) — Injected storage. The emulator walk repeats it with a reinstalled app and restored files. | — |
+| Recover the previous selection | — | [Recover the previous selection](setup.feature#L89) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L125) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
+| Explicitly redownload | — | [Explicitly redownload](setup.feature#L95) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L300) — UI recovery with injected storage. | — |
 
 [Journey source](setup.json) · [How to update](README.md)
 

@@ -5,6 +5,21 @@ Feature: Install and prepare a voice
     Given the reader needs a voice
     When I select a compatible release in Settings and save
     Then Reader uses the saved release selection
+    And it asks before it downloads files that are missing
+
+  @versions
+  Scenario: Choose another version or size
+    Given the selected model has several versions or sizes
+    When I open Version and size on its card
+    Then I can choose an older version or the 8-bit file
+    And the card gives the latest version in 4-bit until I do
+
+  @ask
+  Scenario: Be asked before a download
+    Given the files of the model I chose are not on my device
+    When I save the selection
+    Then the reader says how large the download is and asks before it starts
+    And Not now goes back to the older version if I have it
 
   @offer
   Scenario: See that a newer version is available
@@ -18,7 +33,7 @@ Feature: Install and prepare a voice
     Given Settings offers a newer version of my model
     When I press Update
     Then only the files that changed are downloaded and the reader uses the newer version
-    And the older version stays in the list and in my folder
+    And the older version stays under Version and size and in my folder
 
   @keep
   Scenario: Go on after an update that did not finish
@@ -63,6 +78,12 @@ Feature: Install and prepare a voice
     Given the compatible files are accessible locally
     When I prepare the voice and read offline
     Then Reader can use the local assets for speech
+
+  @allow
+  Scenario: Allow the model folder again
+    Given I reinstalled the app and Android restored its settings
+    When I choose Allow folder access and pick the same folder
+    Then the model loads without a download
 
   @recover
   Scenario: Recover the previous selection

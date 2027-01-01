@@ -254,30 +254,31 @@ class ProfileTest(unittest.TestCase):
 class LeaveAppTest(unittest.TestCase):
     @staticmethod
     def flow(pieces, plan=12, passed=True, engine=True):
-        read = {"label": "leave", "ended": "failed"}
+        read = {"label": "leave", "ended": "completed"}
         if engine:
             read["engine"] = {"chunk_chars": [10] * plan, "pieces": pieces}
         return {"name": "live-leave-app", "passed": passed, "reads": [read], "notes": []}
 
-    def test_an_early_stop_passes(self):
-        given = [self.flow(3)]
-        flows.check_leave_app(given)
-        self.assertTrue(given[0]["passed"])
-        self.assertIn("3 of 12", given[0]["notes"][-1])
-
-    def test_every_piece_made_fails(self):
+    def test_a_read_made_to_the_end_passes(self):
         given = [self.flow(12)]
         flows.check_leave_app(given)
+        self.assertTrue(given[0]["passed"])
+        self.assertIn("12 of 12", given[0]["notes"][-1])
+
+    def test_a_read_cut_short_fails(self):
+        given = [self.flow(3)]
+        flows.check_leave_app(given)
         self.assertFalse(given[0]["passed"])
+        self.assertIn("3 of 12", given[0]["notes"][-1])
 
     def test_no_engine_record_fails(self):
-        given = [self.flow(3, engine=False)]
+        given = [self.flow(12, engine=False)]
         flows.check_leave_app(given)
         self.assertFalse(given[0]["passed"])
 
     def test_other_flows_and_failed_flows_are_left_alone(self):
-        other = dict(self.flow(12), name="live-move")
-        failed = self.flow(12, passed=False)
+        other = dict(self.flow(3), name="live-move")
+        failed = self.flow(3, passed=False)
         flows.check_leave_app([other, failed])
         self.assertTrue(other["passed"])
         self.assertEqual(failed["notes"], [])

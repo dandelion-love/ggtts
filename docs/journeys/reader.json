@@ -165,6 +165,15 @@
         "apps/flutter/test/read_language_reader_test.dart",
         "Read anyway lasts until the model or the choice changes"
       ]
+    },
+    {
+      "id": "away",
+      "label": "Listen with another app open",
+      "example": "away",
+      "test": [
+        "apps/flutter/test/read_control_integration_test.dart",
+        "a live read is paused, resumed and stopped outside the app"
+      ]
     }
   ],
   "edges": [
@@ -193,6 +202,9 @@
     ["lacksLanguage", "Choose another language or model", "readingLanguage"],
     ["readingLanguage", "The model takes no language", "readAnyway"],
     ["readAnyway", "Read anyway", "speak"],
-    ["readAnyway", "Cancel", "input"]
+    ["readAnyway", "Cancel", "input"],
+    ["speak", "Leave the app", "away"],
+    ["away", "Finish", "completedSpeak"],
+    ["away", "Stop from the notification", "stop"]
   ]
 }

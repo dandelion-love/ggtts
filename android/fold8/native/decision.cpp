@@ -172,12 +172,12 @@ std::string stage_note(std::string context, const std::string &target) {
     return "";
 }
 Prompt omni_prompt(const llama_vocab *vocab, const std::string &state, int version, bool single,
-                   const std::string &note) {
+                   const std::string &note, const Question *custom) {
     Prompt p;
     Tokens prefix = tokenize(vocab, "<|startoftext|><|reserved_7|>");
     append(prefix, tokenize(vocab, state, false));
     for (int i = 0; i < (single ? 1 : n_questions); ++i) {
-        auto q = i == 0 && version != 8 ? emotion_question(version) : task(version, i);
+        auto q = custom ? *custom : (i == 0 && version != 8 ? emotion_question(version) : task(version, i));
         if (i == 0 && !note.empty())
             q.instruction = note + " " + q.instruction;
         const int n = int(q.choices.size());
@@ -313,8 +313,8 @@ DecisionModel *open_decision(const std::string &path, int threads, std::atomic_b
     return d.release();
 }
 
-std::string infer_decision(DecisionModel *d, const std::string &context, const std::string &target,
-                           int version, bool single) {
+static std::string infer_impl(DecisionModel *d, const std::string &context, const std::string &target,
+                           int version, bool single, const Question *custom) {
     check(d && !cancelled(d->cancel), "cancelled");
     check(!target.empty() && context.size() + target.size() <= 4096, "invalid d1 input size");
     const std::string state = "Context: " + context + "\nTarget: " + target;
@@ -325,7 +325,7 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
     auto *vocab = llama_model_get_vocab(d->model.get());
     check(version >= 0 && version <= 8 && (version != 8 || !single) && (d->omni || (!version && !single)), "unsupported prompt");
     auto p = d->omni ? omni_prompt(vocab, state, version, single,
-                                   version == 7 ? stage_note(context, target) : "")
+                                   version == 7 ? stage_note(context, target) : "", custom)
                      : packed_prompt(vocab, state);
     check(p.tokens.size() <= llama_n_ubatch(ctx), "d1 prompt exceeds single batch");
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx),
@@ -358,7 +358,7 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
 
     Json decision, probabilities;
     for (int i = 0; i < (single ? 1 : n_questions); ++i) {
-        const auto &q = task(version, i);
+        const auto &q = custom ? *custom : task(version, i);
         std::vector<double> scores;
         if (d->omni) {
             for (int output : p.outputs[i]) {
@@ -399,6 +399,22 @@ std::string infer_decision(DecisionModel *d, const std::string &context, const s
                 {"probabilities", probabilities}}
         .dump();
 }
+
+std::string infer_decision(DecisionModel *d, const std::string &context, const std::string &target,
+                           int version, bool single) {
+    return infer_impl(d, context, target, version, single, nullptr);
+}
+
+#ifdef FOLD_HOST_EVAL
+std::string eval_choice(DecisionModel *d, const std::string &line) {
+    auto in = Json::parse(line);
+    Question q{"answer", in.at("instruction").get<std::string>(), {}};
+    for (const auto &label : in.at("options"))
+        q.choices.emplace_back(std::to_string(q.choices.size()), label.get<std::string>());
+    check(q.choices.size() >= 2 && q.choices.size() <= 20, "invalid option count");
+    return infer_impl(d, in.at("context"), in.at("target"), 0, true, &q);
+}
+#endif
 
 void close_decision(DecisionModel *model) { delete model; }
 

@@ -102,3 +102,5 @@ For host tests set JSON_JAR to the org.json 20240303 jar. For real inference als
 ./test.sh
 ./test-inference.sh 0 1 2 3 4
 ```
+
+See [independent host evaluation](test/EXTERNAL.md) for the CPED and novel protocols.

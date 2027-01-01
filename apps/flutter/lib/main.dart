@@ -4969,7 +4969,8 @@ class _ReadPageState extends State<ReadPage>
     );
     if (!mounted) return;
     if (yes) return _downloadModel();
-    if (_wanted == model.id && _olderHere) {
+    // Also where nothing is noted of it: this looks in the folder for it.
+    if (_wanted == model.id && olderRelease(model, _catalog) != null) {
       _wanted = null;
       await _prepare(offline: true);
     }

@@ -521,6 +521,27 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('with the older files in the folder but not noted finds them '
+        'after Not now', (tester) async {
+      final phone = Phone()
+        ..put([talker5])
+        ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'model': 'hk-cantonese-0.6b',
+        },
+      };
+      final harness = await phone.start(tester);
+      expect(phone.loaded, [talkerSmall]);
+      await _choose(harness, 'published');
+      await _asked(harness);
+      await press(tester, find.text('Not now'));
+      await _ready(harness, talker5, phone.loaded);
+      expect(phone.fetched, isEmpty);
+      await phone.close();
+    });
+
     testWidgets('with an older one it never loaded goes back to that when the '
         'chosen download fails', (tester) async {
       // No record of the older one: only its files say that it is there.

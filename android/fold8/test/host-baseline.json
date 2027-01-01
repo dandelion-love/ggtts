@@ -1,0 +1,440 @@
+{
+  "model": "d1-omni-600M-Q8_0.gguf",
+  "model_sha256": "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3",
+  "runtime": "6515fc4bd96fbd8631027319b1a6be75eb0bf7d9",
+  "source": "5a417f94531daf8ed0f959ecd0f92cb080a88533",
+  "environment": "host CPU, AVX512 VNNI, GGML_LLAMAFILE, one thread per worker",
+  "data_hashes": {
+    "name_list.txt": "3a5ac5327d6a7ad7fa9e7453916bc61a693753886aacbecf732d3b7cf5db0042",
+    "test_unsplit.txt": "9bac007c0253d895cfe450056700c537d93990b81712f0d8e2e32f245936d2da",
+    "test_split.csv": "a4bcde678438ba1f95224d8e772e40f1f1df7c72f348796b3fafd421c2443a53"
+  },
+  "seed": 1524,
+  "context_lines": [
+    0,
+    2,
+    4
+  ],
+  "summary": {
+    "Emotion": {
+      "default": {
+        "n": 500,
+        "hits": 146,
+        "accuracy": 0.292,
+        "macro_f1": 0.03477018337699452
+      },
+      "rules": {
+        "n": 500,
+        "hits": 151,
+        "accuracy": 0.302,
+        "macro_f1": 0.09450936586018671
+      },
+      "context_0": {
+        "n": 500,
+        "hits": 119,
+        "accuracy": 0.238,
+        "macro_f1": 0.07737128748227941,
+        "rescues": 5,
+        "regressions": 37
+      },
+      "context_2": {
+        "n": 500,
+        "hits": 85,
+        "accuracy": 0.17,
+        "macro_f1": 0.07492229289992305,
+        "rescues": 12,
+        "regressions": 78
+      },
+      "context_4": {
+        "n": 500,
+        "hits": 102,
+        "accuracy": 0.204,
+        "macro_f1": 0.07837125980373925,
+        "rescues": 13,
+        "regressions": 62
+      },
+      "hybrid": {
+        "n": 500,
+        "hits": 88,
+        "accuracy": 0.176,
+        "macro_f1": 0.08497547476297061,
+        "rescues": 12,
+        "regressions": 75,
+        "calls": 485
+      },
+      "labels": [
+        "anger",
+        "astonished",
+        "depress",
+        "disgust",
+        "fear",
+        "grateful",
+        "happy",
+        "negative-other",
+        "neutral",
+        "positive-other",
+        "relaxed",
+        "sadness",
+        "worried"
+      ],
+      "support": {
+        "disgust": 8,
+        "neutral": 146,
+        "depress": 51,
+        "negative-other": 33,
+        "happy": 61,
+        "positive-other": 33,
+        "fear": 13,
+        "worried": 30,
+        "anger": 47,
+        "astonished": 28,
+        "relaxed": 36,
+        "sadness": 12,
+        "grateful": 2
+      }
+    },
+    "Scene": {
+      "default": {
+        "n": 300,
+        "hits": 171,
+        "accuracy": 0.57,
+        "macro_f1": 0.07261146496815286
+      },
+      "rules": {
+        "n": 300,
+        "hits": 158,
+        "accuracy": 0.5266666666666666,
+        "macro_f1": 0.13371912491178545
+      },
+      "context_0": {
+        "n": 300,
+        "hits": 63,
+        "accuracy": 0.21,
+        "macro_f1": 0.09636287048220515,
+        "rescues": 13,
+        "regressions": 108
+      },
+      "context_2": {
+        "n": 300,
+        "hits": 105,
+        "accuracy": 0.35,
+        "macro_f1": 0.161755772579302,
+        "rescues": 20,
+        "regressions": 73
+      },
+      "context_4": {
+        "n": 300,
+        "hits": 104,
+        "accuracy": 0.3466666666666667,
+        "macro_f1": 0.20174385081505825,
+        "rescues": 20,
+        "regressions": 74
+      },
+      "hybrid": {
+        "n": 300,
+        "hits": 99,
+        "accuracy": 0.33,
+        "macro_f1": 0.16137129752260698,
+        "rescues": 13,
+        "regressions": 72,
+        "calls": 264
+      },
+      "labels": [
+        "car",
+        "entertainment-venue",
+        "home",
+        "hospital",
+        "mall",
+        "office",
+        "other-venue",
+        "outdoor",
+        "restaurant",
+        "school",
+        "sports-venue"
+      ],
+      "support": {
+        "home": 171,
+        "car": 3,
+        "other-venue": 15,
+        "outdoor": 29,
+        "office": 16,
+        "entertainment-venue": 24,
+        "hospital": 3,
+        "restaurant": 34,
+        "school": 1,
+        "mall": 4
+      }
+    },
+    "DA": {
+      "default": {
+        "n": 300,
+        "hits": 150,
+        "accuracy": 0.5,
+        "macro_f1": 0.041666666666666664
+      },
+      "rules": {
+        "n": 300,
+        "hits": 171,
+        "accuracy": 0.57,
+        "macro_f1": 0.20557657595248632
+      },
+      "context_0": {
+        "n": 300,
+        "hits": 36,
+        "accuracy": 0.12,
+        "macro_f1": 0.1558497084178499,
+        "rescues": 13,
+        "regressions": 148
+      },
+      "context_2": {
+        "n": 300,
+        "hits": 39,
+        "accuracy": 0.13,
+        "macro_f1": 0.06979496426505075,
+        "rescues": 17,
+        "regressions": 149
+      },
+      "context_4": {
+        "n": 300,
+        "hits": 26,
+        "accuracy": 0.08666666666666667,
+        "macro_f1": 0.07763654554988356,
+        "rescues": 12,
+        "regressions": 157
+      },
+      "hybrid": {
+        "n": 300,
+        "hits": 64,
+        "accuracy": 0.21333333333333335,
+        "macro_f1": 0.13484978613698653,
+        "rescues": 14,
+        "regressions": 121,
+        "calls": 231
+      },
+      "labels": [
+        "acknowledge",
+        "agreement",
+        "answer",
+        "apology",
+        "appreciation",
+        "comfort",
+        "command",
+        "conventional-closing",
+        "disagreement",
+        "greeting",
+        "interjection",
+        "irony",
+        "other",
+        "question",
+        "quotation",
+        "reject",
+        "statement-non-opinion",
+        "statement-opinion",
+        "thanking"
+      ],
+      "support": {
+        "statement-non-opinion": 150,
+        "question": 56,
+        "statement-opinion": 60,
+        "other": 6,
+        "acknowledge": 4,
+        "disagreement": 2,
+        "answer": 9,
+        "comfort": 2,
+        "interjection": 1,
+        "reject": 1,
+        "greeting": 1,
+        "apology": 3,
+        "quotation": 2,
+        "agreement": 1,
+        "thanking": 1,
+        "conventional-closing": 1
+      }
+    },
+    "speaker": {
+      "rules": {
+        "n": 298,
+        "hits": 164,
+        "accuracy": 0.5503355704697986
+      },
+      "context_0": {
+        "n": 298,
+        "hits": 32,
+        "accuracy": 0.10738255033557047,
+        "rescues": 22,
+        "regressions": 154
+      },
+      "context_2": {
+        "n": 298,
+        "hits": 110,
+        "accuracy": 0.3691275167785235,
+        "rescues": 23,
+        "regressions": 77
+      },
+      "context_4": {
+        "n": 298,
+        "hits": 125,
+        "accuracy": 0.41946308724832215,
+        "rescues": 35,
+        "regressions": 74
+      },
+      "hybrid": {
+        "n": 298,
+        "hits": 131,
+        "accuracy": 0.4395973154362416,
+        "rescues": 10,
+        "regressions": 43,
+        "calls": 180
+      },
+      "covered": 267
+    },
+    "latent": {
+      "rules": {
+        "n": 225,
+        "hits": 115,
+        "accuracy": 0.5111111111111111
+      },
+      "context_0": {
+        "n": 225,
+        "hits": 27,
+        "accuracy": 0.12,
+        "rescues": 19,
+        "regressions": 107
+      },
+      "context_2": {
+        "n": 225,
+        "hits": 76,
+        "accuracy": 0.3377777777777778,
+        "rescues": 17,
+        "regressions": 56
+      },
+      "context_4": {
+        "n": 225,
+        "hits": 85,
+        "accuracy": 0.37777777777777777,
+        "rescues": 27,
+        "regressions": 57
+      },
+      "hybrid": {
+        "n": 225,
+        "hits": 89,
+        "accuracy": 0.39555555555555555,
+        "rescues": 8,
+        "regressions": 34,
+        "calls": 152
+      },
+      "covered": 199
+    },
+    "retrieved": {
+      "rules": {
+        "n": 267,
+        "hits": 164,
+        "accuracy": 0.6142322097378277
+      },
+      "context_0": {
+        "n": 267,
+        "hits": 32,
+        "accuracy": 0.1198501872659176,
+        "rescues": 22,
+        "regressions": 154
+      },
+      "context_2": {
+        "n": 267,
+        "hits": 110,
+        "accuracy": 0.41198501872659177,
+        "rescues": 23,
+        "regressions": 77
+      },
+      "context_4": {
+        "n": 267,
+        "hits": 125,
+        "accuracy": 0.4681647940074906,
+        "rescues": 35,
+        "regressions": 74
+      },
+      "hybrid": {
+        "n": 267,
+        "hits": 131,
+        "accuracy": 0.49063670411985016,
+        "rescues": 10,
+        "regressions": 43,
+        "calls": 158
+      },
+      "covered": 267
+    },
+    "explicit": {
+      "rules": {
+        "n": 44,
+        "hits": 29,
+        "accuracy": 0.6590909090909091
+      },
+      "context_0": {
+        "n": 44,
+        "hits": 3,
+        "accuracy": 0.06818181818181818,
+        "rescues": 2,
+        "regressions": 28
+      },
+      "context_2": {
+        "n": 44,
+        "hits": 22,
+        "accuracy": 0.5,
+        "rescues": 5,
+        "regressions": 12
+      },
+      "context_4": {
+        "n": 44,
+        "hits": 24,
+        "accuracy": 0.5454545454545454,
+        "rescues": 5,
+        "regressions": 10
+      },
+      "hybrid": {
+        "n": 44,
+        "hits": 23,
+        "accuracy": 0.5227272727272727,
+        "rescues": 1,
+        "regressions": 7,
+        "calls": 18
+      },
+      "covered": 42
+    },
+    "implicit": {
+      "rules": {
+        "n": 29,
+        "hits": 20,
+        "accuracy": 0.6896551724137931
+      },
+      "context_0": {
+        "n": 29,
+        "hits": 2,
+        "accuracy": 0.06896551724137931,
+        "rescues": 1,
+        "regressions": 19
+      },
+      "context_2": {
+        "n": 29,
+        "hits": 12,
+        "accuracy": 0.41379310344827586,
+        "rescues": 1,
+        "regressions": 9
+      },
+      "context_4": {
+        "n": 29,
+        "hits": 16,
+        "accuracy": 0.5517241379310345,
+        "rescues": 3,
+        "regressions": 7
+      },
+      "hybrid": {
+        "n": 29,
+        "hits": 19,
+        "accuracy": 0.6551724137931034,
+        "rescues": 1,
+        "regressions": 2,
+        "calls": 10
+      },
+      "covered": 26
+    }
+  }
+}

@@ -38,3 +38,16 @@ Use all 298 test instances and their central quotation. Search the ten preceding
 The naive rule selects the most recently mentioned name. The hybrid keeps that choice after a speech verb at the end of the previous sentence and otherwise defers to d1. Reference index -2 means the correct name was unavailable. An other-speaker answer cannot identify the character and counts as a miss. Report category and candidate-conditional results separately. Character indices are local to each question. Never compute speaker macro F1 from those indices.
 
 All three arms must be present and valid for a complete report. Compare model corrections against regressions on the exact same cases. Favor reevaluation on separate titles or shows before generalizing.
+
+## Frozen d1-600M baseline
+
+[Aggregate results](host-baseline.json) cover 4,194 verified predictions. The source revision identifies the evaluator. Only the summary is committed. Keep official test examples out of training and model selection.
+
+| Correct predictions | Rules | Target | Two lines | Four lines | Hybrid |
+|---|---:|---:|---:|---:|---:|
+| Emotion / 500 | 151 | 119 | 85 | 102 | 88 |
+| Location / 300 | 158 | 63 | 105 | 104 | 99 |
+| Dialogue act / 300 | 171 | 36 | 39 | 26 | 64 |
+| Speaker / 298 | 164 | 32 | 110 | 125 | 131 |
+
+Four preceding turns raised location macro F1 to 0.202 versus 0.134 for the rule control. Accuracy fell. Speaker identification was limited by the 267 retrievable references. Compare any future model on the same rows with the same candidate ordering, and report new retrieval strategies separately.

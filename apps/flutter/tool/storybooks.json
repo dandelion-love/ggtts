@@ -9,7 +9,7 @@
         ["Contents", ["The words in this book.", "The harbour at night.", "The cat comes home."]],
         ["Words to know", ["A harbour is a safe place for boats.", "A lantern is a lamp that you can carry."]],
         ["The harbour", ["Every evening a small grey cat carried a lantern along the harbour wall."]],
-        ["Home", ["The last boat followed her light home."]]
+        ["Home", ["The last little boat followed her light all the way home."]]
       ]
     },
     {
@@ -18,6 +18,7 @@
       "title": "燈籠貓",
       "chapters": [
         ["目錄", ["海邊嘅夜晚。", "返屋企。"]],
+        ["生字", ["燈籠係可以拎住行嘅燈。"]],
         ["海邊", ["隻貓仔拎住燈籠行去海邊。"]],
         ["返屋企", ["啲船跟住燈光返屋企。"]]
       ]

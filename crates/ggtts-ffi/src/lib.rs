@@ -3038,7 +3038,8 @@ mod cancellation_ffi_tests {
         let mut token = 0;
         assert_eq!(unsafe { ggtts_cancel_new(&mut token) }, GGTTS_OK);
         let worker = std::thread::spawn(move || {
-            let text = CString::new("First sentence has a few more words. Another sentence follows after it.").unwrap();
+            let text =
+                CString::new("First sentence has a few more words.\nAnother sentence follows after it.").unwrap();
             let mut capture = EvidenceCapture::default();
             let result = unsafe {
                 ggtts_render_document_evidence_cancellable(
@@ -3063,7 +3064,7 @@ mod cancellation_ffi_tests {
 
         let mut next = 0;
         assert_eq!(unsafe { ggtts_cancel_new(&mut next) }, GGTTS_OK);
-        let text = CString::new("First sentence has a few more words. Another sentence follows after it.").unwrap();
+        let text = CString::new("First sentence has a few more words.\nAnother sentence follows after it.").unwrap();
         let mut capture = EvidenceCapture::default();
         assert_eq!(
             unsafe {

@@ -1,0 +1,473 @@
+{
+  "schema": "ggtts-cantonese-interpretation/1",
+  "source": "Original synthetic Cantonese examples for ggtts. MIT, see repository LICENSE.",
+  "labels": "Provisional editorial delivery labels. No native-speaker or perceptual validation.",
+  "speakers": [
+    "narrator",
+    "阿明",
+    "阿晴",
+    "阿德"
+  ],
+  "smoke": [
+    "B31",
+    "B32",
+    "B33",
+    "B34"
+  ],
+  "cases": [
+    {
+      "id": "A01",
+      "passage": "01",
+      "split": "tune",
+      "context": "阿明話：",
+      "target": "「聽朝九點開會。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "ab40c295d154097db7b3f0c71177e50ee8fa992a387db7221cde22752ae6fc13"
+    },
+    {
+      "id": "A02",
+      "passage": "01",
+      "split": "tune",
+      "context": "阿明話：「聽朝九點開會。」",
+      "target": "阿晴喺日曆度畫咗個圈。",
+      "speakers": [
+        "narrator"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "c83e9b22d9822a4108d94710689ba2c14cf1bb071814a6c14faff854f61f1e8e"
+    },
+    {
+      "id": "A03",
+      "passage": "02",
+      "split": "tune",
+      "context": "花樽跌爛咗。阿晴怒喝：",
+      "target": "「叫咗你唔好掂㗎啦！」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "angry"
+      ],
+      "sha256": "18c388fec5489bafd4e63de04bae45e5da77c38ac66fdefacdbc2539a33a67e0"
+    },
+    {
+      "id": "A04",
+      "passage": "03",
+      "split": "tune",
+      "context": "阿明哭住講：",
+      "target": "「我以後都見唔到佢喇。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "sad"
+      ],
+      "sha256": "dadcb6f773bff3fb38247b638581e9e799d3829e5f12c74dd6fba10405714930"
+    },
+    {
+      "id": "A05",
+      "passage": "04",
+      "split": "tune",
+      "context": "窗外有把聲。阿德驚到震住講：",
+      "target": "「邊個喺出面呀？」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "fear"
+      ],
+      "sha256": "8650bdc81adff727968beea316e5ccdfed7c8a36f703c718bf8fbb598a0ef626"
+    },
+    {
+      "id": "A06",
+      "passage": "05",
+      "split": "tune",
+      "context": "阿德冇怒喝，只係平靜噉話：",
+      "target": "「我知道喇。」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "0e06a175729c3676f0b3c40d8e8475051821d84b807fb592edb4819d280b31bd"
+    },
+    {
+      "id": "A07",
+      "passage": "06",
+      "split": "tune",
+      "context": "阿明同阿德一齊望住個鐘，其中一個話：",
+      "target": "「夠鐘喇。」",
+      "speakers": [
+        "阿明",
+        "阿德"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "3644de267114b9d8dfd1269d38a68ea64627b155a2d59f057e849a5a292c5d1c"
+    },
+    {
+      "id": "A08",
+      "passage": "07",
+      "split": "tune",
+      "context": "阿晴望住張舊相，停咗一陣先話：",
+      "target": "「好耐冇見喇。」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "neutral",
+        "sad"
+      ],
+      "sha256": "a35dddd81fa3e429ac4226ee853dd2ed5b8e309db05a42ba90ae0644e0b9c703"
+    },
+    {
+      "id": "B31",
+      "passage": "31",
+      "split": "held",
+      "context": "阿德怒吼：",
+      "target": "「邊個准你拆咗道門！」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "angry"
+      ],
+      "sha256": "ed93ac3c8e8f33f8c8b723bf5778929a5a97733d5dc23d770544df324d5f2962"
+    },
+    {
+      "id": "B32",
+      "passage": "32",
+      "split": "held",
+      "context": "阿晴含住眼淚話：",
+      "target": "「下年冇人同我包糭喇。」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "sad"
+      ],
+      "sha256": "28be12b81ac102a21f2e89d54c736ae855b469559f21d797ff628e3856802c0b"
+    },
+    {
+      "id": "B33",
+      "passage": "33",
+      "split": "held",
+      "context": "阿明驚到震住問：",
+      "target": "「部𨋢係咪跌緊落去？」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "fear"
+      ],
+      "sha256": "da9d7aa4d981c9163d2340e52db20f2deb57f8ed6900a9eb321a03327fbd75e6"
+    },
+    {
+      "id": "B34",
+      "passage": "34",
+      "split": "held",
+      "context": "阿德平靜噉答：",
+      "target": "「份單我尋日交咗。」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "3dfe3427e92f02824ae6b73112e7f63352ad1f683998c5d6e49fd547a5ecbe58"
+    },
+    {
+      "id": "B35",
+      "passage": "35",
+      "split": "held",
+      "context": "阿晴冇嬲，佢話：",
+      "target": "「改期都得㗎。」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "835aacd193ec29127251190382c99bfec2f1be06b120a4fbb661d439fe63ee27"
+    },
+    {
+      "id": "B36",
+      "passage": "36",
+      "split": "held",
+      "context": "阿明聽完錄音，佢話：",
+      "target": "「我仲以為可以再見佢一面。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "sad"
+      ],
+      "sha256": "68420ebfeadad4e379f6ebb9b8cdfb2584cdee62e86f9dbf732faa055c87a7eb"
+    },
+    {
+      "id": "B37",
+      "passage": "37",
+      "split": "held",
+      "context": "阿德撳極都開唔到門：",
+      "target": "「出面陣煙入緊嚟呀！」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "fear"
+      ],
+      "sha256": "222cd8bc28d843d54689bbabeb969e46e69b40256e3bd7503090af830df920b8"
+    },
+    {
+      "id": "B38",
+      "passage": "38",
+      "split": "held",
+      "context": "阿晴望住張罰單：",
+      "target": "「你好叻喎，又扣晒我啲分！」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "angry"
+      ],
+      "sha256": "7a5cf4b20f49f72ad66c30d607155ad3cc5514b39606dcb6e0da87722e8ce73d"
+    },
+    {
+      "id": "B39",
+      "passage": "39",
+      "split": "held",
+      "context": "阿明哽咽住講：",
+      "target": "「張凳以後就空咗喇。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "sad"
+      ],
+      "sha256": "c6146a6e345781352583ba464a47668fc455460d564c575a2f59c5ffd806bfa3"
+    },
+    {
+      "id": "B40",
+      "passage": "40",
+      "split": "held",
+      "context": "阿德戰戰兢兢咁問：",
+      "target": "「條橋仲頂唔頂得住？」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "fear"
+      ],
+      "sha256": "a45c667cd542738e00cbcb0c7d0f83fc59dfef2535e2a8e5c5c761e25cdf9cae"
+    },
+    {
+      "id": "B41",
+      "passage": "41",
+      "split": "held",
+      "context": "阿晴嬲到拍枱：",
+      "target": "「收返你頭先嗰句！」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "angry"
+      ],
+      "sha256": "025bff5e62a8a1df9b2bc865d786361b009f9363adc8bea14eff1b72f00e4742"
+    },
+    {
+      "id": "B42",
+      "passage": "42",
+      "split": "held",
+      "context": "阿明怒喝：「走呀！」阿德答：",
+      "target": "「下一班船兩點開。」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "88a27140d0de3eb62bf948189ef0a9df08b102e1c126631bfb6ff7ade8f146a2"
+    },
+    {
+      "id": "B43",
+      "passage": "43",
+      "split": "held",
+      "context": "阿晴望住空嘅狗窩：",
+      "target": "「連條頸帶都留低咗。」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "sad"
+      ],
+      "sha256": "5ec7be9017e72b52657081ce8b2c2ede60072393a8c8e8467059f44aa2c2f92d"
+    },
+    {
+      "id": "B44",
+      "passage": "44",
+      "split": "held",
+      "context": "阿明話：",
+      "target": "「個meeting轉咗去三樓。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "97e5e270f9c37d5d158329eced0298e111eabc88632e70a70cec9b05a279f2fc"
+    },
+    {
+      "id": "B45",
+      "passage": "45",
+      "split": "held",
+      "context": "阿德發現有人跟住自己：",
+      "target": "「唔好收線，陪住我行呀。」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "fear"
+      ],
+      "sha256": "f715cdfc5cef14f1e7bc8240a6f3d3fd43fb0c00866617858fa97d1972ceed67"
+    },
+    {
+      "id": "B46",
+      "passage": "46",
+      "split": "held",
+      "context": "阿晴話：",
+      "target": "「我講過幾多次唔准偷睇我啲信！」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "angry"
+      ],
+      "sha256": "58f0e5bde44e05470152340655e73ee8c97e9a17af2ed87e8f36c2d9f6bcf6a7"
+    },
+    {
+      "id": "B47",
+      "passage": "47",
+      "split": "held",
+      "context": "阿明喊住講：",
+      "target": "「呢張係我哋最後一張合照。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "sad"
+      ],
+      "sha256": "1233f991a459113c9f03033b134d3c624654e3bb459e4c6fe14f5a4dd246671d"
+    },
+    {
+      "id": "B48",
+      "passage": "48",
+      "split": "held",
+      "context": "阿德嚇到震：",
+      "target": "「唔好熄燈呀！」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "fear"
+      ],
+      "sha256": "80d4924faf3403d78ee877ecec44528e4b5aaa0b2ab18c4ee5e6af6e2f77c531"
+    },
+    {
+      "id": "B49",
+      "passage": "49",
+      "split": "held",
+      "context": "阿晴照常話：",
+      "target": "「幫我print多兩份。」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "neutral"
+      ],
+      "sha256": "0b52940508146f15db8e3c8b2de61bea38c1ac291d50044d16dcb1adec47dd0d"
+    },
+    {
+      "id": "B50",
+      "passage": "50",
+      "split": "held",
+      "context": "阿明火滾噉話：",
+      "target": "「你又攞我個名去借錢！」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "angry"
+      ],
+      "sha256": "dfd68674b0c1c504068008fb60914e42989fa380d370da920b9bf39bb40ad34d"
+    },
+    {
+      "id": "B51",
+      "passage": "51",
+      "split": "held",
+      "context": "阿晴睇住個鐘：",
+      "target": "「你終於肯嚟喇。」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "neutral",
+        "angry"
+      ],
+      "sha256": "7a12a6e18644d753386aa8ba407d4c7ab263a1fc08c01340f682e42f2755a8b5"
+    },
+    {
+      "id": "B52",
+      "passage": "52",
+      "split": "held",
+      "context": "阿明喺門口停低：",
+      "target": "「我唔想返入去。」",
+      "speakers": [
+        "阿明"
+      ],
+      "emotions": [
+        "sad",
+        "fear"
+      ],
+      "sha256": "1680a6e16c932d29d101a6dbb477464669a1d336902dabb85fa9bd2be3bca07d"
+    },
+    {
+      "id": "B53",
+      "passage": "53",
+      "split": "held",
+      "context": "阿德望住張舊飛：",
+      "target": "「仲記唔記得嗰晚？」",
+      "speakers": [
+        "阿德"
+      ],
+      "emotions": [
+        "neutral",
+        "sad"
+      ],
+      "sha256": "f55b4af913ba717ffc4cc067193d190730d788177d74138183e6bb57f2a725fa"
+    },
+    {
+      "id": "B54",
+      "passage": "54",
+      "split": "held",
+      "context": "阿晴聽到腳步聲：",
+      "target": "「邊個喺出面？」",
+      "speakers": [
+        "阿晴"
+      ],
+      "emotions": [
+        "fear",
+        "neutral"
+      ],
+      "sha256": "93ebc81b173ed69c822739d105a46f8557f5110593a29f1e1dff6d8d2123842b"
+    }
+  ]
+}

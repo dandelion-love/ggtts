@@ -77,8 +77,8 @@ extension ModelLabels on PublishedModel {
     return [
       if (e != null && e.listed.length > 1)
         strings.modelLanguageCount(e.listed.length)
-      else if (text != null)
-        text.languages,
+      else
+        text?.languages ?? strings.readerLanguageName('yue'),
       '${(sizeBytes / 1000000000).toStringAsFixed(2)} GB',
       if (text?.voice case final voice?)
         voice

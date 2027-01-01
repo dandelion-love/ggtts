@@ -3352,8 +3352,10 @@ class _ReadPageState extends State<ReadPage>
         : null;
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 300 ||
-            MediaQuery.textScalerOf(context).scale(1) > 1.3) {
+        // Two labels and the code fit one row from 300 dp, in larger text from
+        // as much more.
+        if (constraints.maxWidth / MediaQuery.textScalerOf(context).scale(1) <
+            300) {
           return Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -9540,6 +9542,7 @@ class _ReadPageState extends State<ReadPage>
         _preparing ||
         _replayActive ||
         _offlineExport != null;
+    final player = _completedRead != null && !_busy && !_benchmarking;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -9929,7 +9932,9 @@ class _ReadPageState extends State<ReadPage>
                                                   !_replayActive &&
                                                   !(_busy && _control != null))
                                                 _readButtons(strings, language),
-                                              if (others.isNotEmpty || foldHere)
+                                              if (others.isNotEmpty ||
+                                                  foldHere ||
+                                                  _error != null)
                                                 Row(
                                                   children: [
                                                     Expanded(
@@ -9948,7 +9953,8 @@ class _ReadPageState extends State<ReadPage>
                                                         ),
                                                       ),
                                                     ),
-                                                    if (foldHere) fold,
+                                                    if (foldHere || !player)
+                                                      fold,
                                                   ],
                                                 ),
                                             ],

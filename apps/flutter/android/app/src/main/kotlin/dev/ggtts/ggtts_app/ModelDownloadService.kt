@@ -144,17 +144,21 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     /** The service is in the foreground. Only then may it be stopped from outside. */
     private var begun = false
 
+    /** Whether the work needs the CPU now; a read can be paused before its service has begun. */
+    private var awake = true
+
     /** A stop was asked of the service and it has not gone yet: what started since is a new run. */
     private var stopping = false
 
     /** The service is in the foreground: work that keeps the CPU awake takes its hold. */
     fun began() {
         begun = true
-        if (running && kind.keepsCpuAwake) hold?.take()
+        if (running && awake && kind.keepsCpuAwake) hold?.take()
     }
 
     /** Work that waits for the person (a paused read) lets the phone sleep until it goes on. */
     fun keepAwake(needed: Boolean) {
+        awake = needed
         if (!needed) hold?.drop() else if (running && begun && kind.keepsCpuAwake) hold?.take()
     }
 
@@ -178,7 +182,10 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     fun start(newTitle: String, screen: Any? = null): Boolean {
         title = newTitle
         val starts = !running
-        if (starts) owner = screen
+        if (starts) {
+            owner = screen
+            awake = true
+        }
         running = true
         return starts
     }

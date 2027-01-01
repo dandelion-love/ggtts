@@ -74,15 +74,14 @@ internal data class ReadNotice(
         ReadCommand.STOP -> stopLabel
     }
 
-    /** What a pause asked for from outside means: where there is no pause, as with unplugged headphones, a stop. */
-    fun resolve(command: ReadCommand): ReadCommand? = when (command) {
-        ReadCommand.STOP -> command
-        ReadCommand.PLAY -> command.takeIf { it in commands }
-        ReadCommand.PAUSE -> when {
-            command in commands -> command
-            !pausable && phase == ReadPhase.PLAYING -> ReadCommand.STOP
-            else -> null
-        }
+    /** A press that makes no sense now, such as a headset's Pause before the first sound, is dropped. */
+    fun resolve(command: ReadCommand): ReadCommand? = command.takeIf { it in commands }
+
+    /** What unplugged headphones mean: silence. Where the read cannot pause, it stops, before it comes from the speaker. */
+    fun quiet(): ReadCommand? = when {
+        phase == ReadPhase.PAUSED -> null
+        ReadCommand.PAUSE in commands -> ReadCommand.PAUSE
+        else -> ReadCommand.STOP
     }
 
     /** What the media session tells Android can be done. */
@@ -117,9 +116,23 @@ internal object ReadPlayback {
     /** Some screen's read is playing on. */
     val active: Boolean get() = state.running
 
+    /** Screens whose read plays without the service, as another screen's read has it. */
+    private val uncovered = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
+
+    /** Leaving [screen] must silence the output: nothing outside the app could stop what it plays. */
+    fun silencesOnLeaving(screen: Any): Boolean = !active || screen in uncovered
+
+    /** Notes whether [screen]'s read has the service. Answers false where another screen's read has it. */
+    fun admits(screen: Any, method: String): Boolean {
+        val taken = state.running && !state.belongsTo(screen)
+        if (method == "start" && taken) uncovered += screen
+        if (method == "stop" || !taken) uncovered -= screen
+        return !taken
+    }
+
     fun handle(activity: Activity, channel: MethodChannel, call: MethodCall, result: MethodChannel.Result) {
         // A second screen, opened by text shared from another app, neither takes over nor ends the first one's read.
-        if (state.running && !state.belongsTo(activity)) {
+        if (!admits(activity, call.method)) {
             if (call.method == "start") result.error("busy", "another screen is reading", null) else result.success(null)
             return
         }
@@ -155,6 +168,11 @@ internal object ReadPlayback {
         }
     }
 
+    /** Headphones were unplugged. */
+    fun unplugged() {
+        notice.quiet()?.let(::send)
+    }
+
     /** A press on the notification, the lock screen or a headset: the reader does it, as its own button would. */
     fun send(command: ReadCommand) {
         if (!state.running) return
@@ -186,8 +204,8 @@ internal object ReadPlayback {
 
     /** Without a session the service has not begun yet; it shows the latest notice when it does. */
     private fun show(context: Context) {
-        if (session == null) return
         state.keepAwake(notice.needsCpu)
+        if (session == null) return
         describe()
         BackgroundWork.manager(context).notify(kind.notificationId, notification(context))
     }
@@ -249,9 +267,9 @@ internal object ReadPlayback {
 
 /** A read playing on (#1516). */
 class ReadPlaybackService : BackgroundWorkService(BackgroundWorkKind.READ) {
-    /** Headphones unplugged: the read pauses rather than going on through the speaker. */
+    /** Headphones unplugged: the read does not go on through the speaker. */
     private val noisy = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = ReadPlayback.send(ReadCommand.PAUSE)
+        override fun onReceive(context: Context, intent: Intent) = ReadPlayback.unplugged()
     }
 
     override fun onCreate() {

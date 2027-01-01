@@ -53,7 +53,7 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         // A read with its service plays on (#1516). Without one (a benchmark, a voice preview, or a service that
         // Android refused) the sound ends with the screen, as Android may stop the process at any moment.
-        if (!ReadPlayback.active) AndroidPlaybackBridge.interruptActive()
+        if (ReadPlayback.silencesOnLeaving(this)) AndroidPlaybackBridge.interruptActive()
         super.onStop()
     }
 
@@ -68,7 +68,7 @@ class MainActivity : FlutterActivity() {
         sharedModelFolderPicker.close()
         closeActive?.invoke()
         // This screen's read ends with it: nothing is left to make or control it, but sound already queued would play.
-        if (!ReadPlayback.active || ReadPlayback.playsOn(this)) AndroidPlaybackBridge.interruptActive()
+        if (ReadPlayback.silencesOnLeaving(this) || ReadPlayback.playsOn(this)) AndroidPlaybackBridge.interruptActive()
         BackgroundWork.stopOf(this)
         super.onDestroy()
     }

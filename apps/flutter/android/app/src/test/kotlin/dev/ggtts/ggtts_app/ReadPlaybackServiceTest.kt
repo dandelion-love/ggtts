@@ -29,8 +29,50 @@ class ReadPlaybackServiceTest {
     }
 
     @Test
-    fun unplugged_headphones_stop_audio_that_cannot_pause() {
-        assertEquals(ReadCommand.STOP, notice(ReadPhase.PLAYING, false).resolve(ReadCommand.PAUSE))
+    fun unplugged_headphones_pause_the_read_or_stop_it_where_it_cannot_pause() {
+        assertEquals(ReadCommand.PAUSE, notice(ReadPhase.PLAYING).quiet())
+        assertNull("already silent", notice(ReadPhase.PAUSED).quiet())
+        assertEquals("before the first sound", ReadCommand.STOP, notice(ReadPhase.PREPARING).quiet())
+        assertEquals("a replay", ReadCommand.STOP, notice(ReadPhase.PLAYING, false).quiet())
+    }
+
+    @Test
+    fun a_read_paused_before_its_service_begins_takes_no_cpu() {
+        val state = BackgroundWorkState(BackgroundWorkKind.READ)
+        state.hold = WakeHold({}, {})
+        state.start("read")
+        state.keepAwake(false)
+        state.began()
+        assertFalse(state.hold!!.held)
+        state.keepAwake(true)
+        assertTrue("it goes on", state.hold!!.held)
+        state.stop()
+        state.destroyed()
+        state.start("the next read")
+        state.began()
+        assertTrue("a pause does not outlive its read", state.hold!!.held)
+        state.stop()
+    }
+
+    @Test
+    fun a_second_screens_read_still_ends_when_that_screen_is_left() {
+        val (first, second) = Any() to Any()
+        val state = BackgroundWork.states.getValue(BackgroundWorkKind.READ)
+        try {
+            assertTrue("no read has the service", ReadPlayback.silencesOnLeaving(first))
+            assertTrue(ReadPlayback.admits(first, "start"))
+            state.start("read", first)
+            assertFalse("it plays on", ReadPlayback.silencesOnLeaving(first))
+            assertFalse("opening the second screen silences nothing", ReadPlayback.silencesOnLeaving(second))
+            assertFalse(ReadPlayback.admits(second, "start"))
+            assertFalse(ReadPlayback.admits(second, "phase"))
+            assertTrue("nothing outside could stop it", ReadPlayback.silencesOnLeaving(second))
+            assertFalse(ReadPlayback.admits(second, "stop"))
+            assertFalse("its read is over", ReadPlayback.silencesOnLeaving(second))
+            assertFalse(ReadPlayback.silencesOnLeaving(first))
+        } finally {
+            state.ended()
+        }
     }
 
     @Test

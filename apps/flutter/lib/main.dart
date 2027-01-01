@@ -6886,6 +6886,9 @@ class _ReadPageState extends State<ReadPage>
     String? completedStatus;
     String? endNotice;
     Map<String, Object?>? evidenceSummary;
+    // The notification offers Stop from the start, before there is a read to
+    // stop: it is kept until then.
+    var started = false, stopFirst = false;
     try {
       await _completedPlayer.currentState?.interrupt();
       if (!mounted) return;
@@ -6902,7 +6905,15 @@ class _ReadPageState extends State<ReadPage>
           onPause: () {
             if (_audioReady && !_paused) unawaited(_togglePause());
           },
-          onStop: () => _replayActive ? _stopReplay() : _stopRead(),
+          onStop: () {
+            if (_replayActive) {
+              _stopReplay();
+            } else if (started) {
+              _stopRead();
+            } else {
+              stopFirst = true;
+            }
+          },
         );
       }
       final cache = await _cacheDir();
@@ -7046,7 +7057,7 @@ class _ReadPageState extends State<ReadPage>
           )) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
-        if (saved != null) {
+        if (saved != null && !stopFirst) {
           final replayed = await _playReplay(saved, queueReadId);
           if (replayed != null) {
             completedStatus = replayed;
@@ -7095,7 +7106,13 @@ class _ReadPageState extends State<ReadPage>
         );
         if (!mounted) return;
       }
+      if (stopFirst) {
+        _queue.stopped();
+        completedStatus = 'Read stopped.';
+        return;
+      }
       _gate = ReadControlGate();
+      started = true;
       _cancellable = _caps?['cancellable'] == true;
       _audioReady = false;
       _paused = false;

@@ -366,7 +366,10 @@ class Walk:
         self.tap(r"^Use shared text$", 10)
 
     def playback_service(self) -> bool:
-        return "ReadPlaybackService" in self.d.shell(f"dumpsys activity services {PACKAGE}", check=False)
+        services = self.d.shell(f"dumpsys activity services {PACKAGE}")
+        if "ACTIVITY MANAGER SERVICES" not in services:
+            raise Failed(f"the services could not be read: {services[:200]}")
+        return "ReadPlaybackService" in services
 
     def playback_state(self) -> str:
         """The read's state as Android's media controls have it, "NONE" without a session."""
@@ -389,8 +392,10 @@ class Walk:
     def background_read(self) -> None:
         """A read plays on after the reader is left, under the notification's buttons, until its end or Stop."""
         ui = r"^com\.android\.systemui$"
-        self.share("今日天氣好好，我哋一齊去公園行下。行完之後去食飯。")
-        if not self.tap(r"^Speak$", 60) or not self.until(r"^Pause$", 600):
+        playing = lambda: self.playback_state() in ("PLAYING", "3")
+        self.share("今日天氣好好，我哋一齊去公園行下。行完之後去食飯。食完飯再去睇戲，套戲好長，要成三個鐘頭。"
+                   "睇完戲天都黑晒，我哋慢慢行返屋企，一路行一路傾偈。")
+        if not self.tap(r"^Speak$", 60) or not self.expect("the read starts to sound", playing, 900):
             return
         self.d.shell("input keyevent HOME")
         time.sleep(3)
@@ -420,7 +425,7 @@ class Walk:
         self.tap(r"^Discard read$", 20)
 
         # Another read, ended from the notification.
-        if not self.tap(r"^Speak$", 60) or not self.until(r"^Pause$", 600):
+        if not self.tap(r"^Speak$", 60) or not self.expect("a second read starts to sound", playing, 900):
             return
         self.d.shell("input keyevent HOME")
         time.sleep(2)
@@ -430,7 +435,9 @@ class Walk:
             self.expect("Stop in the notification ends the read", lambda: not self.playback_service(), 180)
         self.d.shell("cmd statusbar collapse")
         self.d.start()
-        self.until(r"^Speak$", 60)
+        # A read that came to its end by itself offers Save read instead.
+        self.until(r"^Read stopped\.$", 60)
+        self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
         self.screen("read-stopped-in-background")
 
     def reinstalled(self) -> None:

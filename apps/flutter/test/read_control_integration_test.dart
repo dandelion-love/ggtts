@@ -2566,6 +2566,16 @@ void main() {
       expect(said.last, 'stop');
       expect(said.where((s) => s == 'stop'), hasLength(1));
 
+      // A Stop before there is a read to stop is kept: nothing is made.
+      said.clear();
+      await harness.speak();
+      expect(said, ['start preparing']);
+      await press('stop');
+      await harness.waitText('Read stopped.');
+      await harness.waitSpeakReady();
+      expect(said, ['start preparing', 'stop']);
+      expect(harness.events.where((e) => e == 'worker'), hasLength(1));
+
       // Render makes no sound, so it has no playback notice.
       said.clear();
       await harness.tap('Render');

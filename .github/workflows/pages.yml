@@ -1,0 +1,63 @@
+# Publishes the Widgetbook (apps/widgetbook) of main to GitHub Pages, so that the reader's screens can be opened
+# without building anything. ci.yml tests the same stories in a browser on every pull request.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/flutter/lib/**
+      - apps/flutter/pubspec.*
+      - apps/widgetbook/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the stories for the browser
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          set -eu
+          (cd apps/flutter && flutter pub get && flutter gen-l10n)
+          cd apps/widgetbook
+          flutter pub get
+          flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: apps/widgetbook/build/web
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only this job can publish, and it runs none of the repository's code.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0

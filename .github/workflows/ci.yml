@@ -1499,17 +1499,10 @@ jobs:
           # The stories in a browser, then the build for it (#1531).
           flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
           flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
-          # The stories' pictures need Hong Kong glyphs: that face, out of the distribution's collection.
-          sudo apt-get update -q
-          sudo apt-get install -yq fonts-noto-cjk
-          python3 -m venv "$RUNNER_TEMP/fonts"
-          "$RUNNER_TEMP/fonts/bin/pip" install -q --only-binary :all: fonttools==4.60.1
-          "$RUNNER_TEMP/fonts/bin/python" - "$RUNNER_TEMP/hk.otf" <<'PY'
-          import sys
-          from fontTools.ttLib import TTCollection
-          faces = TTCollection("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").fonts
-          next(f for f in faces if f["name"].getDebugName(1) == "Noto Sans CJK HK").save(sys.argv[1])
-          PY
+          # The stories' pictures need Hong Kong glyphs: Noto Sans CJK HK 2.004, pinned, so that they never change by it.
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/hk.otf" \
+            https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChineseHK/NotoSansCJKhk-Regular.otf
+          echo "97c937514d645eae90415d30ba025e08a94d5bdffdc627404864f90aa0c7d83b  $RUNNER_TEMP/hk.otf" | sha256sum -c -
           flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.otf"
 
   flutter-packaging:
@@ -1622,8 +1615,8 @@ jobs:
         run: |
           set -euo pipefail
           files=$(git diff --name-only "$BASE_SHA...HEAD")
-          if grep -q 'tool/happy_path\.py' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator|happy_path))|workflows/ci\.yml' <<< "$files"; then
+          if grep -qE 'tool/(happy_path\.py|storybook)' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator|happy_path|storybook))|workflows/ci\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

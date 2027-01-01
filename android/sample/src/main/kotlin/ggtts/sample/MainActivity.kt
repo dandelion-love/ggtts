@@ -34,6 +34,7 @@ class MainActivity : Activity() {
         button(R.id.load).setOnClickListener { load() }
         button(R.id.speak).setOnClickListener { speak() }
         button(R.id.stop).setOnClickListener { stop() }
+        filesDir.listFiles { _, name -> name.endsWith(PART) }?.forEach { it.delete() } // left by a copy that was killed
         show(filesStatus())
     }
 
@@ -126,8 +127,7 @@ class MainActivity : Activity() {
 
     /** ggtts opens files by path, and the picker gives none, so keep a copy in the app's own storage. */
     private fun copy(from: Uri, to: File) {
-        // A name of its own, so two copies never write to one file. In the cache, Android can clear what a crash leaves.
-        val part = File.createTempFile(to.name, ".part", cacheDir)
+        val part = File.createTempFile(to.name, PART, filesDir) // its own name, so two copies never write to one file
         try {
             val source = contentResolver.openInputStream(from) ?: throw IOException(getString(R.string.error_open))
             source.use { input ->
@@ -157,5 +157,6 @@ class MainActivity : Activity() {
     private companion object {
         const val CHOOSE_MODEL = 1
         const val CHOOSE_CODEC = 2
+        const val PART = ".part"
     }
 }

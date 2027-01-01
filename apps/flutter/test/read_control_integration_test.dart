@@ -1922,7 +1922,10 @@ void main() {
           () => find.byType(SavedReadsPage).evaluate().isNotEmpty,
           'Saved reads does not open',
         );
-        await tester.pumpAndSettle();
+        // It spins while it lists the reads, so nothing settles.
+        for (var i = 0; i < 50; i++) {
+          await harness.tick();
+        }
         await tester.runAsync(() async {
           final library = SavedReads(harness.root);
           for (final read in await library.completedPending()) {
@@ -1930,10 +1933,11 @@ void main() {
           }
         });
         await tester.pageBack();
-        await tester.pumpAndSettle();
         await until(
           harness,
-          () => find.byKey(const Key('chapters_audio')).evaluate().isEmpty,
+          () =>
+              find.byType(SavedReadsPage).evaluate().isEmpty &&
+              find.byKey(const Key('chapters_audio')).evaluate().isEmpty,
           'the chapter still has audio',
         );
         expect(player, findsNothing);

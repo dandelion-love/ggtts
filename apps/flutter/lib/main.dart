@@ -2393,6 +2393,9 @@ class _ReadPageState extends State<ReadPage>
   /// message shows, and how to ask for it again.
   ({LanguageStop stop, String error, VoidCallback again})? _languageRefusal;
   final _languageControl = GlobalKey(), _languageActions = GlobalKey();
+
+  /// Speak, Render and the language fit one line of a 360 dp phone with this.
+  static const _playPadding = EdgeInsetsDirectional.fromSTEB(12, 0, 16, 0);
   final _errorCard = GlobalKey();
 
   ReadLanguage get _language => readLanguageOf(
@@ -9488,8 +9491,11 @@ class _ReadPageState extends State<ReadPage>
                                                     strings.readerSpeakHint,
                                                 child: FilledButton.icon(
                                                   style: _pendingToken == null
-                                                      ? null
+                                                      ? FilledButton.styleFrom(
+                                                          padding: _playPadding,
+                                                        )
                                                       : FilledButton.styleFrom(
+                                                          padding: _playPadding,
                                                           backgroundColor:
                                                               Theme.of(context)
                                                                   .colorScheme
@@ -9521,6 +9527,10 @@ class _ReadPageState extends State<ReadPage>
                                                 message:
                                                     strings.readerRenderHint,
                                                 child: OutlinedButton.icon(
+                                                  style:
+                                                      OutlinedButton.styleFrom(
+                                                        padding: _playPadding,
+                                                      ),
                                                   onPressed:
                                                       !_busy &&
                                                           !_savingStreamChoice &&

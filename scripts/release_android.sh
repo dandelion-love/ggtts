@@ -4,7 +4,7 @@
 #   ggtts-TAG-android-arm64-cli-ggml-<pin7>.tar.gz   the ggtts-render command line, ggml's shared libraries (one per
 #                                                    CPU variant), BUILDINFO.json, the licences and a README
 #   ggtts-TAG-android-arm64.aar                      the Android library (Kotlin binding and JNI)
-#   ggtts-TAG-android-demo-debug.apk                 the native demo app (debug-signed, for sideloading)
+#   ggtts-TAG-android-sample-debug.apk               the AAR sample app (debug-signed, for developers)
 #   ggtts-TAG-flutter-android.apk                    the Flutter app, arm64-v8a and x86_64, on the C ABI
 #
 #   scripts/release_android.sh build TAG OUT   # build all four (scripts/android_build.sh build, then the Flutter
@@ -26,7 +26,7 @@ pin7() { sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{7\}\)[0-9a-f]*";$
 names() { # TAG
     local p; p=$(pin7); [ ${#p} -eq 7 ] || die "no ggml pin in crates/ggtts-ggml-sys/src/lib.rs"
     printf '%s\n' "ggtts-$1-android-arm64-cli-ggml-$p.tar.gz" "ggtts-$1-android-arm64.aar" \
-        "ggtts-$1-android-demo-debug.apk" "ggtts-$1-flutter-android.apk"
+        "ggtts-$1-android-sample-debug.apk" "ggtts-$1-flutter-android.apk"
 }
 
 check() { # TAG OUT
@@ -69,7 +69,7 @@ TXT
     (cd "$stage" && tar czf "$out/$cli.tar.gz" "$cli")
     rm -rf "$stage"
     cp "$dist/ggtts.aar" "$out/ggtts-$tag-android-arm64.aar"
-    cp "$dist/ggtts-demo-debug.apk" "$out/ggtts-$tag-android-demo-debug.apk"
+    cp "$dist/ggtts-sample-debug.apk" "$out/ggtts-$tag-android-sample-debug.apk"
 
     # The Flutter app, on its own JDK when one is given (#538).
     (

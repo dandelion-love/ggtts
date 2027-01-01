@@ -95,7 +95,7 @@ of audio carries its own sample rate, no binding passes codes, and the live-read
 | Trace and hooks | `Event::Step { token, cb, .. }`, `hooks::Step { token, logits, .. }`, the `ggtts-codes/1` file | a step has a token and logits |
 | Options | `options::SAMPLER`, 17 options behind one flag `caps.sampler`; `load.max_frames` at 12.5 frames a second | sampling means Qwen3-TTS's sampler; the cap is in codec frames |
 | Refusals | `capabilities.rs`, `options.rs`, `variants.rs` name `qwen3-tts` in conditions and messages | which engine can stream, batch or carry state is decided by its name |
-| Engine lists | `ggtts-load`, `ggtts-render`, `ggtts-book`, `Capabilities::of`, `variants.rs`, the Kotlin demo, the Flutter settings | seven hand-kept lists |
+| Engine lists | `ggtts-load`, `ggtts-render`, `ggtts-book`, `Capabilities::of`, `variants.rs`, the Flutter settings | seven hand-kept lists |
 | Model files | `ggtts-models` releases and device profiles; `ggtts_load_with(engine, model, codec, voice)` | a model is a talker and a codec |
 | The fake engine | `ggtts-fake`: 24 kHz, 12.5 frames a second, 16 codebooks | the conformance tests only ever see codes |
 | One rate in the app | `voice_reference_store.dart`: 24,000 | a reference clip is 24 kHz |
@@ -266,7 +266,7 @@ Today 17 options sit behind one flag, and refusals test the engine's name. Inste
 One table in `ggtts-core` (or a small `ggtts-engines` crate the loaders depend on) holds, per engine: its name, its
 capabilities before load, its story profile, its variants, its file roles and its releases. `ggtts-load`,
 `ggtts-render`, `ggtts-book`, `Capabilities::of` and `variants.rs` read it. The bindings already expose capabilities
-by name; the Kotlin demo and the Flutter settings read the engine list through the binding instead of keeping their
+by name; the Flutter settings read the engine list through the binding instead of keeping their
 own. A conformance case fails when a front end lists an engine the registry does not, or omits one.
 
 Adding an engine is then: one crate, one registry row, its conformance cells.

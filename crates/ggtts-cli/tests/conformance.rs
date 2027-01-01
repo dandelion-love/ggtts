@@ -3351,7 +3351,7 @@ fn exact_seed_probes() -> Vec<Probe> {
 // ── the Android app: its document handed to the Kotlin binding ──
 
 /// The Android apps' binding seam, where a request becomes the binding's call: the shared system-engine library's
-/// `GgttsBinding`, which every Android host (the demo, and the Flutter app's system engine) uses.
+/// `GgttsBinding`, which every Android host (the Flutter app's system engine) uses.
 const ANDROID_SEAM: &str = "android/system/src/main/kotlin/ggtts/system/TtsBinding.kt";
 
 /// What `GgttsBinding` must hand the Kotlin binding for the app to carry its document: the load document at load, and
@@ -3365,7 +3365,7 @@ const ANDROID_HANDOVER: [&str; 3] = [
 /// The Android app's probes. The app runs on a phone, not in this test, so it is probed at its seam: when `seam` (the
 /// source of `GgttsBinding`) hands every call its document ([`ANDROID_HANDOVER`]), the app sees each option as the
 /// Kotlin binding does (`kotlin`, that binding's probes); when any call is made without it, every option is dropped.
-/// The app's own JVM tests and `scripts/kotlin_binding_test.sh` (android/demo/src/hostTest) run the seam itself.
+/// The app's own JVM tests and `scripts/kotlin_binding_test.sh` (android/system/src/hostTest) run the seam itself.
 fn android_probes(seam: &str, kotlin: &[Probe]) -> Vec<Probe> {
     let code = code_only(seam);
     let handed = ANDROID_HANDOVER.iter().all(|h| code.contains(h));
@@ -4004,13 +4004,10 @@ fn the_docs_say_what_each_language_means_on_each_release() {
     }
 }
 
-/// #1428: two places outside the catalogue repeat the 1.7B releases' files: the Android demo, which checks a file it
-/// imports by its name, and the download page. Both hold the catalogue's pins, so a release added or repinned fails here
-/// until they do.
+/// #1428: the download page repeats the 1.7B releases' files outside the catalogue. It holds the catalogue's pins, so a
+/// release added or repinned fails here until the page does.
 #[test]
-fn the_android_demo_and_the_download_page_hold_the_catalogues_pins() {
-    let demo = read("android/demo/src/main/kotlin/ggtts/demo/ModelImport.kt");
-    let demo = demo.split_whitespace().collect::<Vec<_>>().join(" ");
+fn the_download_page_holds_the_catalogues_pins() {
     let page = read("docs/model-downloads.md");
     let commas = |n: u64| {
         let digits = n.to_string();
@@ -4026,10 +4023,6 @@ fn the_android_demo_and_the_download_page_hold_the_catalogues_pins() {
         .iter()
         .filter(|r| r.name.starts_with("hk-cantonese-1.7b"));
     for release in of_the_1_7b {
-        for p in release.files {
-            let known = format!("\"{}\" to \"{}\"", p.file_name, p.sha256);
-            assert!(demo.contains(&known), "the demo does not know {known}");
-        }
         let talker = &release.files[0];
         let named = page.lines().find(|l| l.starts_with(&format!("| `{}` |", release.name)));
         let named = named.unwrap_or_else(|| panic!("docs/model-downloads.md does not list {}", release.name));
@@ -5792,7 +5785,7 @@ fn every_front_end_knows_every_registered_engine() {
         }
     }
     // What each front end offers is the registry, no more and no less. The bindings offer `load.engine`'s values
-    // in the schema the library states (the Kotlin demo and the Flutter app read their lists from it).
+    // in the schema the library states (the Flutter app reads its list from it).
     let schema: serde_json::Value = serde_json::from_str(
         unsafe { CStr::from_ptr(ggtts_ffi::ggtts_options_schema()) }
             .to_str()

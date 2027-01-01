@@ -6,9 +6,9 @@
 #                                              # OUT_DIR (default dist/android-arm64): the binary, the libraries it
 #                                              # needs that a device lacks (libc++_shared.so), and BUILDINFO.json;
 #                                              # then `app OUT_DIR`, so it needs everything `app` needs
-#   scripts/android_build.sh app OUT_DIR       # build the Android library (AAR) and the demo app (APK) from android/,
-#                                              # run the demo's JVM tests, check both, and copy them to OUT_DIR, with
-#                                              # the library's unstripped copy in OUT_DIR/symbols/arm64-v8a/
+#   scripts/android_build.sh app OUT_DIR       # build the Android library (AAR) from android/ and the sample app
+#                                              # (APK) against it, run the JVM tests, check both, and copy them to
+#                                              # OUT_DIR, with the library's unstripped copy in OUT_DIR/symbols/arm64-v8a/
 #   scripts/android_build.sh cargo-build TARGET_DIR   # only the cargo build (the planted builds use it)
 #   scripts/android_build.sh check-pin PIN     # refuse unless the ggml submodule is at PIN (the planted case)
 #   scripts/android_build.sh check-neon BIN    # refuse unless BIN's ggml dot product uses NEON vector instructions
@@ -324,9 +324,8 @@ print(" ".join(i.filename for i in z.infolist() if not i.is_dir() and z.open(i).
     say "$1 holds lib/arm64-v8a/libggtts_ffi.so and the licence notices, and no model file"
 }
 
-# Refuse a manifest that asks for the internet permission. The demo's privacy statement says it collects no data
-# because it cannot send any; this holds it to the merged manifest (the APK's, dependencies included), parsed as XML,
-# so a comment naming the permission does not trip it and a dependency that adds it does.
+# Refuse a manifest that asks for the internet permission. The sample speaks on the phone and needs no network;
+# this holds it to the merged manifest (the APK's, dependencies included), parsed as XML, so a comment naming the permission does not trip it and a dependency that adds it does.
 check_permissions() { # MANIFEST
     python3 - "$1" <<'PY'
 import sys
@@ -335,7 +334,7 @@ NAME = "{http://schemas.android.com/apk/res/android}name"
 root = ET.parse(sys.argv[1]).getroot()
 asked = [e.get(NAME) for tag in ("uses-permission", "uses-permission-sdk-23") for e in root.iter(tag)]
 if "android.permission.INTERNET" in asked:
-    print(f"android_build: {sys.argv[1]} asks for android.permission.INTERNET; the privacy statement says it does not",
+    print(f"android_build: {sys.argv[1]} asks for android.permission.INTERNET, which the sample does not need",
           file=sys.stderr)
     sys.exit(1)
 print(f"android_build: {sys.argv[1]} asks for no internet permission ({len(asked)} permissions)")
@@ -504,19 +503,12 @@ app() { # OUT_DIR
     local gradle
     gradle=$(gradle_bin)
     export ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?set ANDROID_HOME or ANDROID_SDK_ROOT}}
-    # The library's release AAR, the demo's debug APK (debug-signed, so it installs with adb), and the demo's JVM tests
-    # (its error path, against a fake binding).
+    # The library's release AAR, and the system engine's JVM tests (against a fake binding).
     "$gradle" --no-daemon --console=plain -p "$root/android" -Pggtts.jniLibs="$jni" -Pggtts.meta="$meta" \
-        :ggtts:assembleRelease :demo:assembleDebug :system:testDebugUnitTest :demo:testDebugUnitTest
+        :ggtts:assembleRelease :system:testDebugUnitTest
     cp "$root/android/ggtts/build/outputs/aar/ggtts-release.aar" "$out/ggtts.aar"
-    cp "$root/android/demo/build/outputs/apk/debug/demo-debug.apk" "$out/ggtts-demo-debug.apk"
     check_aar "$out/ggtts.aar"
-    check_apk "$out/ggtts-demo-debug.apk"
     python3 "$root/scripts/test_android_apk_evidence.py" -v
-    local merged
-    merged=$(find "$root/android/demo/build/intermediates" -path '*merged_manifest*debug*' -name AndroidManifest.xml | head -1)
-    [ -n "$merged" ] || { say "no merged manifest under android/demo/build/intermediates"; return 1; }
-    check_permissions "$merged"
 
     # Planted: each check must refuse what it exists to refuse.
     local p="$tdir/android-planted"
@@ -525,18 +517,22 @@ app() { # OUT_DIR
     if check_aar "$p/no-lib.aar" 2>/dev/null; then say "planted: an AAR without libggtts_ffi.so passed"; return 1; fi
     plant_zip drop-jar "$out/ggtts.aar" "$p/no-notice.aar" META-INF/ggtts/licenses/android-crates.txt
     if check_aar "$p/no-notice.aar" 2>/dev/null; then say "planted: an AAR without its crate notices passed"; return 1; fi
+    # The sample's debug APK (debug-signed, so it installs with adb); the APK plants below start from it.
+    sample "$out" "$gradle" "$p"
+    local merged
+    merged=$(sample_manifest)
     if litert_built; then
-        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-litert.apk" lib/arm64-v8a/libLiteRt.so
+        plant_zip drop "$out/ggtts-sample-debug.apk" "$p/no-litert.apk" lib/arm64-v8a/libLiteRt.so
         if check_apk "$p/no-litert.apk" 2>/dev/null; then say "planted: an APK without libLiteRt.so passed"; return 1; fi
-        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-litert-gpu.apk" lib/arm64-v8a/libLiteRtClGlAccelerator.so
+        plant_zip drop "$out/ggtts-sample-debug.apk" "$p/no-litert-gpu.apk" lib/arm64-v8a/libLiteRtClGlAccelerator.so
         if check_apk "$p/no-litert-gpu.apk" 2>/dev/null; then
             say "planted: an APK without libLiteRtClGlAccelerator.so passed"
             return 1
         fi
     fi
-    plant_zip add "$out/ggtts-demo-debug.apk" "$p/with-model.apk" assets/model.gguf
+    plant_zip add "$out/ggtts-sample-debug.apk" "$p/with-model.apk" assets/model.gguf
     if check_apk "$p/with-model.apk" 2>/dev/null; then say "planted: an APK carrying a .gguf passed"; return 1; fi
-    plant_zip add "$out/ggtts-demo-debug.apk" "$p/with-renamed-model.apk" assets/voice.dat
+    plant_zip add "$out/ggtts-sample-debug.apk" "$p/with-renamed-model.apk" assets/voice.dat
     if check_apk "$p/with-renamed-model.apk" 2>/dev/null; then
         say "planted: an APK carrying a GGUF under another name passed"
         return 1
@@ -544,7 +540,7 @@ app() { # OUT_DIR
     # A valid arm64 JNI library with an older entry point but no evidence entry point.
     echo 'void Java_ggtts_Native_loadWithModels(void) {}' > "$p/no-evidence.c"
     "$(llvm_bin clang)" --target="$target$api" -shared -nostdlib -o "$p/no-evidence.so" "$p/no-evidence.c"
-    plant_zip replace "$out/ggtts-demo-debug.apk" "$p/no-evidence.apk" \
+    plant_zip replace "$out/ggtts-sample-debug.apk" "$p/no-evidence.apk" \
         lib/arm64-v8a/libggtts_ffi.so "$p/no-evidence.so"
     if check_apk "$p/no-evidence.apk" 2>"$p/no-evidence.err"; then
         say "planted: an APK without the JNI evidence export passed"
@@ -569,7 +565,7 @@ app() { # OUT_DIR
         if check_variants "$p/variants" 2>/dev/null; then say "planted: an armv8.6 variant without smmla passed"; return 1; fi
         rm "$p/variants/libggml-cpu-android_armv8.6_1.so"
         if check_variants "$p/variants" 2>/dev/null; then say "planted: a set without armv8.6 passed"; return 1; fi
-        plant_zip drop "$out/ggtts-demo-debug.apk" "$p/no-variant.apk" lib/arm64-v8a/libggml-cpu-android_armv8.6_1.so
+        plant_zip drop "$out/ggtts-sample-debug.apk" "$p/no-variant.apk" lib/arm64-v8a/libggml-cpu-android_armv8.6_1.so
         if check_apk "$p/no-variant.apk" 2>/dev/null; then say "planted: an APK without a CPU variant passed"; return 1; fi
         say "planted: a variant without its instructions, a set missing a variant and an APK missing one are refused"
     fi
@@ -577,8 +573,15 @@ app() { # OUT_DIR
         "under another name, a manifest asking for INTERNET and a 4 KB-aligned library are all refused (a comment" \
         "naming INTERNET is not)"
     if litert_built; then say "planted: an APK without libLiteRt.so, and one without libLiteRtClGlAccelerator.so, are refused"; fi
-    sample "$out" "$gradle" "$p"
-    say "built $out/ggtts.aar, $out/ggtts-demo-debug.apk and $out/ggtts-sample-debug.apk"
+    say "built $out/ggtts.aar and $out/ggtts-sample-debug.apk"
+}
+
+# The sample's merged manifest: its own and its dependencies', as packed.
+sample_manifest() {
+    local merged
+    merged=$(find "$root/android/sample/build/intermediates" -path '*merged_manifest*debug*' -name AndroidManifest.xml | head -1)
+    [ -n "$merged" ] || { say "no merged manifest under android/sample/build/intermediates"; return 1; }
+    echo "$merged"
 }
 
 # The sample app (android/sample), a Gradle project of its own, built against the AAR just made: the file a release
@@ -589,8 +592,7 @@ sample() { # OUT_DIR GRADLE PLANTED_DIR
     "$2" --no-daemon --console=plain -p "$dir" -Pggtts.aar="$aar" assembleDebug
     cp "$dir/build/outputs/apk/debug/ggtts-sample-debug.apk" "$1/ggtts-sample-debug.apk"
     check_apk "$1/ggtts-sample-debug.apk"
-    merged=$(find "$dir/build/intermediates" -path '*merged_manifest*debug*' -name AndroidManifest.xml | head -1)
-    [ -n "$merged" ] || { say "no merged manifest under android/sample/build/intermediates"; return 1; }
+    merged=$(sample_manifest)
     check_permissions "$merged"
     # Planted: the sample must not build without the AAR, or with one that lost its library ($3/no-lib.aar, from app).
     if "$2" --no-daemon --console=plain -p "$dir" -Pggtts.aar="$3/absent.aar" assembleDebug > "$3/sample.log" 2>&1; then

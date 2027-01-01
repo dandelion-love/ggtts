@@ -14,7 +14,7 @@ interface KeyValue {
 }
 
 /**
- * The request each engine last spoke with in the demo; the system engine uses the same. Stored as its options
+ * The request each engine last spoke with in the app; the system engine uses the same. Stored as its options
  * document, so whatever the request carries (an instruction, steering, a stream mode) is saved with it. A voice saved
  * before the document, as the old positional list (model, codec, voice, speaker, threads on five lines), still loads as
  * the same request.
@@ -252,12 +252,12 @@ class SynthesisSession(
     private val binding: TtsBinding,
     private val voices: VoiceStore,
     log: (String) -> Unit = {},
-    /** Where engines are loaded and held; the app passes the one it shares with the demo's screen. */
+    /** Where engines are loaded and held; an app that reads through the same cache passes it. */
     private val cache: EngineCache = EngineCache(binding, log),
     /**
      * The host app's own reads and the system engine take turns through this, when the app reads on an engine of
      * its own (the Flutter app's Dart engine): a system read is refused with ERROR_SERVICE while an app read runs.
-     * Null when the app reads through [cache] itself, as the demo does.
+     * Null when the app reads through [cache] itself.
      */
     private val gate: ReadGate? = null,
 ) {

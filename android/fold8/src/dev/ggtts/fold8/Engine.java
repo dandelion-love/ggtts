@@ -96,12 +96,17 @@ final class Engine implements AutoCloseable {
                 + CAST[i]
                 + "設計固定聲線。"
                 + NOTES[i]
-                + "只描述音色、音高同共鳴，唔好寫人名、對白、情緒或指令。只輸出二至二十四個繁體中文字。";
+                + "只揀最適合角色嘅音色、音高同共鳴各一項。音色可選沉穩、明亮、柔和、沙啞、清脆、渾厚。音高可選偏低、適中、偏高。共鳴可選溫暖、通透、飽滿、輕盈。";
     }
 
     String profile(int i) throws JSONException {
         if (decision || handle == 0) throw new IllegalStateException();
-        String grammar = "root ::= [一-鿿][一-鿿，、。]{1,23}\n";
+        // Complete phrases prevent a length cap from cutting a free-form sentence in half.
+        String grammar =
+                "root ::= tone \"，音高\" pitch \"，共鳴\" resonance \"。\"\n"
+                        + "tone ::= \"沉穩\" | \"明亮\" | \"柔和\" | \"沙啞\" | \"清脆\" | \"渾厚\"\n"
+                        + "pitch ::= \"偏低\" | \"適中\" | \"偏高\"\n"
+                        + "resonance ::= \"溫暖\" | \"通透\" | \"飽滿\" | \"輕盈\"\n";
         JSONObject reply =
                 new JSONObject(
                         new String(

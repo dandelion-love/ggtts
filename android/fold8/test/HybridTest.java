@@ -23,6 +23,24 @@ public class HybridTest {
         if (args.length == 0) return;
         ModelFile[] models =
                 ModelFile.load(new FileInputStream("assets/models.json"), new File(args[0]));
+        if (args.length == 2 && args[1].equals("cast")) {
+            for (ModelFile file : models) {
+                if (!file.name.startsWith("LFM3")) continue;
+                try (FileInputStream in = new FileInputStream(file.target)) {
+                    file.verify(in, null, n -> {});
+                }
+                Engine.signal(false);
+                try (Engine engine = new Engine(file, 2)) {
+                    for (int i = 0; i < Engine.CAST.length; i++) {
+                        String profile = engine.profile(i);
+                        assert profile.matches("..，音高..，共鳴..。");
+                    }
+                }
+                System.out.println("Three bounded profiles passed");
+                return;
+            }
+            throw new IllegalStateException("Missing LFM3 pin");
+        }
         try (FileInputStream in = new FileInputStream(models[0].target)) {
             models[0].verify(in, null, n -> {});
         }

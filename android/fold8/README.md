@@ -86,7 +86,7 @@ unset LAB_PASS
 
 Optional overrides include ECJ for the Eclipse compiler jar, ANDROID_JAR, BUILD_TOOLS and JOBS. The APK contains source digests, the local revision and the runtime revision. Outputs include build/ggtts-fold-lab.apk, its SHA-256 and the manifest dump. The APK uses the MIT-licensed llama.cpp and nlohmann/json. Their licences are included in assets.
 
-For host tests set JSON_JAR to the org.json 20240303 jar. For real inference also set JNI_INCLUDE to the JDK include directory, MODEL_DIR to a directory containing the pinned files under the exact filenames, and LLAMA_DIR as above. The host harness uses two threads. It runs the same JNI adapter with the host CPU build. It cannot verify the phone ABI, performance, lifecycle or permissions.
+For host tests set JSON_JAR to the org.json 20240303 jar. For real inference also set JNI_INCLUDE to the JDK include directory, MODEL_DIR to a directory containing the pinned files under the exact filenames, and LLAMA_DIR as above. The hybrid harness uses four threads. Run `./test-inference.sh cast` for a two-thread LFM3 check of the constrained tone, pitch and resonance phrases. It runs the same JNI adapter with the host CPU build. It cannot verify the phone ABI, performance, lifecycle or permissions.
 
 ```sh
 ./test.sh

@@ -1471,6 +1471,26 @@ jobs:
           # The page's rows, and folding its controls (#1388, #1514).
           flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart test/chapter_picker_test.dart test/chapter_audio_test.dart
 
+  flutter-widgetbook:
+    name: Widgetbook stories (browser, pictures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: The app the stories use
+        working-directory: apps/flutter
+        run: |
+          flutter precache --universal --web
+          flutter pub get
+          flutter gen-l10n
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook
         run: |

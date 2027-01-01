@@ -2239,6 +2239,9 @@ class _ReadPageState extends State<ReadPage>
   bool _missingSharedModel = false;
   bool _sharedFolderChosen = false;
 
+  /// From a first launch without any model until one has loaded.
+  bool _settingUp = false;
+
   /// No model folder has been chosen yet, and the model has to be downloaded.
   bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
   SharedModelUnavailable? _unavailableSharedModel;
@@ -2323,14 +2326,34 @@ class _ReadPageState extends State<ReadPage>
               folder: () async => Directory(
                 '${(await getTemporaryDirectory()).path}/app-update',
               ),
-              mayInterrupt: () =>
-                  mounted &&
-                  _settingsOpening &&
-                  !_busy &&
-                  !_benchmarking &&
-                  !_replayActive &&
-                  _completedPlayer.currentState?.playing != true &&
-                  appOnScreen(WidgetsBinding.instance.lifecycleState),
+              mayInterrupt: () {
+                final state = WidgetsBinding.instance.lifecycleState;
+                final held = !mounted || !_settingsOpening
+                    ? 'settings_closed'
+                    : _busy
+                    ? 'busy'
+                    : _benchmarking
+                    ? 'benchmark'
+                    : _replayActive
+                    ? 'replay'
+                    : _completedPlayer.currentState?.playing == true
+                    ? 'playing'
+                    : !appOnScreen(state)
+                    ? 'off_screen_${state?.name}'
+                    : null;
+                if (held != null) logUpdateHeld(held);
+                return held == null;
+              },
+              notice: ModelDownloadNotice.appUpdate,
+              words: (update) {
+                final strings = appStrings(context);
+                return (
+                  title: strings.appUpdateVersion('${update.version}'),
+                  channel: strings.appUpdateChannel,
+                  ready: strings.appUpdateReadyNotice,
+                  failed: strings.appUpdateFailedNotice,
+                );
+              },
             )
           : null);
 
@@ -2397,6 +2420,7 @@ class _ReadPageState extends State<ReadPage>
   /// Speak, Render and the language fit one line of a 360 dp phone with this.
   static const _playPadding = EdgeInsetsDirectional.fromSTEB(12, 0, 16, 0);
   final _errorCard = GlobalKey();
+  final _sharedOffer = GlobalKey(), _textInput = GlobalKey();
 
   ReadLanguage get _language => readLanguageOf(
     schema: _schema,
@@ -2457,6 +2481,12 @@ class _ReadPageState extends State<ReadPage>
       if (at != null) Scrollable.ensureVisible(at, alignmentPolicy: policy);
     }
   }
+
+  /// The same, once the next frame has laid [key] out.
+  void _bringIntoViewNext(GlobalKey key) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _bringIntoView(key);
+      });
 
   /// The language refusal on screen: another error since then replaces it.
   LanguageStop? get _shownLanguageRefusal =>
@@ -4072,7 +4102,11 @@ class _ReadPageState extends State<ReadPage>
     _sharedPolling = true;
     try {
       final text = await _sharedInbox!.take();
-      if (mounted && text != null) setState(() => _sharedPending = text);
+      if (mounted && text != null) {
+        setState(() => _sharedPending = text);
+        // Its buttons are off while the reader is busy: leave the page alone.
+        if (!_busy) _bringIntoViewNext(_sharedOffer);
+      }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');
     } finally {
@@ -4097,6 +4131,7 @@ class _ReadPageState extends State<ReadPage>
       }
       _sharedPending = null;
     });
+    if (use) _bringIntoViewNext(_textInput);
     _pollSharedText();
   }
 
@@ -5140,6 +5175,7 @@ class _ReadPageState extends State<ReadPage>
       final runtime = loaded is Map ? loaded['codec_runtime'] : null;
       setState(() {
         _caps = caps;
+        _settingUp = false;
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
@@ -5263,6 +5299,7 @@ class _ReadPageState extends State<ReadPage>
             _olderHere = older;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
+            if (_firstSharedDownload) _settingUp = true;
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -6438,7 +6475,11 @@ class _ReadPageState extends State<ReadPage>
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(appStrings(context).readerTextCleared),
+          content: Text(
+            book == null
+                ? appStrings(context).readerTextCleared
+                : appStrings(context).readerBookClosed,
+          ),
           action: SnackBarAction(
             label: appStrings(context).readerUndo,
             onPressed: () {
@@ -8417,13 +8458,51 @@ class _ReadPageState extends State<ReadPage>
     );
   }
 
+  bool get _exportOffered =>
+      widget.offlineExportEnabledOverride ??
+      (Platform.isWindows || Platform.isAndroid);
+
   Future<void> _launchBenchmark() async {
     if (_busy || _benchmarking) return;
     final repetitions = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(appStrings(context).readerBenchmarkModel),
-        content: Text(appStrings(context).readerBenchmarkDescription),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(appStrings(context).readerBenchmarkDescription),
+              const SizedBox(height: 8),
+              for (final (runs, title, help) in [
+                (
+                  3,
+                  appStrings(context).readerThreeRuns,
+                  appStrings(context).readerThreeRunsHelp,
+                ),
+                (
+                  10,
+                  appStrings(context).readerTenRuns,
+                  appStrings(context).readerTenRunsHelp,
+                ),
+                (
+                  -2,
+                  appStrings(context).readerLiveProfile,
+                  appStrings(context).readerLiveProfileHelp,
+                ),
+              ])
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  enabled: _caps != null,
+                  title: Text(title),
+                  subtitle: Text(help),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(context, runs),
+                ),
+            ],
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, -1),
@@ -8432,18 +8511,6 @@ class _ReadPageState extends State<ReadPage>
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(appStrings(context).readerCancel),
-          ),
-          FilledButton(
-            onPressed: _caps == null ? null : () => Navigator.pop(context, -2),
-            child: Text(appStrings(context).readerLiveProfile),
-          ),
-          FilledButton(
-            onPressed: _caps == null ? null : () => Navigator.pop(context, 3),
-            child: Text(appStrings(context).readerThreeRuns),
-          ),
-          FilledButton(
-            onPressed: _caps == null ? null : () => Navigator.pop(context, 10),
-            child: Text(appStrings(context).readerTenRuns),
           ),
         ],
       ),
@@ -8940,8 +9007,15 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           if (_completedRead?.token == token) _completedRead = null;
           _pendingToken = null;
-          _status = 'Read discarded.';
+          _status = 'Model ready.';
         });
+        // Nothing of the read is left to show.
+        _queue.completed();
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(appStrings(context).readerReadDiscarded)),
+          );
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -9369,6 +9443,7 @@ class _ReadPageState extends State<ReadPage>
           ),
       ],
     );
+    final settingUp = _settingUp && _caps == null;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -9403,6 +9478,22 @@ class _ReadPageState extends State<ReadPage>
                   tooltip: strings.readerMore,
                   onSelected: (open) => open(),
                   itemBuilder: (_) => [
+                    if (_exportOffered && _importedBook == null)
+                      PopupMenuItem(
+                        key: const Key('export_book'),
+                        enabled: !_busy && _caps?['cancellable'] == true,
+                        value: _exportOfflineBook,
+                        child: Text(strings.readerExportAudiobook),
+                      ),
+                    CheckedPopupMenuItem(
+                      key: const Key('playback_diagnostics'),
+                      enabled: !_busy,
+                      checked: _playbackDiagnostics,
+                      value: () => setState(
+                        () => _playbackDiagnostics = !_playbackDiagnostics,
+                      ),
+                      child: Text(strings.readerDiagnostics),
+                    ),
                     PopupMenuItem(
                       enabled: !_busy && !_benchmarking,
                       value: () => unawaited(_launchBenchmark()),
@@ -9656,7 +9747,8 @@ class _ReadPageState extends State<ReadPage>
                                               ),
                                             if (_pendingToken != null &&
                                                 !_replayActive) ...[
-                                              FilledButton(
+                                              // Play leads, in the player below.
+                                              FilledButton.tonal(
                                                 onPressed: _busy
                                                     ? null
                                                     : _saveRead,
@@ -9674,17 +9766,17 @@ class _ReadPageState extends State<ReadPage>
                                               ),
                                             ],
                                             if (_error == null &&
+                                                !_firstSharedDownload &&
                                                 (_status != 'Model ready.' ||
                                                     _queue.visible)) ...[
-                                              Icon(
-                                                _busy
-                                                    ? Icons.graphic_eq
-                                                    : Icons.multitrack_audio,
-                                                size: 20,
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .primary,
-                                              ),
+                                              if (_busy)
+                                                Icon(
+                                                  Icons.graphic_eq,
+                                                  size: 20,
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .primary,
+                                                ),
                                               Semantics(
                                                 key: const Key('status'),
                                                 container: true,
@@ -9737,6 +9829,13 @@ class _ReadPageState extends State<ReadPage>
                                                   ),
                                               ],
                                               if (_queue.visible &&
+                                                  (_showEngineDetails ||
+                                                      const {
+                                                        QueueDisplayState.empty,
+                                                        QueueDisplayState.error,
+                                                      }.contains(
+                                                        _queue.display.state,
+                                                      )) &&
                                                   !_replayed &&
                                                   !_silentRead)
                                                 SoftwareQueueStatus(
@@ -9842,26 +9941,30 @@ class _ReadPageState extends State<ReadPage>
                                             !_gate.stopRequested &&
                                             _deliveryTimings.length <
                                                 maxDeliveries) ...[
-                                          const SizedBox(height: 10),
-                                          AnimatedBuilder(
-                                            animation: _readTick,
-                                            builder: (context, _) => Text(
-                                              readProgress(
-                                                _deliveryTimings.length,
-                                                _plannedPieces,
-                                                _paused
-                                                    ? null
-                                                    : _generationEndMs,
-                                                _planStreamStartUs == null
-                                                    ? null
-                                                    : (Timeline.now -
-                                                              _planStreamStartUs!) ~/
-                                                          1000,
-                                                strings: strings,
+                                          // Before the first piece the status
+                                          // above says that it starts.
+                                          if (_deliveryTimings.isNotEmpty)
+                                            const SizedBox(height: 10),
+                                          if (_deliveryTimings.isNotEmpty)
+                                            AnimatedBuilder(
+                                              animation: _readTick,
+                                              builder: (context, _) => Text(
+                                                readProgress(
+                                                  _deliveryTimings.length,
+                                                  _plannedPieces,
+                                                  _paused
+                                                      ? null
+                                                      : _generationEndMs,
+                                                  _planStreamStartUs == null
+                                                      ? null
+                                                      : (Timeline.now -
+                                                                _planStreamStartUs!) ~/
+                                                            1000,
+                                                  strings: strings,
+                                                ),
+                                                key: const Key('read_progress'),
                                               ),
-                                              key: const Key('read_progress'),
                                             ),
-                                          ),
                                         ] else if (_busy &&
                                             !_paused &&
                                             !_replayed) ...[
@@ -10116,6 +10219,37 @@ class _ReadPageState extends State<ReadPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            // Waiting for a choice, so it comes first.
+                            if (_sharedPending != null) ...[
+                              KeyedSubtree(
+                                key: _sharedOffer,
+                                child: Text(
+                                  strings.readerSharedPreview(
+                                    '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
+                                  ),
+                                  key: const Key('shared_text_preview'),
+                                ),
+                              ),
+                              Wrap(
+                                children: [
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _finishSharedText(use: true),
+                                    child: Text(strings.readerUseSharedText),
+                                  ),
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _finishSharedText(use: false),
+                                    child: Text(
+                                      strings.readerDiscardSharedText,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 16),
+                            ],
                             Card.filled(
                               key: const Key('model_panel'),
                               margin: EdgeInsets.zero,
@@ -10129,27 +10263,33 @@ class _ReadPageState extends State<ReadPage>
                                     if (modelCollapsed)
                                       modelLine
                                     else ...[
-                                      ModelControls(
-                                        summary: modelSummary,
-                                        voice: voiceControl,
-                                        language: language.selectable
-                                            ? ReaderLanguagePicker(
-                                                key: _languageControl,
-                                                language: language,
-                                                enabled:
-                                                    _languageKnown &&
-                                                    !_busy &&
-                                                    !_benchmarking,
-                                                onChoose: _chooseLanguage,
-                                              )
-                                            : null,
-                                      ),
+                                      // Before the first model there is nothing
+                                      // to set: only the download matters.
+                                      if (settingUp)
+                                        modelSummary
+                                      else
+                                        ModelControls(
+                                          summary: modelSummary,
+                                          voice: voiceControl,
+                                          language: language.selectable
+                                              ? ReaderLanguagePicker(
+                                                  key: _languageControl,
+                                                  language: language,
+                                                  enabled:
+                                                      _languageKnown &&
+                                                      !_busy &&
+                                                      !_benchmarking,
+                                                  onChoose: _chooseLanguage,
+                                                )
+                                              : null,
+                                        ),
                                       if (_caps != null && _seedAvailable)
                                         _seedRow(context),
                                       if (_caps != null)
                                         _descriptionRow(context),
-                                      if (_deviceProfile != null ||
-                                          _caps != null)
+                                      if (!settingUp &&
+                                          (_deviceProfile != null ||
+                                              _caps != null))
                                         Wrap(
                                           key: const Key('device_profile'),
                                           spacing: 12,
@@ -10411,32 +10551,6 @@ class _ReadPageState extends State<ReadPage>
                               ),
                             ),
                             const SizedBox(height: 16),
-                            if (_sharedPending != null) ...[
-                              Text(
-                                strings.readerSharedPreview(
-                                  '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
-                                ),
-                                key: const Key('shared_text_preview'),
-                              ),
-                              Wrap(
-                                children: [
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _finishSharedText(use: true),
-                                    child: Text(strings.readerUseSharedText),
-                                  ),
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _finishSharedText(use: false),
-                                    child: Text(
-                                      strings.readerDiscardSharedText,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
                             DecoratedBox(
                               key: const Key('book_block'),
                               decoration: BoxDecoration(
@@ -10523,9 +10637,8 @@ class _ReadPageState extends State<ReadPage>
                                         );
                                       },
                                     ),
-                                    if (widget.offlineExportEnabledOverride ??
-                                        (Platform.isWindows ||
-                                            Platform.isAndroid))
+                                    // Without an open book it is in the menu.
+                                    if (_exportOffered && _importedBook != null)
                                       OutlinedButton.icon(
                                         key: const Key('export_book'),
                                         onPressed:
@@ -10733,35 +10846,42 @@ class _ReadPageState extends State<ReadPage>
                                         height: _playerCollapsed
                                             ? _textBlockHeight(context)
                                             : null,
-                                        child: TextField(
-                                          key: const Key('text'),
-                                          controller: _text,
-                                          // The passage remains reading content when editing is locked.
-                                          style: TextStyle(
-                                            color: colors.onSurface,
-                                          ),
-                                          minLines: _playerCollapsed ? null : 4,
-                                          maxLines: _playerCollapsed
-                                              ? null
-                                              : 12,
-                                          expands: _playerCollapsed,
-                                          textAlignVertical:
-                                              TextAlignVertical.top,
-                                          keyboardType: TextInputType.multiline,
-                                          enabled: !_busy,
-                                          onChanged: (_) => setState(() {
-                                            _importedBook = null;
-                                          }),
-                                          decoration: InputDecoration(
-                                            labelText: strings.readerText,
-                                            labelStyle: TextStyle(
-                                              color: colors.onSurfaceVariant,
+                                        child: KeyedSubtree(
+                                          key: _textInput,
+                                          child: TextField(
+                                            key: const Key('text'),
+                                            controller: _text,
+                                            // The passage remains reading content when editing is locked.
+                                            style: TextStyle(
+                                              color: colors.onSurface,
                                             ),
-                                            filled: true,
-                                            fillColor:
-                                                colors.surfaceContainerHighest,
-                                            alignLabelWithHint: true,
-                                            border: const OutlineInputBorder(),
+                                            minLines: _playerCollapsed
+                                                ? null
+                                                : 4,
+                                            maxLines: _playerCollapsed
+                                                ? null
+                                                : 12,
+                                            expands: _playerCollapsed,
+                                            textAlignVertical:
+                                                TextAlignVertical.top,
+                                            keyboardType:
+                                                TextInputType.multiline,
+                                            enabled: !_busy,
+                                            onChanged: (_) => setState(() {
+                                              _importedBook = null;
+                                            }),
+                                            decoration: InputDecoration(
+                                              labelText: strings.readerText,
+                                              labelStyle: TextStyle(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                              filled: true,
+                                              fillColor: colors
+                                                  .surfaceContainerHighest,
+                                              alignLabelWithHint: true,
+                                              border:
+                                                  const OutlineInputBorder(),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -10786,19 +10906,31 @@ class _ReadPageState extends State<ReadPage>
                                               .bodySmall,
                                         );
                                         final actions = [
-                                          TextButton(
-                                            onPressed: _busy
-                                                ? null
-                                                : _pasteText,
-                                            child: Text(strings.readerPaste),
-                                          ),
-                                          TextButton(
-                                            onPressed:
-                                                _busy || _text.text.isEmpty
-                                                ? null
-                                                : _clearText,
-                                            child: Text(strings.readerClear),
-                                          ),
+                                          if (_importedBook != null)
+                                            TextButton(
+                                              key: const Key('close_book'),
+                                              onPressed: _busy
+                                                  ? null
+                                                  : _clearText,
+                                              child: Text(
+                                                strings.readerCloseBook,
+                                              ),
+                                            )
+                                          else ...[
+                                            TextButton(
+                                              onPressed: _busy
+                                                  ? null
+                                                  : _pasteText,
+                                              child: Text(strings.readerPaste),
+                                            ),
+                                            TextButton(
+                                              onPressed:
+                                                  _busy || _text.text.isEmpty
+                                                  ? null
+                                                  : _clearText,
+                                              child: Text(strings.readerClear),
+                                            ),
+                                          ],
                                         ];
                                         if (constraints.maxWidth /
                                                 MediaQuery.textScalerOf(context)
@@ -10846,19 +10978,6 @@ class _ReadPageState extends State<ReadPage>
                                 title: Text(strings.readerAdvanced),
                                 subtitle: Text(strings.readerSteeringStreaming),
                                 children: [
-                                  SwitchListTile(
-                                    key: const Key('playback_diagnostics'),
-                                    title: Text(strings.readerDiagnostics),
-                                    subtitle: Text(
-                                      strings.readerDiagnosticsHint,
-                                    ),
-                                    value: _playbackDiagnostics,
-                                    onChanged: _busy
-                                        ? null
-                                        : (value) => setState(
-                                            () => _playbackDiagnostics = value,
-                                          ),
-                                  ),
                                   if (_presetsAvailable ||
                                       _steeringPreset != null)
                                     DropdownButtonFormField<String>(

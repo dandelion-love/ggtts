@@ -151,7 +151,8 @@ class CompactPlayerRow extends StatelessWidget {
         onPressed: onBack,
         icon: const Icon(Icons.replay_10),
       ),
-      IconButton(
+      // The one thing to do with a read: it is filled, the rest is not.
+      IconButton.filled(
         key: const Key('player_play'),
         tooltip: playTooltip,
         onPressed: onPlay,

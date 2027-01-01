@@ -165,6 +165,13 @@ class _SettingsPageState extends State<SettingsPage> {
   /// The choice the page opened with.
   String? _openedWith;
 
+  /// Whether a newer app was known when the page opened: it then comes first.
+  /// It does not move while the page is open.
+  late final bool _updateFirst = widget.appUpdates?.update != null;
+
+  /// Whether the stored settings have a value of the advanced section.
+  bool _advancedSet = false;
+
   /// What Save would store, as one value, and what it was on opening.
   Object _choices() => jsonEncode([
     _modelSource,
@@ -614,6 +621,19 @@ class _SettingsPageState extends State<SettingsPage> {
         _adaptiveWait.text = output is Map
             ? output['adaptive_buffer_ms']?.toString() ?? ''
             : '';
+        _advancedSet =
+            _device != null ||
+            _codecRuntime != null ||
+            _scheduler != null ||
+            [
+              _threads,
+              _flowSteps,
+              _flowGuidance,
+              _prebuffer,
+              _adaptiveWait,
+              _cache,
+              _codecLitert,
+            ].any((field) => field.text.trim().isNotEmpty);
         _openedChoices = _choices();
       });
     } catch (_) {
@@ -1151,7 +1171,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           _displayLanguageField(displayLanguage),
                           const SizedBox(height: 24),
                         ],
-                        if (widget.appUpdates case final updates?)
+                        if (widget.appUpdates case final updates?
+                            when _updateFirst)
                           AppUpdateSection(updates: updates),
                         Text(
                           appStrings(context).settingsModels,
@@ -1278,62 +1299,109 @@ class _SettingsPageState extends State<SettingsPage> {
                         ],
                         if (_picking) Text(appStrings(context).settingsPicking),
                         const SizedBox(height: 24),
-                        Text(
-                          appStrings(context).settingsRuntime,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        Text(appStrings(context).settingsRuntimeHelp),
-                        LayoutBuilder(
-                          builder: (context, constraints) =>
-                              constraints.maxWidth >= 560
-                              ? Row(
-                                  children: [
-                                    Expanded(child: _deviceField()),
-                                    const SizedBox(width: 16),
-                                    Expanded(child: _threadsField()),
-                                  ],
-                                )
-                              : Column(
-                                  children: [_deviceField(), _threadsField()],
-                                ),
-                        ),
-                        _codecRuntimeField(),
-                        _schedulerField(),
-                        if (_flowShown) ..._flowFields(),
-                        if (_codecRuntime != 'ggml')
-                          TextField(
-                            key: const Key('codec_litert_path'),
-                            controller: _codecLitert,
-                            onChanged: (_) => setState(() {}),
-                            decoration: InputDecoration(
-                              labelText: appStrings(context).settingsLiteRtPath,
-                              helperMaxLines: 5,
-                              helperText: _codecRuntime == null
-                                  ? appStrings(context).settingsLiteRtOptional
-                                  : appStrings(context).settingsLiteRtRequired,
+                        if (widget.appUpdates case final updates?
+                            when !_updateFirst)
+                          AppUpdateSection(updates: updates),
+                        ExpansionTile(
+                          key: const Key('advanced_settings'),
+                          tilePadding: EdgeInsets.zero,
+                          shape: const Border(),
+                          // A value that is set is never hidden.
+                          initiallyExpanded: _advancedSet,
+                          title: Text(
+                            appStrings(context).settingsRuntime,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          subtitle: Text(
+                            appStrings(context).settingsRuntimeHelp,
+                          ),
+                          children: [
+                            LayoutBuilder(
+                              builder: (context, constraints) =>
+                                  constraints.maxWidth >= 560
+                                  ? Row(
+                                      children: [
+                                        Expanded(child: _deviceField()),
+                                        const SizedBox(width: 16),
+                                        Expanded(child: _threadsField()),
+                                      ],
+                                    )
+                                  : Column(
+                                      children: [
+                                        _deviceField(),
+                                        _threadsField(),
+                                      ],
+                                    ),
                             ),
-                          ),
-                        TextField(
-                          key: const Key('adaptive_buffer_ms'),
-                          controller: _adaptiveWait,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: appStrings(context).settingsAdaptiveWait,
-                            helperMaxLines: 5,
-                            helperText: appStrings(context)
-                                .settingsAdaptiveWaitHelp,
-                          ),
-                        ),
-                        TextField(
-                          key: const Key('playback_prebuffer_ms'),
-                          controller: _prebuffer,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(
-                            labelText: appStrings(context).settingsPrebuffer,
-                            helperMaxLines: 5,
-                            helperText: appStrings(context)
-                                .settingsPrebufferHelp,
-                          ),
+                            _codecRuntimeField(),
+                            _schedulerField(),
+                            if (_flowShown) ..._flowFields(),
+                            if (_codecRuntime != 'ggml')
+                              TextField(
+                                key: const Key('codec_litert_path'),
+                                controller: _codecLitert,
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(
+                                  labelText: appStrings(context)
+                                      .settingsLiteRtPath,
+                                  helperMaxLines: 5,
+                                  helperText: _codecRuntime == null
+                                      ? appStrings(context)
+                                            .settingsLiteRtOptional
+                                      : appStrings(context)
+                                            .settingsLiteRtRequired,
+                                ),
+                              ),
+                            TextField(
+                              key: const Key('adaptive_buffer_ms'),
+                              controller: _adaptiveWait,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: appStrings(context)
+                                    .settingsAdaptiveWait,
+                                helperMaxLines: 5,
+                                helperText: appStrings(context)
+                                    .settingsAdaptiveWaitHelp,
+                              ),
+                            ),
+                            TextField(
+                              key: const Key('playback_prebuffer_ms'),
+                              controller: _prebuffer,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: appStrings(context)
+                                    .settingsPrebuffer,
+                                helperMaxLines: 5,
+                                helperText: appStrings(context)
+                                    .settingsPrebufferHelp,
+                              ),
+                            ),
+                            ExpansionTile(
+                              key: const Key('cache_override'),
+                              tilePadding: EdgeInsets.zero,
+                              initiallyExpanded: _cache.text.trim().isNotEmpty,
+                              title: Text(appStrings(context).settingsCache),
+                              subtitle: Text(
+                                _cache.text.trim().isEmpty
+                                    ? appStrings(context).settingsCacheDefault
+                                    : appStrings(context).settingsCacheCustom,
+                              ),
+                              children: [
+                                if (Platform.isAndroid)
+                                  Text(
+                                    appStrings(context).settingsCacheSharedHelp,
+                                  ),
+                                TextField(
+                                  controller: _cache,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: InputDecoration(
+                                    labelText: appStrings(context)
+                                        .settingsCachePath,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                         ListTile(
                           leading: const Icon(Icons.info_outline),
@@ -1343,29 +1411,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               builder: (_) => LicencePage(models: _models),
                             ),
                           ),
-                        ),
-                        ExpansionTile(
-                          key: const Key('cache_override'),
-                          tilePadding: EdgeInsets.zero,
-                          initiallyExpanded: _cache.text.trim().isNotEmpty,
-                          title: Text(appStrings(context).settingsCache),
-                          subtitle: Text(
-                            _cache.text.trim().isEmpty
-                                ? appStrings(context).settingsCacheDefault
-                                : appStrings(context).settingsCacheCustom,
-                          ),
-                          children: [
-                            if (Platform.isAndroid)
-                              Text(appStrings(context).settingsCacheSharedHelp),
-                            TextField(
-                              controller: _cache,
-                              onChanged: (_) => setState(() {}),
-                              decoration: InputDecoration(
-                                labelText: appStrings(context)
-                                    .settingsCachePath,
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),

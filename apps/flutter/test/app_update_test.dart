@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/app_update.dart';
+import 'package:ggtts_app/model_download_notice.dart';
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -109,6 +110,31 @@ class FakeDevice extends AppUpdateDevice {
     final waiting = answer;
     return waiting == null ? end : await waiting.future;
   }
+}
+
+/// What the notification was told, in order.
+class FakeNotice extends ModelDownloadNotice {
+  final said = <String>[];
+  @override
+  Future<void> start(String title, {String? channel}) async =>
+      said.add('start $title / $channel');
+  @override
+  Future<void> progress(
+    int received,
+    int total, {
+    String? text,
+    String? paused,
+  }) async => said.add('progress $received of $total');
+  @override
+  Future<void> stop() async => said.add('stop');
+  @override
+  Future<void> finished(
+    String title,
+    String text, {
+    bool failed = false,
+  }) async => said.add('finished $title / $text');
+  @override
+  Future<void> clear() async => said.add('clear');
 }
 
 class MemoryStore extends SettingsStore {
@@ -324,6 +350,8 @@ void main() {
   group('the controller', () {
     late FakeSource source;
     late FakeDevice device;
+    late FakeNotice notice;
+    late Directory folder;
     late Map<String, Object?> stored;
     late bool free;
     late DateTime now;
@@ -332,6 +360,8 @@ void main() {
     setUp(() {
       source = FakeSource()..next = newer;
       device = FakeDevice();
+      notice = FakeNotice();
+      folder = Directory('${Directory.systemTemp.path}/ggtts-no-such-update');
       stored = {};
       free = true;
       now = DateTime.utc(2027, 1, 10, 12);
@@ -339,11 +369,17 @@ void main() {
 
     Future<AppUpdateController> started() async {
       final controller = AppUpdateController(
-        folder: () async =>
-            Directory('${Directory.systemTemp.path}/ggtts-no-such-update'),
+        folder: () async => folder,
         mayInterrupt: () => free,
         source: source,
         device: device,
+        notice: notice,
+        words: (update) => (
+          title: 'ggtts ${update.version}',
+          channel: 'App updates',
+          ready: 'Ready to install',
+          failed: 'Did not finish',
+        ),
         now: () => now,
       );
       addTearDown(controller.dispose);
@@ -500,6 +536,108 @@ void main() {
       expect(stored[appUpdateFoundPreference], isNull);
     });
 
+    test(
+      'the download is background work, and says when it is ready',
+      () async {
+        final controller = await started();
+        await controller.check();
+        notice.said.clear();
+        free = false; // the person has left ggtts
+        await controller.download();
+        expect(controller.phase, AppUpdatePhase.ready);
+        expect(device.installs, 0);
+        expect(notice.said, [
+          'start ggtts ${newer.version} / App updates',
+          'progress 2 of 4',
+          'progress 4 of 4',
+          'stop',
+          'finished ggtts ${newer.version} / Ready to install',
+        ]);
+        notice.said.clear();
+        free = true;
+        await controller.install();
+        expect(notice.said, ['clear']);
+        expect(device.installs, 1);
+      },
+    );
+
+    test('a download that fails or is stopped ends its notification', () async {
+      final controller = await started();
+      await controller.check();
+      source.downloadError = const SocketException('gone');
+      await controller.download();
+      expect(notice.said.last, 'stop');
+      // Away from Settings, the person is told.
+      free = false;
+      await controller.download();
+      expect(
+        notice.said.last,
+        'finished ggtts ${newer.version} / Did not finish',
+      );
+      notice.said.clear();
+      source
+        ..downloadError = null
+        ..gate = Completer();
+      final running = controller.download();
+      await pumpEventQueue();
+      controller.cancelDownload();
+      await running;
+      expect(controller.phase, AppUpdatePhase.available);
+      expect(notice.said.last, 'stop');
+      expect(notice.said.where((line) => line.startsWith('finished')), isEmpty);
+    });
+
+    test(
+      'a finished download outlives the app, a partial one does not',
+      () async {
+        folder = Directory.systemTemp.createTempSync('ggtts-update-');
+        addTearDown(() {
+          if (folder.existsSync()) folder.deleteSync(recursive: true);
+        });
+        final apk = File('${folder.path}/ggtts-update.apk')
+          ..writeAsBytesSync([1, 2, 3, 4]);
+        stored = {appUpdateFoundPreference: newer.toJson()};
+        final whole = await started();
+        expect(whole.phase, AppUpdatePhase.ready);
+        expect(apk.existsSync(), isTrue);
+        await whole.install();
+        expect(device.copies, 1);
+        expect(source.downloads, 0);
+
+        // A newer release replaces it; the same one, or no answer, does not.
+        await whole.check();
+        expect(whole.phase, AppUpdatePhase.ready);
+        source.next = null;
+        await whole.check();
+        expect(whole.phase, AppUpdatePhase.ready);
+        expect(whole.problem, AppUpdateProblem.check);
+        expect(apk.existsSync(), isTrue);
+        source.next = update(
+          [5],
+          Uri.parse('https://github.com/x'),
+          tag: 'v1.1.7',
+        );
+        await whole.check();
+        expect(whole.phase, AppUpdatePhase.available);
+        expect('${whole.update!.version}', '1.1.7');
+        expect(apk.existsSync(), isFalse);
+
+        // What Android refused is not offered for installing after a restart.
+        stored = {appUpdateFoundPreference: newer.toJson()};
+        apk.writeAsBytesSync([1, 2, 3, 4]);
+        final refused = await started();
+        device.end = AppInstallEnd.conflict;
+        await refused.install();
+        expect(refused.phase, AppUpdatePhase.available);
+        expect(apk.existsSync(), isFalse);
+
+        apk.writeAsBytesSync([1, 2, 3]);
+        final partial = await started();
+        expect(partial.phase, AppUpdatePhase.available);
+        expect(apk.existsSync(), isFalse);
+      },
+    );
+
     test('a second press while downloading does nothing', () async {
       source.gate = Completer();
       final controller = await started();
@@ -595,10 +733,14 @@ void main() {
       expect(find.text('Build 100100599'), findsOneWidget);
       final daily = find.byKey(const Key('app_update_automatic'));
       expect(tester.widget<SwitchListTile>(daily).value, isFalse);
+      await tester.ensureVisible(find.byKey(const Key('app_update_check')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('app_update_check')));
       await tester.pumpAndSettle();
       expect(find.textContaining('ggtts 1.1.6 is available'), findsOneWidget);
       expect(find.byKey(const Key('app_update_check')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('app_update_download')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('app_update_download')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('app_update_install')), findsOneWidget);
@@ -606,6 +748,8 @@ void main() {
       device.answer!.complete(AppInstallEnd.conflict);
       await tester.pumpAndSettle();
       expect(find.textContaining('Android refused'), findsOneWidget);
+      await tester.ensureVisible(daily);
+      await tester.pump();
       await tester.tap(daily);
       await tester.pumpAndSettle();
       expect(stored[appUpdateAutomaticPreference], isTrue);

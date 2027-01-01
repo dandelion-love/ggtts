@@ -424,17 +424,14 @@ void main() {
         }
 
         worker!.send('loaded');
-        for (final (event, count) in [
-          ('missingClock', 8),
-          ('futureClock', 9),
-        ]) {
+        // A plan alone says nothing yet, and never an estimate without a clock.
+        for (final event in ['missingClock', 'futureClock']) {
           worker!.send(event);
-          final progress = find.textContaining('Piece 0 of $count');
-          for (var i = 0; i < 100 && progress.evaluate().isEmpty; i++) {
+          for (var i = 0; i < 10; i++) {
             await tick();
+            expect(find.byKey(const Key('read_progress')), findsNothing);
+            expect(find.textContaining('left to generate'), findsNothing);
           }
-          expect(progress, findsOneWidget);
-          expect(find.textContaining('left to generate'), findsNothing);
         }
         worker!.send('plan');
         worker!.send('audio');
@@ -1014,8 +1011,12 @@ void main() {
           await tick();
         }
         expect(find.text('Previous benchmark reports'), findsOneWidget);
-        expect(find.byType(ListTile), findsNWidgets(2));
-        await tester.tap(find.byType(ListTile).last);
+        final report = find.descendant(
+          of: find.widgetWithText(AlertDialog, 'Previous benchmark reports'),
+          matching: find.byType(ListTile),
+        );
+        expect(report, findsOneWidget);
+        await tester.tap(report);
         await tester.pumpAndSettle();
         expect(
           find.text('Benchmark ${actualProducedAudio.id}'),

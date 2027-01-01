@@ -2513,6 +2513,9 @@ class _ReadPageState extends State<ReadPage>
           onCancel: () => setState(() => _error = null),
         );
 
+  @visibleForTesting
+  void foldControls() => _setPlayerCollapsed(true);
+
   void _setPlayerCollapsed(bool collapsed) {
     // Expanding removes the row, and with it the slider a finger may hold.
     if (!collapsed) _liveSeek?.cancelDrag();
@@ -3296,6 +3299,86 @@ class _ReadPageState extends State<ReadPage>
     // padding, and never less than a few lines of text.
     final page = _pageHeight ?? size.height * .62 + 80;
     return max(160.0, page - 48 - 32);
+  }
+
+  /// The most a typed text takes while the controls are folded: what the page
+  /// shows together with the card's title and the character count (#1514).
+  /// A shorter text takes only the lines it has.
+  double get _typedTextRoom => max(160.0, (_pageHeight ?? 400) - 176);
+
+  /// Speak, Render and the reading language: equal halves and a button of the
+  /// same height beside them, or wrapped where the words need more room.
+  Widget _readButtons(AppLocalizations strings, ReadLanguage language) {
+    final colors = Theme.of(context).colorScheme;
+    final ready =
+        !_busy && !_savingStreamChoice && _caps != null && _countedReadable;
+    const size = Size(64, 48);
+    final speak = Tooltip(
+      message: strings.readerSpeakHint,
+      child: FilledButton.icon(
+        // With a finished read, Play leads.
+        style: _pendingToken == null
+            ? FilledButton.styleFrom(padding: _playPadding, minimumSize: size)
+            : FilledButton.styleFrom(
+                padding: _playPadding,
+                minimumSize: size,
+                backgroundColor: colors.secondaryContainer,
+                foregroundColor: colors.onSecondaryContainer,
+              ),
+        onPressed: ready ? _speak : null,
+        icon: const Icon(Icons.volume_up_outlined),
+        label: Text(strings.readerSpeak),
+      ),
+    );
+    final render = Tooltip(
+      message: strings.readerRenderHint,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          padding: _playPadding,
+          minimumSize: size,
+        ),
+        onPressed: ready ? () => _speak(silent: true) : null,
+        icon: const Icon(Icons.multitrack_audio),
+        label: Text(strings.readerRender),
+      ),
+    );
+    // The whole control is in the voice panel, which is folded as a rule.
+    final code = language.selectable && language.shown != null
+        ? ReaderLanguageCode(
+            language: language,
+            enabled: _languageKnown && !_busy && !_benchmarking,
+            onChoose: _chooseLanguage,
+          )
+        : null;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Two labels and the code fit one row from 300 dp, in larger text from
+        // as much more.
+        if (constraints.maxWidth / MediaQuery.textScalerOf(context).scale(1) <
+            300) {
+          return Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [speak, render, ?code],
+          );
+        }
+        return Align(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Row(
+              children: [
+                Expanded(child: speak),
+                const SizedBox(width: 12),
+                Expanded(child: render),
+                if (code != null) ...[const SizedBox(width: 12), code],
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   /// The reader page's height at its last layout, for [_textBlockHeight].
@@ -9376,7 +9459,7 @@ class _ReadPageState extends State<ReadPage>
           key: const Key('model_expand'),
           tooltip: strings.readerShowModel,
           onPressed: () => setState(() => _modelExpanded = true),
-          icon: const Icon(Icons.expand_more),
+          icon: const Icon(Icons.record_voice_over_outlined),
         ),
       ],
     );
@@ -9439,11 +9522,27 @@ class _ReadPageState extends State<ReadPage>
             key: const Key('model_collapse'),
             tooltip: strings.readerHideModel,
             onPressed: () => setState(() => _modelExpanded = false),
-            icon: const Icon(Icons.expand_less),
+            icon: const Icon(Icons.close),
           ),
       ],
     );
     final settingUp = _settingUp && _caps == null;
+    // One arrow folds the controls, on the right like the one that unfolds
+    // them: in the finished read's player, or beside what is running. With
+    // neither, the controls are one row and there is nothing to fold.
+    final fold = IconButton(
+      key: const Key('player_collapse'),
+      tooltip: strings.playerCollapse,
+      onPressed: () => _setPlayerCollapsed(true),
+      icon: const Icon(Icons.expand_more),
+    );
+    final foldHere =
+        _busy ||
+        _benchmarking ||
+        _preparing ||
+        _replayActive ||
+        _offlineExport != null;
+    final player = _completedRead != null && !_busy && !_benchmarking;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -9558,101 +9657,8 @@ class _ReadPageState extends State<ReadPage>
                                       const SizedBox(height: 16),
                                       AnimatedBuilder(
                                         animation: _queue,
-                                        builder: (context, _) => Wrap(
-                                          key: const Key('activity_controls'),
-                                          spacing: 8,
-                                          runSpacing: 8,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          children: [
-                                            IconButton(
-                                              key: const Key('player_collapse'),
-                                              tooltip: strings.playerCollapse,
-                                              onPressed: () =>
-                                                  _setPlayerCollapsed(true),
-                                              icon: const Icon(
-                                                Icons.expand_more,
-                                              ),
-                                            ),
-                                            if (!_preparing &&
-                                                !_replayActive &&
-                                                !(_busy && _control != null))
-                                              Tooltip(
-                                                message:
-                                                    strings.readerSpeakHint,
-                                                child: FilledButton.icon(
-                                                  style: _pendingToken == null
-                                                      ? FilledButton.styleFrom(
-                                                          padding: _playPadding,
-                                                        )
-                                                      : FilledButton.styleFrom(
-                                                          padding: _playPadding,
-                                                          backgroundColor:
-                                                              Theme.of(context)
-                                                                  .colorScheme
-                                                                  .secondaryContainer,
-                                                          foregroundColor:
-                                                              Theme.of(context)
-                                                                  .colorScheme
-                                                                  .onSecondaryContainer,
-                                                        ),
-                                                  onPressed:
-                                                      !_busy &&
-                                                          !_savingStreamChoice &&
-                                                          _caps != null &&
-                                                          _countedReadable
-                                                      ? _speak
-                                                      : null,
-                                                  icon: const Icon(
-                                                    Icons.volume_up_outlined,
-                                                  ),
-                                                  label: Text(
-                                                    strings.readerSpeak,
-                                                  ),
-                                                ),
-                                              ),
-                                            if (!_preparing &&
-                                                !_replayActive &&
-                                                !(_busy && _control != null))
-                                              Tooltip(
-                                                message:
-                                                    strings.readerRenderHint,
-                                                child: OutlinedButton.icon(
-                                                  style:
-                                                      OutlinedButton.styleFrom(
-                                                        padding: _playPadding,
-                                                      ),
-                                                  onPressed:
-                                                      !_busy &&
-                                                          !_savingStreamChoice &&
-                                                          _caps != null &&
-                                                          _countedReadable
-                                                      ? () =>
-                                                            _speak(silent: true)
-                                                      : null,
-                                                  icon: const Icon(
-                                                    Icons.multitrack_audio,
-                                                  ),
-                                                  label: Text(
-                                                    strings.readerRender,
-                                                  ),
-                                                ),
-                                              ),
-                                            // The whole control is in the voice
-                                            // panel, which is folded as a rule.
-                                            if (language.selectable &&
-                                                language.shown != null &&
-                                                !_preparing &&
-                                                !_replayActive &&
-                                                !(_busy && _control != null))
-                                              ReaderLanguageCode(
-                                                language: language,
-                                                enabled:
-                                                    _languageKnown &&
-                                                    !_busy &&
-                                                    !_benchmarking,
-                                                onChoose: _chooseLanguage,
-                                              ),
+                                        builder: (context, _) {
+                                          final others = <Widget>[
                                             if (_offlineExport != null)
                                               TextButton(
                                                 onPressed:
@@ -9874,10 +9880,8 @@ class _ReadPageState extends State<ReadPage>
                                                     () => _showEngineDetails =
                                                         !_showEngineDetails,
                                                   ),
-                                                  icon: Icon(
-                                                    _showEngineDetails
-                                                        ? Icons.expand_less
-                                                        : Icons.insights,
+                                                  icon: const Icon(
+                                                    Icons.insights,
                                                   ),
                                                   label: Text(
                                                     _showEngineDetails
@@ -9918,8 +9922,44 @@ class _ReadPageState extends State<ReadPage>
                                                           !_busy,
                                                     ),
                                               ),
-                                          ],
-                                        ),
+                                          ];
+                                          return Column(
+                                            key: const Key('activity_controls'),
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              if (!_preparing &&
+                                                  !_replayActive &&
+                                                  !(_busy && _control != null))
+                                                _readButtons(strings, language),
+                                              if (others.isNotEmpty ||
+                                                  foldHere ||
+                                                  _error != null)
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Padding(
+                                                        padding:
+                                                            const EdgeInsets.only(
+                                                              top: 8,
+                                                            ),
+                                                        child: Wrap(
+                                                          spacing: 8,
+                                                          runSpacing: 8,
+                                                          crossAxisAlignment:
+                                                              WrapCrossAlignment
+                                                                  .center,
+                                                          children: others,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    if (foldHere || !player)
+                                                      fold,
+                                                  ],
+                                                ),
+                                            ],
+                                          );
+                                        },
                                       ),
                                       if (_completedRead case final read?)
                                         Offstage(
@@ -9931,6 +9971,7 @@ class _ReadPageState extends State<ReadPage>
                                             path: read.path,
                                             language: read.language,
                                             enabled: !_busy && !_benchmarking,
+                                            trailing: [if (!foldHere) fold],
                                           ),
                                         ),
                                       if (_error == null &&
@@ -10132,12 +10173,8 @@ class _ReadPageState extends State<ReadPage>
                                                             () => _showErrorDetails =
                                                                 !_showErrorDetails,
                                                           ),
-                                                          icon: Icon(
-                                                            _showErrorDetails
-                                                                ? Icons
-                                                                      .expand_less
-                                                                : Icons
-                                                                      .expand_more,
+                                                          icon: const Icon(
+                                                            Icons.info_outline,
                                                           ),
                                                           label: Text(
                                                             _showErrorDetails
@@ -10261,7 +10298,17 @@ class _ReadPageState extends State<ReadPage>
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     if (modelCollapsed)
-                                      modelLine
+                                      // The button is for screen readers and
+                                      // the keyboard; a finger may tap anywhere.
+                                      InkWell(
+                                        excludeFromSemantics: true,
+                                        canRequestFocus: false,
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => setState(
+                                          () => _modelExpanded = true,
+                                        ),
+                                        child: modelLine,
+                                      )
                                     else ...[
                                       // Before the first model there is nothing
                                       // to set: only the download matters.
@@ -10839,13 +10886,13 @@ class _ReadPageState extends State<ReadPage>
                                         child: _chapterView(_importedBook!),
                                       ),
                                     ] else
-                                      SizedBox(
+                                      ConstrainedBox(
                                         key: const Key('text_block'),
-                                        // Collapsed, the field fills the room the
-                                        // play area gave back (#1388).
-                                        height: _playerCollapsed
-                                            ? _textBlockHeight(context)
-                                            : null,
+                                        constraints: BoxConstraints(
+                                          maxHeight: _playerCollapsed
+                                              ? _typedTextRoom
+                                              : double.infinity,
+                                        ),
                                         child: KeyedSubtree(
                                           key: _textInput,
                                           child: TextField(
@@ -10855,13 +10902,10 @@ class _ReadPageState extends State<ReadPage>
                                             style: TextStyle(
                                               color: colors.onSurface,
                                             ),
-                                            minLines: _playerCollapsed
-                                                ? null
-                                                : 4,
+                                            minLines: 4,
                                             maxLines: _playerCollapsed
                                                 ? null
                                                 : 12,
-                                            expands: _playerCollapsed,
                                             textAlignVertical:
                                                 TextAlignVertical.top,
                                             keyboardType:
@@ -10965,6 +11009,7 @@ class _ReadPageState extends State<ReadPage>
                               clipBehavior: Clip.antiAlias,
                               child: ExpansionTile(
                                 key: const Key('advanced_controls'),
+                                showTrailingIcon: false,
                                 leading: const Icon(Icons.tune),
                                 shape: const Border(),
                                 collapsedShape: const Border(),

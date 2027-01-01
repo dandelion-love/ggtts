@@ -128,8 +128,11 @@ class FakeNotice extends ModelDownloadNotice {
   @override
   Future<void> stop() async => said.add('stop');
   @override
-  Future<void> finished(String title, String text) async =>
-      said.add('finished $title / $text');
+  Future<void> finished(
+    String title,
+    String text, {
+    bool failed = false,
+  }) async => said.add('finished $title / $text');
   @override
   Future<void> clear() async => said.add('clear');
 }
@@ -375,6 +378,7 @@ void main() {
           title: 'ggtts ${update.version}',
           channel: 'App updates',
           ready: 'Ready to install',
+          failed: 'Did not finish',
         ),
         now: () => now,
       );
@@ -563,6 +567,14 @@ void main() {
       source.downloadError = const SocketException('gone');
       await controller.download();
       expect(notice.said.last, 'stop');
+      // Away from Settings, the person is told.
+      free = false;
+      await controller.download();
+      expect(
+        notice.said.last,
+        'finished ggtts ${newer.version} / Did not finish',
+      );
+      notice.said.clear();
       source
         ..downloadError = null
         ..gate = Completer();
@@ -591,6 +603,33 @@ void main() {
         await whole.install();
         expect(device.copies, 1);
         expect(source.downloads, 0);
+
+        // A newer release replaces it; the same one, or no answer, does not.
+        await whole.check();
+        expect(whole.phase, AppUpdatePhase.ready);
+        source.next = null;
+        await whole.check();
+        expect(whole.phase, AppUpdatePhase.ready);
+        expect(whole.problem, AppUpdateProblem.check);
+        expect(apk.existsSync(), isTrue);
+        source.next = update(
+          [5],
+          Uri.parse('https://github.com/x'),
+          tag: 'v1.1.7',
+        );
+        await whole.check();
+        expect(whole.phase, AppUpdatePhase.available);
+        expect('${whole.update!.version}', '1.1.7');
+        expect(apk.existsSync(), isFalse);
+
+        // What Android refused is not offered for installing after a restart.
+        stored = {appUpdateFoundPreference: newer.toJson()};
+        apk.writeAsBytesSync([1, 2, 3, 4]);
+        final refused = await started();
+        device.end = AppInstallEnd.conflict;
+        await refused.install();
+        expect(refused.phase, AppUpdatePhase.available);
+        expect(apk.existsSync(), isFalse);
 
         apk.writeAsBytesSync([1, 2, 3]);
         final partial = await started();

@@ -414,8 +414,14 @@ bool appOnScreen(AppLifecycleState? state) =>
 void logUpdateHeld(String by) => debugPrint('ggtts-update held_by=$by');
 
 /// The notification's title while an update downloads, its category in
-/// Android's settings, and its text once the update waits to be installed.
-typedef AppUpdateWords = ({String title, String channel, String ready});
+/// Android's settings, and its text once the update waits to be installed or
+/// the download has failed.
+typedef AppUpdateWords = ({
+  String title,
+  String channel,
+  String ready,
+  String failed,
+});
 
 /// The app's update state, held by the reader so that a download goes on when
 /// Settings closes.
@@ -501,6 +507,8 @@ class AppUpdateController extends ChangeNotifier {
       return;
     }
     if (!_updatable || _disposed) return;
+    // An earlier run's, if the app ended without a word.
+    await notice?.stop();
     await notice?.clear();
     var stored = const <String, Object?>{};
     try {
@@ -547,6 +555,29 @@ class AppUpdateController extends ChangeNotifier {
     return null;
   }
 
+  Future<void> _dropApk() async {
+    final apk = _apk;
+    _apk = null;
+    try {
+      await notice?.clear();
+      if (apk != null && await apk.exists()) await apk.delete();
+    } on FileSystemException {
+      // The next download writes over it.
+    }
+  }
+
+  /// Says in a notification what the person, who is not looking at Settings,
+  /// has to do next.
+  Future<void> _tell(AppUpdate update, {bool failed = false}) async {
+    final words = this.words?.call(update);
+    if (_disposed || words == null) return;
+    await notice?.finished(
+      words.title,
+      failed ? words.failed : words.ready,
+      failed: failed,
+    );
+  }
+
   bool _due(Object? checked) {
     final last = checked is String ? DateTime.tryParse(checked) : null;
     if (last == null) return true;
@@ -576,18 +607,37 @@ class AppUpdateController extends ChangeNotifier {
           AppUpdatePhase.idle,
           AppUpdatePhase.current,
           AppUpdatePhase.available,
+          AppUpdatePhase.ready,
         }.contains(_phase)) {
       return;
     }
+    // A downloaded update stays ready unless there is a newer one.
+    final ready = _phase == AppUpdatePhase.ready ? _update : null;
     _set(AppUpdatePhase.checking);
     try {
       final latest = await _source.latest();
       if (_disposed) return;
+      final same =
+          ready != null &&
+          latest.version.compareTo(ready.version) == 0 &&
+          latest.sha256 == ready.sha256;
       _update = latest.version.compareTo(installed) > 0 ? latest : null;
-      _set(_update == null ? AppUpdatePhase.current : AppUpdatePhase.available);
+      if (ready != null && !same) await _dropApk();
+      if (_disposed) return;
+      _set(
+        same
+            ? AppUpdatePhase.ready
+            : _update == null
+            ? AppUpdatePhase.current
+            : AppUpdatePhase.available,
+      );
     } catch (_) {
       _set(
-        _update == null ? AppUpdatePhase.idle : AppUpdatePhase.available,
+        ready != null
+            ? AppUpdatePhase.ready
+            : _update == null
+            ? AppUpdatePhase.idle
+            : AppUpdatePhase.available,
         quiet ? null : AppUpdateProblem.check,
       );
       return;
@@ -618,9 +668,11 @@ class AppUpdateController extends ChangeNotifier {
     if (_disposed) return;
     final cancellation = _cancellation = AppUpdateCancellation();
     final words = this.words?.call(update);
-    final title = words?.title ?? 'ggtts ${update.version}';
     var percent = 0;
-    await notice?.start(title, channel: words?.channel);
+    await notice?.start(
+      words?.title ?? 'ggtts ${update.version}',
+      channel: words?.channel,
+    );
     try {
       final apk = File('${(await folder()).path}/$_apkName');
       await _source.download(
@@ -658,13 +710,16 @@ class AppUpdateController extends ChangeNotifier {
     } finally {
       _cancellation = null;
       await notice?.stop();
+      if (!_disposed && _problem != null && !mayInterrupt()) {
+        await _tell(update, failed: true);
+      }
     }
     _set(AppUpdatePhase.ready);
     if (_disposed) return;
     if (mayInterrupt()) {
       await install();
-    } else if (words != null) {
-      await notice?.finished(title, words.ready);
+    } else {
+      await _tell(update);
     }
   }
 
@@ -735,12 +790,14 @@ class AppUpdateController extends ChangeNotifier {
         _set(AppUpdatePhase.ready);
       case AppInstallEnd.busy:
         _set(AppUpdatePhase.ready, AppUpdateProblem.busy);
+        if (!mayInterrupt()) await _tell(update);
       case AppInstallEnd.storage:
         _set(AppUpdatePhase.ready, AppUpdateProblem.storage);
       case AppInstallEnd.failed:
         _set(AppUpdatePhase.ready, AppUpdateProblem.install);
       case AppInstallEnd.conflict:
         // The same file would be refused again.
+        await _dropApk();
         _set(AppUpdatePhase.available, AppUpdateProblem.conflict);
       case AppInstallEnd.unverified:
         // The file changed or went after it was verified: fetch it again.

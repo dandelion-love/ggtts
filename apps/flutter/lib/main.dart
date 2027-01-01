@@ -2351,6 +2351,7 @@ class _ReadPageState extends State<ReadPage>
                   title: strings.appUpdateVersion('${update.version}'),
                   channel: strings.appUpdateChannel,
                   ready: strings.appUpdateReadyNotice,
+                  failed: strings.appUpdateFailedNotice,
                 );
               },
             )

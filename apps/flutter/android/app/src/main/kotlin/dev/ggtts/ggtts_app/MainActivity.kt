@@ -61,6 +61,7 @@ class MainActivity : FlutterActivity() {
         sharedModelStorage?.close()
         sharedModelFolderPicker.close()
         closeActive?.invoke()
+        BackgroundWork.stopAll(applicationContext)
         super.onDestroy()
     }
 

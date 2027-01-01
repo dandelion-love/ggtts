@@ -721,6 +721,7 @@
   "appUpdateStop": "停止下載",
   "appUpdateChannel": "應用程式更新",
   "appUpdateReadyNotice": "可以安裝。請開啟 ggtts，然後前往「設定」。",
+  "appUpdateFailedNotice": "下載未能完成。請開啟 ggtts，然後前往「設定」再試。",
   "appUpdateReady": "ggtts {version} 已可安裝。已儲存的朗讀和設定會保留，但在朗讀頁輸入的文字不會。",
   "appUpdateInstall": "安裝",
   "appUpdateInstalling": "請在 Android 視窗確認更新。ggtts 會關閉以完成安裝。",

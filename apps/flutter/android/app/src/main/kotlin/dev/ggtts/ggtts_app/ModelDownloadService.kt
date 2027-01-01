@@ -13,7 +13,10 @@
 //   runs.
 // - progress {received, total, text?}: the notification's bar, and its figures (text, or the kind's own).
 // - stop: the service ends and its notification goes, whether the work finished, was cancelled or failed.
-// - finished {title, text}: after a stop, a notice that the work is done and waits for the person; clear removes it.
+// - finished {title, text, failed?}: after a stop, a notice that the work is done and waits for the person, or that it
+//   failed; clear removes it.
+// The work runs in the screen's Flutter engine. When that goes for good (the person swipes ggtts away, say), the service
+// and its notification go too.
 // An export also holds a partial wake lock for exactly its service's life: a foreground service keeps the process, not
 // the CPU, and an export is CPU-bound rendering that would crawl with the screen off. When Android ends an export at
 // its daily limit for the type (onTimeout, about six hours a day from Android 15), the service tells the reader on its
@@ -132,8 +135,15 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     /** The wake hold for work that keeps the CPU awake; set by the service the first time it begins. */
     var hold: WakeHold? = null
 
+    /** The service is in the foreground. Only then may it be stopped from outside. */
+    private var begun = false
+
+    /** A stop was asked of the service and it has not gone yet: what started since is a new run. */
+    private var stopping = false
+
     /** The service is in the foreground: work that keeps the CPU awake takes its hold. */
     fun began() {
+        begun = true
         if (running && kind.keepsCpuAwake) hold?.take()
     }
 
@@ -158,12 +168,29 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     /** Whether a progress update has a notification to land on. */
     fun accepts(): Boolean = running
 
-    /** Stop the service (true), or nothing to stop (false): a stop after a failure that never started is harmless. */
+    /**
+     * Stop the service (true), or nothing to stop (false): a stop after a failure that never started is harmless.
+     * Android ends an app whose service is stopped before it reached the foreground. So a stop that comes that early
+     * also answers false, and the service, once there, sees that nothing is running and stops itself.
+     */
     fun stop(): Boolean {
-        val stops = running
+        val stops = running && begun
         running = false
         hold?.drop()
+        if (stops) stopping = true
         return stops
+    }
+
+    /** The service stops itself because nothing is running. */
+    fun leaves() {
+        stopping = true
+    }
+
+    /** The service is gone. A run that was started after the stop goes on: Android starts a new service for it. */
+    fun destroyed() {
+        val restarted = stopping && running
+        ended()
+        running = restarted
     }
 
     /**
@@ -172,6 +199,8 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
      */
     fun ended() {
         running = false
+        begun = false
+        stopping = false
         hold?.drop()
     }
 }
@@ -214,6 +243,18 @@ internal object BackgroundWork {
             state.hold = WakeHold({ lock.acquire(WAKE_CAP_MS) }, { if (lock.isHeld) lock.release() })
         }
         state.began()
+        if (!state.running) {
+            state.leaves()
+            service.stopSelf()
+        }
+    }
+
+    /**
+     * The screen's Flutter engine is gone for good, and the work with it: a service left behind would show progress
+     * that never moves.
+     */
+    fun stopAll(context: Context) {
+        for ((kind, state) in states) if (state.stop()) context.stopService(Intent(context, serviceClass(kind)))
     }
 
     /** Android ended the service at its daily limit: pause work that pauses, and say so where the person sees it. */
@@ -228,12 +269,7 @@ internal object BackgroundWork {
     /** A notice that stays after the work, and opens the reader when tapped. */
     private fun leave(context: Context, kind: BackgroundWorkKind, icon: Int, title: String, text: String) {
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, kind.channelId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
+        val builder = builder(context, kind)
         builder
             .setSmallIcon(icon)
             .setContentTitle(title.ifEmpty { kind.defaultTitle })
@@ -286,7 +322,9 @@ internal object BackgroundWork {
                     result.success(null)
                 }
                 "finished" -> {
-                    leave(context, kind, android.R.drawable.stat_sys_download_done,
+                    val failed = call.argument<Boolean>("failed") == true
+                    leave(context, kind,
+                        if (failed) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done,
                         call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
                     result.success(null)
                 }
@@ -312,6 +350,17 @@ internal object BackgroundWork {
         }
     }
 
+    private fun builder(context: Context, kind: BackgroundWorkKind): Notification.Builder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager(context).createNotificationChannel(
+                NotificationChannel(kind.channelId, channelNames.getValue(kind), NotificationManager.IMPORTANCE_LOW)
+            )
+            Notification.Builder(context, kind.channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+
     private fun manager(context: Context): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -323,17 +372,8 @@ internal object BackgroundWork {
         total: Long,
         text: String?,
     ): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager(context).createNotificationChannel(
-                NotificationChannel(kind.channelId, channelNames.getValue(kind), NotificationManager.IMPORTANCE_LOW)
-            )
-            Notification.Builder(context, kind.channelId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
         val percent = ModelDownloadNotice.percent(received, total)
-        return builder
+        return builder(context, kind)
             .setSmallIcon(
                 if (kind.downloads) android.R.drawable.stat_sys_download
                 else android.R.drawable.ic_media_play
@@ -363,8 +403,14 @@ abstract class BackgroundWorkService internal constructor(private val kind: Back
         stopSelf()
     }
 
-    override fun onDestroy() {
+    override fun onTaskRemoved(rootIntent: Intent?) {
         BackgroundWork.states.getValue(kind).ended()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        BackgroundWork.states.getValue(kind).destroyed()
         super.onDestroy()
     }
 }

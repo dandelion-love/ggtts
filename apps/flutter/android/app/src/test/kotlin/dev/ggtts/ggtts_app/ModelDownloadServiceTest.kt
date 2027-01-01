@@ -38,6 +38,7 @@ class ModelDownloadServiceTest {
         assertTrue(state.accepts())
         assertFalse("a second start only retitles", state.start("VoxCPM2 2B, decoder"))
         assertEquals("VoxCPM2 2B, decoder", state.title)
+        state.began()
         assertTrue("the stop ends it", state.stop())
         assertFalse(state.accepts())
         assertFalse("a second stop does nothing", state.stop())
@@ -53,7 +54,35 @@ class ModelDownloadServiceTest {
         state.ended()
         assertFalse(state.accepts())
         assertTrue("the next start starts the service", state.start("VoxCPM2 2B"))
+        state.began()
         assertTrue(state.stop())
+    }
+
+    @Test
+    fun a_stop_before_the_service_is_in_the_foreground_leaves_it_to_stop_itself() {
+        // With no network a download can fail at once. Android ends an app that stops the service that early.
+        val state = BackgroundWorkState(BackgroundWorkKind.UPDATE)
+        assertTrue(state.start("ggtts 1.1.10"))
+        assertFalse(state.stop())
+        state.began()
+        assertFalse("the service sees that nothing runs", state.running)
+        state.destroyed()
+        assertTrue(state.start("ggtts 1.1.10"))
+    }
+
+    @Test
+    fun a_download_started_while_the_last_service_goes_away_keeps_running() {
+        val state = BackgroundWorkState()
+        assertTrue(state.start("VoxCPM2 2B"))
+        state.began()
+        assertTrue(state.stop())
+        assertTrue(state.start("Kitten"))
+        state.destroyed() // the first service
+        assertTrue("the second download still takes progress", state.accepts())
+        state.began()
+        assertTrue(state.stop())
+        state.destroyed()
+        assertFalse(state.accepts())
     }
 
     @Test
@@ -63,6 +92,8 @@ class ModelDownloadServiceTest {
         assertTrue("the export starts its own service", export.start("The Outing"))
         assertFalse("a download is not started by an export", download.accepts())
         assertTrue("a download beside it starts its own", download.start("VoxCPM2 2B"))
+        export.began()
+        download.began()
         assertFalse("a second export start only retitles", export.start("The Outing, again"))
         assertTrue(export.accepts())
         assertTrue("the download's stop ends only the download", download.stop())
@@ -70,6 +101,7 @@ class ModelDownloadServiceTest {
         export.ended()
         assertFalse("an export ended by Android takes no progress", export.accepts())
         assertTrue("the next export starts it again", export.start("The Outing"))
+        export.began()
         assertTrue(export.stop())
         assertFalse(export.stop())
     }
@@ -122,7 +154,7 @@ class ModelDownloadServiceTest {
         val exits = mapOf<String, (BackgroundWorkState) -> Unit>(
             "stop" to { it.stop() },
             "timeout" to { it.timedOut() },
-            "destroyed" to { it.ended() },
+            "destroyed" to { it.destroyed() },
         )
         for ((exit, end) in exits) {
             val (state, taken, released) = exportWithHold()

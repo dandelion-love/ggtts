@@ -60,9 +60,10 @@ class ModelDownloadNotice {
   Future<void> stop() => _say('stop');
 
   /// After [stop]: a notice that the work is done and waits for the person.
-  /// Tapping it opens the reader, and [clear] removes it.
-  Future<void> finished(String title, String text) =>
-      _say('finished', {'title': title, 'text': text});
+  /// Or, with [failed], that it ended without a result. Tapping it opens the
+  /// reader, and [clear] removes it.
+  Future<void> finished(String title, String text, {bool failed = false}) =>
+      _say('finished', {'title': title, 'text': text, 'failed': failed});
 
   Future<void> clear() => _say('clear');
 

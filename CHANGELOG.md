@@ -24,7 +24,7 @@ that a merge places under a released heading is caught.
 - **Settings:** **Advanced** is closed until you open it, unless you have changed something there. The app version is below the models, and at the top when a newer version is known.
 - **Playback diagnostics** is in the **More** menu, and the benchmark asks one short question.
 
-**Updating ggtts in the background.** On Android, the download of a new ggtts version goes on when you leave the app or turn the screen off. A notification shows its progress, and another one says when the update is ready to install. This works for updates you start from v1.1.9 or later. Model downloads already worked this way ([#1499](https://github.com/dandelion-love/ggtts/issues/1499)).
+**Updating ggtts in the background.** On Android, the download of a new ggtts version goes on when you switch to another app. A notification shows its progress, and another one says when the update is ready to install. This works for updates you start from v1.1.9 or later. Model downloads already worked this way ([#1499](https://github.com/dandelion-love/ggtts/issues/1499)).
 
 **Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In some tests on Android emulators, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
 

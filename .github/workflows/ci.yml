@@ -1476,7 +1476,18 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-pub
-          flutter test --no-pub
+          # The stories' pictures need Hong Kong glyphs: that face, out of the distribution's collection.
+          sudo apt-get update -q
+          sudo apt-get install -yq fonts-noto-cjk
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install -q --only-binary :all: fonttools==4.60.1
+          "$RUNNER_TEMP/fonts/bin/python" - "$RUNNER_TEMP/hk.otf" <<'PY'
+          import sys
+          from fontTools.ttLib import TTCollection
+          faces = TTCollection("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").fonts
+          next(f for f in faces if f["name"].getDebugName(1) == "Noto Sans CJK HK").save(sys.argv[1])
+          PY
+          flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.otf"
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe

@@ -31,7 +31,7 @@ const _Book _english = (
       'Every evening a small grey cat carried a lantern along the harbour '
           'wall.',
     ),
-    ('Home', 'The last boat followed her light home.'),
+    ('Home', 'The last little boat followed her light all the way home.'),
   ],
 );
 const _Book _hongKong = (
@@ -63,10 +63,10 @@ class _BooksPreviewState extends State<BooksPreview> {
   late final Directory _dir = Directory.systemTemp.createTempSync(
     'ggtts-widgetbook-',
   );
-  // The player checks that a file exists; the simulated audio never reads it.
+  // The player reads the clip's length; the simulated audio plays none of it.
   late final String _fixture = (File(
     '${_dir.path}/preview.fixture',
-  )..writeAsBytesSync([0])).path;
+  )..writeAsBytesSync(previewClip)).path;
   var _player = GlobalKey<CompletedReadPlayerState>();
   Timer? _timer;
   int _chapter = 0;

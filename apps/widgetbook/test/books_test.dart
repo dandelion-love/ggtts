@@ -48,7 +48,12 @@ void main() {
     for (final scenario in BooksScenario.values) {
       testWidgets('${scenario.title} opens, Hong Kong: $hk', (tester) async {
         await _open(tester, scenario, hk: hk);
-        expect(find.textContaining('/ 4'), findsOneWidget);
+        expect(
+          find.textContaining(
+            '${scenario == BooksScenario.search || scenario == BooksScenario.open || scenario == BooksScenario.restart ? 1 : 3} / 4${hk ? ' 章' : ' ·'}',
+          ),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -83,6 +88,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('4 / 4 · Home'), findsOneWidget);
     expect(_player, findsOneWidget);
+  });
+
+  testWidgets('A playing recording hands over to the next chapter\'s own', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      Future<void> waitFor(Finder finder) async {
+        final end = DateTime.now().add(const Duration(seconds: 3));
+        while (finder.evaluate().isEmpty) {
+          if (DateTime.now().isAfter(end)) fail('Timed out for $finder');
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      }
+
+      await _open(tester, BooksScenario.audio);
+      await _tap(tester, find.byTooltip('Play completed read'));
+      await waitFor(find.byTooltip('Pause completed read'));
+      await _tap(tester, _next);
+      await waitFor(find.text('4 / 4 · Home'));
+      await waitFor(find.byTooltip('Pause completed read'));
+      expect(find.text('Stop'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   });
 
   testWidgets(

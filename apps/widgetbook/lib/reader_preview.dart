@@ -91,7 +91,7 @@ class _ReaderPreviewState extends State<ReaderPreview> {
     );
     _fixturePath ??= (File(
       '${dir.path}/preview.fixture',
-    )..writeAsBytesSync([0])).path;
+    )..writeAsBytesSync(previewClip)).path;
     _phase = _ReadPhase.completed;
   }
 

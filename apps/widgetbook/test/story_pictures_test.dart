@@ -1,8 +1,8 @@
 // The pictures of the stories that README.md shows, so that they can be seen
 // without running the Widgetbook. A story that looks different from its picture
-// fails. `flutter test --dart-define=UPDATE_STORIES=true
-// test/story_pictures_test.dart` writes the pictures again. Without that, the
-// new picture is printed in base64, for a run whose files cannot be fetched.
+// fails. They are drawn only with HK_FONT set, which CI does. README.md says how
+// to write them again. CI prints a new picture in base64, for a run whose files
+// cannot be fetched.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -19,6 +19,9 @@ import 'package:material_ui/material_ui.dart';
 const _update = bool.fromEnvironment('UPDATE_STORIES');
 const _folder = '../../docs/images/stories';
 
+/// A Noto Sans HK or Noto Sans CJK HK file, for the Cantonese in the stories.
+const _hkFont = String.fromEnvironment('HK_FONT');
+
 Future<void> _loadFonts() async {
   final fonts =
       '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
@@ -33,6 +36,9 @@ Future<void> _loadFonts() async {
     text.addFont(read('roboto-$weight.ttf'));
   }
   await text.load();
+  await (FontLoader(
+    'HK',
+  )..addFont(File(_hkFont).readAsBytes().then(ByteData.sublistView))).load();
   await (FontLoader(
     'MaterialIcons',
   )..addFont(read('materialicons-regular.otf'))).load();
@@ -75,6 +81,14 @@ Future<void> _pumps(
 }
 
 void main() {
+  if (_hkFont.isEmpty) {
+    test(
+      'the stories look like their pictures',
+      () {},
+      skip: 'Set HK_FONT to draw them.',
+    );
+    return;
+  }
   setUpAll(_loadFonts);
 
   final stories = <(String, Widget, Future<void> Function(WidgetTester)?)>[
@@ -129,7 +143,10 @@ void main() {
             key: boundary,
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
-              theme: ThemeData(colorSchemeSeed: Colors.teal),
+              theme: ThemeData(
+                colorSchemeSeed: Colors.teal,
+                fontFamilyFallback: const ['HK'],
+              ),
               localizationsDelegates: [
                 AppLocalizations.delegate,
                 ...GlobalMaterialLocalizations.delegates,
@@ -139,7 +156,7 @@ void main() {
             ),
           ),
         );
-        await _pumps(tester, 100, 5);
+        await _pumps(tester, 100, 10);
         if (act != null) await act(tester);
         // The player reads the length of its file outside the fake clock.
         await tester.runAsync(

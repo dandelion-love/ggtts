@@ -2,6 +2,56 @@
 
 [Explore the journey map and acceptance examples](../../docs/journeys/reader.md)
 
+## The stories
+
+These pictures are drawn by the tests from the stories themselves. A story that looks different from its picture fails the tests.
+
+### Books
+
+| Open a storybook | Choose from the list | Change chapter while it reads |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/books-open.png" width="240" alt="Open a storybook"> | <img src="../../docs/images/stories/books-search.png" width="240" alt="Choose from the list"> | <img src="../../docs/images/stories/books-restart.png" width="240" alt="Change chapter while it reads"> |
+
+| Chapters with audio | Full screen | Look around while it renders |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/books-audio.png" width="240" alt="Chapters with audio"> | <img src="../../docs/images/stories/books-fullScreen.png" width="240" alt="Full screen"> | <img src="../../docs/images/stories/books-rendering.png" width="240" alt="Look around while it renders"> |
+
+### Reader
+
+| Enter text | Speak live | Render silently |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/reader-input.png" width="240" alt="Enter text"> | <img src="../../docs/images/stories/reader-speak.png" width="240" alt="Speak live"> | <img src="../../docs/images/stories/reader-render.png" width="240" alt="Render silently"> |
+
+| Completed Speak | Completed Render | Stop and recover |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/reader-completedSpeak.png" width="240" alt="Completed Speak"> | <img src="../../docs/images/stories/reader-completedRender.png" width="240" alt="Completed Render"> | <img src="../../docs/images/stories/reader-stop.png" width="240" alt="Stop and recover"> |
+
+| Playback error and retry |
+| --- |
+| <img src="../../docs/images/stories/reader-playbackError.png" width="240" alt="Playback error and retry"> |
+
+### Cloning
+
+| Open the Voice menu | Choose a recording method | Read a guided prompt |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/cloning-picker.png" width="240" alt="Open the Voice menu"> | <img src="../../docs/images/stories/cloning-library.png" width="240" alt="Choose a recording method"> | <img src="../../docs/images/stories/cloning-guided.png" width="240" alt="Read a guided prompt"> |
+
+| Pair audio with text | Recover from denied access | Review the words and consent |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/cloning-importClip.png" width="240" alt="Pair audio with text"> | <img src="../../docs/images/stories/cloning-denied.png" width="240" alt="Recover from denied access"> | <img src="../../docs/images/stories/cloning-review.png" width="240" alt="Review the words and consent"> |
+
+| Select a saved reference | Keep a reference after failure | Return to a model voice |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/cloning-saved.png" width="240" alt="Select a saved reference"> | <img src="../../docs/images/stories/cloning-missing.png" width="240" alt="Keep a reference after failure"> | <img src="../../docs/images/stories/cloning-reset.png" width="240" alt="Return to a model voice"> |
+
+After a change to a story, write its picture again from this folder. `HK_FONT` is a [Noto Sans HK](https://fonts.google.com/noto/specimen/Noto+Sans+HK) file:
+
+```sh
+flutter test --dart-define=HK_FONT=/path/to/NotoSansHK-Regular.otf --dart-define=UPDATE_STORIES=true test/story_pictures_test.dart
+```
+
+## Run the stories
+
 The catalog previews the reader journey on Windows desktop. It depends on the
 Flutter app in [`../flutter`](../flutter/) and uses its real
 [`CompletedReadPlayer`](../flutter/lib/completed_read_player.dart) and strings

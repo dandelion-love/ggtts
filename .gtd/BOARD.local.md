@@ -148,6 +148,19 @@ meet the problem. A request stays `agent-proposed` until the maintainer, or a re
   adds a secret, `pull_request_target`, `workflow_run`, a self-hosted runner, or an action not pinned to a full commit
   SHA. A pull request touching these files may merge under the `rc` rule above.
 
+### grant: pages
+
+- paths:
+  - .github/workflows/pages.yml
+- granted_by: hobpond
+- date: 2027-01-02
+- link: https://github.com/dandelion-love/ggtts/issues/1531
+- also: this workflow builds `apps/widgetbook` from `main` and publishes it to GitHub Pages. Its publishing job, and only
+  that job, may hold `pages: write` and `id-token: write`, and it runs no code of this repository. Everything else keeps
+  `contents: read`. It triggers on `push` to `main` and `workflow_dispatch` only. It never adds a secret,
+  `pull_request_target`, `workflow_run`, a self-hosted runner, or an action not pinned to a full commit SHA. A pull
+  request touching this file may merge under the `rc` rule above.
+
 ## Merge grants
 
 None by file. Merges follow "Merges into `rc`" above.

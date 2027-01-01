@@ -13,20 +13,20 @@
       "evidence": {
         "kind": "source",
         "path": "docs/flutter-reader-design.md",
-        "anchor": "Pasting over an open book offers Undo"
+        "anchor": "A paste starts from an empty page or a draft"
       },
-      "limit": "Design and linked widget coverage describe the book replacement."
+      "limit": "Design and linked widget coverage."
     },
     {
       "id": "undo",
-      "label": "Undo a pasted replacement",
+      "label": "Undo closing a book",
       "example": "undo",
       "evidence": {
         "kind": "dart",
         "path": "apps/flutter/test/shared_book_label_test.dart",
         "anchor": "decline keeps book; accepting share clears label and keeps pending read"
       },
-      "limit": "Composite widget check covering share decisions and paste Undo."
+      "limit": "Composite widget check covering share decisions and Undo after Close book."
     },
     {
       "id": "preview",

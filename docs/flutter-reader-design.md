@@ -62,7 +62,7 @@ The importer retains the book title, chapter titles and offsets. Speak and Rende
 
 On platforms with EPUB import, the reader header exposes “Open book” and then “Change book” beside the title, rather than relying on an unlabeled app-bar icon. Widget tests cover import and disabled controls during playback at enlarged text sizes; an instrumented Windows capture checked the loaded-book header with the real model.
 
-Pasting over an open book offers Undo that restores the book and selected chapter. Clipboard results are discarded if the user has since edited text, changed chapters, started another operation or left the page. Widget tests cover both the undo path and late clipboard responses.
+A paste starts from an empty page or a draft. With a book open, **Close book** comes first, and its Undo restores the book and selected chapter. Clipboard results are discarded if the user has since edited text, changed chapters, started another operation or left the page. Widget tests cover both the undo path and late clipboard responses.
 
 The chapter view retains visibility keys only for mounted paragraphs and locates a followed span with a binary search. It scrolls to the actual text position within a paragraph, rather than merely aligning the paragraph's top. Tests cover long paragraphs at normal and enlarged text sizes, jump repeatedly between distant positions in a 3,000-paragraph chapter, and exercise 20,000 successive evidence chunks while discarding presented ranges. An Android diagnostic visual preview also placed a highlight deep in a synthetic long paragraph within the visible reading pane. These are scaling and layout checks, not a substitute for a full-length device read.
 

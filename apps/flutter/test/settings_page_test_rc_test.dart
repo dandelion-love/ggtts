@@ -8,6 +8,8 @@ import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/read_options.dart';
 
+import 'support/reader_menu.dart';
+
 class FakeStore extends SettingsStore {
   FakeStore() : super(File('/unused'));
   Map<String, Object?> document = {};
@@ -65,6 +67,7 @@ void main() {
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('adaptive_buffer_ms'));
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '5000');
       await tester.ensureVisible(find.text('Save settings'));
@@ -91,6 +94,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('adaptive_buffer_ms'));
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '20001');
       await tester.ensureVisible(find.text('Save settings'));
@@ -101,6 +105,7 @@ void main() {
         findsOneWidget,
       );
       expect(store.document['output'], {'playback_prebuffer_ms': 100});
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '5000');
       await tester.ensureVisible(find.text('Save settings'));

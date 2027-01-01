@@ -134,7 +134,9 @@ class AppUpdateSection extends StatelessWidget {
             children: [
               _action(text),
               // An offer can be overtaken by a newer release, or withdrawn.
-              if (updates.phase == AppUpdatePhase.available) _check(text),
+              if (updates.phase == AppUpdatePhase.available ||
+                  updates.phase == AppUpdatePhase.ready)
+                _check(text),
             ],
           ),
           SwitchListTile(

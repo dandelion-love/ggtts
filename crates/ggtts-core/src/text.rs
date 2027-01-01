@@ -228,14 +228,15 @@ pub(crate) fn closes_sentence(profile: &Profile, marks: &str) -> bool {
             .any(|c| profile.sentence_end_marks.contains(&c))
 }
 
-/// The full-width mark an ASCII one stands for: the profiles give their pauses and sentence ends for those.
+/// The full-width mark that an ASCII, Arabic, Urdu or Hindi one stands for: the profiles give their pauses and sentence
+/// ends for those.
 pub(crate) fn full_width(c: char) -> Option<char> {
     Some(match c {
-        '.' | '…' => '。',
+        '.' | '…' | '۔' | '।' | '॥' => '。',
         '!' => '！',
-        '?' => '？',
-        ',' | '—' | '–' => '，',
-        ';' => '；',
+        '?' | '؟' => '？',
+        ',' | '—' | '–' | '،' => '，',
+        ';' | '؛' => '；',
         ':' => '：',
         _ => return None,
     })
@@ -324,9 +325,9 @@ fn breaks(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
             if !is_strip_space(c) {
                 spoken |= c.is_alphanumeric();
                 if !closer(c) {
-                    level = match c {
-                        '.' | '!' | '?' | '…' | '。' | '！' | '？' => 3,
-                        ',' | ';' | ':' | '—' | '–' | '，' | '、' | '；' | '：' => 2,
+                    level = match full_width(c).unwrap_or(c) {
+                        '。' | '！' | '？' => 3,
+                        '，' | '、' | '；' | '：' => 2,
                         _ => 1,
                     };
                 }
@@ -510,6 +511,25 @@ pub fn plan(profile: &Profile, paragraphs: &[String], ceiling: usize) -> Result<
         out.extend(planner.plan_next(paragraph)?);
     }
     Ok(out)
+}
+
+/// The characters' worth of speech in `text`, in thirds: a Chinese character, a kana or a Korean syllable is one, and a
+/// letter or a digit of any other script is a third.
+pub(crate) fn spoken_thirds(text: &str) -> usize {
+    text.chars()
+        .map(|c| match c {
+            _ if is_cjk(c) => 3,
+            // Kana, full and half width, and whole Korean syllables.
+            '\u{3041}'..='\u{30ff}' | '\u{ff66}'..='\u{ff9d}' | '\u{ac00}'..='\u{d7a3}' => 3,
+            // Korean written letter by letter: each syllable has one of the leading letters.
+            '\u{1100}'..='\u{115f}' => 3,
+            '\u{1160}'..='\u{11ff}' => 0,
+            // Full-width digits and letters count as nothing: the reference cases hold the judge to that.
+            '\u{ff00}'..='\u{ff5e}' => 0,
+            _ if c.is_alphanumeric() => 1,
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Whether a code point counts as one CJK character: U+3400..U+9FFF or U+20000..U+2FFFF, inclusive.

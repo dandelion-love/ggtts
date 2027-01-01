@@ -30,7 +30,11 @@ Three Gradle modules:
 * **`system`**, the library behind Android's system text-to-speech engine (`ggtts.system`), which the Flutter app
   hosts ([below](#androids-text-to-speech-engine)). The demo uses only its binding and engine cache.
 
-The demo and Flutter reader share the 粵 launcher artwork in [launcher/res](launcher/res).
+**To add ggtts to your own app, start from [`sample`](sample/README.md).** It is a separate, small Gradle project that
+uses the AAR file as your app would. It will replace the larger `demo`
+([#446](https://github.com/dandelion-love/ggtts/issues/446)).
+
+The demo, the sample and the Flutter reader share the 粵 launcher artwork in [launcher/res](launcher/res).
 To regenerate it from the repository root, set `ICON_FONT` to the Noto Sans HK font file
 and run `python scripts/android_icon.py android/launcher/res`. Both the generator and
 the APK check require Pillow. With the SDK's `aapt2` on PATH, check the packaged

@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
+
 ## v1.1.9 (2027-01-01)
 
 **Less on the screen.** Each screen of the reader now leads with the next step ([#1496](https://github.com/dandelion-love/ggtts/issues/1496)):

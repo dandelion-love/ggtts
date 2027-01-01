@@ -577,7 +577,33 @@ app() { # OUT_DIR
         "under another name, a manifest asking for INTERNET and a 4 KB-aligned library are all refused (a comment" \
         "naming INTERNET is not)"
     if litert_built; then say "planted: an APK without libLiteRt.so, and one without libLiteRtClGlAccelerator.so, are refused"; fi
-    say "built $out/ggtts.aar and $out/ggtts-demo-debug.apk"
+    sample "$out" "$gradle" "$p"
+    say "built $out/ggtts.aar, $out/ggtts-demo-debug.apk and $out/ggtts-sample-debug.apk"
+}
+
+# The sample app (android/sample), a Gradle project of its own, built against the AAR just made: the file a release
+# publishes, so an AAR an app cannot be built with fails here.
+sample() { # OUT_DIR GRADLE PLANTED_DIR
+    local aar merged dir="$root/android/sample"
+    aar="$(cd "$1" && pwd)/ggtts.aar"
+    "$2" --no-daemon --console=plain -p "$dir" -Pggtts.aar="$aar" assembleDebug
+    cp "$dir/build/outputs/apk/debug/ggtts-sample-debug.apk" "$1/ggtts-sample-debug.apk"
+    check_apk "$1/ggtts-sample-debug.apk"
+    merged=$(find "$dir/build/intermediates" -path '*merged_manifest*debug*' -name AndroidManifest.xml | head -1)
+    [ -n "$merged" ] || { say "no merged manifest under android/sample/build/intermediates"; return 1; }
+    check_permissions "$merged"
+    # Planted: the sample must not build without the AAR, or with one that lost its library ($3/no-lib.aar, from app).
+    if "$2" --no-daemon --console=plain -p "$dir" -Pggtts.aar="$3/absent.aar" assembleDebug > "$3/sample.log" 2>&1; then
+        say "planted: the sample built with no AAR"
+        return 1
+    fi
+    grep -Fq 'no ggtts AAR at' "$3/sample.log" || { cat "$3/sample.log" >&2; say "planted: refused for the wrong reason"; return 1; }
+    if "$2" --no-daemon --console=plain -p "$dir" -Pggtts.aar="$(cd "$3" && pwd)/no-lib.aar" assembleDebug > "$3/sample.log" 2>&1; then
+        say "planted: the sample built with an AAR that has no library"
+        return 1
+    fi
+    grep -Fq 'it has no jni/arm64-v8a/libggtts_ffi.so' "$3/sample.log" || { cat "$3/sample.log" >&2; say "planted: refused for the wrong reason"; return 1; }
+    say "planted: the sample is refused with no AAR, and with an AAR that has no library"
 }
 
 build() { # OUT_DIR

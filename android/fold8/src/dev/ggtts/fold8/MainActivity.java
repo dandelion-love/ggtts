@@ -22,11 +22,27 @@ public final class MainActivity extends Activity {
             WHITE = Color.WHITE;
     private static final String CURRENT = "current", EXPORT = "export";
     private static volatile boolean running, stop;
-    private static volatile String error;
+    private static volatile String error, stage;
+    private static volatile boolean engineActive;
+    private static final String DETAILS = "local_voice_notes";
+    private static final int THREADS = 4;
+    private long frame;
+    private static volatile long change;
+
+    private static void phase(String label) {
+        stage = label;
+        change++;
+    }
+
+    private void tick() {
+        if (!running || frame != change) render();
+        else handler.postDelayed(refresh, 300);
+    }
+
     private SharedPreferences prefs;
     private LinearLayout page;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable refresh = this::render;
+    private final Runnable refresh = this::tick;
     private String revision;
     private Fixtures suite;
     private String hash;
@@ -140,14 +156,17 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
+        if (running) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        frame = change;
         handler.removeCallbacks(refresh);
         page.removeAllViews();
-        line(page, "GGTTS    /    FOLD LAB     •     0.1.0", 13, GREEN, true);
+        line(page, "GGTTS    /    FOLD LAB     •     0.2.0", 13, GREEN, true);
         line(page, "Cantonese delivery", 29, INK, true);
         line(
                 page,
-                "Compare neutral delivery with rules that look for dialogue cues. This build runs"
-                    + " text controls only. No speech or model inference.",
+                "Compare on-device text predictions with two controls. Voice descriptions are shown"
+                    + " locally. No audio is synthesized.",
                 15,
                 MUTE,
                 false);
@@ -174,6 +193,55 @@ public final class MainActivity extends Activity {
                         23,
                         WHITE,
                         true);
+                if (j.has("stage"))
+                    line(result, "Last stage   ·   " + j.optString("stage"), 14, WHITE, false);
+                if (j.has("model")) {
+                    line(result, j.getString("model"), 14, WHITE, false);
+                    if (j.has("predicted")) {
+                        line(
+                                result,
+                                "Model macro F1   " + pct(j.getJSONObject("predicted"), "macro_f1"),
+                                20,
+                                WHITE,
+                                true);
+                        line(
+                                result,
+                                String.format(
+                                        Locale.US,
+                                        "%.0f ms median per case   ·   %.1f s load",
+                                        j.getDouble("median_ms"),
+                                        j.getDouble("load_ms") / 1000),
+                                14,
+                                WHITE,
+                                false);
+                        line(
+                                result,
+                                "Model · speaker accuracy   "
+                                        + pct(j.getJSONObject("predicted"), "speaker_accuracy"),
+                                14,
+                                WHITE,
+                                false);
+                        line(
+                                result,
+                                "Model · false interventions   "
+                                        + pct(
+                                                j.getJSONObject("predicted"),
+                                                "false_intervention_rate"),
+                                14,
+                                WHITE,
+                                false);
+                        if (j.has("valid_descriptions"))
+                            line(
+                                    result,
+                                    "Valid descriptions   "
+                                            + j.getInt("valid_descriptions")
+                                            + " / "
+                                            + rows.length(),
+                                    14,
+                                    WHITE,
+                                    false);
+                    }
+                }
                 if (j.has("rule")) {
                     JSONObject r = j.getJSONObject("rule");
                     line(
@@ -187,14 +255,13 @@ public final class MainActivity extends Activity {
                             true);
                     line(
                             result,
-                            "False interventions on neutral text   "
-                                    + pct(r, "false_intervention_rate"),
+                            "Rules · false interventions   " + pct(r, "false_intervention_rate"),
                             14,
                             WHITE,
                             false);
                     line(
                             result,
-                            "Speaker accuracy   " + pct(r, "speaker_accuracy"),
+                            "Rules · speaker accuracy   " + pct(r, "speaker_accuracy"),
                             14,
                             WHITE,
                             false);
@@ -210,8 +277,9 @@ public final class MainActivity extends Activity {
                                         .setTitle("Local report")
                                         .setMessage(
                                                 "Includes the Android API level, run ID, build,"
-                                                    + " fixture hash, case IDs, predictions and"
-                                                    + " scores. Nothing is uploaded.\n\n"
+                                                    + " fixture hash, model, timing, memory, case"
+                                                    + " IDs, predictions and scores. Nothing is"
+                                                    + " uploaded.\n\n"
                                                         + current)
                                         .setPositiveButton(
                                                 "Save JSON", (dialog, button) -> save(current))
@@ -223,33 +291,23 @@ public final class MainActivity extends Activity {
                 line(page, "Incomplete report. Start another run.", 15, MUTE, false);
             }
         if (busy) {
-            action(page, "Cancel run", false, () -> stop = true);
-            handler.postDelayed(refresh, 80);
+            line(page, stage == null ? "Preparing…" : stage, 16, GREEN, true);
+            if (!stop)
+                action(
+                        page,
+                        "Cancel run",
+                        false,
+                        () -> {
+                            stop = true;
+                            if (engineActive) Engine.signal(true);
+                            phase("Stopping after current operation…");
+                        });
+            handler.postDelayed(refresh, 300);
             return;
         }
-        LinearLayout controls = card(WHITE);
-        line(controls, "Run offline", 19, INK, true);
-        line(
-                controls,
-                "No download required. Each run replaces the last local report. Save it first to"
-                    + " keep a copy.",
-                14,
-                MUTE,
-                false);
-        action(
-                controls,
-                "Quick check  ·  " + suite.cases(true).size() + " cases",
-                true,
-                () -> start(true));
-        action(
-                controls,
-                "Full comparison  ·  " + suite.cases(false).size() + " cases",
-                false,
-                () -> start(false));
         LinearLayout files = card(WHITE);
-        ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
-        getSystemService(ActivityManager.class).getMemoryInfo(m);
-        line(files, "Optional model files", 18, INK, true);
+        ActivityManager.MemoryInfo m = memory();
+        line(files, "On-device models", 19, INK, true);
         line(
                 files,
                 String.format(
@@ -260,8 +318,20 @@ public final class MainActivity extends Activity {
                 14,
                 MUTE,
                 false);
-        line(files, "Storage test only. Downloads do not change the scores.", 14, MUTE, false);
-        action(files, "Manage files", false, () -> ModelPanel.open(this));
+        line(
+                files,
+                "Download or import one GGUF first. Start with d1-600M. Save your report before"
+                    + " starting another run.",
+                14,
+                MUTE,
+                false);
+        action(files, "Get or manage models", false, () -> ModelPanel.open(this));
+        action(files, "Run a model", true, this::choose);
+        LinearLayout controls = card(WHITE);
+        line(controls, "Controls only", 18, INK, true);
+        line(controls, "Check the rules and neutral baseline without a download.", 14, MUTE, false);
+        action(controls, "Quick check  ·  4 cases", false, () -> start(true, null));
+        action(controls, "Full controls  ·  24 cases", false, () -> start(false, null));
         line(
                 page,
                 "Local test build   ·   " + revision.substring(0, Math.min(10, revision.length())),
@@ -270,35 +340,186 @@ public final class MainActivity extends Activity {
                 false);
     }
 
-    private void start(boolean smoke) {
+    private ActivityManager.MemoryInfo memory() {
+        ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
+        getSystemService(ActivityManager.class).getMemoryInfo(m);
+        return m;
+    }
+
+    private void choose() {
+        if (ModelService.active != null) {
+            toast("Wait for the transfer or cancel it in Manage models.");
+            return;
+        }
+        try {
+            List<ModelFile> files = new ArrayList<>();
+            for (ModelFile f : ModelFile.load(getAssets().open("models.json"), getFilesDir()))
+                if (f.target.isFile()) files.add(f);
+            if (files.isEmpty()) {
+                ModelPanel.open(this);
+                return;
+            }
+            String[] names = new String[files.size()];
+            for (int i = 0; i < names.length; i++) names[i] = files.get(i).name;
+            new AlertDialog.Builder(this)
+                    .setTitle("Choose installed model")
+                    .setItems(
+                            names,
+                            (d, i) -> {
+                                ModelFile f = files.get(i);
+                                ActivityManager.MemoryInfo m = memory();
+                                boolean low =
+                                        m.lowMemory || m.availMem < f.bytes + 768L * 1024 * 1024;
+                                new AlertDialog.Builder(this)
+                                        .setTitle(f.name)
+                                        .setMessage(
+                                                (low
+                                                                ? "Low memory. Close other apps"
+                                                                      + " before running. Android"
+                                                                      + " may stop the run.\n\n"
+                                                                : "")
+                                                        + "CPU · 4 threads. Keep Fold Lab open."
+                                                        + " Each run verifies the file and replaces"
+                                                        + " the previous report. The first case may"
+                                                        + " take longer.")
+                                        .setNeutralButton("Back", null)
+                                        .setPositiveButton("4 cases", (x, y) -> start(true, f))
+                                        .setNegativeButton("24 cases", (x, y) -> start(false, f))
+                                        .show();
+                            })
+                    .show();
+        } catch (Exception e) {
+            toast("Cannot load model list");
+        }
+    }
+
+    private void saveRun(Run run, JSONObject details) throws IOException {
+        if (!prefs.edit()
+                .putString(CURRENT, run.report.toString())
+                .putString(DETAILS, details.toString())
+                .commit()) throw new IOException();
+        change++;
+    }
+
+    private void start(boolean smoke, ModelFile file) {
         if (running) return;
         running = true;
         stop = false;
         error = null;
+        phase("Preparing…");
+        if (page.getParent() instanceof ScrollView) ((ScrollView) page.getParent()).scrollTo(0, 0);
         new Thread(
                         () -> {
+                            Run run = null;
+                            JSONObject details = new JSONObject();
+                            String failure = "prepare";
                             try {
-                                Run run = new Run(suite, smoke, revision, hash);
-                                run.report
-                                        .put("app_version", "0.1.0")
+                                run = new Run(suite, smoke, revision, hash);
+                                JSONObject j = run.report;
+                                j.put("app_version", "0.2.0")
                                         .put("android_api", Build.VERSION.SDK_INT);
-                                if (!prefs.edit()
-                                        .putString(CURRENT, run.report.toString())
-                                        .commit()) throw new IOException();
-                                do {
-                                    if (stop) run.report.put("status", "cancelled");
-                                    else run.step();
-                                    if (!prefs.edit()
-                                            .putString(CURRENT, run.report.toString())
-                                            .commit()) throw new IOException();
-                                } while ("running".equals(run.report.getString("status")));
-                            } catch (Exception e) {
-                                error = "Run failed. Check storage and retry.";
+                                if (file != null) {
+                                    j.put("schema", "ggtts-fold-inference/1")
+                                            .put("model", file.name)
+                                            .put("sha256", file.sha)
+                                            .put("weight_bytes", file.bytes)
+                                            .put("revision", file.revision)
+                                            .put(
+                                                    "runtime",
+                                                    new String(
+                                                                    asset("runtime"),
+                                                                    StandardCharsets.UTF_8)
+                                                            .trim())
+                                            .put("threads", THREADS)
+                                            .put("backend", "cpu")
+                                            .put("abi", Build.SUPPORTED_ABIS[0])
+                                            .put("device", Build.MODEL)
+                                            .put(
+                                                    "prompt",
+                                                    file.name.startsWith("d1-")
+                                                            ? "d1-choice-1"
+                                                            : Generation.VERSION);
+                                    saveRun(run, details);
+                                    phase("Checking model checksum…");
+                                    failure = "verify";
+                                    long start = System.nanoTime();
+                                    try (InputStream in = new FileInputStream(file.target)) {
+                                        file.verify(
+                                                in,
+                                                null,
+                                                n -> {
+                                                    if (stop)
+                                                        throw new java.util.concurrent
+                                                                .CancellationException();
+                                                    phase("Checking model   " + n + "%");
+                                                });
+                                    }
+                                    j.put("verify_ms", (System.nanoTime() - start) / 1e6);
+                                    if (stop)
+                                        throw new java.util.concurrent.CancellationException();
+                                    failure = "load";
+                                    phase("Loading model…");
+                                    Engine.signal(false);
+                                    engineActive = true;
+                                }
+                                long start = System.nanoTime();
+                                try (Engine e = file == null ? null : new Engine(file, THREADS)) {
+                                    if (e != null) {
+                                        j.put("load_ms", (System.nanoTime() - start) / 1e6);
+                                        if (!e.decision)
+                                            j.put("max_tokens", Generation.MAX_TOKENS)
+                                                    .put("thinking", false)
+                                                    .put("sampling", "greedy");
+                                    }
+                                    if (e != null) saveRun(run, details);
+                                    failure = "predict";
+                                    while (!stop && run.rows.length() < run.cases.size()) {
+                                        int index = run.rows.length();
+                                        phase(
+                                                "Running case "
+                                                        + (index + 1)
+                                                        + " of "
+                                                        + run.cases.size());
+                                        if (e != null) {
+                                            Fixtures.Case c = run.cases.get(index);
+                                            JSONObject m = new JSONObject();
+                                            Fixtures.Decision d = e.infer(c, m);
+                                            if (stop) break;
+                                            details.put(c.id, d.toJson());
+                                            run.record(d, m, Debug.getPss());
+                                        } else run.step();
+                                        saveRun(run, details);
+                                    }
+                                }
+                                if (stop && !"complete".equals(j.optString("status")))
+                                    j.put("status", "cancelled");
+                                saveRun(run, details);
+                            } catch (Exception | LinkageError ex) {
+                                if (!stop)
+                                    error =
+                                            "Run failed during "
+                                                    + failure
+                                                    + ". "
+                                                    + ("verify".equals(failure)
+                                                            ? "Remove the file and download again."
+                                                            : "Check free memory and retry. Save"
+                                                                  + " the report to diagnose.");
+                                if (run != null)
+                                    try {
+                                        run.report
+                                                .put("status", stop ? "cancelled" : "failed")
+                                                .put("stage", failure);
+                                        saveRun(run, details);
+                                    } catch (Exception ignored) {
+                                        error = "Unable to save report. Check storage.";
+                                    }
                             } finally {
+                                engineActive = false;
                                 running = false;
+                                change++;
                             }
                         },
-                        "fold-controls")
+                        "fold-inference")
                 .start();
         render();
     }
@@ -307,19 +528,31 @@ public final class MainActivity extends Activity {
         try {
             JSONArray rows = j.getJSONArray("rows");
             StringBuilder s = new StringBuilder();
+            JSONObject details = new JSONObject(prefs.getString(DETAILS, "{}"));
             List<Fixtures.Case> cases = suite.cases("smoke".equals(j.getString("mode")));
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject r = rows.getJSONObject(i);
                 s.append(r.getString("id"))
                         .append("   ·   ")
-                        .append(r.getString("rule"))
+                        .append(r.optString("emotion", r.getString("rule")))
                         .append("\n");
                 if (i < cases.size() && cases.get(i).id.equals(r.getString("id")))
                     s.append(cases.get(i).context).append("\n").append(cases.get(i).target);
+                JSONObject d = details.optJSONObject(r.getString("id"));
+                if (d != null) {
+                    s.append("\n")
+                            .append(d.optString("speaker", "unknown"))
+                            .append(" · ")
+                            .append(d.optString("pace", "—"))
+                            .append(" · ")
+                            .append(d.optString("volume", "—"));
+                    if (d.has("description")) s.append("\n").append(d.getString("description"));
+                    s.append("\n").append(Math.round(r.optDouble("inference_ms"))).append(" ms");
+                }
                 s.append("\n\n");
             }
             new AlertDialog.Builder(this)
-                    .setTitle("Rule predictions")
+                    .setTitle(j.has("model") ? "Model predictions" : "Rule predictions")
                     .setMessage(s.toString())
                     .setPositiveButton("Close", null)
                     .show();
@@ -338,7 +571,8 @@ public final class MainActivity extends Activity {
                 new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .setType("application/json")
                         .addCategory(Intent.CATEGORY_OPENABLE)
-                        .putExtra(Intent.EXTRA_TITLE, "fold-controls.json");
+                        .putExtra(
+                                Intent.EXTRA_TITLE, "fold-" + System.currentTimeMillis() + ".json");
         try {
             startActivityForResult(picker, 1);
         } catch (ActivityNotFoundException e) {
@@ -349,6 +583,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == ModelPanel.IMPORT
+                && result == RESULT_OK
+                && data != null
+                && data.getData() != null) ModelPanel.importFile(this, data.getData());
         if (code != 1) return;
         String pending = prefs.getString(EXPORT, null);
         prefs.edit().remove(EXPORT).apply();

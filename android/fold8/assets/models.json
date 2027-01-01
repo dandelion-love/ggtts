@@ -4,13 +4,39 @@
     "revision": "8eb2d2a1c5404bba8a34a88bd8e159c242197d51",
     "file": "d1-omni-600M-Q8_0.gguf",
     "bytes": 407207584,
-    "sha256": "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3"
+    "sha256": "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3",
+    "owner": "LiquidAI"
   },
   {
     "repo": "d1-2B-GGUF",
     "revision": "929bede74eacc1f46df9785207e979717818c639",
     "file": "d1-2B-Q4_K_M.gguf",
     "bytes": 1099636928,
-    "sha256": "cffbc50726df43a4e398253e160e3ea1f36ae9c8707082eabe1744016f97220a"
+    "sha256": "cffbc50726df43a4e398253e160e3ea1f36ae9c8707082eabe1744016f97220a",
+    "owner": "LiquidAI"
+  },
+  {
+    "repo": "LFM3-1.7B-GGUF",
+    "revision": "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+    "file": "LFM3-1.7B-QAD-Q4_0.gguf",
+    "bytes": 1049615680,
+    "sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+    "owner": "LiquidAI"
+  },
+  {
+    "repo": "MiniCPM5-1B-GGUF",
+    "revision": "5385560dd3e232bcc3577fd9442c332cad2facbd",
+    "file": "MiniCPM5-1B-Q4_K_M.gguf",
+    "bytes": 688065920,
+    "sha256": "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa",
+    "owner": "openbmb"
+  },
+  {
+    "repo": "MiniCPM5-2B-GGUF",
+    "revision": "8ad02b786ab81e33d465e1c80562640c55ab2877",
+    "file": "MiniCPM5-2B-Q4_K_M.gguf",
+    "bytes": 1561318368,
+    "sha256": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd",
+    "owner": "openbmb"
   }
 ]

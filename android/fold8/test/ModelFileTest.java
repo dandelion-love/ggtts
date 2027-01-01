@@ -10,11 +10,11 @@ public class ModelFileTest {
         Path root = Files.createTempDirectory("model-file");
         ModelFile[] assets =
                 ModelFile.load(new FileInputStream("assets/models.json"), root.toFile());
-        if (assets.length < 2) throw new AssertionError();
+        if (assets.length != 5) throw new AssertionError();
         for (ModelFile m : assets) {
             if (!m.sha.matches("[a-f0-9]{64}")
                     || !m.revision.matches("[a-f0-9]{40}")
-                    || !m.name.matches("[a-zA-Z0-9_-]+[.]gguf")
+                    || !m.name.matches("[a-zA-Z0-9_.-]+[.]gguf")
                     || m.bytes < 1) throw new AssertionError();
         }
         ModelFile model =

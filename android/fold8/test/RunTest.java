@@ -33,6 +33,31 @@ public final class RunTest {
             System.out.println(
                     n + " cases: " + run.report.getJSONObject("rule").getDouble("macro_f1"));
         }
+        Run predicted = new Run(suite, true, "snapshot", "hash");
+        for (int i = 0; i < 4; i++) {
+            Fixtures.Decision d =
+                    new Fixtures.Decision(
+                            "阿明",
+                            Fixtures.Emotion.sad,
+                            null,
+                            null,
+                            Fixtures.Pace.normal,
+                            Fixtures.Volume.normal,
+                            "說話低沉");
+            predicted.record(
+                    d,
+                    new JSONObject()
+                            .put("inference_ms", new int[] {80, 20, 60, 10}[i])
+                            .put("valid_description", true)
+                            .put("emotion", d.emotion.name()),
+                    100 + i);
+            assert predicted.report.has("predicted") == (i == 3);
+        }
+        assert predicted.report.getInt("valid_descriptions") == 4;
+        assert predicted.report.getInt("max_case_end_pss_kib") == 103;
+        assert predicted.report.getDouble("median_ms") == 40;
+        assert !predicted.report.toString().contains("說話低沉");
+        assert !predicted.report.toString().contains("阿明");
         Run cancelled = new Run(suite, false, "snapshot", "hash");
         cancelled.step();
         cancelled.report.put("status", "cancelled");

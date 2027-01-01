@@ -9,7 +9,7 @@ import java.security.*;
 import java.util.function.IntConsumer;
 
 final class ModelFile {
-    final String name, sha, repo, revision;
+    final String name, sha, repo, revision, owner;
     final long bytes;
     final File target;
 
@@ -17,7 +17,8 @@ final class ModelFile {
         name = config.getString("file");
         sha = config.getString("sha256");
         bytes = config.getLong("bytes");
-        repo = "https://huggingface.co/LiquidAI/" + config.getString("repo");
+        owner = config.optString("owner", "LiquidAI");
+        repo = "https://huggingface.co/" + owner + "/" + config.getString("repo");
         revision = config.getString("revision");
         target = new File(home, name);
     }

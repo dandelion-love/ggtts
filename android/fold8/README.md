@@ -1,28 +1,48 @@
-# ggtts Fold Lab 0.1.0
+# ggtts Fold Lab 0.2.0
 
-Android pilot for [#1504](https://github.com/dandelion-love/ggtts/issues/1504) and [#1505](https://github.com/dandelion-love/ggtts/issues/1505).
-The app tests the fixture pipeline and file management. It does not load a learned model, synthesize audio, measure playback or post reports. See [the scoring protocol](test/interpretation.md).
+Fold8 CPU inference pilot for [#1506](https://github.com/dandelion-love/ggtts/issues/1506) and [#1507](https://github.com/dandelion-love/ggtts/issues/1507). The app interprets fixed Cantonese passages. Speech playback, live TTS contention and GitHub submission belong to later stories. There is no background report upload.
 
-## Try on a Fold8
+## On your Fold8
 
-1. Check the APK digest against the supplied SHA-256. Open the APK in My Files, review the installer and install **ggtts Fold Lab**. Leave the regular ggtts reader installed. The test package is `dev.ggtts.fold8`.
-2. With no model download, run **Quick check**. Expect 4/4 completed. Run **Full comparison**. Expect 24/24, a rules macro F1 of 71.9% and a neutral macro F1 of 10.0%. These fixed control scores check the software. They say nothing about how fast the phone runs.
-3. Use **Inspect case results**. Fold and unfold the phone, rotate it and reopen the app. Confirm the same result persists. The next run replaces that result. A stopped run must never claim completion.
-4. Choose **Review & save JSON**, read the fields and choose **Save JSON**. Pick a destination you control. The report uses the provisional `ggtts-fold-controls/1` format. It is a control run, separate from the v1.1.8 desktop and live TTS measurements. You can attach this file manually when reporting a problem.
-5. Optionally test **Manage files** on Wi-Fi. Check the pinned licence and size first. Start one transfer, leave the app, check notification progress, cancel, retry and verify offline. Allow notification permission to see progress. Check low space, no network and denied notifications separately. The 407 MB and 1.10 GB assets only test transfer and verification. They have no effect on scores. No reader folder grant is used.
-6. Delete test files in **Manage files** or uninstall Fold Lab. Exported JSON remains in your chosen location. Updates require the same test signer and a nondecreasing version code. If a later test uses a new signer, save reports and uninstall only Fold Lab first.
+1. Open the signed APK in My Files. Update **ggtts Fold Lab** if 0.1.0 is already installed. The package is `dev.ggtts.fold8`. The regular ggtts reader and its files are separate.
+2. Choose **Get or manage models**. Start with **d1-omni-600M-Q8_0**. Allow notifications for transfer progress. Download over Wi-Fi or import the matching GGUF from the document picker. The app verifies length and SHA-256 before installation. Existing 0.1.0 model files can be reused. No vision or audio projectors are required.
+3. When verification completes, tap **Run a model**, choose the installed file and select **4 cases**. Keep the app open. Review the predicted delivery in **Inspect case results**. The two controls can also run without a model.
+4. Use **Review & save JSON** before starting another run. Choose your own file location. Repeat with **24 cases**. Save each report separately. You can share these files manually. Generated descriptions and speaker names stay in local app storage and do not appear in the export. The JSON includes the device model and Android API level.
+5. Try **MiniCPM5-1B** or **LFM3-1.7B** to see generated Cantonese descriptions. For a fair comparison keep charging, temperature, background apps and screen state similar. The app never loads two models together.
+6. To stop a run, tap **Cancel run**. If the app restarts after an interruption, save the partial report before retrying. Delete a model through its file menu to recover space. Removing Fold Lab deletes private app files. Saved external JSON remains.
 
-## Build and test
+## Model choices
 
-This isolated Java SDK app keeps the production Flutter build, signing configuration, system TTS service, updater and reader data untouched. It has no native libraries and runs on arm64-v8a and other Android architectures supported by Android 10 or later. Native interpreter integration will need an arm64 build. No Flutter SDK or NDK is needed at this stage.
+| Model | Download (decimal) | Output |
+|---|---:|---|
+| [d1-omni-600M Q8_0](https://huggingface.co/LiquidAI/d1-omni-600M-GGUF) | 407 MB | One batched pass, five decisions |
+| [d1-2B Q4_K_M](https://huggingface.co/LiquidAI/d1-2B-GGUF) | 1,100 MB | One scoped pass, five decisions |
+| [LFM3-1.7B QAD Q4_0](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) | 1,050 MB | Structured decision and voice description |
+| [MiniCPM5-1B Q4_K_M](https://huggingface.co/openbmb/MiniCPM5-1B-GGUF) | 688 MB | Structured decision and voice description |
+| [MiniCPM5-2B Q4_K_M](https://huggingface.co/openbmb/MiniCPM5-2B-GGUF) | 1,561 MB | Structured decision and voice description |
 
-Use a JDK with Java 8 source support, Android SDK platform 35, build tools 35.0.0, Bash and GNU coreutils. Run from android/fold8 with ANDROID_HOME set. Optionally set ECJ to an Eclipse compiler jar (tested 3.39.0), BUILD_TOOLS to the tools directory and ANDROID_JAR to the platform jar. For host tests set JSON_JAR to org.json 20240303 from Maven Central. No external JSON library is packaged in the app.
+Exact weight pins are in assets/models.json. The APK contains the runtime and fixtures only. Read the model licences before downloading. The app requests additional space for file transfer, and RAM usage can exceed the weight size.
+
+## Read the numbers
+
+See [the fixture protocol](test/interpretation.md). The quick check uses four cases from the full 24. Run each model separately. Controls use the same cases. Labels are editorial and the fixture set is small. A high score does not establish listening quality. No thresholds have been calibrated for production steering.
+
+- The provisional ggtts-fold-inference/1 report separates verification, load and inference. Verification reads the file and can warm the OS cache. Load includes session initialization and excludes verification. First inference can still incur lazy allocation. The median includes the first case. These runs do not measure cold disk speed.
+- All models use four CPU threads. d1 reports forward time and confidence using the model-specific choice readout. Intensity is a three-level choice. Confidence values are not interchangeable across architectures.
+- Generative models use a single user turn, thinking disabled, greedy grammar-constrained decoding and a 96-token output bound. The hint describes delivery only. Rejected or truncated hints count as abstentions. No generated text is executed. Times include prefill, first output token and subsequent decode. A 120-second generation deadline is checked cooperatively.
+- max_case_end_pss_kib is the largest process PSS sample after a case. Transient allocation peaks can be higher. The app samples after timing inference. The current results do not include battery draw or simultaneous TTS playback.
+
+## Rebuild
+
+Use a Linux x86-64 host with a JDK, Bash, CMake, Ninja, platform 35, build tools 35.0.0 and NDK r28c. Set ANDROID_HOME and ANDROID_NDK_HOME. This standalone Android SDK app uses static CPU libraries and a single JNI shared object targeting arm64-v8a with Armv8.2 FP16 and dot product. Use a compatible phone. The shared object is linked for 16 KiB pages.
+
+Run from android/fold8. Use a test keystore outside the repository. Set LAB_KEYSTORE to its path and LAB_PASS to the password, with one signing key using the same password. To create a new test key, run the keytool line once. Changing signers requires uninstalling the old test app after exporting any reports.
 
 ```sh
-./test.sh
-# Use a dedicated test keystore outside the repository with a single key.
+export LLAMA_DIR="$HOME/llama-fold"
+git clone https://github.com/ggml-org/llama.cpp.git "$LLAMA_DIR"
+git -C "$LLAMA_DIR" checkout 6515fc4bd96fbd8631027319b1a6be75eb0bf7d9
 export LAB_KEYSTORE="$HOME/fold-lab.p12"
-# For a new signer only, use the same key and store password.
 keytool -genkeypair -keystore "$LAB_KEYSTORE" -alias lab -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Fold Lab Local Test'
 read -rsp 'Test store password ' LAB_PASS
 export LAB_PASS
@@ -30,8 +50,11 @@ export LAB_PASS
 unset LAB_PASS
 ```
 
-The build compiles release DEX, aligns and signs the APK, verifies the signer and writes build/manifest.txt and build/apk.sha256. The APK contains the Git revision and checksums of source inputs. Keep the key private. Signer and source revision affect the digest.
+Optional overrides include ECJ for the Eclipse compiler jar, ANDROID_JAR, BUILD_TOOLS and JOBS. The APK contains source digests, the local revision and the runtime revision. Outputs include build/ggtts-fold-lab.apk, its SHA-256 and the manifest dump. The APK uses the MIT-licensed llama.cpp and nlohmann/json. Their licences are included in assets.
 
-## Verification scope
+For host tests set JSON_JAR to the org.json 20240303 jar. For real inference also set JNI_INCLUDE to the JDK include directory, MODEL_DIR to a directory containing the pinned files under the exact filenames, and LLAMA_DIR as above. The host harness uses two threads. It runs the same JNI adapter with the host CPU build. It cannot verify the phone ABI, performance, lifecycle or permissions.
 
-The host tests exercise decisions, scoring, malformed input, simulated file transfers and interrupted checkpoints. The SDK manifest dump should show one exported launcher and a private data-sync service. Record emulator observations separately from physical Fold8 results. No host or virtual-device result establishes physical phone performance.
+```sh
+./test.sh
+./test-inference.sh 0 1 2 3 4
+```

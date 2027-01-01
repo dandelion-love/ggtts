@@ -58,12 +58,12 @@ public final class ModelService extends Service {
                                                 getAssets().open("models.json"), getFilesDir())[
                                                 intent.getIntExtra("index", -1)];
                                 boolean check = intent.getBooleanExtra("verify", false);
-                                transfer(file, check);
+                                transfer(file, check, intent.getData());
                                 result = "Verified " + file.name;
                             } catch (Exception error) {
                                 result =
                                         "Transfer failed. Check space and connection or remove a"
-                                            + " damaged file and retry.";
+                                                + " damaged file and retry.";
                             }
                             if (Thread.currentThread().isInterrupted()) {
                                 result = "Transfer cancelled. Retry from Manage files.";
@@ -86,7 +86,8 @@ public final class ModelService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void transfer(ModelFile file, boolean check) throws IOException {
+    private void transfer(ModelFile file, boolean check, android.net.Uri source)
+            throws IOException {
         if (check) {
             try (InputStream in = new FileInputStream(file.target)) {
                 file.verify(
@@ -97,20 +98,52 @@ public final class ModelService extends Service {
             return;
         }
         if (!file.hasSpace()) throw new IOException("Insufficient space");
-        HttpsURLConnection net = (HttpsURLConnection) new URL(file.url()).openConnection();
-        connection = net;
-        try {
-            net.setConnectTimeout(20000);
-            net.setReadTimeout(30000);
-            net.setRequestProperty("Accept-Encoding", "identity");
-            if (net.getResponseCode() != 200) throw new IOException("Download unavailable");
-            try (InputStream in = net.getInputStream()) {
-                file.install(in, n -> notices.notify(PROGRESS, message(file.name, n)));
+        if (source != null) {
+            if (!"content".equals(source.getScheme()))
+                throw new IOException("Unsupported document");
+            try (InputStream in = getContentResolver().openInputStream(source)) {
+                if (in == null) throw new IOException("Could not open document");
+                file.install(
+                        in, n -> notices.notify(PROGRESS, message("Importing " + file.name, n)));
             }
-        } finally {
-            net.disconnect();
-            connection = null;
+            return;
         }
+        URL current = new URL(file.url());
+        for (int hop = 0; hop < 6; hop++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            HttpsURLConnection net = (HttpsURLConnection) current.openConnection();
+            connection = net;
+            try {
+                net.setInstanceFollowRedirects(false);
+                net.setConnectTimeout(20000);
+                net.setReadTimeout(30000);
+                net.setRequestProperty("Accept-Encoding", "identity");
+                int status = net.getResponseCode();
+                if (status == 301
+                        || status == 302
+                        || status == 303
+                        || status == 307
+                        || status == 308) {
+                    String location = net.getHeaderField("Location");
+                    if (location == null) throw new IOException("Missing redirect");
+                    // Preserve the signed query byte-for-byte. Never log a signed URL.
+                    URL next = new URL(current, location);
+                    if (!"https".equals(next.getProtocol()) || next.getUserInfo() != null)
+                        throw new IOException("Unsafe download redirect");
+                    current = next;
+                    continue;
+                }
+                if (status != 200) throw new IOException("Download unavailable");
+                try (InputStream in = net.getInputStream()) {
+                    file.install(in, n -> notices.notify(PROGRESS, message(file.name, n)));
+                    return;
+                }
+            } finally {
+                net.disconnect();
+                connection = null;
+            }
+        }
+        throw new IOException("Too many redirects");
     }
 
     @Override

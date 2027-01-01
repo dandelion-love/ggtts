@@ -11,6 +11,10 @@ final class Run {
     final List<Fixtures.Case> cases;
     final Map<String, Fixtures.Decision> rules = new LinkedHashMap<>();
     final Map<String, Fixtures.Decision> neutral = new LinkedHashMap<>();
+    final Map<String, Fixtures.Decision> predicted = new LinkedHashMap<>();
+    final List<Double> times = new ArrayList<>();
+    int validDescriptions;
+    long sampledPeak;
     final JSONArray rows = new JSONArray();
 
     Run(Fixtures suite, boolean smoke, String revision, String hash) throws JSONException {
@@ -43,6 +47,30 @@ final class Run {
             report.put("rule", suite.score(rules))
                     .put("neutral", suite.score(neutral))
                     .put("status", "complete");
+        }
+    }
+
+    void record(Fixtures.Decision d, JSONObject metrics, long pssKiB) throws JSONException {
+        int index = rows.length();
+        String id = cases.get(index).id;
+        predicted.put(id, d);
+        times.add(metrics.getDouble("inference_ms"));
+        if (metrics.optBoolean("valid_description")) validDescriptions++;
+        sampledPeak = Math.max(sampledPeak, pssKiB);
+        report.put("max_case_end_pss_kib", sampledPeak);
+        step();
+        JSONObject row = rows.getJSONObject(index);
+        for (Iterator<String> it = metrics.keys(); it.hasNext(); ) {
+            String key = it.next();
+            row.put(key, metrics.get(key));
+        }
+        if (rows.length() == cases.size()) {
+            Collections.sort(times);
+            int n = times.size();
+            report.put("predicted", suite.score(predicted))
+                    .put("median_ms", (times.get((n - 1) / 2) + times.get(n / 2)) / 2);
+            if (metrics.has("valid_description"))
+                report.put("valid_descriptions", validDescriptions);
         }
     }
 

@@ -104,7 +104,7 @@ class _ChapterPickerState extends State<ChapterPicker> {
                           ),
                           subtitle: widget.withAudio.contains(index)
                               ? Text(
-                                  appStrings(context).viewHasAudio,
+                                  appStrings(context).viewChapterHasAudio,
                                   key: ValueKey('chapter_audio_$index'),
                                   maxLines: 1,
                                 )

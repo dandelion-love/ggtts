@@ -97,7 +97,7 @@
   "viewChapters": "章節",
   "viewSearch": "搜尋章節",
   "viewNoChapters": "找不到相符的章節",
-  "viewHasAudio": "已有錄音",
+  "viewChapterHasAudio": "已有錄音",
   "viewClose": "關閉",
   "viewRetryAction": "無法完成操作，請再試一次。",
   "viewCredentials": "請輸入來源網址、用戶名稱和密碼。",

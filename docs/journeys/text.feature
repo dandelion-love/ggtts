@@ -2,13 +2,13 @@ Feature: Paste or share text
 
   @paste
   Scenario: Paste into Reader
-    Given a book is open
+    Given no book is open, or I chose Close book
     When I paste a passage
-    Then Reader shows the pasted passage with an Undo action
+    Then Reader shows the pasted passage
 
   @undo
-  Scenario: Undo a pasted replacement
-    Given a paste has just replaced my open book
+  Scenario: Undo closing a book
+    Given I have just closed my open book
     When I choose Undo
     Then Reader restores the book and selected chapter
 

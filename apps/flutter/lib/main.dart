@@ -9903,30 +9903,32 @@ class _ReadPageState extends State<ReadPage>
                                         if (!_silentRead &&
                                             _readLive &&
                                             !_gate.stopRequested &&
-                                            // The status says that it starts.
-                                            _deliveryTimings.isNotEmpty &&
                                             _deliveryTimings.length <
                                                 maxDeliveries) ...[
-                                          const SizedBox(height: 10),
-                                          AnimatedBuilder(
-                                            animation: _readTick,
-                                            builder: (context, _) => Text(
-                                              readProgress(
-                                                _deliveryTimings.length,
-                                                _plannedPieces,
-                                                _paused
-                                                    ? null
-                                                    : _generationEndMs,
-                                                _planStreamStartUs == null
-                                                    ? null
-                                                    : (Timeline.now -
-                                                              _planStreamStartUs!) ~/
-                                                          1000,
-                                                strings: strings,
+                                          // Before the first piece the status
+                                          // above says that it starts.
+                                          if (_deliveryTimings.isNotEmpty)
+                                            const SizedBox(height: 10),
+                                          if (_deliveryTimings.isNotEmpty)
+                                            AnimatedBuilder(
+                                              animation: _readTick,
+                                              builder: (context, _) => Text(
+                                                readProgress(
+                                                  _deliveryTimings.length,
+                                                  _plannedPieces,
+                                                  _paused
+                                                      ? null
+                                                      : _generationEndMs,
+                                                  _planStreamStartUs == null
+                                                      ? null
+                                                      : (Timeline.now -
+                                                                _planStreamStartUs!) ~/
+                                                            1000,
+                                                  strings: strings,
+                                                ),
+                                                key: const Key('read_progress'),
                                               ),
-                                              key: const Key('read_progress'),
                                             ),
-                                          ),
                                         ] else if (_busy &&
                                             !_paused &&
                                             !_replayed) ...[

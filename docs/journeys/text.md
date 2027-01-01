@@ -11,7 +11,7 @@ On Android, use another app’s **Share** menu and choose ggtts. Review the queu
 ```mermaid
 flowchart TD
   step_paste["Paste into Reader"]
-  step_undo["Undo a pasted replacement"]
+  step_undo["Undo closing a book"]
   step_preview["Review cold and warm shares"]
   step_busy["Wait without overwriting"]
   step_discard["Discard a share"]
@@ -31,11 +31,11 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Paste into Reader | — | [Paste into Reader](text.feature#L4) | [Source](../flutter-reader-design.md#L65) — Design and linked widget coverage describe the book replacement. | — |
-| Undo a pasted replacement | — | [Undo a pasted replacement](text.feature#L10) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L97) — Composite widget check covering share decisions and paste Undo. | — |
+| Paste into Reader | — | [Paste into Reader](text.feature#L4) | [Source](../flutter-reader-design.md#L65) — Design and linked widget coverage. | — |
+| Undo closing a book | — | [Undo closing a book](text.feature#L10) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L99) — Composite widget check covering share decisions and Undo after Close book. | — |
 | Review cold and warm shares | — | [Review cold and warm shares](text.feature#L16) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L160) — Injected Android share path, without the OS share sheet. | — |
 | Wait without overwriting | — | [Wait without overwriting](text.feature#L22) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L200) — Widget checks preparation and the draft. Combined busy-book preservation on a real device remains unobserved. | — |
-| Discard a share | — | [Discard a share](text.feature#L28) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L97) — Injected book and share. | — |
+| Discard a share | — | [Discard a share](text.feature#L28) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L99) — Injected book and share. | — |
 | Use the passage in Reader | — | [Use the passage in Reader](text.feature#L34) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L160) — Injected share and Flutter reader, without acoustic observation. | — |
 
 [Journey source](text.json) · [How to update](README.md)

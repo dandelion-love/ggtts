@@ -73,11 +73,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Open EPUB'));
-      await tester.pumpAndSettle();
+      // The clipboard answers only after a book has been opened.
       await tester.ensureVisible(find.text('Paste'));
       await tester.tap(find.text('Paste'));
       await tester.pump();
+      await tester.ensureVisible(find.byTooltip('Open EPUB'));
+      await tester.tap(find.byTooltip('Open EPUB'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byTooltip('Next chapter'));
       await tester.tap(find.byTooltip('Next chapter'));
       await tester.pump();

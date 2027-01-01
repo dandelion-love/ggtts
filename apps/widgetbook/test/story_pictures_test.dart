@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_widgetbook/books_preview.dart';
 import 'package:ggtts_widgetbook/cloning_preview.dart';
@@ -165,6 +166,10 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
           await tester.pump();
+        }
+        // Its buttons fade in once it knows the length.
+        if (find.byType(CompletedReadPlayer).evaluate().isNotEmpty) {
+          await _pumps(tester, 100, 5);
         }
         final file = File('$_folder/$name.png');
         final why = await tester.runAsync(() async {

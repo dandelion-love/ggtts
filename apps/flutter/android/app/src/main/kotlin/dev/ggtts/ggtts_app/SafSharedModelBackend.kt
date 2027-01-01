@@ -13,9 +13,7 @@ internal class SafSharedModelBackend(private val resolver: ContentResolver) : Sh
     override fun create(tree: String, temporaryName: String): PendingSharedModel {
         val treeUri = Uri.parse(tree)
         require(treeUri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(treeUri))
-        check(resolver.persistedUriPermissions.any {
-            it.uri == treeUri && it.isReadPermission && it.isWritePermission
-        }) { "A persistent read/write folder grant is required" }
+        resolver.requireFolderAccess(treeUri, write = true)
         val parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
         val created = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", temporaryName)
             ?: error("The provider did not create a temporary document")

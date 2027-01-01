@@ -3,16 +3,6 @@ import 'app_strings.dart';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'pcm_spectrum.dart';
-
-List<int>? validateSpectrum(Object? value) {
-  if (value is! List ||
-      value.length != spectrumWindows * spectrumFrequencies.length ||
-      value.any((v) => v is! int || v < 0 || v > 255))
-    return null;
-  return List<int>.unmodifiable(value.cast<int>());
-}
-
 /// Unknown or invalid metadata stays unknown; the duration cannot exceed PCM.
 int? embeddedHoldAfterMsFromMessage(Object? value, int audioMs) =>
     value is int && value >= 0 && value <= audioMs ? value : null;
@@ -21,14 +11,12 @@ class DeliveryTiming {
   const DeliveryTiming(
     this.waitMs,
     this.audioMs, {
-    this.spectrum,
     this.holdMs = 0,
     this.embeddedHoldAfterMs,
     this.receivedAtMs,
   });
   final int waitMs;
   final int audioMs;
-  final List<int>? spectrum;
 
   /// A planned pause before this piece (a hold at punctuation), which the read
   /// chart marks apart from waits. 0 until playback carries planned holds.
@@ -88,7 +76,7 @@ String? realTimeSummary(
 /// The pieces the page keeps for this panel.
 const maxDeliveries = 128;
 
-/// Callback summary and the latest sampled spectrum in engine details.
+/// Callback summary in engine details.
 class PlaybackTimeline extends StatelessWidget {
   const PlaybackTimeline({
     super.key,
@@ -108,8 +96,6 @@ class PlaybackTimeline extends StatelessWidget {
       partial: partial,
       labels: appStrings(context),
     );
-    final last = deliveries.length;
-    final spectrum = deliveries.last.spectrum;
     return Column(
       key: const Key('playback_timeline'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -149,58 +135,9 @@ class PlaybackTimeline extends StatelessWidget {
             key: const Key('real_time_summary'),
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
-        if (spectrum != null) ...[
-          Text(
-            appStrings(context).viewSamples((last).toString()),
-            style: const TextStyle(fontSize: 11),
-          ),
-          Semantics(
-            label: appStrings(context).viewFrequencies,
-            child: ExcludeSemantics(
-              child: CustomPaint(
-                key: Key('spectrum_$last'),
-                size: const Size(double.infinity, 24),
-                painter: _SpectrumPainter(spectrum),
-              ),
-            ),
-          ),
-        ],
         if (deliveries.length >= maxDeliveries)
           Text(appStrings(context).viewLimit),
       ],
     );
   }
-}
-
-class _SpectrumPainter extends CustomPainter {
-  _SpectrumPainter(this.values);
-  final List<int> values;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint();
-    final width = size.width / spectrumWindows;
-    final height = size.height / spectrumFrequencies.length;
-    for (var x = 0; x < spectrumWindows; x++) {
-      for (var row = 0; row < spectrumFrequencies.length; row++) {
-        final intensity =
-            values[x * spectrumFrequencies.length +
-                spectrumFrequencies.length -
-                1 -
-                row];
-        paint.color = Color.lerp(
-          Colors.black,
-          Colors.cyanAccent,
-          intensity / 255,
-        )!;
-        canvas.drawRect(
-          Rect.fromLTWH(x * width, row * height, width, height),
-          paint,
-        );
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SpectrumPainter oldDelegate) =>
-      oldDelegate.values != values;
 }

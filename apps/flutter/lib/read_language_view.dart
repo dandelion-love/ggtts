@@ -42,6 +42,91 @@ class ReadInLanguage extends StatelessWidget {
   }
 }
 
+void _choose(
+  ReadLanguage language,
+  String? code,
+  ValueChanged<String?> onChoose,
+) {
+  final entry = language.entries
+      .where((entry) => entry.code == code)
+      .firstOrNull;
+  if (entry != null) onChoose(entry.clears ? null : code);
+}
+
+/// The reading language beside Speak, as its short code, such as YUE. It opens
+/// the same list as [ReaderLanguagePicker] (#1493).
+class ReaderLanguageCode extends StatelessWidget {
+  const ReaderLanguageCode({
+    super.key = const Key('read_language_code'),
+    required this.language,
+    required this.enabled,
+    required this.onChoose,
+  });
+
+  final ReadLanguage language;
+  final bool enabled;
+
+  /// The chosen language, or null for none.
+  final ValueChanged<String?> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appStrings(context);
+    final colors = Theme.of(context).colorScheme;
+    final shown = language.shown!;
+    final label = strings.readerLanguageShown(
+      strings.readerLanguageName(shown),
+    );
+    final color = !enabled
+        ? Theme.of(context).disabledColor
+        : language.stop == null
+        ? colors.primary
+        : colors.error;
+    return PopupMenuButton<String>(
+      tooltip: label,
+      enabled: enabled,
+      initialValue: shown,
+      onSelected: (code) => _choose(language, code, onChoose),
+      itemBuilder: (context) => [
+        for (final entry in language.entries)
+          CheckedPopupMenuItem(
+            key: Key('language_code_${entry.code}'),
+            value: entry.code,
+            checked: entry.code == shown,
+            child: Text(strings.readerLanguageName(entry.code)),
+          ),
+      ],
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: label,
+        excludeSemantics: true,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: color),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Text(
+                  shown.toUpperCase(),
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(color: color),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The reading language of the loaded model (#1391): its list, and under the
 /// control what the person should know about the language it shows.
 class ReaderLanguagePicker extends StatelessWidget {
@@ -142,10 +227,7 @@ class ReaderLanguagePicker extends StatelessWidget {
           ],
           onChanged: enabled
               ? (code) {
-                  final entry = language.entries
-                      .where((entry) => entry.code == code)
-                      .firstOrNull;
-                  if (entry != null) onChoose(entry.clears ? null : code);
+                  _choose(language, code, onChoose);
                 }
               : null,
         ),

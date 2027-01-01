@@ -81,11 +81,10 @@ void main() {
         mode(2);
         await tap('Speak');
         await waitFor(find.text('Ready to save'));
-        // The real fixture callback hands off 2048 PCM frames; the same read's
-        // UI receives its sampled spectrum, including silent-but-valid PCM.
+        // The real fixture callback hands off 2048 PCM frames, and the same
+        // read's details show its timing.
         await tap('Details');
-        await waitFor(find.byKey(const Key('spectrum_1')));
-        expect(find.textContaining('Frequency samples:'), findsOneWidget);
+        await waitFor(find.byKey(const Key('real_time_summary')));
         final discard = find.widgetWithText(TextButton, 'Discard read');
         await waitFor(discard);
         // Completion is displayed before the control isolate has closed. Wait

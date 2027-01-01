@@ -980,6 +980,59 @@ void main() {
       }
     });
 
+    for (final (locale, name, mandarin) in [
+      (DisplayLanguage.english, 'Reading language: Cantonese', 'Mandarin'),
+      (DisplayLanguage.hongKong, '朗讀語言：廣東話', '普通話'),
+    ]) {
+      testWidgets('${locale.tag}: the language code is on the line of Speak '
+          'and chooses like the full control', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final harness = await show(
+          tester,
+          const Size(360, 800),
+          locale: locale.locale,
+          choice: 'yue',
+          folded: true,
+          file: releasedWithMandarin,
+        );
+        try {
+          final code = find.byKey(const Key('read_language_code'));
+          expect(
+            find.descendant(of: code, matching: find.text('YUE')),
+            findsOneWidget,
+          );
+          expect(find.bySemanticsLabel(name), findsOneWidget);
+          // The model panel, with the full control, is folded.
+          expect(find.byKey(languageControl), findsNothing);
+          final speak = tester.getRect(find.byIcon(Icons.volume_up_outlined));
+          expect(
+            tester.getRect(code).center.dy,
+            moreOrLessEquals(speak.center.dy, epsilon: 1),
+          );
+          expect(tester.getSize(code).width, greaterThanOrEqualTo(48));
+          await tester.tap(code);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('language_code_cmn')),
+              matching: find.text(mandarin),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.byKey(const Key('language_code_cmn')));
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: code, matching: find.text('CMN')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+          await harness.close();
+        }
+      });
+    }
+
     testWidgets('a wide reader has it beside the voice', (tester) async {
       final harness = await show(tester, wide);
       try {

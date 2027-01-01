@@ -22,7 +22,7 @@
 | [Set the display language](preferences.md) | Android · Windows | 6 | Guide |
 | [Saved reads and queue](queue.md) | Android · Kotlin demo APK | 7 | Guide |
 | [Reader](reader.md) | Flutter | 14 | Widgetbook |
-| [Install and prepare a voice](setup.md) | Android · Windows | 12 | Guide |
+| [Install and prepare a voice](setup.md) | Android · Windows | 15 | Guide |
 | [Android system speech](system.md) | Android · Flutter APK | 12 | Guide |
 | [Terminal rendering](terminal.md) | CLI | 9 | Guide |
 | [Paste or share text](text.md) | Android · Windows | 6 | Guide |

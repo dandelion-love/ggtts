@@ -708,6 +708,8 @@ jobs:
         run: python3 scripts/select_specialized_ci.py --check-cuda-drift
       - name: Test the macOS file check (a Homebrew library, a newer macOS and a build path are refused)
         run: python3 scripts/test_check_macho.py
+      - name: Test the shared benchmark check (a planted field, number or instruction is refused)
+        run: python3 scripts/test_check_benchmark_report.py
       - name: Test the glibc floor check (a planted Ubuntu 24.04 binary is refused, and nothing read is never a pass)
         run: python3 scripts/test_check_glibc_floor.py
       - name: Test the release version check (a wrong tag or commit, an unknown commit and a missing binary are refused)
@@ -1445,7 +1447,7 @@ jobs:
           # The labels and steps of the reader's main paths, and the pages behind them (#1457).
           flutter test --no-pub test/main_path_labels_test.dart test/optimize_offer_test.dart test/device_profile_ui_test.dart test/codec_runtime_test.dart test/voice_selector_test.dart
           # Updating the app from its release: what is accepted, the download's checks, and Settings.
-          flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart
+          flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart test/device_room_test.dart test/playback_timeline_test.dart test/buffered_reader_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook

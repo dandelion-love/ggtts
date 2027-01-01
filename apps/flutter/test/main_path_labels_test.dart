@@ -41,11 +41,6 @@ void main() {
     expect(find.textContaining('invited you'), findsOneWidget);
   });
 
-  testWidgets('a ready page says how Speak and Render differ', (tester) async {
-    await pump(tester);
-    expect(find.byKey(const Key('speak_or_render')), findsOneWidget);
-  });
-
   testWidgets('Hong Kong labels are written Chinese', (tester) async {
     await pump(
       tester,

@@ -751,13 +751,15 @@
   "settingsUnsaved": "要儲存變更嗎？",
   "settingsUnsavedHelp": "你更改的模型和進階選項尚未儲存。",
   "settingsDiscard": "捨棄變更",
-  "modelOwnRecording": "使用你自己的錄音",
+  "modelOwnRecording": "你的錄音",
+  "modelRecordingText": "你的錄音及其文字",
+  "modelVoiceFile": "需要參考語音",
+  "modelPreRelease": "預覽版",
+  "modelMoreErrors": "較多讀錯",
+  "modelChineseEnglish": "中文、英文",
+  "modelLanguageCount": "{count} 種語言",
   "modelSmallTitle": "香港粵語 · Qwen3-TTS 0.6B",
-  "modelSmallDetails": "較小的預覽版本 · 讀錯較多",
   "modelKittenTitle": "香港粵語 · Kitten-TTS 2",
-  "modelKittenDetails": "三值量化 · 需要已準備的參考語音",
   "modelVoxTitle": "多語言 · VoxCPM2 2B",
-  "modelVoxDetails": "48 kHz · 以錄音片段複製聲音",
-  "modelVoxSmallTitle": "中文及英文 · VoxCPM 1.5 0.8B",
-  "modelVoxSmallDetails": "44.1 kHz · 較小 · 以錄音片段及逐字稿複製聲音"
+  "modelVoxSmallTitle": "中文及英文 · VoxCPM 1.5 0.8B"
 }

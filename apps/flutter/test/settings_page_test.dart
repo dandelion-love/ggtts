@@ -524,7 +524,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('model_source_compact')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Smaller pre-release'), findsOneWidget);
+    expect(find.text('Pre-release'), findsOneWidget);
     await tester.ensureVisible(find.text('Save settings'));
     await tester.tap(find.text('Save settings'));
     await tester.pumpAndSettle();
@@ -537,7 +537,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('model_source_compact')), findsOneWidget);
-    expect(find.textContaining('Smaller pre-release'), findsOneWidget);
+    expect(find.text('Pre-release'), findsOneWidget);
   });
   testWidgets('published model replaces manual files with a named release', (
     tester,
@@ -1409,7 +1409,6 @@ void _modelEditions() {
           ),
           findsOneWidget,
         );
-        final multilingual = zh ? '多語言' : 'Multilingual';
         final eight = zh
             ? '廣東話 · 普通話 · 英文 · 韓文 · 德文 · 法文 · 俄文 · 西班牙文'
             : 'Cantonese · Mandarin · English · Korean · German · French · Russian · Spanish';
@@ -1419,9 +1418,16 @@ void _modelEditions() {
         // One card for the model, showing the version in use.
         final card = find.byKey(const Key('model_source_published'));
         String title() =>
-            tester.widget<Semantics>(card).properties.label!.split(',').first;
+            tester.widget<Semantics>(card).properties.label!.split(', ').first;
+        Finder pill(String text) =>
+            find.descendant(of: card, matching: find.text(text));
+        final tile = find.byKey(const Key('model_versions'));
+        Finder inTile(String text) =>
+            find.descendant(of: tile, matching: find.text(text));
         final bitsOf = {4: zh ? '4 位元' : '4-bit', 8: zh ? '8 位元' : '8-bit'};
-        expect(title(), 'Qwen3-TTS 1.7B v0.0.5\n${bitsOf[4]}');
+        expect(title(), 'Qwen3-TTS 1.7B');
+        expect(pill(zh ? '不支援普通話' : 'No Mandarin'), findsOneWidget);
+        expect(inTile('v0.0.5 · ${bitsOf[4]}'), findsOneWidget);
         expect(find.byKey(const Key('model_source_$older')), findsNothing);
         expect(find.byKey(const Key('model_version_v0.0.6')), findsNothing);
         Future<void> press(Finder button) async {
@@ -1432,26 +1438,15 @@ void _modelEditions() {
 
         await press(find.text(zh ? '版本和大小' : 'Version and size'));
         await press(find.byKey(const Key('model_bits_8')));
-        expect(title(), 'Qwen3-TTS 1.7B v0.0.5\n${bitsOf[8]}');
+        expect(inTile('v0.0.5 · ${bitsOf[8]}'), findsOneWidget);
         for (final bits in [8, 4]) {
           // Another version keeps the size.
           await press(find.byKey(const Key('model_version_v0.0.6')));
           await press(find.byKey(Key('model_bits_$bits')));
-          expect(
-            title(),
-            bits == 4
-                ? 'Qwen3-TTS 1.7B'
-                : 'Qwen3-TTS 1.7B v0.0.6\n${bitsOf[8]} · $multilingual',
-          );
+          expect(title(), 'Qwen3-TTS 1.7B');
+          expect(inTile('v0.0.6 · ${bitsOf[bits]}'), findsOneWidget);
           final count = bits == 4 ? 8 : 11;
-          final summary = find.text(
-            zh
-                ? '$count 種語言 · 廣東話、普通話…'
-                : '$count languages · Cantonese, Mandarin…',
-          );
-          await tester.ensureVisible(summary);
-          await tester.tap(summary);
-          await tester.pumpAndSettle();
+          expect(pill(zh ? '$count 種語言' : '$count languages'), findsOneWidget);
           expect(find.text(bits == 4 ? eight : eleven), findsOneWidget);
           expect(tester.widget<Semantics>(card).properties.selected, isTrue);
           expect(store.document, isEmpty);
@@ -1466,7 +1461,8 @@ void _modelEditions() {
         await tester.enterText(search, zh ? '日文' : 'Japanese');
         await tester.pumpAndSettle();
         // Found by what only the 8-bit file lists, it gives that one.
-        expect(title(), 'Qwen3-TTS 1.7B v0.0.6\n${bitsOf[8]} · $multilingual');
+        expect(pill('v0.0.6'), findsOneWidget);
+        expect(pill(bitsOf[8]!), findsOneWidget);
         expect(find.byKey(const Key('model_source_another')), findsNothing);
         expect(store.document, isEmpty);
       },

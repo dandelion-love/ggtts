@@ -16,6 +16,7 @@ that a merge places under a released heading is caught.
 - **Fewer arrows:** the model row opens when you tap anywhere on it, and **Advanced sound controls** has no arrow. One arrow is left, on the right of the player, and it shows only when there is a read or something is running.
 - **Roomier buttons:** **Speak** and **Render** share the width of the bar, and the language button is as tall as they are.
 - **Text box:** with the controls folded, it is as tall as your text needs, and a long text leaves the title and the character count in view.
+- **Models in Settings:** each card has the model's name and the same short facts in the same order: languages, download size, voices, and a note such as **Recommended** or **Pre-release**. The list of languages is under **Version and size**.
 
 **A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
 

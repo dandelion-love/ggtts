@@ -344,10 +344,10 @@ class Walk:
         if self.tap(r"^Version and size", 10):
             self.screen("model-versions")
         for _ in range(8):
-            if self.d.find(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B"):
+            if self.d.find(r"^Qwen3-TTS 0\.6B"):
                 break
             self.swipe(up=True)
-        if self.tap(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B", 10):
+        if self.tap(r"^Qwen3-TTS 0\.6B", 10):
             self.back()
             self.screen("unsaved-settings")
             self.tap(r"^Discard changes$", 10)

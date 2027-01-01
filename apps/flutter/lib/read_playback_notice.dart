@@ -72,6 +72,11 @@ class ReadPlaybackNotice {
     return turn;
   }
 
+  /// Whether this screen now makes sound that has no notice, a benchmark or a
+  /// voice preview: it ends when the screen is left, whatever another screen
+  /// of the app plays (#1528).
+  void alone(bool on) => _say('alone', {'on': on});
+
   static String _words(AppLocalizations strings, ReadPhase phase) =>
       switch (phase) {
         ReadPhase.preparing => strings.readerPlaybackPreparing,
@@ -107,7 +112,7 @@ class ReadPlaybackTurn {
 
   final ReadPlaybackNotice _notice;
   final AppLocalizations _strings;
-  final void Function() _onPlay, _onPause, _onStop;
+  void Function() _onPlay, _onPause, _onStop;
 
   bool get _current => identical(_notice._turn, this);
 
@@ -119,6 +124,15 @@ class ReadPlaybackTurn {
       'phase': phase.name,
       'pausable': pausable,
     });
+  }
+
+  /// Keeps the notice while the reading goes on with another chapter, whose
+  /// own turn then takes its place. Ending this one first would not do: with
+  /// the app off screen, Android lets no new service start (#1521).
+  void handOver({required void Function() onStop}) {
+    _onPlay = _onPause = () {};
+    _onStop = onStop;
+    show(ReadPhase.preparing);
   }
 
   /// The audio ended, however it ended.

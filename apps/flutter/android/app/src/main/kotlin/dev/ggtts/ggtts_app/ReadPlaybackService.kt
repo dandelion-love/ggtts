@@ -9,6 +9,7 @@
 // - start {title, text, phase, pausable, channel, pause, resume, stop}: the service, for the read that now begins. The
 //   words come from the reader, in its display language.
 // - phase {text, phase, pausable}: what the notification and the session say now.
+// - alone {on}: this screen makes sound that has no service, a benchmark or a voice preview, or has done with it.
 // - stop: the read has ended, however it ended. The service and its notification go.
 package dev.ggtts.ggtts_app
 
@@ -116,11 +117,19 @@ internal object ReadPlayback {
     /** Some screen's read is playing on. */
     val active: Boolean get() = state.running
 
-    /** Screens whose read plays without the service, as another screen's read has it. */
+    /** Screens whose sound has no service: a benchmark, a voice preview, or a read while another screen's has it. */
     private val uncovered = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
 
     /** Leaving [screen] must silence the output: nothing outside the app could stop what it plays. */
-    fun silencesOnLeaving(screen: Any): Boolean = !active || screen in uncovered
+    fun silencesOnLeaving(screen: Any): Boolean = screen in uncovered || (!active && uncovered.isEmpty())
+
+    /** [screen] makes sound that has no service, and that ends when it is left, or has done with it. */
+    fun alone(screen: Any, on: Boolean) {
+        if (on) uncovered += screen else uncovered -= screen
+    }
+
+    /** [screen] is gone for good. */
+    fun gone(screen: Any) = alone(screen, false)
 
     /** Notes whether [screen]'s read has the service. Answers false where another screen's read has it. */
     fun admits(screen: Any, method: String): Boolean {
@@ -131,6 +140,11 @@ internal object ReadPlayback {
     }
 
     fun handle(activity: Activity, channel: MethodChannel, call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "alone") {
+            alone(activity, call.argument<Boolean>("on") == true)
+            result.success(null)
+            return
+        }
         // A second screen, opened by text shared from another app, neither takes over nor ends the first one's read.
         if (!admits(activity, call.method)) {
             if (call.method == "start") result.error("busy", "another screen is reading", null) else result.success(null)

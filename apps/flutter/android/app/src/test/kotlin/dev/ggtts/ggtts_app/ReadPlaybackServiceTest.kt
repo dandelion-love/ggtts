@@ -76,6 +76,31 @@ class ReadPlaybackServiceTest {
     }
 
     @Test
+    fun a_benchmark_ends_when_its_screen_is_left_whatever_another_screen_plays() {
+        val (first, second) = Any() to Any()
+        val state = BackgroundWork.states.getValue(BackgroundWorkKind.READ)
+        try {
+            assertTrue(ReadPlayback.admits(first, "start"))
+            state.start("read", first)
+            ReadPlayback.alone(second, true)
+            assertTrue("the benchmark's own screen is left", ReadPlayback.silencesOnLeaving(second))
+            assertFalse("the first screen's read plays on", ReadPlayback.silencesOnLeaving(first))
+            ReadPlayback.alone(second, false)
+            assertFalse("it is done", ReadPlayback.silencesOnLeaving(second))
+            state.ended()
+            ReadPlayback.alone(first, true)
+            assertTrue(ReadPlayback.silencesOnLeaving(first))
+            assertFalse("the other screen has nothing to silence", ReadPlayback.silencesOnLeaving(second))
+            ReadPlayback.gone(first)
+            assertTrue("a screen that is gone holds nothing", ReadPlayback.silencesOnLeaving(second))
+        } finally {
+            ReadPlayback.gone(first)
+            ReadPlayback.gone(second)
+            state.ended()
+        }
+    }
+
+    @Test
     fun the_media_session_says_what_can_be_done() {
         val playPause = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE
         assertEquals(PlaybackState.ACTION_STOP, notice(ReadPhase.PREPARING).sessionActions)

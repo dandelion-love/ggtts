@@ -385,7 +385,29 @@ class Walk:
         self.tap(r"^Previous chapter$", 10)
         self.until(PLAY, 20)
         self.screen("storybook-hk-chapter-heard")
+        self.read_to_the_end()
         self.recordings(book)
+
+    def read_to_the_end(self) -> None:
+        """From the second chapter on with the phone put away: it is read, the third one's recording plays, and the last
+        one is read. Android would let no second service start off screen, so the first one has to last."""
+        self.tap(r"^Previous chapter$", 10)
+        self.until(r"^2 / 4 · 生字$", 20)
+        for _ in range(6):
+            if self.d.find(r"^Read to end of book"):
+                break
+            self.swipe(up=True)
+        if not self.tap(r"^Read to end of book", 10):
+            return
+        self.screen("storybook-hk-read-to-end")
+        if not self.tap(r"^Speak$", 30) or not self.expect("the book's service starts", self.playback_service, 300):
+            return
+        self.d.shell("input keyevent HOME")
+        self.expect("the service ends with the book", lambda: not self.playback_service(), 2400)
+        self.d.start()
+        self.until(r"^4 / 4 · 返屋企$", 60)
+        self.until(r"^3 of 4 chapters have audio$", 60)
+        self.screen("storybook-hk-read-to-the-end")
 
     def recordings(self, book: dict) -> None:
         """Copies what was recorded of `book` out of the app, for storybook_audio.py."""

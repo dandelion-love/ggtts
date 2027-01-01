@@ -65,6 +65,11 @@ copyright page, table of contents, index, colophon, imprint, errata and the like
 
 `skip_reason` names the first mark found, for example `epub:type copyright-page` or `guide title-page`.
 
+### Where the body starts
+
+`start` is the index of the chapter where the book says its body starts: its `bodymatter` landmark, else the `text` or
+`start` reference of the EPUB 2 `guide`. It is null where the book says nothing. The Flutter reader opens a book there.
+
 ## Text
 
 * A block element (`p`, `div`, `li`, `h1` to `h6`, `blockquote`, table cells, the sectioning elements) is a block;

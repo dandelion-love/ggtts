@@ -5,6 +5,7 @@ Feature: Open and follow an EPUB
     Given Reader is open on Windows or Android
     When I choose an EPUB
     Then Reader shows the book and chapter controls
+    And the chapter on screen is where the book says its text starts
 
   @search
   Scenario: Search or choose a chapter
@@ -18,6 +19,14 @@ Feature: Open and follow an EPUB
     When I choose Speak or Render
     Then only the selected chapter is sent by default
     And I can turn on Read to end of book before starting a longer read
+
+  @onward
+  Scenario: Go on to the next chapter
+    Given Read to end of book is on
+    When the chapter that I listen to ends
+    Then the next chapter plays its recording, or is read where it has none
+    And each chapter keeps a recording of its own
+    And Stop ends the whole reading
 
   @follow
   Scenario: Follow the playback position

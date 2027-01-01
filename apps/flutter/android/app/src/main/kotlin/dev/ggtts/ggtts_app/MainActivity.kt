@@ -69,8 +69,10 @@ class MainActivity : FlutterActivity() {
         closeActive?.invoke()
         // This screen's read ends with it: nothing is left to make or control it, but sound already queued would play.
         if (ReadPlayback.silencesOnLeaving(this) || ReadPlayback.playsOn(this)) AndroidPlaybackBridge.interruptActive()
+        ReadPlayback.gone(this)
         BackgroundWork.stopOf(this)
         super.onDestroy()
+        SystemEngineChannel.screenGone(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -158,7 +160,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SystemEngineChannel.NAME)
-            .setMethodCallHandler { call, result -> SystemEngineChannel.handle(applicationContext, call, result) }
+            .setMethodCallHandler { call, result -> SystemEngineChannel.handle(applicationContext, this, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DeviceRoom.NAME)
             .setMethodCallHandler { call, result -> DeviceRoom.handle(applicationContext, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ModelDownloadService.NAME)

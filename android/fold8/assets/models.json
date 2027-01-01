@@ -1,0 +1,16 @@
+[
+  {
+    "repo": "d1-omni-600M-GGUF",
+    "revision": "8eb2d2a1c5404bba8a34a88bd8e159c242197d51",
+    "file": "d1-omni-600M-Q8_0.gguf",
+    "bytes": 407207584,
+    "sha256": "cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3"
+  },
+  {
+    "repo": "d1-2B-GGUF",
+    "revision": "929bede74eacc1f46df9785207e979717818c639",
+    "file": "d1-2B-Q4_K_M.gguf",
+    "bytes": 1099636928,
+    "sha256": "cffbc50726df43a4e398253e160e3ea1f36ae9c8707082eabe1744016f97220a"
+  }
+]

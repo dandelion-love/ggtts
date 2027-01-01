@@ -314,6 +314,8 @@ const ABBREVIATIONS: &[&str] = &[
 fn breaks(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     let mut spoken = false;
     let mut word = 0;
+    // Whether the word opens a sentence.
+    let mut first = true;
     // The last mark of the word, and its level.
     let mut level = 1;
     let mut chars = text.char_indices();
@@ -338,12 +340,19 @@ fn breaks(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
                 if next.is_some_and(char::is_lowercase)
                     || ABBREVIATIONS.contains(&bare.to_lowercase().as_str())
                     || (bare.chars().count() == 1 && bare.chars().all(char::is_uppercase))
+                    // "U.S." and "e.g."
+                    || (bare.contains('.') && bare.split('.').all(|part| part.chars().count() <= 2))
+                    // "1." before an item of a list
+                    || (first && bare.chars().all(|c| c.is_ascii_digit()))
                 {
                     found = 1;
                 }
             }
             level = 1;
             word = at + c.len_utf8();
+            if !said.is_empty() {
+                first = found == 3;
+            }
             if found > 0 && !said.is_empty() {
                 return Some((at, found));
             }

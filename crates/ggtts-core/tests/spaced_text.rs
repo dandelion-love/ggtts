@@ -88,6 +88,27 @@ fn marks_end_their_chunk_and_pause_like_the_full_width_ones() {
 }
 
 #[test]
+fn dots_inside_a_sentence_do_not_end_it() {
+    // As a cloned voice reads: a chunk for every sentence.
+    let close = Profile {
+        split_at_sentence_end: true,
+        ..QWEN3_TTS_PROFILE
+    };
+    for whole in [
+        "1. Buy milk today.",
+        "The U.S. Army base is near.",
+        "Some cities, e.g. London, are old.",
+        "At 5.30 a.m. Lam left.",
+    ] {
+        assert_eq!(texts(&close, whole, 45), [whole]);
+    }
+    assert_eq!(
+        texts(&close, "It was 1997. We left. 2. Buy milk.", 45),
+        ["It was 1997.", "We left.", "2. Buy milk."]
+    );
+}
+
+#[test]
 fn a_word_longer_than_the_ceiling_and_marks_alone_still_plan() {
     let long = format!("see {} now", "a".repeat(400));
     assert_eq!(
@@ -130,6 +151,11 @@ fn the_live_planners_split_between_words_too() {
             }
         }
     }
+    // A paragraph that fits one chunk has no opening to cut.
+    let short = ["Hello, this is a short test.".to_string()];
+    let mut rolling = RollingText::new(QWEN3_TTS_PROFILE, &short[0]);
+    let only = rolling.next(45, Some(4)).unwrap().unwrap();
+    assert_eq!((only.text.as_str(), only.last_in_para), (short[0].as_str(), true));
     // A phone's rate: the plan opens early, at a mark.
     let live = Profile {
         balance_rows: 4,

@@ -340,7 +340,8 @@ impl<'a> RollingText<'a> {
         if let Some(line) = self.scan.filter(|_| self.spaced) {
             let whole = spaced_end(&self.profile, line, ceiling);
             let end = opening
-                .filter(|&n| n > 0 && n < ceiling)
+                // A paragraph that fits one chunk stays whole, as in an offline plan.
+                .filter(|&n| fresh && n > 0 && n < ceiling && !line[whole..].trim().is_empty())
                 .and_then(|n| spaced_opening(line, n))
                 .filter(|&end| end < whole)
                 .unwrap_or(whole);

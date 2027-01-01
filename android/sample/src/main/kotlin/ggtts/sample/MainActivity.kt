@@ -3,6 +3,7 @@ package ggtts.sample
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
@@ -19,6 +20,8 @@ class MainActivity : Activity() {
     private var busy = false
     private var loaded = false
     private var reading: Reading? = null
+    /** Set when the screen closes, so that a copy running on the worker ends too. */
+    @Volatile private var closed = false
 
     private val model by lazy { File(filesDir, "model.gguf") }
     private val codec by lazy { File(filesDir, "codec.gguf") }
@@ -64,6 +67,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        closed = true
         worker.execute { speaker.close() }
         worker.shutdown()
     }
@@ -78,7 +82,8 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 getString(R.string.error, e.message ?: e.javaClass.simpleName)
             } catch (e: LinkageError) { // the native library did not load
-                getString(R.string.error_abi)
+                if ("arm64-v8a" in Build.SUPPORTED_ABIS) getString(R.string.error, e.message ?: e.javaClass.simpleName)
+                else getString(R.string.error_abi)
             }
             runOnUiThread {
                 busy = false
@@ -121,14 +126,15 @@ class MainActivity : Activity() {
 
     /** ggtts opens files by path, and the picker gives none, so keep a copy in the app's own storage. */
     private fun copy(from: Uri, to: File) {
-        val part = File(filesDir, "${to.name}.part")
+        // A name of its own, so two copies never write to one file. In the cache, Android can clear what a crash leaves.
+        val part = File.createTempFile(to.name, ".part", cacheDir)
         try {
             val source = contentResolver.openInputStream(from) ?: throw IOException(getString(R.string.error_open))
             source.use { input ->
                 part.outputStream().use { output ->
                     val buffer = ByteArray(1 shl 20)
                     var copied = 0L
-                    while (true) {
+                    while (!closed) {
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
@@ -141,6 +147,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            if (closed) return // a partial copy
             if (!part.renameTo(to)) throw IOException(getString(R.string.error_save))
         } finally {
             part.delete() // gone already if the rename worked

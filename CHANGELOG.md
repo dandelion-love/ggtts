@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
+
 ## v1.1.9 (2027-01-01)
 
 **Less on the screen.** Each screen of the reader now leads with the next step ([#1496](https://github.com/dandelion-love/ggtts/issues/1496)):
@@ -59,8 +61,6 @@ that a merge places under a released heading is caught.
 **Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In one test on an Android emulator, the in-app update stopped and said that ggtts was in use. If you see that message, stop any playback and choose **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
 
 **Device checks.** This version was released without a phone test or a GPU test. The macOS files were tested on one of GitHub's shared Macs. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.7/benchmark-waiver.md) list what was and was not tested.
-
-**A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
 
 ## v1.1.6 (2026-12-31)
 

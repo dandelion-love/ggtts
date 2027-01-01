@@ -1476,6 +1476,9 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-pub
+          # The stories in a browser, then the build for it (#1531).
+          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
+          flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
           # The stories' pictures need Hong Kong glyphs: that face, out of the distribution's collection.
           sudo apt-get update -q
           sudo apt-get install -yq fonts-noto-cjk
@@ -1488,9 +1491,6 @@ jobs:
           next(f for f in faces if f["name"].getDebugName(1) == "Noto Sans CJK HK").save(sys.argv[1])
           PY
           flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.otf"
-          # The stories in a browser, then the build for it (#1531).
-          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
-          flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe

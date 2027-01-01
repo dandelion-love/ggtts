@@ -1872,6 +1872,14 @@
   "readerVoiceDescription": "Voice description",
   "readerVoiceDescriptionHint": "e.g. a calm, slow-speaking middle-aged man",
   "readerNoVoiceDescription": "This model does not take a voice description, so it is not used.",
+  "readerLanguageShown": "Reading language: {language}",
+  "@readerLanguageShown": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
   "readerReadingLanguage": "Reading language",
   "readerLanguageName": "{language, select, yue{Cantonese} cmn{Mandarin} zh{Chinese} en{English} ja{Japanese} ko{Korean} de{German} fr{French} ru{Russian} pt{Portuguese} es{Spanish} it{Italian} auto{No language set} other{{language}}}",
   "@readerLanguageName": {
@@ -2013,7 +2021,6 @@
     }
   },
   "readerDownloadWhy": "Download a voice to begin. Android then asks for a folder: the files stay there if you reinstall ggtts.",
-  "readerSpeakOrRender": "Speak plays while it generates. Render makes the whole recording first, to play when you like.",
   "readerExportBookFormat": "Export “{book}” as",
   "@readerExportBookFormat": {
     "placeholders": {

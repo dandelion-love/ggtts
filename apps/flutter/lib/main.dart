@@ -9537,6 +9537,21 @@ class _ReadPageState extends State<ReadPage>
                                                   ),
                                                 ),
                                               ),
+                                            // The whole control is in the voice
+                                            // panel, which is folded as a rule.
+                                            if (language.selectable &&
+                                                language.shown != null &&
+                                                !_preparing &&
+                                                !_replayActive &&
+                                                !(_busy && _control != null))
+                                              ReaderLanguageCode(
+                                                language: language,
+                                                enabled:
+                                                    _languageKnown &&
+                                                    !_busy &&
+                                                    !_benchmarking,
+                                                onChoose: _chooseLanguage,
+                                              ),
                                             if (_offlineExport != null)
                                               TextButton(
                                                 onPressed:
@@ -9797,25 +9812,6 @@ class _ReadPageState extends State<ReadPage>
                                           ],
                                         ),
                                       ),
-                                      if (!_busy &&
-                                          !_replayActive &&
-                                          _caps != null &&
-                                          _error == null &&
-                                          _status == 'Model ready.' &&
-                                          !_queue.visible &&
-                                          _completedRead == null)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                          ),
-                                          child: Text(
-                                            strings.readerSpeakOrRender,
-                                            key: const Key('speak_or_render'),
-                                            style: type.bodySmall?.copyWith(
-                                              color: colors.onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ),
                                       if (_completedRead case final read?)
                                         Offstage(
                                           offstage: _busy || _benchmarking,

@@ -19,7 +19,9 @@ that a merge places under a released heading is caught.
 
 **Low memory on Android.** When a model may need more memory than the device has free, the reader is meant to warn you and let you decide. The warning could fail to open, and then the model did not load. It opens now ([#1487](https://github.com/dandelion-love/ggtts/pull/1487)).
 
-**Read details.** The colored "Frequency samples" strip under the timings of a read is gone ([#1492](https://github.com/dandelion-love/ggtts/issues/1492)).
+**Reading language.** A small button after **Render** shows the language of the next read, such as YUE for Cantonese or CMN for Mandarin. Tap it to choose another one that your model has ([#1493](https://github.com/dandelion-love/ggtts/issues/1493)).
+
+**A tidier play area.** The sentence about **Speak** and **Render** is gone. Press and hold either button to see what it does. The colored "Frequency samples" strip under the timings of a read is gone too ([#1492](https://github.com/dandelion-love/ggtts/issues/1492)).
 
 **Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/v1.1.8/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).
 

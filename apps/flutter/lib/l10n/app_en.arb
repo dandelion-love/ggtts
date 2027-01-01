@@ -235,6 +235,7 @@
   "viewChapters": "Chapters",
   "viewSearch": "Find a chapter",
   "viewNoChapters": "No matching chapters",
+  "viewChapterHasAudio": "Has audio",
   "viewClose": "Close",
   "viewRetryAction": "Could not complete the action. Please try again.",
   "viewCredentials": "Enter source URL, username and password.",
@@ -1210,6 +1211,17 @@
       },
       "title": {
         "type": "String"
+      }
+    }
+  },
+  "readerChaptersWithAudio": "{count} of {total} chapters have audio",
+  "@readerChaptersWithAudio": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
       }
     }
   },

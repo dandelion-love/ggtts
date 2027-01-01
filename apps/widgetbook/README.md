@@ -2,6 +2,56 @@
 
 [Explore the journey map and acceptance examples](../../docs/journeys/reader.md)
 
+## The stories
+
+These pictures are drawn by the tests from the stories themselves. A story that looks different from its picture fails the tests.
+
+### Books
+
+| Open a storybook | Choose from the list | Change chapter while it reads |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/books-open.png" width="240" alt="Open a storybook"> | <img src="../../docs/images/stories/books-search.png" width="240" alt="Choose from the list"> | <img src="../../docs/images/stories/books-restart.png" width="240" alt="Change chapter while it reads"> |
+
+| Chapters with audio | Full screen | Look around while it renders |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/books-audio.png" width="240" alt="Chapters with audio"> | <img src="../../docs/images/stories/books-fullScreen.png" width="240" alt="Full screen"> | <img src="../../docs/images/stories/books-rendering.png" width="240" alt="Look around while it renders"> |
+
+### Reader
+
+| Enter text | Speak live | Render silently |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/reader-input.png" width="240" alt="Enter text"> | <img src="../../docs/images/stories/reader-speak.png" width="240" alt="Speak live"> | <img src="../../docs/images/stories/reader-render.png" width="240" alt="Render silently"> |
+
+| Completed Speak | Completed Render | Stop and recover |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/reader-completedSpeak.png" width="240" alt="Completed Speak"> | <img src="../../docs/images/stories/reader-completedRender.png" width="240" alt="Completed Render"> | <img src="../../docs/images/stories/reader-stop.png" width="240" alt="Stop and recover"> |
+
+| Playback error and retry |
+| --- |
+| <img src="../../docs/images/stories/reader-playbackError.png" width="240" alt="Playback error and retry"> |
+
+### Cloning
+
+| Open the Voice menu | Choose a recording method | Read a guided prompt |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/cloning-picker.png" width="240" alt="Open the Voice menu"> | <img src="../../docs/images/stories/cloning-library.png" width="240" alt="Choose a recording method"> | <img src="../../docs/images/stories/cloning-guided.png" width="240" alt="Read a guided prompt"> |
+
+| Pair audio with text | Recover from denied access | Review the words and consent |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/cloning-importClip.png" width="240" alt="Pair audio with text"> | <img src="../../docs/images/stories/cloning-denied.png" width="240" alt="Recover from denied access"> | <img src="../../docs/images/stories/cloning-review.png" width="240" alt="Review the words and consent"> |
+
+| Select a saved reference | Keep a reference after failure | Return to a model voice |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/cloning-saved.png" width="240" alt="Select a saved reference"> | <img src="../../docs/images/stories/cloning-missing.png" width="240" alt="Keep a reference after failure"> | <img src="../../docs/images/stories/cloning-reset.png" width="240" alt="Return to a model voice"> |
+
+After a change to a story, write its picture again from this folder. `HK_FONT` is a [Noto Sans HK](https://fonts.google.com/noto/specimen/Noto+Sans+HK) file:
+
+```sh
+flutter test --dart-define=HK_FONT=/path/to/NotoSansHK-Regular.otf --dart-define=UPDATE_STORIES=true test/story_pictures_test.dart
+```
+
+## Run the stories
+
 The catalog previews the reader journey on Windows desktop. It depends on the
 Flutter app in [`../flutter`](../flutter/) and uses its real
 [`CompletedReadPlayer`](../flutter/lib/completed_read_player.dart) and strings
@@ -18,7 +68,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-Open **Journeys → Reader** or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
+Open **Journeys → Reader**, [**Journeys → Books**](../../docs/journeys/books.md) or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
 or Hong Kong Traditional Chinese under **Locale** (`en` or `zh-Hant-HK`), and Light or Dark
 under **Theme**. On a narrow window, use Widgetbook's bottom navigation to open
 the catalog and addons.
@@ -32,6 +82,18 @@ the catalog and addons.
 | **Completed Render** | Use the same transport on a completed silent render. |
 | **Stop and recover** | Stop the active read, wait for the stopped status, then start a new Speak or Render with the same passage. |
 | **Playback error and retry** | Select Play twice. The first attempt shows the localized playback error, and the second starts playback. |
+
+The **Books** stories open "The Lantern Cat" (燈籠貓 in Hong Kong Chinese), on the app's own chapter bar, chapter list,
+text and player:
+
+| Use case | What to try |
+| --- | --- |
+| **Open a storybook** | Start **Speak** on the contents, then go to the next chapter. |
+| **Choose from the list** | Open the list from the chapter's name. Two chapters have audio. |
+| **Change chapter while it reads** | Use previous, next or the list. The reading goes along. |
+| **Chapters with audio** | Press **Play**, then go to the next chapter. Its own recording plays. |
+| **Full screen** | Go to a chapter without audio and back. The player and **Speak** take turns. |
+| **Look around while it renders** | Choose another chapter. The render stays at its own. |
 
 The reader screen uses a simulated session. It shows delivery states and
 advances a silent 20-second playback clock through the production player's

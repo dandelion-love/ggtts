@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import 'l10n/app_localizations.dart';
@@ -20,7 +21,7 @@ class ReadPlaybackNotice {
   ReadPlaybackNotice({
     this.channel = const MethodChannel('ggtts/read_playback'),
     bool? enabled,
-  }) : enabled = enabled ?? Platform.isAndroid;
+  }) : enabled = enabled ?? (!kIsWeb && Platform.isAndroid);
 
   /// The app's one notice.
   static final instance = ReadPlaybackNotice();

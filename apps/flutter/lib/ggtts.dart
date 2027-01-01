@@ -10,6 +10,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'pcm.dart';
+
+export 'pcm.dart';
+
 /// The ABI version this app is written against: ggtts_load_opts and ggtts_render_opts (4), ggtts_capabilities (5).
 const int requiredAbi = 5;
 
@@ -389,14 +393,6 @@ class GgttsException implements Exception {
   final String? key;
   @override
   String toString() => 'ggtts error $code: $message';
-}
-
-/// One read: mono float samples and their rate.
-class Pcm {
-  Pcm(this.samples, this.rate);
-  final Float32List samples;
-  final int rate;
-  double get seconds => samples.length / rate;
 }
 
 /// A copied kept chunk and its positions in the generated stream, not a device playback position.

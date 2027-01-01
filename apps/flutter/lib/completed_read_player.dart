@@ -269,7 +269,7 @@ class CompactPlayerRow extends StatelessWidget {
 /// Transport for a completed file, independent of the synthesis session.
 /// Give a new key when the path changes.
 class CompletedReadPlayer extends StatefulWidget {
-  const CompletedReadPlayer({
+  CompletedReadPlayer({
     super.key,
     required this.path,
     required this.enabled,
@@ -490,6 +490,24 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       }),
     );
     if (mounted) setState(() {});
+  }
+
+  bool _starting = false;
+
+  /// Whether the recording sounds, or is about to after [play].
+  bool get sounding => _playing || _starting;
+
+  /// Starts the recording, unless it is sounding already.
+  void play() {
+    if (sounding || _closing || _cleanupFailed || _operation != null) return;
+    _starting = true;
+    _run(() async {
+      try {
+        await _togglePlay();
+      } finally {
+        _starting = false;
+      }
+    });
   }
 
   Future<void> _togglePlay() async {

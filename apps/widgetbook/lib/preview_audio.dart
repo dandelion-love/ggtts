@@ -2,6 +2,16 @@ import 'dart:async';
 
 import 'package:ggtts_app/completed_read_player.dart';
 
+/// The start of a FLAC file that says it is 20 seconds long. The player reads
+/// the length from it; the simulated audio plays nothing of it.
+final List<int> previewClip = [
+  ...'fLaC'.codeUnits,
+  0, 0, 0, 34, // the stream information block
+  16, 0, 16, 0, 0, 0, 0, 0, 0, 0, // block and frame sizes
+  0x05, 0xdc, 0x00, 0xf0, 0x00, 0x07, 0x53, 0x00, // 24 kHz, 480,000 samples
+  for (var i = 0; i < 16; i++) 0, // no checksum
+];
+
 /// A 20-second silent clip. One ticker drives position and completion events.
 class PreviewAudio implements CompletedReadAudio {
   PreviewAudio({required this.failOpen});

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
+import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/voice_references.dart';
 part 'cloning.g.dart';
@@ -167,7 +168,7 @@ class _PickerState extends State<_Picker> {
     return Scaffold(
       appBar: AppBar(
         backgroundColor: colors.surfaceContainer,
-        title: const Text('ggtts'),
+        title: const AppTitle(),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

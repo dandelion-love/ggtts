@@ -19,9 +19,11 @@ that a merge places under a released heading is caught.
 
 **Low memory on Android.** When a model may need more memory than the device has free, the reader is meant to warn you and let you decide. The warning could fail to open, and then the model did not load. It opens now ([#1487](https://github.com/dandelion-love/ggtts/pull/1487)).
 
+**Read details.** The colored "Frequency samples" strip under the timings of a read is gone ([#1492](https://github.com/dandelion-love/ggtts/issues/1492)).
+
 **Measure your computer.** `ggtts-render --benchmark` measures how fast your computer makes speech and prints a report of its hardware and the timings. It sends nothing. It prints a link that opens the report as a public GitHub issue, for you to read and submit if you want to share it. [How it works and what the report holds](https://github.com/dandelion-love/ggtts/blob/v1.1.8/docs/share-a-benchmark.md) ([#1477](https://github.com/dandelion-love/ggtts/issues/1477)).
 
-**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In two tests on an Android 14 emulator, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and choose **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In two tests on an Android 14 emulator, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
 
 **Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.8/benchmark-waiver.md) list what was and was not tested.
 

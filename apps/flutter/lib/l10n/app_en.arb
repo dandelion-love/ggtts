@@ -363,17 +363,8 @@
   },
   "viewDelivery": "Audio delivery timing",
   "viewAbout": "About audio timings",
-  "viewFrequencies": "Sparse frequency samples of delivered audio; four fixed frequencies, eight points",
   "viewLimit": "Showing up to the first 128 deliveries.",
-  "viewDeliveryHelp": "Generation time sums the waits for audio callbacks. The model loading is over before the first wait starts. Callback processing and output backpressure are excluded. Planned pauses are distinct from unexpected waits. Device playback is not measured. RTF is generation time over audio length. Values below 1 mean generation is faster than playback. This covers all measured deliveries. After first audio excludes the first wait. Adaptive RTF uses the slowest of the last three completed windows. The grid samples the latest piece at four frequencies from −80 to 0 dBFS.",
-  "viewSamples": "Frequency samples: 4k · 2k · 500 · 125 Hz (piece {piece})",
-  "@viewSamples": {
-    "placeholders": {
-      "piece": {
-        "type": "String"
-      }
-    }
-  },
+  "viewDeliveryHelp": "Generation time sums the waits for audio callbacks. The model loading is over before the first wait starts. Callback processing and output backpressure are excluded. Planned pauses are distinct from unexpected waits. Device playback is not measured. RTF is generation time over audio length. Values below 1 mean generation is faster than playback. This covers all measured deliveries. After first audio excludes the first wait. Adaptive RTF uses the slowest of the last three completed windows.",
   "viewRtf": "RTF {rate}: generation time {generation} for {duration} of audio",
   "@viewRtf": {
     "placeholders": {

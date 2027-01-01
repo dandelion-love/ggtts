@@ -22,7 +22,6 @@ import 'adaptive_trial_output.dart';
 import 'first_audio.dart';
 import 'playback_session.dart';
 import 'buffer_diagnostics.dart';
-import 'pcm_spectrum.dart';
 import 'playback_timeline.dart';
 import 'read_progress.dart';
 import 'app_strings.dart';
@@ -492,7 +491,6 @@ Future<void> renderWithSession(
   AdaptiveTrialProducer? adaptiveProducer;
   var unsafeAdaptiveCleanup = false;
   final timingPort = request['timingPort'] as SendPort?;
-  Pcm? spectrumPiece;
   int? streamStartUs;
   int? embeddedHoldAfterMs;
   var deliveredPieces = 0;
@@ -505,17 +503,9 @@ Future<void> renderWithSession(
       : null;
   final timings = ReadTimings(
     onPiece: (wait, audio) {
-      List<int>? spectrum;
-      try {
-        final piece = spectrumPiece;
-        if (piece != null) spectrum = sampleSpectrum(piece.samples, piece.rate);
-      } catch (_) {
-        // Visualization must never change reading.
-      }
       port.send({
         'pieceMetrics': [wait, audio],
         'embeddedHoldAfterMs': ?embeddedHoldAfterMs,
-        if (spectrum != null) 'spectrum': spectrum,
       });
     },
     sink: timingPort == null
@@ -706,7 +696,6 @@ Future<void> renderWithSession(
             adaptiveProducer?.beginPiece(piece);
             final deferEmpty =
                 adaptive && adaptiveProducer == null && piece.samples.isEmpty;
-            spectrumPiece = piece;
             try {
               void deliver() => timings.piece(
                 samples: piece.samples.length,
@@ -805,7 +794,6 @@ Future<void> renderWithSession(
                 recorder.piece(piece.rate, piece.samples.length, deliver);
               }
             } finally {
-              spectrumPiece = null;
               embeddedHoldAfterMs = null;
               deliveredPieces++;
             }
@@ -7700,7 +7688,6 @@ class _ReadPageState extends State<ReadPage>
                     message['embeddedHoldAfterMs'],
                     metrics[1] as int,
                   ),
-                  spectrum: validateSpectrum(message['spectrum']),
                   receivedAtMs: _readClock?.elapsedMilliseconds,
                 ),
               );

@@ -428,35 +428,7 @@ class Driver {
               .map((f) => f.path)
               .toSet()
         : <String>{};
-    if (captureTimingTrace) {
-      final diagnostics = find.byKey(const Key('playback_diagnostics'));
-      if (!shown(diagnostics)) {
-        final title = find.text('Advanced sound controls');
-        FocusManager.instance.primaryFocus?.unfocus();
-        await pump(200);
-        final scrollable = find
-            .ancestor(of: title, matching: find.byType(Scrollable))
-            .first;
-        await tester.scrollUntilVisible(title, 240, scrollable: scrollable);
-        await pump();
-        if (!shown(diagnostics)) {
-          await tap(title);
-          await waitAny(
-            [diagnostics],
-            const Duration(seconds: 5),
-            what: 'playback diagnostics control',
-          );
-        }
-      }
-      if (!shown(diagnostics)) {
-        throw StateError('Advanced playback diagnostics is unavailable');
-      }
-      await tester.ensureVisible(diagnostics);
-      await pump();
-      if (!tester.widget<SwitchListTile>(diagnostics).value) {
-        await tap(diagnostics);
-      }
-    }
+    if (captureTimingTrace) await diagnostics(on: true);
     final observation = observeReplayHandoff
         ? tester.state(find.byType(ReadPage)) as ReplayHandoffObservation
         : null;
@@ -593,15 +565,7 @@ class Driver {
       if (timingTraceJsonl != null) 'timing_trace_jsonl': timingTraceJsonl,
     };
     record.reads.add(read);
-    if (captureTimingTrace &&
-        shown(find.byKey(const Key('playback_diagnostics')))) {
-      final diagnostics = find.byKey(const Key('playback_diagnostics'));
-      await tester.ensureVisible(diagnostics);
-      await pump();
-      if (tester.widget<SwitchListTile>(diagnostics).value) {
-        await tap(diagnostics);
-      }
-    }
+    if (captureTimingTrace) await diagnostics(on: false);
     return read;
   }
 
@@ -615,6 +579,35 @@ class Driver {
     if (read['rtf_line'] == null) {
       throw StateError('Read "${read['label']}" completed with no RTF line');
     }
+  }
+
+  /// Turns the timing trace on or off in the toolbar menu, where it is not so.
+  Future<void> diagnostics({required bool on}) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await pump(200);
+    final item = find.byKey(const Key('playback_diagnostics'));
+    await tap(find.byKey(const Key('reader_menu')));
+    await waitAny(
+      [item],
+      const Duration(seconds: 5),
+      what: 'playback diagnostics in the menu',
+    );
+    if (tester.widget<CheckedPopupMenuItem<VoidCallback>>(item).checked != on) {
+      await tap(item);
+    } else {
+      await tester.tapAt(const Offset(4, 4));
+    }
+    await pump(400);
+  }
+
+  /// Export audiobook: on the page with an open book, otherwise in the menu.
+  Future<void> tapExport() async {
+    final export = find.byKey(const Key('export_book'));
+    if (!shown(export)) {
+      await tap(find.byKey(const Key('reader_menu')));
+      await pump(400);
+    }
+    await tap(export);
   }
 
   Future<void> discard() async {
@@ -2496,7 +2489,7 @@ void main() {
       );
     }
     await d.ready();
-    await d.tap(find.byKey(const Key('export_book')));
+    await d.tapExport();
     await d.waitAny(
       [find.text('Audiobook exported.')],
       const Duration(minutes: 20),
@@ -2516,7 +2509,7 @@ void main() {
       );
     }
     await d.ready();
-    await d.tap(find.byKey(const Key('export_book')));
+    await d.tapExport();
     await d.waitAny(
       [find.text('Stop export')],
       const Duration(minutes: 2),
@@ -2553,7 +2546,7 @@ void main() {
     if (await File(offlineOutput).exists()) {
       throw StateError('Cancelled export published an output');
     }
-    await d.tap(find.byKey(const Key('export_book')));
+    await d.tapExport();
     await d.waitAny(
       [find.text('Audiobook exported.')],
       const Duration(minutes: 20),

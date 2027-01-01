@@ -173,7 +173,7 @@ resume cases. A single end-to-end RTF is not enough to decide between policies.
 
 ### Following a piece from Advanced to replay
 
-In Playback diagnostics, select a chart row and open **Piece timing and output**.
+Turn on **Playback diagnostics** in the **More** menu before a read. Then select a chart row and open **Piece timing and output**.
 In a replay, choose the same piece on the read’s HTML page. The corresponding
 JSON file has a `piece_explanations` list in plan order. Both views call
 [`explainTimingPiece`](../apps/flutter/lib/piece_explanation.dart) after the

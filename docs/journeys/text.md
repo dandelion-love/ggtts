@@ -1,6 +1,6 @@
 # Paste or share text
 
-In [Reader](reader.md), paste the passage you want to read. Pasting over an open book offers **Undo**, which restores that book and its selected chapter.
+In [Reader](reader.md), paste the passage you want to read. With a book open, choose **Close book** first. **Undo** brings that book and its selected chapter back.
 
 On Android, use another app’s **Share** menu and choose ggtts. Review the queued text in the app, then choose **Use shared text** to bring the passage into Reader or **Discard shared text** to keep your current draft or book. This works when opening the app from a share or when it is already running. While preparation or playback controls are busy, wait for them to become available before accepting the share. A share hands over text for review. Choose **Speak** yourself when ready. Clients invoking Android’s text-to-speech API follow a separate route. [Android system speech](system.md)
 

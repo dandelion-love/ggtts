@@ -191,10 +191,13 @@ void main() {
             null,
           ),
         );
-        await tester.ensureVisible(find.text('Paste'));
-        await tester.tap(find.text('Paste'));
+        // A chapter is not edited: no Paste or Clear, and one way out.
+        expect(find.text('Paste'), findsNothing);
+        expect(find.text('Clear'), findsNothing);
+        await tester.ensureVisible(find.byKey(const Key('close_book')));
+        await tester.tap(find.byKey(const Key('close_book')));
         await tester.pump();
-        expect(find.text('replacement text'), findsOneWidget);
+        expect(find.text('Paste'), findsOneWidget);
         expect(find.byKey(const Key('chapter')), findsNothing);
         await tester.pump(const Duration(milliseconds: 500));
         await tester.tap(find.text('Undo'));

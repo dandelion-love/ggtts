@@ -14,6 +14,7 @@ import 'package:ggtts_app/read_options.dart';
 
 import 'support/model_update.dart'
     show earlierCatalog, older, plain, updatedCatalog;
+import 'support/reader_menu.dart';
 
 class FakeStore extends SettingsStore {
   FakeStore() : super(File('/unused'));
@@ -335,12 +336,14 @@ void main() {
       TextField,
       'Threads (blank for default)',
     );
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, 'not a number');
     await tester.tap(find.text('Save settings'));
     await tester.pumpAndSettle();
     expect(find.text('Threads must be a whole number.'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: 'validation error');
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
     await tester.ensureVisible(find.text('Save settings'));
@@ -362,6 +365,7 @@ void main() {
       TextField,
       'Threads (blank for default)',
     );
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
     await tester.tap(find.text('Save settings'));
@@ -410,6 +414,7 @@ void main() {
       TextField,
       'Threads (blank for default)',
     );
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
     tester.view.physicalSize = const Size(900, 640);
@@ -584,6 +589,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('playback_prebuffer_ms'));
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '20001');
       await tester.ensureVisible(find.text('Save settings'));
@@ -596,6 +602,7 @@ void main() {
       expect(store.document, {
         'output': {'stream': 'raw'},
       });
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '1200');
       await tester.ensureVisible(find.text('Save settings'));
@@ -656,6 +663,7 @@ void main() {
             widget is DropdownButtonFormField<String> &&
             widget.decoration.labelText == 'Device',
       );
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(device);
       await tester.tap(device);
       await tester.pumpAndSettle();
@@ -668,6 +676,31 @@ void main() {
     expect(await cudaEnabled(['cpu']), isFalse);
     await tester.pumpWidget(const SizedBox());
     expect(await cudaEnabled(['cpu', 'cuda']), isTrue);
+  });
+  testWidgets('the advanced part is closed until asked for, and open where a '
+      'value of it is stored', (tester) async {
+    for (final (load, open) in [
+      (<String, Object?>{}, false),
+      (<String, Object?>{'threads': 3}, true),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(
+            loadModels: testModels,
+            store: FakeStore()..document = {'load': load},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final threads = find.widgetWithText(
+        TextField,
+        'Threads (blank for default)',
+      );
+      expect(threads, open ? findsOneWidget : findsNothing);
+      await openAdvancedSettings(tester);
+      expect(threads, findsOneWidget);
+    }
   });
   testWidgets('edits persist settings in a scrollable form', (tester) async {
     final store = FakeStore();
@@ -682,6 +715,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(SingleChildScrollView), findsWidgets);
+    await openAdvancedSettings(tester);
     await tester.enterText(
       find.widgetWithText(TextField, 'Threads (blank for default)'),
       '3',
@@ -1074,6 +1108,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openAdvancedSettings(tester);
     expect(find.text('Flow steps, 1 to 100 (blank for 10)'), findsOneWidget);
     expect(find.text('Flow guidance, 1 to 10 (blank for 2)'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('flow_steps')), '500');
@@ -1320,6 +1355,7 @@ void main() {
         TextField,
         'Threads (blank for default)',
       );
+      await openAdvancedSettings(tester);
       await tester.ensureVisible(threads);
       await tester.enterText(threads, '2');
       await press(tester, find.text('Save settings'));

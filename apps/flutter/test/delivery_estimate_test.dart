@@ -30,7 +30,7 @@ void main() {
     final text = AppLocalizationsZhHantHk();
     expect(
       readProgress(2, 5, 4500, 1000, strings: text),
-      '第 2 / 5 個片段 · 約需 3.5 秒完成生成',
+      '第 2 / 5 個片段 · 約需 4 秒完成生成',
     );
     expect(readProgress(1, null, null, null, strings: text), '1 個片段');
   });
@@ -38,9 +38,10 @@ void main() {
   test('plan progress hides stale totals and expired estimates', () {
     expect(
       readProgress(0, 3, 4500, 1000),
-      'Piece 0 of 3 · about 3.5 s left to generate',
+      'Piece 0 of 3 · about 4 s left to generate',
     );
     expect(readProgress(2, 3, 4500, 6000), 'Piece 2 of 3');
+    expect(readProgress(2, 3, 4500, 4200), 'Piece 2 of 3');
     expect(readProgress(3, 3, 4500, 1000), 'Piece 3 of 3');
     expect(readProgress(4, 3, null, null), '4 pieces');
     expect(readProgress(0, null, null, null), 'Generating audio…');

@@ -435,6 +435,11 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     if (mounted) setState(() {});
   }
 
+  /// Starts the recording, unless it is sounding already.
+  void play() {
+    if (!_playing) _run(_togglePlay);
+  }
+
   Future<void> _togglePlay() async {
     await _open();
     final audio = _audio;

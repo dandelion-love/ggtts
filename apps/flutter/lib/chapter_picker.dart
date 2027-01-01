@@ -8,9 +8,13 @@ class ChapterPicker extends StatefulWidget {
     super.key,
     required this.titles,
     required this.selected,
+    this.withAudio = const {},
   });
   final List<String> titles;
   final int selected;
+
+  /// The chapters that have a recording, which the list says.
+  final Set<int> withAudio;
 
   @override
   State<ChapterPicker> createState() => _ChapterPickerState();
@@ -95,9 +99,16 @@ class _ChapterPickerState extends State<ChapterPicker> {
                           leading: Text('${index + 1}'),
                           title: Text(
                             widget.titles[index],
-                            maxLines: 2,
+                            maxLines: widget.withAudio.contains(index) ? 1 : 2,
                             overflow: TextOverflow.ellipsis,
                           ),
+                          subtitle: widget.withAudio.contains(index)
+                              ? Text(
+                                  appStrings(context).viewHasAudio,
+                                  key: ValueKey('chapter_audio_$index'),
+                                  maxLines: 1,
+                                )
+                              : null,
                           selected: index == widget.selected,
                           trailing: index == widget.selected
                               ? const Icon(Icons.check)

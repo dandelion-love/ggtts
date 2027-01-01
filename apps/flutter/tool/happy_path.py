@@ -277,6 +277,10 @@ class Walk:
         self.swipe(up=False, times=5)
         if self.tap(r"/ \d+ · 第一章$", 10):
             self.screen("chapters")
+            self.tap(r"第二章$", 10)
+        if self.tap(r"^Focus on the text$", 10):
+            self.screen("book-focus")
+            self.tap(r"^Leave focus mode$", 10)
 
     def export(self) -> None:
         """The open book, without choosing its file again."""

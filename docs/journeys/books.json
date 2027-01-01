@@ -87,9 +87,20 @@
       "evidence": {
         "kind": "dart",
         "path": "apps/flutter/test/read_control_integration_test.dart",
-        "anchor": "reading from a selected chapter stops and closes before restarting"
+        "anchor": "#1520 AC1: choosing a chapter of an EPUB moves the read there, closed first"
       },
       "limit": "Widget flow with fake audio and engine controls."
+    },
+    {
+      "id": "audio",
+      "label": "Play the audio a chapter has",
+      "example": "audio",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "AC2, AC5: each chapter has and plays its own audio"
+      },
+      "limit": "Widget flow with a fake player."
     },
     {
       "id": "cleanup",
@@ -155,13 +166,23 @@
     ],
     [
       "browse",
-      "Read from selected chapter",
+      "Choose another chapter",
       "restart"
     ],
     [
       "restart",
       "Cleanup succeeds",
       "follow"
+    ],
+    [
+      "restart",
+      "The chapter has audio",
+      "audio"
+    ],
+    [
+      "audio",
+      "Choose another chapter",
+      "restart"
     ],
     [
       "restart",

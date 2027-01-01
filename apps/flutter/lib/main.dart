@@ -64,6 +64,7 @@ import 'ggtts.dart';
 import 'chunk_evidence_index.dart';
 import 'evidence_text_alignment.dart';
 import 'reading_follower.dart';
+import 'chapter_audio.dart';
 import 'chapter_picker.dart';
 import 'book_chapter_view.dart';
 import 'resident_model.dart';
@@ -3157,6 +3158,54 @@ class _ReadPageState extends State<ReadPage>
     _completedRead = next;
   }
 
+  /// The recordings of the open book's chapters (#1520).
+  ImportedBook? _audioBook;
+  String _audioBookId = '';
+  Map<int, ChapterAudio> _chapterAudio = {};
+
+  String _idOfBook(ImportedBook book) {
+    if (!identical(book, _audioBook)) {
+      _audioBook = book;
+      _audioBookId = bookIdOf(book.text);
+      _chapterAudio = {};
+    }
+    return _audioBookId;
+  }
+
+  /// Looks for the recordings a book just opened has from before.
+  Future<void> _findBookAudio(ImportedBook book) async {
+    try {
+      final id = _idOfBook(book);
+      final found = await findChapterAudio(SavedReads(await _readRoot()), id);
+      if (!mounted || !identical(book, _audioBook)) return;
+      setState(() {
+        // A chapter read since then has the newer recording.
+        _chapterAudio = {...found, ..._chapterAudio};
+        if (identical(book, _importedBook) && !_busy) _showChapterAudio();
+      });
+    } catch (_) {
+      // Without the library no chapter is marked; reading works as before.
+    }
+  }
+
+  /// The player belongs to its chapter: shows the recording of the chapter on
+  /// screen, or none.
+  void _showChapterAudio() {
+    final audio = identical(_importedBook, _audioBook)
+        ? _chapterAudio[_chapter]
+        : null;
+    if (audio == null) {
+      _completedRead = null;
+      _pendingToken = null;
+    } else {
+      _selectCompletedRead(audio.token, audio.path, audio.language);
+      _pendingToken = audio.pending ? audio.token : null;
+    }
+  }
+
+  void _forgetChapterAudio(Iterable<String> tokens) =>
+      _chapterAudio.removeWhere((_, audio) => tokens.contains(audio.token));
+
   int? _pendingCount;
   String? _pendingError;
   int _pendingScanGeneration = 0;
@@ -3712,6 +3761,16 @@ class _ReadPageState extends State<ReadPage>
           ),
       ],
     );
+    // A chapter that has audio is played, not made again: its player takes the
+    // place of Speak and Render (#1520).
+    final played =
+        book != null && _completedRead != null && !_busy && !_benchmarking;
+    final exit = IconButton(
+      key: const Key('leave_focus'),
+      tooltip: strings.readerLeaveFocus,
+      onPressed: () => setState(() => _focusMode = false),
+      icon: const Icon(Icons.fullscreen_exit),
+    );
     final position = AnimatedBuilder(
       animation: _readTick,
       builder: (context, _) => Text(
@@ -3727,12 +3786,6 @@ class _ReadPageState extends State<ReadPage>
                     ? null
                     : (Timeline.now - _planStreamStartUs!) ~/ 1000,
                 strings: strings,
-              )
-            : book != null
-            ? strings.readerChapterNumber(
-                _chapter + 1,
-                book.chapterTitles.length,
-                book.chapterTitles[_chapter],
               )
             : strings.readerCharacters(_countedCharacters),
         key: const Key('focus_position'),
@@ -3793,19 +3846,22 @@ class _ReadPageState extends State<ReadPage>
                           style: type.bodySmall?.copyWith(color: colors.error),
                         ),
                       ?_languageRefusalActions,
-                      Row(
-                        children: [
-                          bar,
-                          const SizedBox(width: 8),
-                          Expanded(child: position),
-                          IconButton(
-                            key: const Key('leave_focus'),
-                            tooltip: strings.readerLeaveFocus,
-                            onPressed: () => setState(() => _focusMode = false),
-                            icon: const Icon(Icons.fullscreen_exit),
-                          ),
-                        ],
-                      ),
+                      if (!played)
+                        Row(
+                          children: [
+                            bar,
+                            const SizedBox(width: 8),
+                            Expanded(child: position),
+                            if (book == null) exit,
+                          ],
+                        ),
+                      if (book != null)
+                        Row(
+                          children: [
+                            ..._chapterSteps(strings, book, quiet: true),
+                            exit,
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -6253,7 +6309,9 @@ class _ReadPageState extends State<ReadPage>
           }
           _readToEnd = false;
           _followingRange = null;
+          _showChapterAudio();
         });
+        unawaited(_findBookAudio(book));
       }
     } catch (error) {
       if (mounted &&
@@ -6661,20 +6719,134 @@ class _ReadPageState extends State<ReadPage>
         context: context,
         builder: (_) => RepaintBoundary(
           key: _diagnosticChapterBoundary,
-          child: ChapterPicker(titles: book.chapterTitles, selected: _chapter),
+          child: ChapterPicker(
+            titles: book.chapterTitles,
+            selected: _chapter,
+            withAudio: identical(book, _audioBook)
+                ? _chapterAudio.keys.toSet()
+                : const {},
+          ),
         ),
       );
       if (mounted && identical(_importedBook, book) && selected != null) {
-        _viewChapter(selected);
+        _chooseChapter(selected);
       }
     } finally {
       _chapterPickerOpen = false;
     }
   }
 
+  /// The chapter's name, which opens the list, between previous and next.
+  List<Widget> _chapterSteps(
+    AppLocalizations strings,
+    ImportedBook book, {
+    bool quiet = false,
+  }) {
+    final icon = Icon(
+      identical(book, _audioBook) && _chapterAudio.containsKey(_chapter)
+          ? Icons.headphones_outlined
+          : Icons.menu_book_outlined,
+    );
+    final label = Text(
+      strings.readerChapterNumber(
+        _chapter + 1,
+        book.chapterTitles.length,
+        book.chapterTitles[_chapter],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return [
+      IconButton(
+        tooltip: strings.readerPreviousChapter,
+        onPressed: _chapter > 0 ? () => _chooseChapter(_chapter - 1) : null,
+        icon: const Icon(Icons.chevron_left),
+      ),
+      Expanded(
+        child: quiet
+            ? TextButton.icon(
+                key: const Key('focus_chapter'),
+                onPressed: _showChapterPicker,
+                icon: icon,
+                label: label,
+              )
+            : OutlinedButton.icon(
+                key: const Key('chapter'),
+                onPressed: _showChapterPicker,
+                icon: icon,
+                label: label,
+              ),
+      ),
+      IconButton(
+        tooltip: strings.readerNextChapter,
+        onPressed: _chapter + 1 < book.chapterTitles.length
+            ? () => _chooseChapter(_chapter + 1)
+            : null,
+        icon: const Icon(Icons.chevron_right),
+      ),
+    ];
+  }
+
+  /// Goes to a chapter, and takes what is sounding along (#1520): a read aloud
+  /// stops and starts there, and where a recording plays, that chapter's plays
+  /// or is read. While Render runs, or nothing sounds, it only shows it.
+  void _chooseChapter(int index) {
+    if (index == _chapter) return;
+    final player = _completedPlayer.currentState;
+    final playing = !_busy && player?.playing == true;
+    _viewChapter(index);
+    if (playing) {
+      unawaited(
+        player!.interrupt().catchError((Object _) {}).whenComplete(() {
+          if (mounted && !_busy && _chapter == index) {
+            _startChapter(silent: false);
+          }
+        }),
+      );
+    } else if (_restartChapter != null) {
+      // Already on the way to another chapter: this one instead.
+      _restartChapter = index;
+    } else if (_replayActive) {
+      _restartBook = _importedBook;
+      _restartChapter = index;
+      _stopReplay(forChapter: true);
+    } else if (_activeStartChapter != null && !_silentRead) {
+      // Before the read has its controls, it is moved once it has them.
+      _restartAtChapter();
+    }
+  }
+
+  /// Plays the chapter on screen where it has audio, else makes it.
+  void _startChapter({required bool silent}) {
+    if (silent || !identical(_importedBook, _audioBook)) {
+      unawaited(_speak(silent: silent));
+      return;
+    }
+    if (_chapterAudio[_chapter] == null) {
+      unawaited(_speak());
+      return;
+    }
+    final chapter = _chapter;
+    setState(_showChapterAudio);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_busy && _chapter == chapter) {
+        _completedPlayer.currentState?.play();
+      }
+    });
+  }
+
   void _viewChapter(int index) {
     setState(() {
       _chapter = index;
+      if (!_busy) {
+        _showChapterAudio();
+        if (_completedRead == null && _caps != null && _error == null) {
+          // Nothing of the other chapter's read is left to show.
+          _status = 'Model ready.';
+          _workStatus = false;
+          _queue.completed();
+        }
+      }
       if (_follower != null) {
         _followReading = false;
       } else {
@@ -6908,7 +7080,9 @@ class _ReadPageState extends State<ReadPage>
         ? _selectedPublishedModel?.id ??
               (((_settings['load'] as Map?)?['model'] as String?) ?? 'Unknown')
         : _activeBenchmarkModel ?? 'Unknown';
-    _activeStartChapter = book == null ? null : _chapter;
+    final startChapter = book == null ? null : _chapter;
+    final toEnd = _readToEnd;
+    _activeStartChapter = startChapter;
     final followAudio =
         !silent &&
         book != null &&
@@ -7092,6 +7266,13 @@ class _ReadPageState extends State<ReadPage>
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
+      if (book != null) {
+        options[bookChapterKey] = bookChapterOption(
+          book: _idOfBook(book),
+          chapter: startChapter!,
+          language: language.shown,
+        );
+      }
       if (!silent &&
           previewText == null &&
           key != null &&
@@ -7116,6 +7297,14 @@ class _ReadPageState extends State<ReadPage>
                 saved.audioPath,
                 language.shown,
               );
+              if (startChapter != null && identical(book, _audioBook)) {
+                _chapterAudio[startChapter] = (
+                  token: saved.token,
+                  path: saved.audioPath,
+                  language: language.shown,
+                  pending: saved.pending,
+                );
+              }
             }
             return;
           }
@@ -7195,6 +7384,10 @@ class _ReadPageState extends State<ReadPage>
       }
       _control = control;
       if (mounted) setState(() {});
+      // Another chapter was chosen while this read was being prepared.
+      if (startChapter != null && !silent && _chapter != startChapter) {
+        _restartAtChapter();
+      }
       final port = ReceivePort();
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
@@ -8006,6 +8199,14 @@ class _ReadPageState extends State<ReadPage>
               );
               if (path != null && isCurrent()) {
                 _selectCompletedRead(kept, path, language.shown);
+                if (startChapter != null && identical(book, _audioBook)) {
+                  _chapterAudio[startChapter] = (
+                    token: kept,
+                    path: path,
+                    language: language.shown,
+                    pending: true,
+                  );
+                }
               }
               // A book keeps the first narrator one of its chapters set, for
               // every other chapter (#1328).
@@ -8017,7 +8218,7 @@ class _ReadPageState extends State<ReadPage>
               // An unreadable stage cannot replace the previous player source.
             }
             try {
-              await pruneCompleted(library, protect: kept);
+              _forgetChapterAudio(await pruneCompleted(library, protect: kept));
             } catch (_) {
               // A stage that cannot be removed now is tried again next read.
             }
@@ -8074,7 +8275,10 @@ class _ReadPageState extends State<ReadPage>
           restartBook != null &&
           restartChapter != null &&
           identical(_importedBook, restartBook) &&
-          completedStatus == 'Read stopped.' &&
+          const {
+            'Read stopped.',
+            'Replay stopped.',
+          }.contains(completedStatus) &&
           _error == null &&
           _caps != null &&
           !ResidentWorkerClient.requiresRestart;
@@ -8082,14 +8286,21 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           _busy = false;
           _readingLanguage = null;
-          if (restart) _chapter = restartChapter;
+          if (restart) {
+            _chapter = restartChapter;
+          } else if (startChapter != null &&
+              !toEnd &&
+              _chapter != startChapter) {
+            // Another chapter is on screen: its own audio, not this read's.
+            _showChapterAudio();
+          }
           if (completedStatus != null) _status = completedStatus;
           _audioReady = false;
           _paused = false;
           _controlPending = false;
         });
       }
-      if (restart) unawaited(_speak(silent: silent));
+      if (restart) _startChapter(silent: silent);
     }
   }
 
@@ -8922,7 +9133,11 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
-  void _stopReplay() {
+  void _stopReplay({bool forChapter = false}) {
+    if (!forChapter) {
+      _restartBook = null;
+      _restartChapter = null;
+    }
     final done = _replayDone;
     if (done == null || done.isCompleted) return;
     done.complete(true);
@@ -9060,6 +9275,17 @@ class _ReadPageState extends State<ReadPage>
           if (_completedRead case final read? when read.token == token) {
             _selectCompletedRead(token, published.audioPath, read.language);
           }
+          _chapterAudio = {
+            for (final MapEntry(:key, :value) in _chapterAudio.entries)
+              key: value.token == token
+                  ? (
+                      token: token,
+                      path: published.audioPath,
+                      language: value.language,
+                      pending: false,
+                    )
+                  : value,
+          };
           _pendingToken = null;
           _status = 'Read saved.';
         });
@@ -9089,6 +9315,7 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) {
         setState(() {
           if (_completedRead?.token == token) _completedRead = null;
+          _forgetChapterAudio([token]);
           _pendingToken = null;
           _status = 'Model ready.';
         });
@@ -10732,55 +10959,33 @@ class _ReadPageState extends State<ReadPage>
                                                 .chapterTitles
                                                 .length) ...[
                                       Row(
-                                        children: [
-                                          IconButton(
-                                            tooltip:
-                                                strings.readerPreviousChapter,
-                                            onPressed: _chapter > 0
-                                                ? () =>
-                                                      _viewChapter(_chapter - 1)
-                                                : null,
-                                            icon: const Icon(
-                                              Icons.chevron_left,
-                                            ),
-                                          ),
-                                          Expanded(
-                                            child: OutlinedButton.icon(
-                                              key: const Key('chapter'),
-                                              onPressed: _showChapterPicker,
-                                              icon: const Icon(
-                                                Icons.menu_book_outlined,
-                                              ),
-                                              label: Text(
-                                                strings.readerChapterNumber(
-                                                  _chapter + 1,
-                                                  _importedBook!
-                                                      .chapterTitles
-                                                      .length,
-                                                  _importedBook!
-                                                      .chapterTitles[_chapter],
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ),
-                                          IconButton(
-                                            tooltip: strings.readerNextChapter,
-                                            onPressed:
-                                                _chapter + 1 <
-                                                    _importedBook!
-                                                        .chapterTitles
-                                                        .length
-                                                ? () =>
-                                                      _viewChapter(_chapter + 1)
-                                                : null,
-                                            icon: const Icon(
-                                              Icons.chevron_right,
-                                            ),
-                                          ),
-                                        ],
+                                        children: _chapterSteps(
+                                          strings,
+                                          _importedBook!,
+                                        ),
                                       ),
+                                      if (identical(
+                                            _importedBook,
+                                            _audioBook,
+                                          ) &&
+                                          _chapterAudio.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 4,
+                                          ),
+                                          child: Text(
+                                            strings.readerChaptersWithAudio(
+                                              _chapterAudio.length,
+                                              _importedBook!
+                                                  .chapterTitles
+                                                  .length,
+                                            ),
+                                            key: const Key('chapters_audio'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                          ),
+                                        ),
                                       if (_importedBook!.chapterTitles.length >
                                           1)
                                         SwitchListTile(
@@ -10849,9 +11054,13 @@ class _ReadPageState extends State<ReadPage>
                                                 strings.readerFollowReading,
                                               ),
                                             ),
+                                          // A read aloud goes along with the
+                                          // chapter; a render stays at its own.
                                           if (_busy &&
+                                              _silentRead &&
                                               _control != null &&
-                                              _cancellable)
+                                              _cancellable &&
+                                              _chapter != _activeStartChapter)
                                             TextButton.icon(
                                               key: const Key(
                                                 'read_selected_chapter',

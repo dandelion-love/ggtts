@@ -1333,6 +1333,9 @@ void main() {
       book: true,
       follow: true,
       recovery: true,
+      // A read that cannot be stopped stays where it is, so the reader can
+      // look at another chapter meanwhile.
+      cancellable: false,
     );
     try {
       await harness.openContinuousBook();
@@ -1405,7 +1408,12 @@ void main() {
   testWidgets('follows a verified playback head and lets the reader browse', (
     tester,
   ) async {
-    final harness = await Harness.start(tester, book: true, follow: true);
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      follow: true,
+      cancellable: false,
+    );
     try {
       await harness.openContinuousBook();
       await harness.speak();
@@ -1552,6 +1560,7 @@ void main() {
       tester,
       book: true,
       followGeneration: true,
+      cancellable: false,
     );
     try {
       await harness.openContinuousBook();
@@ -1572,25 +1581,10 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: controls,
-          matching: find.byKey(const Key('read_selected_chapter')),
-        ),
-        findsOneWidget,
-      );
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
       await tester.tap(find.byTooltip('Previous chapter'));
       await tester.pump();
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
-      expect(
-        (tester.getCenter(find.byKey(const Key('resume_following'))).dy -
-                tester
-                    .getCenter(find.byKey(const Key('read_selected_chapter')))
-                    .dy)
-            .abs(),
-        lessThan(2),
-      );
       expect(find.byKey(const Key('generation_follow_label')), findsNothing);
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
@@ -1605,6 +1599,7 @@ void main() {
       tester,
       book: true,
       followHandoff: true,
+      cancellable: false,
     );
     try {
       await harness.openContinuousBook();
@@ -1657,10 +1652,6 @@ void main() {
       await harness.waitFor('worker');
       await tester.tap(find.byTooltip('Next chapter'));
       await tester.pump();
-      await tester.ensureVisible(
-        find.byKey(const Key('read_selected_chapter')),
-      );
-      await tester.tap(find.byKey(const Key('read_selected_chapter')));
       await harness.waitFor('stop');
       harness.worker!.send('stopped');
       await harness.waitFor('close');
@@ -1675,7 +1666,7 @@ void main() {
     }
   });
   testWidgets(
-    'reading from a selected chapter stops and closes before restarting',
+    '#1520 AC1: choosing a chapter of an EPUB moves the read there, closed first',
     (tester) async {
       final harness = await Harness.start(tester, book: true);
       try {
@@ -1685,10 +1676,7 @@ void main() {
         await harness.waitFor('worker');
         await tester.tap(find.byTooltip('Next chapter'));
         await tester.pump();
-        await tester.ensureVisible(
-          find.byKey(const Key('read_selected_chapter')),
-        );
-        await tester.tap(find.byKey(const Key('read_selected_chapter')));
+        expect(find.byKey(const Key('read_selected_chapter')), findsNothing);
         await harness.waitFor('stop');
         expect(harness.events.where((e) => e == 'worker'), hasLength(1));
         harness.worker!.send('stopped');
@@ -1711,6 +1699,205 @@ void main() {
       }
     },
   );
+  group('#1520 EPUB chapters', () {
+    Future<void> openBook(Harness harness) async {
+      await harness.tester.tap(find.byTooltip('Open EPUB'));
+      await harness.tester.pumpAndSettle();
+      await harness.tester.ensureVisible(find.byKey(const Key('chapter')));
+      await harness.tester.pumpAndSettle();
+    }
+
+    final player = find.byKey(const Key('completed_player'));
+    List<Object?> texts(Harness harness) => [
+      for (final event in harness.events)
+        if (event is Map && event['kind'] == 'render_request') event['text'],
+    ];
+    Future<void> until(
+      Harness harness,
+      bool Function() done,
+      String what,
+    ) async {
+      for (var i = 0; i < 500 && !done(); i++) {
+        await harness.tick();
+      }
+      expect(done(), isTrue, reason: what);
+    }
+
+    Future<void> step(Harness harness, String tooltip) async {
+      final button = find.byTooltip(tooltip);
+      await harness.tester.ensureVisible(button);
+      await harness.tester.tap(button);
+      await harness.tester.pump();
+    }
+
+    Future<void> finish(Harness harness, {int count = 1}) async {
+      await harness.waitFor('worker', count: count);
+      harness.worker!.send('done');
+      await until(
+        harness,
+        () =>
+            player.evaluate().isNotEmpty &&
+            harness.tester
+                    .widget<IconButton>(find.byKey(const Key('player_play')))
+                    .onPressed !=
+                null,
+        'the finished chapter has no player',
+      );
+    }
+
+    testWidgets('AC1: the last of two quick choices is read', (tester) async {
+      final harness = await Harness.start(tester, book: true);
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await harness.waitFor('worker');
+        await step(harness, 'Next chapter');
+        await step(harness, 'Previous chapter');
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness), ['First words', 'First words']);
+        harness.worker!.send('stopped');
+        await harness.waitText('Read stopped.');
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('AC2, AC5: each chapter has and plays its own audio', (
+      tester,
+    ) async {
+      final made = <_PlayerAudio>[];
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        completedAudio: () {
+          final audio = _PlayerAudio();
+          made.add(audio);
+          return audio;
+        },
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        expect(find.text('1 of 2 chapters have audio'), findsOneWidget);
+        // Nothing plays: the choice only shows the chapter, with no player.
+        await step(harness, 'Next chapter');
+        for (var i = 0; i < 10; i++) {
+          await harness.tick();
+        }
+        expect(player, findsNothing);
+        expect(texts(harness), hasLength(1));
+        await step(harness, 'Previous chapter');
+        expect(player, findsOneWidget);
+
+        // It plays: the next chapter has no audio, so it is read.
+        await tester.ensureVisible(find.byKey(const Key('player_play')));
+        await tester.tap(find.byKey(const Key('player_play')));
+        await until(
+          harness,
+          () => made.isNotEmpty && made.last.calls.contains('resume'),
+          'the recording does not play',
+        );
+        await step(harness, 'Next chapter');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness).last, 'Second words');
+        expect(made.last.calls, contains('dispose'));
+        await finish(harness, count: 2);
+        expect(find.text('2 of 2 chapters have audio'), findsOneWidget);
+
+        // Both have audio: the choice plays the other, and makes nothing.
+        final before = made.length;
+        await tester.ensureVisible(find.byKey(const Key('player_play')));
+        await tester.tap(find.byKey(const Key('player_play')));
+        await until(
+          harness,
+          () => made.length > before && made.last.calls.contains('resume'),
+          'the second recording does not play',
+        );
+        await step(harness, 'Previous chapter');
+        await until(
+          harness,
+          () => made.length > before + 1 && made.last.calls.contains('resume'),
+          'the first recording does not take over',
+        );
+        expect(made.last.calls.first, isNot(made[before].calls.first));
+        expect(texts(harness), hasLength(2));
+
+        // The list says which chapters have audio.
+        await tester.ensureVisible(find.byKey(const Key('chapter')));
+        await tester.tap(find.byKey(const Key('chapter')));
+        await tester.pumpAndSettle();
+        expect(find.text('Has audio'), findsNWidgets(2));
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('AC3: a render stays at its chapter', (tester) async {
+      final harness = await Harness.start(tester, book: true);
+      try {
+        await openBook(harness);
+        await harness.tap('Render');
+        await harness.waitFor('worker');
+        await step(harness, 'Next chapter');
+        for (var i = 0; i < 10; i++) {
+          await harness.tick();
+        }
+        expect(harness.events, isNot(contains('stop')));
+        expect(find.text('2 / 2 · Two'), findsOneWidget);
+        harness.worker!.send('done');
+        await harness.waitSpeakReady();
+        // The audio made is the first chapter's.
+        expect(player, findsNothing);
+        await step(harness, 'Previous chapter');
+        expect(player, findsOneWidget);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('AC4: full screen has the chapters, and a player in place of '
+        'Speak', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        completedAudio: _PlayerAudio.new,
+      );
+      try {
+        await openBook(harness);
+        final enter = find.byKey(const Key('enter_focus'));
+        await tester.ensureVisible(enter);
+        await tester.tap(enter);
+        await tester.pumpAndSettle();
+        final speak = find.byKey(const Key('focus_speak'));
+        expect(speak, findsOneWidget);
+        await tester.tap(speak);
+        await tester.pump();
+        await finish(harness);
+        expect(speak, findsNothing);
+        expect(find.byKey(const Key('focus_render')), findsNothing);
+        await tester.tap(find.byKey(const Key('focus_chapter')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('chapter_audio_0')), findsOneWidget);
+        expect(find.byKey(const ValueKey('chapter_audio_1')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('chapter_option_1')));
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 2 · Two'), findsOneWidget);
+        expect(player, findsNothing);
+        expect(speak, findsOneWidget);
+        await tester.tap(find.byTooltip('Previous chapter'));
+        await tester.pump();
+        expect(player, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await harness.close();
+      }
+    });
+  });
   testWidgets('trial override matches saved-read metadata and sink request', (
     tester,
   ) async {

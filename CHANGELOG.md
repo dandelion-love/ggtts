@@ -11,6 +11,12 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**Listening to a book, chapter by chapter** ([#1520](https://github.com/dandelion-love/ggtts/issues/1520)):
+
+- **Choosing a chapter moves the reading.** While you listen, pick a chapter from the list or use previous and next, and the reading goes on there. Before, only the text on the screen changed.
+- **Full screen** has the chapter list, previous and next. A finished chapter shows its player in place of **Speak** and **Render**.
+- **Each chapter has its own audio.** The player shows the recording of the chapter on the screen. The list marks the chapters that have audio, also after you open the book again.
+
 **A calmer reader page** ([#1514](https://github.com/dandelion-love/ggtts/issues/1514)):
 
 - **Fewer arrows:** the model row opens when you tap anywhere on it, and **Advanced sound controls** has no arrow. One arrow is left, on the right of the player, and it shows only when there is a read or something is running.

@@ -1469,7 +1469,7 @@ jobs:
           # Updating the app from its release: what is accepted, the download's checks, and Settings.
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart test/device_room_test.dart test/playback_timeline_test.dart test/buffered_reader_test.dart test/shared_book_label_test.dart test/shared_text_test.dart test/delivery_estimate_test.dart test/scheduler_setting_test.dart test/reading_flow_test.dart
           # The page's rows, and folding its controls (#1388, #1514).
-          flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart
+          flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart test/chapter_picker_test.dart test/chapter_audio_test.dart
 
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook

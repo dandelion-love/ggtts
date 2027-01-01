@@ -123,6 +123,12 @@ impl Profile {
                 return *seconds;
             }
         }
+        // An ASCII mark pauses like the full-width one it stands for.
+        for ch in punct.chars().filter_map(crate::text::full_width) {
+            if let Some((_, seconds)) = self.pauses.iter().find(|(mark, _)| mark.chars().eq([ch])) {
+                return *seconds;
+            }
+        }
         self.default_pause_s
     }
 }

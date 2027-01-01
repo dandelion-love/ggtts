@@ -1,6 +1,8 @@
 //! Experimental incremental clause cursor; not a release path.
 use crate::profile::Profile;
-use crate::text::{is_strip_space, punctuation, PlannedChunk};
+use crate::text::{
+    is_strip_space, punctuation, spaced, spaced_end, spaced_opening, split_mark, word_cut, PlannedChunk,
+};
 
 #[derive(Clone)]
 struct Clause<'a> {
@@ -59,6 +61,8 @@ pub struct RollingText<'a> {
     ready: Option<(String, String)>,
     paragraph: usize,
     next_paragraph: usize,
+    /// The current paragraph is in a script that puts spaces between words.
+    spaced: bool,
 }
 impl<'a> RollingText<'a> {
     pub fn new(profile: Profile, text: &'a str) -> Self {
@@ -74,6 +78,7 @@ impl<'a> RollingText<'a> {
             ready: None,
             paragraph: 0,
             next_paragraph: 0,
+            spaced: false,
         }
     }
     pub(crate) fn set_cancel(&mut self, cancel: Option<crate::cancel::CancelSignal>) {
@@ -278,7 +283,12 @@ impl<'a> RollingText<'a> {
     fn raw_chunk(&mut self, ceiling: usize) -> Option<(String, String)> {
         let mut part = self.clause()?;
         if part.chars > ceiling {
-            let body = part.take(ceiling, self.cancel.as_ref())?;
+            let ahead: Vec<char> = part.prefix[part.prefix_offset..]
+                .chars()
+                .chain(part.body.chars())
+                .take(ceiling + 1)
+                .collect();
+            let body = part.take(word_cut(&ahead, ceiling), self.cancel.as_ref())?;
             self.clause = Some(part);
             return Some((body, String::new()));
         }
@@ -323,6 +333,27 @@ impl<'a> RollingText<'a> {
         let fresh = self.scan.is_none() && self.raw.is_none() && self.clause.is_none() && self.ready.is_none();
         if !self.load()? {
             return Ok(None);
+        }
+        if fresh {
+            self.spaced = self.scan.is_some_and(spaced);
+        }
+        if let Some(line) = self.scan.filter(|_| self.spaced) {
+            let whole = spaced_end(&self.profile, line, ceiling);
+            let end = opening
+                // A paragraph that fits one chunk stays whole, as in an offline plan.
+                .filter(|&n| fresh && n > 0 && n < ceiling && !line[whole..].trim().is_empty())
+                .and_then(|n| spaced_opening(line, n))
+                .filter(|&end| end < whole)
+                .unwrap_or(whole);
+            let (body, punct) = split_mark(self.trim_checked(&line[..end])?);
+            let rest = self.trim_checked(&line[end..])?;
+            self.scan = (!rest.is_empty()).then_some(rest);
+            return Ok(Some(PlannedChunk {
+                para: self.paragraph,
+                text: format!("{body}{punct}"),
+                punct,
+                last_in_para: rest.is_empty(),
+            }));
         }
         if fresh {
             if let Some(short_ceiling) = opening.filter(|&n| n > 0 && n < ceiling) {

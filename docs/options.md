@@ -418,6 +418,12 @@ An engine states the values it runs (`Capabilities::schedulers`, `schedulers` in
 value is refused by the parser and one the engine does not run by its capabilities, both under `render.scheduler` and
 before anything is drawn, on every front end. The record names the one that ran: `"scheduler": {"name", "identity"}`.
 
+Text in a script with spaces between words ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)), such as
+English, Russian or Korean, is never split inside a word, in a story, a book or a live read. It is split at the end of
+a sentence, else at a clause mark, else at a space. Its pieces hold 8 letters for every 3 characters of the chunk
+ceiling (Korean: one for one), up to what a ceiling of 45 gives: 120 letters. Text with any Chinese, Japanese or Thai
+in it keeps the character ceiling, with a Latin word in it kept whole.
+
 `render.first_chunk_ceiling` ([#863](https://github.com/dandelion-love/ggtts/issues/863)): type integer, default
 unset (the model's profile, 0 for both engines, which is off), phase render, flag `--first-chunk-ceiling`. A story's
 first chunk closes at the last clause mark within this many code points, and the rest of the first paragraph is

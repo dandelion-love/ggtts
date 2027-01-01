@@ -644,8 +644,8 @@ fn a_second_profile_chunks_differently() {
 }
 
 /// The measured story chunk counts over the recorded paragraphs, under each profile.
-const QWEN3_CHUNKS: usize = 50;
-const SHORT_CHUNKS: usize = 86;
+const QWEN3_CHUNKS: usize = 49;
+const SHORT_CHUNKS: usize = 83;
 
 /// Input loss is refused or retained before the engine sees the plan.
 #[test]

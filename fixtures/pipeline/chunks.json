@@ -389,7 +389,7 @@
   },
   {
    "id": "mixed-scripts",
-   "about": "CJK, Latin, digits and ASCII punctuation: ASCII , . ! ? are not split characters, a space counts toward the ceiling, and a long ASCII run is hard-cut mid-word",
+   "about": "CJK, Latin, digits and ASCII punctuation: in a paragraph with Chinese, ASCII , . ! ? are not split characters and a space counts toward the ceiling. The third paragraph is English: it is split between words, by what it takes to say (#1390). The reference cut it inside a word, so its chunks are this core's own and not the reference's",
    "story_id": "mixed-scripts",
    "paragraphs": [
     "我今日用iPhone 15影咗300張相，仲上載咗去Google Photos度。",
@@ -415,11 +415,7 @@
     ],
     [
      [
-      "The quick brown fox jumps over the lazy dog w",
-      ""
-     ],
-     [
-      "hile 3 cats watch from 2 windows nearby",
+      "The quick brown fox jumps over the lazy dog while 3 cats watch from 2 windows nearby",
       "。"
      ]
     ]
@@ -456,21 +452,12 @@
      },
      {
       "para": 2,
-      "text": "The quick brown fox jumps over the lazy dog w",
-      "punct": "",
-      "last_in_para": false,
-      "body_len": 45,
-      "seed_k0": 3106854242,
-      "seed_k1": 3749209124
-     },
-     {
-      "para": 2,
-      "text": "hile 3 cats watch from 2 windows nearby。",
+      "text": "The quick brown fox jumps over the lazy dog while 3 cats watch from 2 windows nearby。",
       "punct": "。",
       "last_in_para": true,
-      "body_len": 39,
-      "seed_k0": 3964764335,
-      "seed_k1": 760233465
+      "body_len": 84,
+      "seed_k0": 2889467067,
+      "seed_k1": 2186370774
      }
     ]
    },
@@ -524,39 +511,21 @@
      },
      {
       "para": 2,
-      "text": "The quick brown fox jumps ",
+      "text": "The quick brown fox jumps over the lazy dog",
       "punct": "",
       "last_in_para": false,
-      "body_len": 26,
-      "seed_k0": 3021097077,
-      "seed_k1": 4289129539
+      "body_len": 43,
+      "seed_k0": 755504937,
+      "seed_k1": 2538902304
      },
      {
       "para": 2,
-      "text": "over the lazy dog while 3 ",
-      "punct": "",
-      "last_in_para": false,
-      "body_len": 26,
-      "seed_k0": 2730414863,
-      "seed_k1": 573439256
-     },
-     {
-      "para": 2,
-      "text": "cats watch from 2 windows ",
-      "punct": "",
-      "last_in_para": false,
-      "body_len": 26,
-      "seed_k0": 3238536294,
-      "seed_k1": 3422308303
-     },
-     {
-      "para": 2,
-      "text": "nearby。",
+      "text": "while 3 cats watch from 2 windows nearby。",
       "punct": "。",
       "last_in_para": true,
-      "body_len": 6,
-      "seed_k0": 130121297,
-      "seed_k1": 3775032673
+      "body_len": 40,
+      "seed_k0": 1832153660,
+      "seed_k1": 1457387435
      }
     ]
    }

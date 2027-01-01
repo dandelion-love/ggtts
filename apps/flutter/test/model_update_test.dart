@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/main.dart' show cachedModelNeeds;
 import 'package:ggtts_app/pinned_voices.dart';
 import 'package:ggtts_app/read_timing_view.dart';
 import 'package:ggtts_app/saved_reads_page.dart';
@@ -160,6 +161,41 @@ Completer<void> _heldFor(Duration time) {
 }
 
 void main() {
+  test('the size of a download is that of the files the engine misses', () {
+    const from = 'and offline mode does not download it from';
+    String missing(StandIn file) =>
+        '${file.role} ${file.filename} is not in the cache (/c) $from '
+        'https://example.com/${file.filename}';
+    final models = updatedCatalog();
+    // The codec is there already, so it is not counted.
+    expect(
+      cachedModelNeeds(
+        StateError(
+          'ggtts error -3: $older is in the cache and can be loaded now; '
+          '$plain needs a download: ${missing(talker6)} (downloading is off: '
+          'set load.offline to false to allow it)',
+        ),
+        models,
+      ),
+      (talker6.bytes.length, true),
+    );
+    expect(
+      cachedModelNeeds(
+        StateError('${missing(talker6)}; ${missing(codec)}'),
+        models,
+      ),
+      (talker6.bytes.length + codec.bytes.length, false),
+    );
+    // A file the catalogue does not have has no size, so none is claimed.
+    expect(
+      cachedModelNeeds(
+        StateError(missing(StandIn('talker', 'other.gguf'))),
+        models,
+      ),
+      (null, false),
+    );
+  });
+
   testWidgets('the phone in these tests is one the app before the update '
       'reads on', (tester) async {
     final phone = Phone()
@@ -482,6 +518,32 @@ void main() {
       expect(phone.fetched, [talker6.filename]);
       harness = await phone.restart(tester);
       expect(phone.loaded.last, talker6);
+      await phone.close();
+    });
+
+    testWidgets('with an older one it never loaded goes back to that when the '
+        'chosen download fails', (tester) async {
+      // No record of the older one: only its files say that it is there.
+      final phone = Phone()
+        ..install(talker5)
+        ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
+      phone.settings = {
+        'load': {
+          ...phone.settings['load'] as Map,
+          'model': 'hk-cantonese-0.6b',
+        },
+      };
+      final harness = await phone.start(tester);
+      expect(phone.loaded, [talkerSmall]);
+      await _choose(harness, 'published');
+      await _asked(harness);
+      await press(tester, _download);
+      await harness.waitText(
+        'The model was not updated. Your current model is still in use.',
+      );
+      expect(phone.loaded, [talkerSmall, talker5]);
+      await _openSettings(harness);
+      expect(_offer, findsOneWidget);
       await phone.close();
     });
 

@@ -1579,11 +1579,18 @@ class _NativePrepareCancellation implements PrepareCancellation {
 }
 
 class SharedModelMissing implements Exception {
-  const SharedModelMissing({this.hasFolder = false, this.presentBytes = 0});
+  const SharedModelMissing({
+    this.hasFolder = false,
+    this.bytes,
+    this.olderHere = false,
+  });
   final bool hasFolder;
 
-  /// The size of the model's files that are in the folder already.
-  final int presentBytes;
+  /// What a download of the model would fetch, where that is known.
+  final int? bytes;
+
+  /// Whether the release it updates is in the folder.
+  final bool olderHere;
 }
 
 class _SharedFolderCancelled implements Exception {
@@ -1821,6 +1828,30 @@ bool isMissingCachedModel(Object error) {
   return pattern.hasMatch(message);
 }
 
+/// What the engine's refusal of a model that is not in its cache says: the
+/// bytes of the files it names by their address, or null where the catalogue
+/// has none of them, and whether the older release can be loaded (#1486).
+(int?, bool) cachedModelNeeds(Object error, List<PublishedModel> models) {
+  final message = error.toString();
+  final named = {
+    for (final match in RegExp(
+      r'does not download it from (https://[^\s;]+)',
+    ).allMatches(message))
+      match[1],
+  };
+  final sizes = {
+    for (final model in models)
+      for (final file in model.files ?? const <PublishedModelFile>[])
+        if (named.contains(file.url.toString())) file.sha256: file.sizeBytes,
+  };
+  return (
+    sizes.length == named.length && named.isNotEmpty
+        ? sizes.values.fold<int>(0, (sum, size) => sum + size)
+        : null,
+    message.contains(' is in the cache and can be loaded now; '),
+  );
+}
+
 @visibleForTesting
 String readFailureMessage(
   Object error, {
@@ -1922,6 +1953,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "Model preparation cleanup failed." => text.readerPrepareCleanupFailure,
   "The shared model files are unavailable. Choose another folder or download them again." =>
     text.readerSharedModelsUnavailable,
+  "Permission needed." => text.readerPermissionNeeded,
   "Android needs your permission to open the model folder again." =>
     text.readerFolderAccessLost,
   "This engine cannot download published models to a shared folder. Update the engine or choose your own model files in settings." =>
@@ -2223,8 +2255,10 @@ class _ReadPageState extends State<ReadPage>
   bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
   SharedModelUnavailable? _unavailableSharedModel;
 
-  /// The size of the missing model's files that need no download.
-  int _presentBytes = 0;
+  /// What the missing model's download fetches, where that is known, and
+  /// whether the older release it updates can be loaded (#1486).
+  int? _neededBytes;
+  bool _olderHere = false;
   // The last preparation's download stopped partway; Resume downloads again.
   bool _interruptedDownload = false;
   String? _modelLocation;
@@ -4392,15 +4426,14 @@ class _ReadPageState extends State<ReadPage>
       },
     );
     if (done.needsDownload) {
-      final missing = {
-        for (final file in done.inventory.missingFilesFor(tree, model))
-          file.role,
-      };
       throw SharedModelMissing(
         hasFolder: true,
-        presentBytes: model.files!
-            .where((file) => !file.optional && !missing.contains(file.role))
-            .fold(0, (sum, file) => sum + file.sizeBytes),
+        // The plan decides this for the download too.
+        bytes: done.inventory
+            .missingFilesFor(tree, model)
+            .where((file) => plan.fetches(file, asked: false))
+            .fold<int>(0, (sum, file) => sum + file.sizeBytes),
+        olderHere: plan.update,
       );
     }
     if (done.storage == RoomCheck.skipped) {
@@ -4880,7 +4913,10 @@ class _ReadPageState extends State<ReadPage>
   /// the app next starts.
   Future<void> _takeUpdate() async {
     final newer = _standIn?.newer ?? _wanted;
-    final older = _standIn?.older ?? _kept[newer];
+    final older =
+        _standIn?.older ??
+        _kept[newer] ??
+        (_olderHere ? olderRelease(_namedRelease, _catalog)?.id : null);
     if (_busy || newer == null || older == null) return;
     _wanted = newer;
     await _prepare(offline: false);
@@ -4914,23 +4950,12 @@ class _ReadPageState extends State<ReadPage>
     });
   }
 
-  /// The size of the update the missing files are, or null where they are not
-  /// one: the person has the older release (#1428).
-  int? get _updateBytes {
-    final model = _selectedPublishedModel;
-    return model != null && _wanted == model.id && _kept.containsKey(model.id)
-        ? model.updates?.sizeBytes
-        : null;
-  }
-
-  /// What downloading the missing files of [model] fetches.
-  int _missingBytes(PublishedModel model) {
-    final update = _updateBytes;
-    if (update != null) return update;
-    final all =
-        _deviceProfile?.installBytes(model) ?? _publishedInstallBytes(model);
-    return _presentBytes < all ? all - _presentBytes : all;
-  }
+  /// What downloading the missing files of [model] fetches: all of them where
+  /// nothing is known of a folder or a cache.
+  int _missingBytes(PublishedModel model) =>
+      _neededBytes ??
+      _deviceProfile?.installBytes(model) ??
+      _publishedInstallBytes(model);
 
   /// Asks to download the model just chosen in Settings, whose files are not
   /// here (#1486). A no goes back to the older release where that is here.
@@ -4944,7 +4969,7 @@ class _ReadPageState extends State<ReadPage>
     );
     if (!mounted) return;
     if (yes) return _downloadModel();
-    if (_wanted == model.id && olderRelease(model, _catalog) != null) {
+    if (_wanted == model.id && _olderHere) {
       _wanted = null;
       await _prepare(offline: true);
     }
@@ -4952,7 +4977,7 @@ class _ReadPageState extends State<ReadPage>
 
   /// The missing files' button, and Resume after an interrupted download.
   Future<void> _downloadModel() =>
-      _updateInterrupted || _kept.containsKey(_wanted)
+      _updateInterrupted || _olderHere || _kept.containsKey(_wanted)
       ? _takeUpdate()
       : _prepare(offline: false);
 
@@ -4983,7 +5008,8 @@ class _ReadPageState extends State<ReadPage>
       _missingSharedModel = false;
       _sharedFolderChosen = false;
       _unavailableSharedModel = null;
-      _presentBytes = 0;
+      _neededBytes = null;
+      _olderHere = false;
       _interruptedDownload = false;
       _updateInterrupted = false;
       _codecRuntimeRefused = false;
@@ -5236,9 +5262,13 @@ class _ReadPageState extends State<ReadPage>
                 error is SharedModelMissing ||
                 (offline && isMissingCachedModel(error));
             _missingSharedModel = error is SharedModelMissing;
-            _presentBytes = error is SharedModelMissing
-                ? error.presentBytes
-                : 0;
+            final (bytes, older) = switch (error) {
+              SharedModelMissing() => (error.bytes, error.olderHere),
+              _ when _missingCachedModel => cachedModelNeeds(error, _catalog),
+              _ => (null, false),
+            };
+            _neededBytes = bytes;
+            _olderHere = older;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
             _errorDetails = _missingCachedModel ? null : error.toString();
@@ -5274,6 +5304,8 @@ class _ReadPageState extends State<ReadPage>
                             ? 'Some model files are missing or do not match this release.'
                             : 'Choose a folder with model files or download a model.')
                       : 'Model not downloaded yet.')
+                : error is SharedModelUnavailable && error.accessLost
+                ? 'Permission needed.'
                 : 'Model preparation failed. Check the error and retry.';
           }
         });

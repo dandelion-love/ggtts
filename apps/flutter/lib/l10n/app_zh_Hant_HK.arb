@@ -296,6 +296,7 @@
   "readerChosenModelTitle": "下載 {model}？",
   "readerChosenModelBody": "此裝置尚未有這個模型。下載大小為 {size} GB。",
   "readerNotNow": "暫時不要",
+  "readerPermissionNeeded": "需要你的准許。",
   "readerFolderAccessLost": "Android 需要你再次准許，才能開啟模型資料夾。",
   "readerFolderAccessWhy": "重新安裝 ggtts 後會出現這個情況。模型檔案沒有刪除，選擇同一個資料夾即可繼續使用。",
   "readerAllowFolder": "准許存取資料夾",

@@ -790,6 +790,7 @@
     }
   },
   "readerNotNow": "Not now",
+  "readerPermissionNeeded": "Permission needed.",
   "readerFolderAccessLost": "Android needs your permission to open the model folder again.",
   "readerFolderAccessWhy": "This happens after ggtts is reinstalled. Your model files are not deleted. Choose the same folder to use them.",
   "readerAllowFolder": "Allow folder access",

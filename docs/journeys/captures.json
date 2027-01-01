@@ -57,7 +57,7 @@
   "walk-model-choices.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "3db158a176b0971e45f3ef88b18335f90b49d748fc018ac474a336dfb0149c0a"
+    "sha256": "266badc8a6e0d071278d39848fc47dea4b0c24562b3cf3353f8925c48010fd07"
   },
   "walk-saved-reads.png": {
     "kind": "Emulator",
@@ -82,7 +82,7 @@
   "walk-unsaved-settings.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "ae42161d3ecb013369f117f79ffc7788cf401891322ea01422f2b052b18d005d"
+    "sha256": "01a3c7ed9f42a17518007f166631e761ee010753f0d36bf5356274d425765b52"
   },
   "walk-export-format.png": {
     "kind": "Emulator",

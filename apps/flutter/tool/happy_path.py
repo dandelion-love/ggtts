@@ -329,7 +329,9 @@ class Walk:
         following, play = self.d.find(r"^Next chapter$"), self.d.find(PLAY)
         if following and play:
             self.d.tap(play)
-            self.until(r"^Pause completed read$", 15)
+            # The recording is about 12 s long. Its moving position keeps uiautomator from reading the screen, so
+            # the place of Next chapter was found before, and what follows shows whether the tap came in time.
+            time.sleep(3)
             self.d.tap(following)
         else:
             self.missing.append(f"{self.prefix}: storybook: no Play or Next chapter after the story")

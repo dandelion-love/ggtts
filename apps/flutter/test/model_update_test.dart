@@ -90,11 +90,12 @@ String? _selected(WidgetTester tester) {
         key.value.startsWith('model_source_') &&
         widget.properties.selected == true) {
       final card = key.value.substring('model_source_'.length);
-      // The card's title names the version where it is not the latest.
-      return card == 'published' &&
-              widget.properties.label!.startsWith('Qwen3-TTS 1.7B v0.0.5')
-          ? older
-          : card;
+      // The row that changes the version names the one in use.
+      final old = find.descendant(
+        of: find.byKey(const Key('model_versions')),
+        matching: find.textContaining('v0.0.5 · '),
+      );
+      return card == 'published' && old.evaluate().isNotEmpty ? older : card;
     }
   }
   return null;

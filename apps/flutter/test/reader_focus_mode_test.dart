@@ -150,7 +150,8 @@ void main() {
         lessThan(100),
       );
 
-      await tester.tap(find.byKey(const Key('model_expand')));
+      // Anywhere on the line, not only its button (#1514).
+      await tester.tap(find.byKey(const Key('model_state')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('model_line')), findsNothing);
       expect(find.byKey(const Key('voice')), findsOneWidget);

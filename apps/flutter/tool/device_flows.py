@@ -1422,7 +1422,8 @@ def record_baseline(report_paths, release: str, path: Path = BASELINES) -> int:
     return 0
 
 
-def make_epub(path: Path, title: str | None = None, chapters: list[tuple[str, list[str]]] | None = None) -> None:
+def make_epub(path: Path, title: str | None = None, chapters: list[tuple[str, list[str]]] | None = None,
+              language: str = "yue") -> None:
     """An EPUB 3 of `chapters`, by default two chapters from the story fixture."""
     if chapters is None:
         lines = STORY.read_text(encoding="utf-8").strip().split("\n")
@@ -1432,7 +1433,7 @@ def make_epub(path: Path, title: str | None = None, chapters: list[tuple[str, li
     def xhtml(name, paras):
         ps = "".join(f"<p>{p}</p>" for p in paras)
         return (
-            '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="yue">'
+            f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="{language}">'
             f"<head><title>{name}</title></head><body><h1>{name}</h1>{ps}</body></html>"
         )
 
@@ -1454,7 +1455,7 @@ def make_epub(path: Path, title: str | None = None, chapters: list[tuple[str, li
             '<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
             'unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
             f'<dc:identifier id="id">{path.stem}</dc:identifier><dc:title>{title}</dc:title>'
-            "<dc:language>yue</dc:language></metadata><manifest>"
+            f"<dc:language>{language}</dc:language></metadata><manifest>"
             '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
             f"{manifest}</manifest><spine>{spine}</spine></package>",
         )

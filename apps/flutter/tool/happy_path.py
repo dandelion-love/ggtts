@@ -3,8 +3,8 @@
 
     python3 apps/flutter/tool/happy_path.py --apk real.apk --out DIR [--serial emulator-5554]
 
-It downloads the default model into a folder it picks through Android's own picker, speaks, renders, saves, opens an
-EPUB, starts an export and opens every page of the app, then repeats the main screens in Hong Kong Chinese and with
+It downloads the default model into a folder it picks through Android's own picker, speaks, renders, saves, listens to
+the storybooks of storybooks.json chapter by chapter, opens another EPUB, starts an export and opens every page of the app, then repeats the main screens in Hong Kong Chinese and with
 larger text. For each screen it writes a screenshot and what a screen reader would hear, and lists controls without a
 label and touch targets under 48 dp. A step whose control is missing is reported and the walk goes on.
 
@@ -29,6 +29,7 @@ from update_flow import PACKAGE, Device, Failed
 MODELS = "ggtts-models"
 SHORT = "ggtts-uiflows-short.epub"
 PICKER = r"documentsui"
+STORYBOOKS = json.loads(Path(__file__).with_name("storybooks.json").read_text(encoding="utf-8"))["books"]
 ANY = r"."
 # The screens that the guides in docs/journeys show.
 DOCS = {
@@ -282,6 +283,126 @@ class Walk:
             self.screen("book-focus")
             self.tap(r"^Leave focus mode$", 10)
 
+    # Listening to a book (#1523)
+
+    def gone(self, pattern: str, beside: str) -> None:
+        if not self.d.absent(pattern, beside):
+            self.missing.append(f"{self.prefix}: {pattern} is shown")
+            print(f"MISSING {self.prefix}: {pattern} is shown", flush=True)
+            self.screen("unexpected-" + re.sub(r"\W+", "-", pattern).strip("-")[:40])
+
+    def open_storybook(self, book: dict) -> bool:
+        self.swipe(up=False, times=5)
+        if not self.tap(r"^(Open book|Change book|Open EPUB)$", 20):
+            return False
+        self.until(r".", 20, PICKER)
+        self.pick_book(book["file"])
+        return self.until(re.escape(f"1 / {len(book['chapters'])} · {book['chapters'][0][0]}"), 30)
+
+    def speak_in(self, language: str) -> None:
+        if not self.d.find(rf"^Reading language: {language}$") and self.tap(r"^Reading language: ", 10):
+            self.tap(rf"^{language}$", 10)
+
+    def storybook(self) -> None:
+        """A book with a contents page, listened to as a person would: skip what comes before the story, go on to the
+        next chapter, look around in full screen, and come back to the book later."""
+        book = STORYBOOKS[0]
+        story, home = (re.escape(name) for name, _ in book["chapters"][2:])
+        if not self.open_storybook(book):
+            return
+        self.speak_in("English")
+        self.screen("storybook-open")
+        # The contents are being read. Two taps later the story is, and nothing else was pressed.
+        self.tap(r"^Speak$", 30)
+        self.until(r"^Stop$", 60)
+        self.screen("storybook-contents-read")
+        self.tap(r"^Next chapter$", 10)
+        self.tap(r"^Next chapter$", 10)
+        self.until(rf"^3 / 4 · {story}$", 20)
+        self.until(r"^Stop$", 300)
+        self.screen("storybook-story-read")
+        self.until(r"^Save read$", 1500)
+        self.until(r"^1 of 4 chapters have audio$", 20)
+        self.screen("storybook-story-heard")
+        # The next chapter, while the recording of this one plays.
+        following, play = self.d.find(r"^Next chapter$"), self.d.find(r"^Play$")
+        if following and play:
+            self.d.tap(play)
+            self.d.tap(following)
+        else:
+            self.missing.append(f"{self.prefix}: storybook: no Play or Next chapter after the story")
+        self.until(rf"^4 / 4 · {home}$", 20)
+        self.until(r"^Stop$", 120)
+        self.screen("storybook-home-read")
+        self.until(r"^Save read$", 1500)
+        self.until(r"^2 of 4 chapters have audio$", 20)
+        # Full screen: the player in place of Speak, the chapter list, and a chapter without audio.
+        self.tap(r"^Focus on the text$", 10)
+        self.until(r"^Play$", 20)
+        self.gone(r"^Speak$", rf"^4 / 4 · {home}$")
+        self.screen("storybook-full-screen")
+        self.tap(r"^Previous chapter$", 10)
+        self.until(rf"^3 / 4 · {story}$", 20)
+        self.until(r"^Play$", 20)
+        self.tap(rf"^3 / 4 · {story}$", 10)
+        self.until(rf"{story}\s+Has audio", 20)
+        self.screen("storybook-chapters")
+        self.tap(r"^2\s+Words to know$", 10)
+        self.until(r"^Speak$", 20)
+        self.gone(r"^Play$", r"^2 / 4 · Words to know$")
+        self.screen("storybook-full-screen-no-audio")
+        self.tap(r"^Leave focus mode$", 10)
+        # Another day: the book is opened again.
+        self.d.shell(f"am force-stop {PACKAGE}")
+        self.d.start()
+        self.until(r"Model ready|^Speak$", 600)
+        if self.open_storybook(book):
+            self.until(r"^2 of 4 chapters have audio$", 60)
+            self.screen("storybook-opened-again")
+        self.recordings(book)
+
+    def storybook_hk(self) -> None:
+        """The Cantonese book: a chapter is rendered while another one is looked at."""
+        book = STORYBOOKS[1]
+        if not self.open_storybook(book):
+            return
+        self.speak_in("Cantonese")
+        self.tap(r"^Next chapter$", 10)
+        self.until(r"^2 / 3 · 海邊$", 20)
+        self.tap(r"^Render$", 30)
+        self.until(r"^Stop$", 60)
+        self.tap(r"^Next chapter$", 10)
+        self.until(r"^3 / 3 · 返屋企$", 20)
+        self.until(r"^Stop$", 20)
+        self.screen("storybook-hk-render-goes-on")
+        self.until(r"^1 of 3 chapters have audio$", 1500)
+        self.gone(r"^Play$", r"^3 / 3 · 返屋企$")
+        self.tap(r"^Previous chapter$", 10)
+        self.until(r"^Play$", 20)
+        self.screen("storybook-hk-chapter-heard")
+        self.recordings(book)
+
+    def recordings(self, book: dict) -> None:
+        """Copies what was recorded of `book` out of the app, for storybook_audio.py."""
+        out = self.d.out / "recordings"
+        out.mkdir(exist_ok=True)
+        self.d.adb("root")
+        time.sleep(5)
+        self.d.adb("wait-for-device")
+        found = 0
+        for path in self.d.shell(f"find /data/data/{PACKAGE}/ -name pending.json", check=False).splitlines():
+            read = json.loads(self.d.shell(f"cat '{path}'"))
+            chapter = next((i for i, (_, text) in enumerate(book["chapters"]) if text[0] in read["text"]), None)
+            if chapter is None:
+                continue
+            name = f"{book['language']}-{chapter + 1}"
+            self.d.adb("pull", path.rsplit("/", 1)[0] + "/audio.flac", str(out / f"{name}.flac"))
+            (out / f"{name}.json").write_text(json.dumps({"text": read["text"], "language": book["language"]}, ensure_ascii=False), encoding="utf-8")
+            found += 1
+        print(f"RECORDINGS {found} of {book['title']}", flush=True)
+        if not found:
+            self.missing.append(f"{self.prefix}: no recording of {book['title']}")
+
     def export(self) -> None:
         """The open book, without choosing its file again."""
         self.swipe(up=False, times=5)
@@ -436,12 +557,14 @@ def main() -> int:
     device_flows.make_epub(book)
     device_flows.make_epub(short, "短篇", [("第一章", ["今日天氣好好。"])])
     device.shell(f"mkdir -p /sdcard/Documents/{MODELS} /sdcard/Download")
-    for file in (book, short):
+    for made in STORYBOOKS:
+        device_flows.make_epub(args.out / made["file"], made["title"], made["chapters"], made["language"])
+    for file in (book, short, *(args.out / made["file"] for made in STORYBOOKS)):
         device.adb("push", str(file), "/sdcard/Download/")
         device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
     walk = Walk(device, args.print_images, args.apk)
     device.fresh(args.apk)
-    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "book",
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "storybook", "storybook_hk", "book",
                  "export", "export_to_the_end", "other_pages", "unsaved_settings", "reinstalled", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.

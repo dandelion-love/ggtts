@@ -55,6 +55,13 @@ Feature: Open and follow an EPUB
     When I attempt to restart at the selected chapter
     Then a new read does not begin
 
+  @storybook
+  Scenario: Listen to a book from start to end
+    Given a storybook with a contents page, a word list and short chapters
+    When I skip to the story, go on to the next chapter and open the book again later
+    Then each chapter was read in its own words
+    And the chapters that I heard are marked
+
   @linux
   Scenario: Check Linux control availability
     Given I use Linux

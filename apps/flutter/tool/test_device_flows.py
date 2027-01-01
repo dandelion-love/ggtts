@@ -9,12 +9,16 @@ import json
 import pathlib
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 MODULE = pathlib.Path(__file__).with_name("device_flows.py")
 spec = importlib.util.spec_from_file_location("device_flows", MODULE)
 flows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(flows)
+audio_spec = importlib.util.spec_from_file_location("storybook_audio", MODULE.with_name("storybook_audio.py"))
+audio = importlib.util.module_from_spec(audio_spec)
+audio_spec.loader.exec_module(audio)
 
 
 class BaselineTest(unittest.TestCase):
@@ -318,6 +322,26 @@ class FunctionalFlowTest(unittest.TestCase):
         self.assertIn("clip-import", flows.FUNCTIONAL_FLOWS)
         self.assertEqual(flows.report_engine(report), ("qwen3-tts", None))
         self.assertEqual([k[0] for k in flows.flow_reads(report)], ["short-line"])
+
+    def test_the_storybooks_are_made_with_every_chapter(self):
+        for book in json.loads(MODULE.with_name("storybooks.json").read_text(encoding="utf-8"))["books"]:
+            with tempfile.TemporaryDirectory() as folder:
+                made = pathlib.Path(folder) / book["file"]
+                flows.make_epub(made, book["title"], book["chapters"], book["language"])
+                with zipfile.ZipFile(made) as epub:
+                    self.assertIn(f"<dc:language>{book['language']}</dc:language>", epub.read("OEBPS/content.opf").decode())
+                    for i, (name, text) in enumerate(book["chapters"]):
+                        page = epub.read(f"OEBPS/c{i}.xhtml").decode()
+                        self.assertTrue(name in page and all(line in page for line in text))
+            # A chapter the emulator reads to its end is one short sentence.
+            self.assertTrue(all(len("".join(text)) <= 80 for _, text in book["chapters"][-2:]))
+
+    def test_words_cut_in_half_are_heard_as_wrong(self):
+        text = "This is a test of the ggtts android application in English."
+        whole = "This is a test of the Geek.N's front-end Android application in English."
+        cut = "This is a test like how off-the-greedy-est Android applique. Asian in Ang Lee. 5. Shut bowl."
+        self.assertGreaterEqual(audio.share(text, whole), audio.LEAST)
+        self.assertLess(audio.share(text, cut), audio.LEAST)
 
     def test_the_kitten_voice_is_named_only_when_pushed(self):
         with patch.object(flows, "git_head", return_value=""):

@@ -114,6 +114,17 @@
       "limit": "Injected cleanup failure."
     },
     {
+      "id": "storybook",
+      "label": "Listen to a book from start to end",
+      "example": "storybook",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/tool/happy_path.py",
+        "anchor": "def storybook(self)"
+      },
+      "limit": "An emulator with the real voice and two small storybooks. A speech recogniser reads the English back. Nobody listened, and no phone was used."
+    },
+    {
       "id": "linux",
       "label": "Check Linux control availability",
       "example": "linux",
@@ -183,6 +194,11 @@
       "audio",
       "Choose another chapter",
       "restart"
+    ],
+    [
+      "audio",
+      "Listen to the end",
+      "storybook"
     ],
     [
       "restart",

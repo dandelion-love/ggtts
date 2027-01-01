@@ -842,7 +842,6 @@
   "readerAdvanced": "Advanced sound controls",
   "readerSteeringStreaming": "Steering and streaming",
   "readerDiagnostics": "Playback diagnostics",
-  "readerDiagnosticsHint": "Collect a timing trace for the next read. It records timing and sample counts only; it does not copy your text or audio.",
   "readerManualSteering": "Use saved or manual steering",
   "readerAngry": "Angry",
   "readerFearful": "Fearful",
@@ -893,6 +892,11 @@
   "readerPreviousReports": "Previous reports",
   "readerCancel": "Cancel",
   "readerLiveProfile": "Live-read profile",
+  "readerCloseBook": "Close book",
+  "readerBookClosed": "Book closed.",
+  "readerThreeRunsHelp": "A short passage, read 3 times after a warm-up.",
+  "readerTenRunsHelp": "The same passage, 10 times. Steadier results.",
+  "readerLiveProfileHelp": "24 texts of different lengths. Use the default model, voice and settings to compare with the phones in the release notes.",
   "readerThreeRuns": "3 runs",
   "readerTenRuns": "10 runs",
   "readerBenchmarkRunning": "Benchmark running",
@@ -1074,7 +1078,7 @@
   "readerWarmingUp": "Warming up",
   "readerTimingReused": "model reused",
   "readerTimingReady": "model ready",
-  "readerBenchmarkDescription": "The app will read a fixed Cantonese passage once to warm up, then run it 3 or 10 more times. Audio will play normally. Keep the app open and use the same settings on each device. Switch models in settings and run again to compare.\n\nLive-read profile: reads 24 texts of 15 to 240 characters once each after a warm-up, with the default model, voice and settings, and reports silence, RTF and first audio per read, to compare with the reference phones in the release notes.",
+  "readerBenchmarkDescription": "Reads fixed Cantonese texts aloud and measures the speed. Keep the app open until it ends.",
   "readerCharacters": "{count, plural, one{{count} character} other{{count} characters}}",
   "@readerCharacters": {
     "placeholders": {

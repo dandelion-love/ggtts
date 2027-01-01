@@ -242,6 +242,11 @@ class Walk:
         self.tap(r"^Discard read$", 20)
         self.screen("read-discarded")
 
+    def reading_language(self) -> None:
+        if self.tap(r"^Reading language: ", 10):
+            self.screen("language-list")
+            self.back()
+
     def reader_controls(self) -> None:
         if self.tap(r"^Focus on the text$", 10):
             self.screen("focus")
@@ -431,7 +436,7 @@ def main() -> int:
         device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
     walk = Walk(device, args.print_images, args.apk)
     device.fresh(args.apk)
-    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reader_controls", "shared_text", "book",
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "book",
                  "export", "export_to_the_end", "other_pages", "unsaved_settings", "reinstalled", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.

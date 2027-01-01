@@ -173,8 +173,18 @@ class Device:
         self.shell(f"am start -W -n {PACKAGE}/.MainActivity")
 
     def open_settings(self) -> None:
-        """The app section is at the top of Settings. The button does nothing while the reader starts up."""
-        self.press(r"^Settings$", r"^App version$", 120)
+        """To the app section. It is under the models, and on top where an update was known when Settings opened.
+        The button does nothing while the reader starts up."""
+        shown = lambda: self.find(r"^App version$") and self.find(r"^Check once a day")
+        if shown():
+            return
+        self.press(r"^Settings$", r"^Display language", 120)
+        for _ in range(12):
+            if shown():
+                return
+            self.shell("input swipe 540 1500 540 1000 500")
+            time.sleep(1)
+        self.wait(r"^App version$", 5)
 
     def fresh(self, apk: Path) -> None:
         # Android's prompt from an earlier part would stay on top.

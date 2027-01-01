@@ -9,6 +9,8 @@ import 'package:ggtts_app/read_options.dart';
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 
+import 'support/reader_menu.dart';
+
 class FakeStore extends SettingsStore {
   FakeStore([Map<String, Object?>? document])
     : document = document ?? {},
@@ -147,6 +149,7 @@ void main() {
       'render': {'stream_unit': 'frame'},
     });
     await pumpSettings(tester, store, ['sequential', 'overlapped', 'batched']);
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(schedulerField);
     final field = tester.widget<DropdownButtonFormField<String>>(
       schedulerField,
@@ -169,6 +172,7 @@ void main() {
       'render': {'scheduler': 'batched'},
     });
     await pumpSettings(tester, store, ['sequential', 'overlapped', 'batched']);
+    await openAdvancedSettings(tester);
     await tester.ensureVisible(schedulerField);
     await tester.tap(schedulerField);
     await tester.pumpAndSettle();

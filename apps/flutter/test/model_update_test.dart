@@ -1238,7 +1238,7 @@ void main() {
           expect(load[own], path);
           if (start == 0) harness = await desktop.restart(tester);
         }
-        await press(tester, find.text('Export audiobook'));
+        await tapExport(tester);
         await harness.waitText('Audiobook exported.');
         final (made, load) = desktop.exports.single;
         expect(made, before);
@@ -1475,7 +1475,7 @@ void main() {
       await press(tester, find.byKey(const Key('advanced_controls')));
       await tester.pumpAndSettle();
       expect(find.text('Emotion preset'), findsOneWidget);
-      await press(tester, find.byKey(const Key('playback_diagnostics')));
+      await toggleDiagnostics(tester);
       await tester.pumpAndSettle();
       // A benchmark is of the model that reads, not of the one it was made for.
       await openBenchmark(tester);
@@ -1546,7 +1546,7 @@ void main() {
         final harness = await desktop.start(tester);
         expect(desktop.loaded, [talker6]);
         if (!keeps) desktop.cache.remove(talker5);
-        await press(tester, find.text('Export audiobook'));
+        await tapExport(tester);
         await harness.waitText('Audiobook exported.');
         final (made, load) = desktop.exports.single;
         expect(made, talker);

@@ -11,6 +11,17 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**Less on the screen.** Each screen of the reader now leads with the next step ([#1496](https://github.com/dandelion-love/ggtts/issues/1496)):
+
+- **Finished reads:** **Play** is the main button. **Save read** and **Discard read** are smaller, above it.
+- **While a read starts:** the buffer state and "Piece 0 of 2" are gone. The buffer state is under **Details**. The time left is in whole seconds.
+- **First launch:** the model card shows only the download and the folder choice until a model is there. You can already paste a text or open a book.
+- **Shared text:** the offer to use it is at the top of the page, and the page moves to it. When you use the text, the page moves to the text.
+- **Books:** **Close book** replaces **Paste** and **Clear** under a chapter. **Undo** brings the book back.
+- **Export audiobook** is on the page when a book is open. Without a book it is in the **More** menu.
+- **Settings:** **Advanced** is closed until you open it, unless you have changed something there. The app version is below the models, and at the top when a newer version is known.
+- **Playback diagnostics** is in the **More** menu, and the benchmark asks one short question.
+
 ## v1.1.8 (2027-01-01)
 
 **Choosing a model.** **Settings** has one card for each model. The Qwen3-TTS 1.7B card gives you the recommended version, which is the latest in 4-bit. Older versions and the 8-bit files are under **Version and size** on the selected card. If the files of the model you choose are not on your device, the reader tells you the size and asks before it downloads them. Before, choosing v0.0.6 could load v0.0.5 without saying so ([#1486](https://github.com/dandelion-love/ggtts/issues/1486)).

@@ -6,6 +6,7 @@ import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_widgetbook/main.dart';
 import 'package:ggtts_widgetbook/reader_preview.dart';
+import 'package:ggtts_widgetbook/preview_files.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _hk = Locale.fromSubtags(
@@ -51,6 +52,7 @@ Future<void> _seek(WidgetTester tester, double milliseconds) async {
 }
 
 void main() {
+  usePreviewFiles();
   testWidgets('Paused language switch keeps the passage and position', (
     tester,
   ) async {

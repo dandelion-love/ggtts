@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_widgetbook/books_preview.dart';
+import 'package:ggtts_widgetbook/preview_files.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _piece = Duration(milliseconds: 1500);
@@ -44,6 +45,7 @@ final _previous = find.byTooltip('Previous chapter');
 final _player = find.byType(CompletedReadPlayer);
 
 void main() {
+  usePreviewFiles();
   for (final hk in [false, true]) {
     for (final scenario in BooksScenario.values) {
       testWidgets('${scenario.title} opens, Hong Kong: $hk', (tester) async {

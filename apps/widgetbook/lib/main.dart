@@ -5,8 +5,12 @@ import 'package:widgetbook/widgetbook.dart';
 import 'books_preview.dart';
 import 'reader_preview.dart';
 import 'cloning_preview.dart';
+import 'preview_files.dart';
 
-void main() => runApp(const ReaderCatalog());
+void main() {
+  usePreviewFiles();
+  runApp(const ReaderCatalog());
+}
 
 class ReaderCatalog extends StatelessWidget {
   const ReaderCatalog({super.key});

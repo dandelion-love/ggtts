@@ -239,6 +239,7 @@ class Walk:
         self.tap(r"^Shrink the player to one row$", 10)
         self.screen("player-collapsed")
         self.tap(r"^Show all reading controls$", 10)
+        self.screen("player-unfolded")
         self.tap(r"^Discard read$", 20)
         self.screen("read-discarded")
 

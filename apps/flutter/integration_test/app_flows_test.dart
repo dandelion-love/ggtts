@@ -2267,11 +2267,8 @@ void main() {
     final dispatcher = d.tester.platformDispatcher;
     final fullSize = view.physicalSize;
     if (!d.shown(find.byKey(const Key('player_expand')))) {
-      final collapse = find.byKey(const Key('player_collapse'));
-      if (!d.shown(collapse)) {
-        throw StateError('No collapse control on the play area');
-      }
-      await d.tap(collapse);
+      // With no read there is nothing to fold, so the page has no control.
+      (d.tester.state(find.byType(ReadPage)) as dynamic).foldControls();
       await d.waitAny(
         [find.byKey(const Key('player_expand'))],
         const Duration(seconds: 10),

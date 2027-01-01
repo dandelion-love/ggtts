@@ -2249,11 +2249,13 @@ void main() {
 
     testWidgets('#1521 AC3: Stop ends the whole reading, also as a chapter '
         'ends', (tester) async {
+      final (_, pressStop) = watchNotice(tester);
       final harness = await Harness.start(
         tester,
         book: true,
         realPending: true,
         holdClose: true,
+        playbackNotice: ReadPlaybackNotice(enabled: true),
       );
       try {
         await openBook(harness);
@@ -2263,7 +2265,7 @@ void main() {
         harness.worker!.send('done');
         // The chapter is made, and its output closes.
         await harness.waitFor('close');
-        await harness.tap('Stop');
+        await pressStop();
         harness.control!.send({'releaseClose': true});
         await idle(harness);
         expect(workers(harness), 1);

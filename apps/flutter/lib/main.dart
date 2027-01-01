@@ -3683,6 +3683,7 @@ class _ReadPageState extends State<ReadPage>
                   child: CompletedReadPlayer(
                     key: _completedPlayer,
                     onEnded: _recordingEnded,
+                    notice: widget.readPlaybackNotice,
                     createAudio: widget.completedAudioForTesting,
                     path: completed.path,
                     language: completed.language,
@@ -3883,6 +3884,7 @@ class _ReadPageState extends State<ReadPage>
                           child: CompletedReadPlayer(
                             key: _completedPlayer,
                             onEnded: _recordingEnded,
+                            notice: widget.readPlaybackNotice,
                             createAudio: widget.completedAudioForTesting,
                             path: read.path,
                             language: read.language,
@@ -10451,6 +10453,7 @@ class _ReadPageState extends State<ReadPage>
                                           child: CompletedReadPlayer(
                                             key: _completedPlayer,
                                             onEnded: _recordingEnded,
+                                            notice: widget.readPlaybackNotice,
                                             createAudio:
                                                 widget.completedAudioForTesting,
                                             path: read.path,

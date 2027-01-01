@@ -386,7 +386,12 @@ def main() -> int:
             problems[name] = str(error)
             print("focus " + device.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False), flush=True)
             print(f"FAIL {name}: {error}", flush=True)
-            (args.out / f"{name}-logcat.txt").write_bytes(device.adb("logcat", "-d", "-t", "3000", check=False))
+            log = device.adb("logcat", "-d", "-t", "3000", check=False)
+            (args.out / f"{name}-logcat.txt").write_bytes(log)
+            # What held the update back (#1479), and what the app's window went through.
+            kept = [line for line in log.decode(errors="replace").splitlines()
+                    if "ggtts-update" in line or ("dev.ggtts" in line and ("ActivityTaskManager" in line or "PackageInstaller" in line)) or "ANR in" in line]
+            print("\n".join(["log:", *kept[-40:]]), flush=True)
     report = {"android": device.shell("getprop ro.build.version.release"), "sdk": device.shell("getprop ro.build.version.sdk"),
               "image": device.shell("getprop ro.build.fingerprint"), "checks": run.checks, "notes": run.notes, "problems": problems}
     (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

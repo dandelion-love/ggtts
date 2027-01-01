@@ -406,6 +406,10 @@ enum AppUpdateProblem {
 bool appOnScreen(AppLifecycleState? state) =>
     state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
 
+/// Names in the device log what held an update back, which the page cannot
+/// tell apart (#1479).
+void logUpdateHeld(String by) => debugPrint('ggtts-update held_by=$by');
+
 /// The app's update state, held by the reader so that a download goes on when
 /// Settings closes.
 class AppUpdateController extends ChangeNotifier {
@@ -671,6 +675,7 @@ class AppUpdateController extends ChangeNotifier {
         if (mayInterrupt()) {
           _set(AppUpdatePhase.installing);
           end = await device.commit();
+          if (end == AppInstallEnd.busy) logUpdateHeld('android_read_gate');
         } else {
           end = AppInstallEnd.busy;
           await device.discard();

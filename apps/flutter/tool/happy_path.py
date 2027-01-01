@@ -31,6 +31,7 @@ SHORT = "ggtts-uiflows-short.epub"
 PICKER = r"documentsui"
 STORYBOOKS = json.loads(Path(__file__).with_name("storybooks.json").read_text(encoding="utf-8"))["books"]
 ANY = r"."
+PLAY = r"^Play completed read$"
 # The screens that the guides in docs/journeys show.
 DOCS = {
     "en-first-launch-settled", "en-model-choices", "en-model-versions", "en-folder-permission-lost", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
@@ -268,7 +269,7 @@ class Walk:
 
     def book(self) -> None:
         self.swipe(up=False, times=3)
-        if not self.tap(r"^(Open EPUB|Open book)$", 20):
+        if not self.tap(r"^(Open EPUB|Open book|Change book)$", 20):
             return
         self.until(r".", 20, PICKER)
         self.screen("android-book-picker")
@@ -325,9 +326,10 @@ class Walk:
         self.until(r"^1 of 4 chapters have audio$", 20)
         self.screen("storybook-story-heard")
         # The next chapter, while the recording of this one plays.
-        following, play = self.d.find(r"^Next chapter$"), self.d.find(r"^Play$")
+        following, play = self.d.find(r"^Next chapter$"), self.d.find(PLAY)
         if following and play:
             self.d.tap(play)
+            self.until(r"^Pause completed read$", 15)
             self.d.tap(following)
         else:
             self.missing.append(f"{self.prefix}: storybook: no Play or Next chapter after the story")
@@ -338,18 +340,18 @@ class Walk:
         self.until(r"^2 of 4 chapters have audio$", 20)
         # Full screen: the player in place of Speak, the chapter list, and a chapter without audio.
         self.tap(r"^Focus on the text$", 10)
-        self.until(r"^Play$", 20)
+        self.until(PLAY, 20)
         self.gone(r"^Speak$", rf"^4 / 4 · {home}$")
         self.screen("storybook-full-screen")
         self.tap(r"^Previous chapter$", 10)
         self.until(rf"^3 / 4 · {story}$", 20)
-        self.until(r"^Play$", 20)
+        self.until(PLAY, 20)
         self.tap(rf"^3 / 4 · {story}$", 10)
         self.until(rf"{story}\s+Has audio", 20)
         self.screen("storybook-chapters")
         self.tap(r"^2\s+Words to know$", 10)
         self.until(r"^Speak$", 20)
-        self.gone(r"^Play$", r"^2 / 4 · Words to know$")
+        self.gone(PLAY, r"^2 / 4 · Words to know$")
         self.screen("storybook-full-screen-no-audio")
         self.tap(r"^Leave focus mode$", 10)
         # Another day: the book is opened again.
@@ -368,17 +370,18 @@ class Walk:
             return
         self.speak_in("Cantonese")
         self.tap(r"^Next chapter$", 10)
-        self.until(r"^2 / 3 · 海邊$", 20)
+        self.tap(r"^Next chapter$", 10)
+        self.until(r"^3 / 4 · 海邊$", 20)
         self.tap(r"^Render$", 30)
         self.until(r"^Stop$", 60)
         self.tap(r"^Next chapter$", 10)
-        self.until(r"^3 / 3 · 返屋企$", 20)
+        self.until(r"^4 / 4 · 返屋企$", 20)
         self.until(r"^Stop$", 20)
         self.screen("storybook-hk-render-goes-on")
-        self.until(r"^1 of 3 chapters have audio$", 1500)
-        self.gone(r"^Play$", r"^3 / 3 · 返屋企$")
+        self.until(r"^1 of 4 chapters have audio$", 1500)
+        self.gone(PLAY, r"^4 / 4 · 返屋企$")
         self.tap(r"^Previous chapter$", 10)
-        self.until(r"^Play$", 20)
+        self.until(PLAY, 20)
         self.screen("storybook-hk-chapter-heard")
         self.recordings(book)
 

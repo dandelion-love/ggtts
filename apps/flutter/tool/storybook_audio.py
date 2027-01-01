@@ -44,7 +44,7 @@ def main(folder: Path) -> int:
     for clip in clips:
         meta = json.loads(clip.with_suffix(".json").read_text(encoding="utf-8"))
         english = meta["language"] == "en"
-        parts, info = model.transcribe(str(clip), language="en" if english else "yue" if "yue" in model.supported_languages else "zh",
+        parts, info = model.transcribe(str(clip), language="en" if english else "zh",
                                        beam_size=5, condition_on_previous_text=False)
         heard = " ".join(part.text.strip() for part in parts)
         found = share(meta["text"], heard) if english else None

@@ -59,7 +59,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Read from the selected chapter | — | [Read from the selected chapter](books.feature#L41) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1670) — Widget flow with fake audio and engine controls. | — |
 | Play the audio a chapter has | — | [Play the audio a chapter has](books.feature#L47) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1768) — Widget flow with a fake player. | — |
 | Keep a failed restart stopped | — | [Keep a failed restart stopped](books.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L1645) — Injected cleanup failure. | — |
-| Listen to a book from start to end | — | [Listen to a book from start to end](books.feature#L59) | [Source](../../apps/flutter/tool/happy_path.py#L306) — An emulator with the real voice and two small storybooks. A speech recogniser reads the English back. Nobody listened, and no phone was used. | — |
+| Listen to a book from start to end | — | [Listen to a book from start to end](books.feature#L59) | [Source](../../apps/flutter/tool/happy_path.py#L307) — An emulator with the real voice and two small storybooks. A speech recogniser reads the English back. Nobody listened, and no phone was used. | — |
 | Check Linux control availability | — | [Check Linux control availability](books.feature#L66) | Unverified — No supported Linux EPUB controls are demonstrated by the Windows and Android evidence. | — |
 
 [Journey source](books.json) · [How to update](README.md)

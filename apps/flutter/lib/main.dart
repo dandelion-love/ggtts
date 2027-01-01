@@ -3274,6 +3274,10 @@ class _ReadPageState extends State<ReadPage>
   ImportedBook? _restartBook;
   int? _restartChapter;
   int? _activeStartChapter;
+
+  /// The chapter on screen when the read, preview or benchmark now running
+  /// began, or null. Until it ends, [_pendingToken] is its own.
+  int? _turnChapter;
   Stopwatch? _readClock;
   int? _readStartMonoUs;
   Duration? _loadedAfter;
@@ -6867,7 +6871,7 @@ class _ReadPageState extends State<ReadPage>
     setState(() {
       _chapter = index;
       // A read shows its chapter's audio when it ends.
-      if (_activeStartChapter == null && !_benchmarking) {
+      if (_turnChapter == null && !_benchmarking) {
         _showChapterAudio();
         if (!_busy &&
             _completedRead == null &&
@@ -7115,6 +7119,7 @@ class _ReadPageState extends State<ReadPage>
     final startChapter = book == null ? null : _chapter;
     final toEnd = _readToEnd;
     _activeStartChapter = startChapter;
+    final turnChapter = _turnChapter = _chapter;
     final followAudio =
         !silent &&
         book != null &&
@@ -8296,6 +8301,7 @@ class _ReadPageState extends State<ReadPage>
       _restartBook = null;
       _restartChapter = null;
       _activeStartChapter = null;
+      _turnChapter = null;
       followExpiry?.cancel();
       _follower = null;
       _followingGeneration = false;
@@ -8320,9 +8326,10 @@ class _ReadPageState extends State<ReadPage>
           _readingLanguage = null;
           if (restart) {
             _chapter = restartChapter;
-          } else if (startChapter != null &&
-              !toEnd &&
-              (_chapter != startChapter ||
+          } else if (_importedBook != null &&
+              benchmarkText == null &&
+              !(book != null && toEnd) &&
+              (_chapter != turnChapter ||
                   _chapterAudio.containsKey(_chapter))) {
             // The chapter on screen has its own audio: not this read's where
             // it is another one, and the earlier one's where this one stopped.

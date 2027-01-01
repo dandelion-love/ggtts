@@ -1904,6 +1904,48 @@ void main() {
       }
     });
 
+    for (final stopped in [false, true]) {
+      testWidgets('a chapter chosen during a voice preview keeps its unsaved '
+          'recording, preview ${stopped ? 'stopped' : 'played'}', (
+        tester,
+      ) async {
+        final harness = await Harness.start(
+          tester,
+          book: true,
+          realPending: true,
+          seedSalt: true,
+          preview: true,
+        );
+        try {
+          await openBook(harness);
+          await harness.speak();
+          await finish(harness);
+          await step(harness, 'Next chapter');
+          final roll = find.byKey(const Key('roll_seed'));
+          if (roll.evaluate().isEmpty) {
+            await press(tester, 'model_line');
+            await tester.pumpAndSettle();
+          }
+          await press(tester, 'roll_seed');
+          await harness.waitFor('worker', count: 2);
+          await step(harness, 'Previous chapter');
+          harness.worker!.send(stopped ? 'stopped' : 'done');
+          await harness.waitSpeakReady();
+          for (var i = 0; i < 10; i++) {
+            await harness.tick();
+          }
+          final kept = await tester.runAsync(
+            SavedReads(harness.root).completedPending,
+          );
+          expect(kept, hasLength(1));
+          expect(kept!.single.text, 'First words');
+          expect(find.text('Save read'), findsOneWidget);
+        } finally {
+          await harness.close();
+        }
+      });
+    }
+
     testWidgets('AC5: a chapter deleted in Saved reads has no audio', (
       tester,
     ) async {

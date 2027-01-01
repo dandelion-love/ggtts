@@ -434,6 +434,23 @@ fn a_manifest_written_before_render_options_resumes_as_none() {
         .find(|p| p.chapter_id == body["chapter_id"])
         .expect("the fixture's chapter is in the fixture book");
     plan.engine = body["engine"].clone();
+    // The book cut this English chapter inside "yesterday" then. Words are whole now (#1390), so such a chapter is
+    // planned anew and rendered again.
+    assert!(matches!(
+        Manifest::parse(text, &plan),
+        Err(ManifestError::PlanChanged { index: 2 })
+    ));
+    // The rest is about the options, on the plan of then.
+    let cut = plan.chunks.pop().expect("the last paragraph");
+    for chunk in &body["chunks"].as_array().unwrap()[2..] {
+        let mut old = cut.clone();
+        old.index = chunk["index"].as_u64().unwrap() as usize;
+        old.chunk = chunk["chunk"].as_u64().unwrap() as usize;
+        old.text = chunk["text"].as_str().unwrap().into();
+        old.text_sha256 = chunk["text_sha256"].as_str().unwrap().into();
+        old.seed = chunk["seed"].as_u64().unwrap() as u32;
+        plan.chunks.push(old);
+    }
     let m = Manifest::parse(text, &plan).expect("no instruction and no steering resumes");
     assert!(m.done.iter().all(Option::is_some));
     let refused = |render: Value| {

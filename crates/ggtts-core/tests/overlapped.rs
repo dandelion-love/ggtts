@@ -1956,7 +1956,7 @@ fn batched_incremental_stop_after_audio_emits_no_boundary() {
         &mut |p| {
             planned.push(p);
             PlanningChoice {
-                ceiling: 8,
+                ceiling: 3,
                 opening_ceiling: None,
             }
         },
@@ -2137,7 +2137,7 @@ fn incremental_batch_limits_completed_chunks_per_window() {
         &opts,
         &mut obs,
         &mut |_| PlanningChoice {
-            ceiling: 5,
+            ceiling: 2,
             opening_ceiling: None,
         },
         &mut |event| {

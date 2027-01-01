@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**English and other languages with spaces are no longer cut inside words.** Long text is read in pieces of up to 45 characters, which suits Chinese. English, Russian, Korean and similar text was cut at the 45th character, or earlier in a live read, often in the middle of a word, so it came out broken. Such text is now split at the end of a sentence, else at a comma, else at a space, in pieces of up to about 120 letters ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). Chinese text is split as before, except that an English word in it stays whole. An unfinished English audiobook renders its unfinished chapters again.
+
 **A small Android sample for the AAR.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be.
 
 ## v1.1.9 (2027-01-01)

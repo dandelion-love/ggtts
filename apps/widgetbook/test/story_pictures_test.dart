@@ -159,10 +159,13 @@ void main() {
         await _pumps(tester, 100, 10);
         if (act != null) await act(tester);
         // The player reads the length of its file outside the fake clock.
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
-        );
-        await tester.pump();
+        // Each step of that needs a turn of its own.
+        for (var i = 0; i < 10; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
         final file = File('$_folder/$name.png');
         final why = await tester.runAsync(() async {
           final render =

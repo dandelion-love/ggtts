@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.9 (2027-01-01)
+
 **Less on the screen.** Each screen of the reader now leads with the next step ([#1496](https://github.com/dandelion-love/ggtts/issues/1496)):
 
 - **Finished reads:** **Play** is the main button. **Save read** and **Discard read** are smaller, above it.
@@ -21,6 +23,10 @@ that a merge places under a released heading is caught.
 - **Export audiobook** is on the page when a book is open. Without a book it is in the **More** menu.
 - **Settings:** **Advanced** is closed until you open it, unless you have changed something there. The app version is below the models, and at the top when a newer version is known.
 - **Playback diagnostics** is in the **More** menu, and the benchmark asks one short question.
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). In some tests on Android emulators, the in-app update stopped and said that ggtts was in use although it was not. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.9/benchmark-waiver.md) list what was and was not tested.
 
 ## v1.1.8 (2027-01-01)
 

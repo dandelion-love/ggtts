@@ -102,17 +102,18 @@ class ReaderLanguageCode extends StatelessWidget {
         label: label,
         excludeSemantics: true,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: color),
-                borderRadius: BorderRadius.circular(8),
-              ),
+          // As tall as Speak and Render beside it.
+          constraints: const BoxConstraints(minWidth: 56, minHeight: 48),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(color: color),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(
                   shown.toUpperCase(),
                   style: Theme.of(context).textTheme.labelLarge

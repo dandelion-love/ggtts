@@ -2798,6 +2798,7 @@ void main() {
     }
 
     Future<void> tapKey(Harness harness, String key) async {
+      if (key == 'player_collapse') return foldControls(harness.tester);
       final finder = find.byKey(Key(key));
       await harness.tester.ensureVisible(finder);
       await harness.tester.tap(finder);
@@ -3375,7 +3376,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(
           tester.getSize(find.byKey(const Key('text_block'))).height,
-          greaterThanOrEqualTo(160),
+          inInclusiveRange(96, 160),
         );
         await tapKey(harness, 'player_expand');
       } finally {
@@ -4107,14 +4108,25 @@ void main() {
               final text = tester
                   .getSize(find.byKey(const Key('text_block')))
                   .height;
-              expect(text, greaterThan(expandedText));
+              // A short text takes no more room than before (#1514)...
+              expect(text, lessThanOrEqualTo(expandedText));
+              // ...and a long one what the page shows with the title and the
+              // character count around it.
+              await tester.enterText(
+                find.byKey(const Key('text')),
+                List.filled(60, 'A line of a long text.').join('\n'),
+              );
+              await tester.pump();
+              await tester.pump();
+              expect(tester.takeException(), isNull);
+              final long = tester
+                  .getSize(find.byKey(const Key('text_block')))
+                  .height;
+              expect(long, greaterThan(text));
               if (scale == 1.0) {
-                // The text block itself has at least 60% of the screen...
-                expect(text, greaterThanOrEqualTo(.6 * size.height));
-                // ...and at least 48 dp of the page shows outside it.
                 final top = tester.getRect(find.byType(AppBar)).bottom;
                 final bottom = tester.getRect(collapsed).top;
-                expect(bottom - top - text, greaterThanOrEqualTo(48));
+                expect(bottom - top - long, closeTo(176, 1));
               }
               await tapKey(harness, 'player_expand');
             } finally {

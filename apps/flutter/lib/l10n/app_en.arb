@@ -2048,13 +2048,22 @@
   "settingsUnsaved": "Save your changes?",
   "settingsUnsavedHelp": "The model and advanced options you changed are not saved yet.",
   "settingsDiscard": "Discard changes",
-  "modelOwnRecording": "Uses your own recording",
+  "modelOwnRecording": "Recording optional",
+  "modelRecordingText": "Your recording and its text",
+  "modelVoiceFile": "Needs a prepared voice file",
+  "modelPreRelease": "Pre-release",
+  "modelMoreErrors": "More reading errors",
+  "modelChineseEnglish": "Chinese, English",
+  "modelLanguageCount": "{count} languages",
+  "@modelLanguageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "modelSmallTitle": "Hong Kong Cantonese · Qwen3-TTS 0.6B",
-  "modelSmallDetails": "Smaller pre-release · more reading errors",
   "modelKittenTitle": "Hong Kong Cantonese · Kitten-TTS 2",
-  "modelKittenDetails": "Ternary · requires a prepared reference voice",
   "modelVoxTitle": "Multilingual · VoxCPM2 2B",
-  "modelVoxDetails": "48 kHz · clones a voice from a clip",
-  "modelVoxSmallTitle": "Chinese and English · VoxCPM 1.5 0.8B",
-  "modelVoxSmallDetails": "44.1 kHz · smaller · clones a voice from a clip with its transcript"
+  "modelVoxSmallTitle": "Chinese and English · VoxCPM 1.5 0.8B"
 }

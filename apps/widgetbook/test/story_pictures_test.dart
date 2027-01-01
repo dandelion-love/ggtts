@@ -182,10 +182,11 @@ void main() {
           final changed = file.existsSync()
               ? await _difference(await file.readAsBytes(), png)
               : 1.0;
-          if (changed <= .01) return null;
+          // Less than one changed letter.
+          if (changed <= .0001) return null;
           // ignore: avoid_print
           print('STORY $name ${base64Encode(png)}');
-          return '${(changed * 100).toStringAsFixed(1)}% of $name differs from '
+          return '${(changed * 100).toStringAsFixed(3)}% of $name differs from '
               '${file.path}. Update the picture if the change is meant.';
         });
         expect(why, isNull);

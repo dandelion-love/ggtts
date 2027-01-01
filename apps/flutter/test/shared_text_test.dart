@@ -9,6 +9,9 @@ import 'package:ggtts_app/shared_text.dart';
 
 class FakeSharedTextInbox implements SharedTextInbox {
   final queue = Queue<String>();
+
+  /// Why the next text is refused, before any in the queue.
+  String? refusal;
   void Function()? listener;
   bool closed = false;
   void send(String text) {
@@ -17,7 +20,14 @@ class FakeSharedTextInbox implements SharedTextInbox {
   }
 
   @override
-  Future<String?> take() async => queue.isEmpty ? null : queue.removeFirst();
+  Future<String?> take() async {
+    if (refusal case final reason?) {
+      refusal = null;
+      throw SharedTextRefused(reason);
+    }
+    return queue.isEmpty ? null : queue.removeFirst();
+  }
+
   @override
   void onAvailable(void Function()? callback) {
     listener = callback;
@@ -80,6 +90,38 @@ void main() {
       'A shared passage',
     );
     expect(tester.takeException(), isNull);
+  });
+  testWidgets('a refused text says why, and the next one is offered', (
+    tester,
+  ) async {
+    final inbox = FakeSharedTextInbox()
+      ..refusal = 'not_text'
+      ..send('the next passage');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadPage(
+          sharedTextInbox: inbox,
+          loadSettings: () async => {},
+          prepare: (_) async => {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('not plain text in UTF-8'), findsOneWidget);
+    expect(find.textContaining('the next passage'), findsOneWidget);
+    for (final (reason, words) in [
+      ('too_long', 'too long'),
+      ('empty', 'no text in that'),
+      ('unavailable', 'Could not receive shared text'),
+    ]) {
+      await tester.tap(find.text('Discard shared text'));
+      await tester.pumpAndSettle();
+      inbox.refusal = reason;
+      inbox.send('another');
+      await tester.pumpAndSettle();
+      expect(find.textContaining(words), findsOneWidget, reason: reason);
+      expect(find.textContaining('another'), findsOneWidget);
+    }
   });
   testWidgets('the page moves to shared text and to its offer', (tester) async {
     tester.view.physicalSize = const Size(360, 640);

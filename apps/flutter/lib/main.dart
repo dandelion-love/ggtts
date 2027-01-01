@@ -2028,6 +2028,9 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "All-chunk frame streaming requires raw output. Change output settings to continue." =>
     text.readerRawRequired,
   "Could not receive shared text." => text.readerSharedTextFailed,
+  "That text is too long." => text.readerSharedTooLong,
+  "That file is not plain text." => text.readerSharedNotText,
+  "There is no text in that." => text.readerSharedEmpty,
   "Could not paste text. Try again." => text.readerPasteFailed,
   "Could not finish cleaning up the book import. Try again." =>
     text.readerBookCleanupFailed,
@@ -4274,6 +4277,19 @@ class _ReadPageState extends State<ReadPage>
         setState(() => _sharedPending = text);
         // Its buttons are off while the reader is busy: leave the page alone.
         if (!_busy) _bringIntoViewNext(_sharedOffer);
+      }
+    } on SharedTextRefused catch (refused) {
+      // Another share may wait behind it.
+      _sharedRepoll = true;
+      if (mounted) {
+        setState(
+          () => _error = switch (refused.reason) {
+            'too_long' => 'That text is too long.',
+            'not_text' => 'That file is not plain text.',
+            'empty' => 'There is no text in that.',
+            _ => 'Could not receive shared text.',
+          },
+        );
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');

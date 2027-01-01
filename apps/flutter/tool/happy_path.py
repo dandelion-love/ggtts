@@ -229,6 +229,21 @@ class Walk:
         self.tap(r"^Saved reads$")
         time.sleep(2)
         self.scrolled("saved-reads")
+        self.give_away()
+
+    def give_away(self) -> None:
+        """The newest saved read, in Music and in Android's share sheet."""
+        if not self.tap(r"^More$", 20):
+            return
+        self.screen("saved-read-menu")
+        if self.tap(r"^Save to Music$", 10) and self.until(r"Saved in Music/ggtts as .+\.flac", 60):
+            kept = self.d.shell("ls -s /sdcard/Music/ggtts", check=False)
+            self.expect("the read is in Music", lambda: bool(re.search(r"^\s*[1-9]\d* .+\.flac$", kept, re.M)), 5)
+        sheet = r"intentresolver|^android$"
+        if self.tap(r"^More$", 20) and self.tap(r"^Share$", 10):
+            self.expect("Android's share sheet has the audio", lambda: self.d.find(r"\.flac", sheet) is not None)
+            self.screen("share-sheet")
+            self.back()
 
     def render(self) -> None:
         if not self.tap(r"^Render$", 30):
@@ -489,6 +504,41 @@ class Walk:
         self.screen("shared-text")
         self.tap(r"^Use shared text$", 10)
         self.screen("shared-text-used")
+
+        # "Read aloud" in another app's text selection menu.
+        offered = self.d.shell("cmd package query-activities --brief -a android.intent.action.PROCESS_TEXT -t text/plain")
+        self.expect("other apps are offered Read aloud", lambda: PACKAGE in offered, 1)
+        self.d.shell(f"am start -W -a android.intent.action.PROCESS_TEXT -t text/plain "
+                     f"--es android.intent.extra.PROCESS_TEXT 'Picked in another app.' -n {PACKAGE}/.MainActivity")
+        self.until(r"Picked in another app\.", 20)
+        self.screen("read-aloud-picked")
+        self.tap(r"^Use shared text$", 10)
+        # A .txt file, by the content URI that a file manager hands over.
+        self.text_file("walk.txt", "Opened from a text file.".encode())
+        self.until(r"Opened from a text file\.", 20)
+        self.screen("text-file-offered")
+        self.tap(r"^Use shared text$", 10)
+        self.text_file("walk-big5.txt", "今日天氣".encode("big5"))
+        self.until(r"not plain text in UTF-8", 20)
+        self.screen("text-file-refused")
+
+    def text_file(self, name: str, content: bytes) -> None:
+        """Puts a file in Download and opens it with the reader."""
+        path = f"/sdcard/Download/{name}"
+        self.d.shell(f"echo {base64.b64encode(content).decode()} | base64 -d > {path}")
+        self.d.shell(f"content call --uri content://media --method scan_file --arg {path}", check=False)
+        uri = ""
+        for _ in range(15):
+            rows = self.d.shell(f"content query --uri content://media/external/file --projection _id "
+                                f"--where \"_display_name='{name}'\"", check=False)
+            if found := re.search(r"_id=(\d+)", rows):
+                uri = f"content://media/external/file/{found[1]}"
+                break
+            time.sleep(1)
+        if not uri:
+            raise Failed(f"Android did not list {path}: {rows[:200]}")
+        self.d.shell(f"am start -W -a android.intent.action.VIEW -t text/plain -d {uri} "
+                     f"--grant-read-uri-permission -n {PACKAGE}/.MainActivity")
 
     def share(self, text: str) -> None:
         self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "

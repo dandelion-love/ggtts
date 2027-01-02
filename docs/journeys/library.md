@@ -10,6 +10,8 @@ After [Speak or Render](reader.md), play the finished recording, **Save read** t
 
 On Android, **Read options** (⋮) beside a saved read has **Share**, which sends its FLAC audio file to another app, and **Save to Music**, which puts a copy in the phone’s `Music/ggtts` folder, where a music player finds it. The file is named after the start of the text. Android 9 and earlier have only **Share**. The copy is the other app’s, or yours: deleting the read in ggtts does not delete it.
 
+**Give feedback**, in the same menu, opens a page with the read’s text and audio. Tap the Chinese characters that sound wrong, choose a rating and add notes, then press **Submit feedback**. Submitting saves the feedback beside the recording on your phone, and sends nothing. To send it, choose **Share feedback** in the same menu. Open the page again to change what you marked. If you close the page without submitting, it keeps a draft. Deleting the read deletes its feedback and the draft. The page takes a read of up to about four minutes, and its own words are in English only.
+
 To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
 <!-- journey:start -->
@@ -64,20 +66,20 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Finish a recording | — | [Finish a recording](library.feature#L4) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L19) | — |
-| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2790) | — |
-| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2790) | — |
-| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2762) | — |
+| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2872) | — |
+| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2872) | — |
+| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2844) | — |
 | Reopen pending reads | — | [Reopen pending reads](library.feature#L28) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L117) | — |
 | Discard pending audio | — | [Discard pending audio](library.feature#L34) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L70) | — |
-| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3010) | — |
-| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2827) | — |
-| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L74) — Playback call only. Audible output unverified. | [Emulator](walk-saved-reads.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3092) | — |
+| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2909) | — |
+| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L83) — Playback call only. Audible output unverified. | [Emulator](walk-saved-reads.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L298) — The app test uses a stand-in engine and player. | — |
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L21) | — |
-| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L260) — Control visibility only. No deletion observation here. | — |
-| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2876) | — |
+| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L319) — Control visibility only. No deletion observation here. | — |
+| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2958) | — |
 | Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L266) | — |
-| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L90) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2932) | — |
+| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L90) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3014) | — |
 
 [Journey source](library.json) · [How to update](README.md)
 

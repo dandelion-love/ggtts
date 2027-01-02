@@ -1467,6 +1467,8 @@ jobs:
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart test/device_room_test.dart test/playback_timeline_test.dart test/buffered_reader_test.dart test/shared_book_label_test.dart test/shared_text_test.dart test/delivery_estimate_test.dart test/scheduler_setting_test.dart test/reading_flow_test.dart
           # The page's rows, and folding its controls (#1388, #1514).
           flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart test/chapter_picker_test.dart test/chapter_audio_test.dart
+          # The render queue and feedback on a read (#1545, #1546). The reader's side of them is in "Reader controls".
+          flutter test --no-pub test/render_queue_test.dart test/read_feedback_test.dart
 
   flutter-reader-controls:
     name: Reader controls (the whole test file)

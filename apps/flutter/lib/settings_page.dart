@@ -257,7 +257,11 @@ class _SettingsPageState extends State<SettingsPage> {
     } else {
       document['output'] = output;
     }
-    if (jsonEncode(document) == jsonEncode(stored)) return;
+    if (jsonEncode(document) == jsonEncode(stored)) {
+      // What could not be stored is as it was again.
+      _keepFailed = false;
+      return;
+    }
     try {
       playbackPrebufferMs(document);
       adaptiveBufferWait(document);

@@ -1398,7 +1398,10 @@ void main() {
       await tester.pumpAndSettle();
       // What keeps the yes from being stored.
       await openAdvancedSettings(tester);
-      final threads = find.widgetWithText(TextField, 'Threads');
+      final threads = find.widgetWithText(
+        TextField,
+        'Threads (blank for default)',
+      );
       await tester.ensureVisible(threads);
       await tester.enterText(threads, 'many');
       await tester.pumpAndSettle();

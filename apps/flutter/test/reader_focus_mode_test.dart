@@ -393,14 +393,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(limit, findsOneWidget);
     final next = find.byTooltip('Next chapter');
-    final before = tester.widget<BookChapterView>(find.byType(BookChapterView));
     await tester.ensureVisible(next);
     await tester.tap(next);
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<BookChapterView>(find.byType(BookChapterView)).text,
-      isNot(before.text),
-    );
+    expect(find.text('2 / 2 · Two'), findsOneWidget);
     expect(tester.widget<FilterChip>(chip).selected, isTrue);
     expect(limit, findsOneWidget);
   });

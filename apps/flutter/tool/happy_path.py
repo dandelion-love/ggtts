@@ -244,6 +244,20 @@ class Walk:
             self.expect("Android's share sheet has the audio", lambda: self.d.find(r"\.flac", sheet) is not None)
             self.screen("share-sheet")
             self.back()
+        # The feedback page is a web page over the reader.
+        if self.tap(r"^Read options$", 20) and self.tap(r"^Give feedback$", 10) and self.until(r"^Submit feedback$", 60):
+            self.screen("feedback-page")
+            self.tap(r", character 1, not marked$", 20)
+            self.tap(r"^Submit feedback$", 10)
+            self.until(r"Feedback saved on this phone", 30)
+            self.screen("feedback-saved")
+            if self.tap(r"^Read options$", 20) and self.tap(r"^Give feedback$", 10):
+                self.until(r", character 1, marked$", 60)
+                self.screen("feedback-page-again")
+                self.back()
+            if self.tap(r"^Read options$", 20):
+                self.until(r"^Share feedback$", 10)
+                self.back()
 
     def render(self) -> None:
         if not self.tap(r"^Render$", 30):
@@ -574,11 +588,14 @@ class Walk:
         time.sleep(3)
         self.tap(r"^Use shared text$", 10)
 
-    def playback_service(self) -> bool:
+    def service(self, name: str) -> bool:
         services = self.d.shell(f"dumpsys activity services {PACKAGE}")
         if "ACTIVITY MANAGER SERVICES" not in services:
             raise Failed(f"the services could not be read: {services[:200]}")
-        return "ReadPlaybackService" in services
+        return name in services
+
+    def playback_service(self) -> bool:
+        return self.service("ReadPlaybackService")
 
     def playback_state(self) -> str:
         """The read's state as Android's media controls have it, "NONE" without a session."""
@@ -648,6 +665,50 @@ class Walk:
         self.until(r"^Read stopped\.$", 60)
         self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
         self.screen("read-stopped-in-background")
+
+    def below(self, pattern: str) -> bool:
+        """Scrolls down to a control that is under the visible part of the page."""
+        for _ in range(5):
+            if self.d.find(pattern):
+                return True
+            self.swipe(up=True)
+        return self.until(pattern, 5)
+
+    def render_queue(self) -> None:
+        """Two passages added to the queue are rendered with the reader away, and wait in Saved reads."""
+        ui = r"^com\.android\.systemui$"
+        passages = ("今晚食乜嘢好。", "聽日去行山。")
+        for passage in passages:
+            self.share(passage)
+            if self.below(r"^Render later$"):
+                self.tap(r"^Render later$", 10)
+        if not self.below(r"^Start$") or not self.until(r"^2 passages to render", 20):
+            return
+        self.screen("render-queue")
+        if not self.tap(r"^Start$", 10):
+            return
+        if button := self.d.find(r"^Allow$", "permissioncontroller"):
+            self.d.tap(button)
+        rendering = lambda: self.service("RenderQueueService")
+        if not self.expect("the queue has its service", rendering):
+            return
+        self.screen("render-queue-running")
+        self.d.shell("input keyevent HOME")
+        time.sleep(2)
+        self.d.shell("cmd statusbar expand-notifications")
+        time.sleep(3)
+        self.expect("the notification has Stop", lambda: self.d.find(r"^Stop$", ui) is not None)
+        self.screen("render-queue-notification")
+        self.d.shell("cmd statusbar collapse; input keyevent SLEEP")
+        self.expect("the queue ends with the screen off", lambda: not rendering(), 1200)
+        self.d.shell("input keyevent WAKEUP; wm dismiss-keyguard")
+        time.sleep(2)
+        self.d.start()
+        self.tap(r"^Saved reads$", 30)
+        for passage in passages:
+            self.until(passage, 30)
+        self.screen("render-queue-saved")
+        self.back()
 
     def reinstalled(self) -> None:
         """The app is removed and installed again, and Android's backup brings its files back: all but what it leaves
@@ -728,7 +789,7 @@ def main() -> int:
         device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
     walk = Walk(device, args.print_images, args.apk)
     device.fresh(args.apk)
-    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "background_read", "storybook", "storybook_hk", "book",
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "background_read", "render_queue", "storybook", "storybook_hk", "book",
                  "export", "export_to_the_end", "other_pages", "unsaved_settings", "reinstalled", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.

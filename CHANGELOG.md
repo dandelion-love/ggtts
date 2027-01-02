@@ -24,6 +24,12 @@ that a merge places under a released heading is caught.
 
 **One card before the first voice.** When ggtts has no model yet, the reader shows one card with the voice, its download size and **Download model**. The text box, the sound controls and the play area come when the voice is ready. If you choose no folder or stop the download, the card says so and offers it again. Windows shows the same card without a folder ([#1560](https://github.com/dandelion-love/ggtts/issues/1560)).
 
+**More of the page for a book** ([#1561](https://github.com/dandelion-love/ggtts/issues/1561)):
+
+- **One menu for the book.** **Export audiobook**, **Change book** and **Close book** are in the menu (⋮) beside the title. If a book cannot be exported, the menu says why.
+- **Less above the text.** The frame around the text is gone, and **Read to end of book** is one small button under the chapter bar.
+- **About, the benchmark, listening tests and playback diagnostics** are at the end of **Settings**. The top bar has **Saved reads** and **Settings**.
+
 **Saved reads are cards with a player.** Each read shows how long it is. Press **Play** and its card gets the player: pause, skip 10 seconds, and see or move the position. Starting another read stops the first. On Android it also plays on with another app open. A recording that is empty or damaged says so, and an empty page says how to save a read ([#1562](https://github.com/dandelion-love/ggtts/issues/1562)).
 
 ## v1.1.10 (2027-01-02)

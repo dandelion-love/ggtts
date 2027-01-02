@@ -1,6 +1,6 @@
 # Export an audiobook
 
-Open a book and choose **Export audiobook** to export that book. With no book open, **Export audiobook** is in the **More** menu and asks for an EPUB. M4B includes chapter markers. FLAC creates one lossless audio file. The export uses the selected voice, including a narrator already kept for that book. It is read in the [reading language](reader.md). If the model does not have that language, the reader says so once you have chosen the book, and exports nothing.
+Open a book and choose **Export audiobook** in the menu (⋮) beside its title to export that book. With no book open, the same menu asks for an EPUB. If the book cannot be exported now, the menu says why. M4B includes chapter markers. FLAC creates one lossless audio file. The export uses the selected voice, including a narrator already kept for that book. It is read in the [reading language](reader.md). If the model does not have that language, the reader says so once you have chosen the book, and exports nothing.
 
 ### Android
 
@@ -61,10 +61,10 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Choose the book and destination | — | [Choose the book and destination](export.feature#L4) | [Source](../book.md#L11) — Windows file chooser. Integration flows supply paths. | — |
-| Choose a format and folder on Android | — | [Choose a format and folder on Android](export.feature#L12) | [Source](../../apps/flutter/lib/main.dart#L6430) — Reader flow only. A device provider must grant folder access. | [Emulator](walk-export-format.png) [origin](../../apps/flutter/tool/happy_path.py) |
-| Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L18) | [Source](../../apps/flutter/lib/main.dart#L6480) — Source entry point. Background limits and notification delivery depend on the device. | — |
-| Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L25) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2475) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |
-| Stop and resume | — | [Stop and resume](export.feature#L31) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2495) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
+| Choose a format and folder on Android | — | [Choose a format and folder on Android](export.feature#L12) | [Source](../../apps/flutter/lib/main.dart#L6525) — Reader flow only. A device provider must grant folder access. | [Emulator](walk-export-format.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L18) | [Source](../../apps/flutter/lib/main.dart#L6575) — Source entry point. Background limits and notification delivery depend on the device. | — |
+| Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L25) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2477) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |
+| Stop and resume | — | [Stop and resume](export.feature#L31) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2497) — Opt-in integration uses injected input and output paths. The fixture detects a completed FLAC chunk before stopping. | — |
 | Reject incompatible resume data | — | [Reject incompatible resume data](export.feature#L37) | [Rust](../../crates/ggtts-book/tests/engine.rs#L125) — Native fixture checks model identity with a fake engine. | — |
 | Continue after an update of the model | — | [Continue after an update of the model](export.feature#L43) | [Flutter](../../apps/flutter/test/model_update_test.dart#L947) — App test with a stand-in engine and stand-in Android channels. | — |
 | Keep a typed codec path on Android | — | [Continue after typing a codec path on Android](export.feature#L50) | [Flutter](../../apps/flutter/test/model_update_test.dart#L990) — The stand-in Android phone checks the export and next read with the old model present and missing. | — |

@@ -101,6 +101,7 @@ void main() {
       MaterialApp(
         home: ReadPage(
           loadSettings: () async => {},
+          openSettingsStore: () async => EmptySettings(),
           prepare: (_) async => {
             'schema': <String, Object?>{},
             'capabilities': <String, Object?>{},

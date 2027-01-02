@@ -39,6 +39,9 @@ DOCS = {
     "en-shared-text", "en-render-queue-running", "en-render-queue-notification", "en-saved-read-menu", "en-saved-read-playing", "en-feedback-page", "en-feedback-page-again",
 }
 
+# The menu beside the title: "Book options" with a book open, else "More".
+PAGE_MENU = r"^(Book options|More|書籍選項|更多)$"
+
 
 class Walk:
     def __init__(self, device: Device, print_images: bool, apk: Path):
@@ -145,7 +148,8 @@ class Walk:
     def home(self) -> None:
         """The reader's first screen, whatever is open."""
         for _ in range(5):
-            if self.d.find(r"^(More|更多)$"):
+            # Saved reads has its own name at the top, without the Settings button.
+            if self.d.find(r"^(Saved reads|已儲存的朗讀)$") and self.d.find(r"^(Settings|設定)$"):
                 return
             self.back()
         self.d.start()
@@ -299,7 +303,7 @@ class Walk:
 
     def book(self) -> None:
         self.swipe(up=False, times=3)
-        if not self.tap(r"^(Open EPUB|Open book|Change book)$", 20):
+        if not self.choose_book():
             return
         self.until(r".", 20, PICKER)
         self.screen("android-book-picker")
@@ -324,7 +328,7 @@ class Walk:
 
     def open_storybook(self, book: dict) -> bool:
         self.swipe(up=False, times=5)
-        if not self.tap(r"^(Open book|Change book|Open EPUB)$", 20):
+        if not self.choose_book():
             return False
         self.until(r".", 20, PICKER)
         self.pick_book(book["file"])
@@ -463,7 +467,7 @@ class Walk:
     def export(self) -> None:
         """The open book, without choosing its file again."""
         self.swipe(up=False, times=5)
-        if not self.tap(r"^Export audiobook$", 20):
+        if not self.in_menu(r"^Export audiobook"):
             return
         self.screen("export-format")
         self.tap(r"M4B audiobook", 20)
@@ -483,12 +487,12 @@ class Walk:
     def export_to_the_end(self) -> None:
         """A book of one sentence: an emulator takes most of an hour for the other one."""
         self.swipe(up=False, times=5)
-        if not self.tap(r"^Change book$|^Open EPUB$", 20):
+        if not self.choose_book():
             return
         self.until(r".", 20, PICKER)
         self.pick_book(SHORT)
         self.swipe(up=False, times=5)
-        if not self.tap(r"^Export audiobook$", 20):
+        if not self.in_menu(r"^Export audiobook"):
             return
         self.tap(r"M4B audiobook", 20)
         if self.until(r"use this folder", 20, PICKER):
@@ -502,7 +506,8 @@ class Walk:
             self.missing.append(f"{self.prefix}: an .m4b in the chosen folder")
 
     def other_pages(self) -> None:
-        if self.tap(r"^More$"):
+        self.swipe(up=False, times=5)
+        if self.tap(PAGE_MENU):
             self.screen("menu")
             self.back()
         for label, name in ((r"^Settings$", "settings"), (r"^About ggtts$", "about"),
@@ -513,10 +518,27 @@ class Walk:
             self.home()
 
     def open(self, label: str) -> bool:
-        """A page from the toolbar, or from its menu."""
-        if not self.d.find(label):
-            self.tap(r"^(More|更多)$")
+        """A page from the toolbar, or from the end of Settings."""
+        if self.d.find(label):
+            return self.tap(label, 15)
+        if not self.tap(r"^(Settings|設定)$", 15):
+            return False
+        time.sleep(2)
+        for _ in range(20):
+            if self.d.find(label):
+                break
+            self.swipe(up=True)
         return self.tap(label, 15)
+
+    def choose_book(self) -> bool:
+        """Android's picker, for the first book or another one."""
+        if self.d.find(r"^(Open EPUB|Open book)$"):
+            return self.tap(r"^(Open EPUB|Open book)$", 20)
+        return self.in_menu(r"^Change book$")
+
+    def in_menu(self, label: str) -> bool:
+        """An action in the menu beside the title of the text or the book."""
+        return self.tap(PAGE_MENU, 20) and self.tap(label, 20)
 
     def unsaved_settings(self) -> None:
         """A choice that is not saved is asked about on the way out, and can be thrown away."""

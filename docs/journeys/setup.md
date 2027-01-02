@@ -16,7 +16,7 @@ Open **Settings**, scroll to **App version** below the models, and choose **Chec
 
 **Check once a day** is off by default. When it is on, ggtts asks GitHub for the latest version when it opens, at most once a day, and marks the Settings button if there is one. It never downloads an update by itself. On Windows, download new versions from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
 
-To see which version you have, tap the information icon in the Reader. The version and build number are at the top of the page.
+To see which version you have, open **Settings** and choose **About ggtts** at the end of the page. The version and build number are at the top of the page.
 
 ### When a model has a newer version
 
@@ -89,7 +89,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | See that a newer version is available | — | [See that a newer version is available](setup.feature#L25) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1297) — Widget test with two releases and injected sizes. | — |
 | Update the model | — | [Update the model](setup.feature#L32) | [Flutter](../../apps/flutter/test/model_update_test.dart#L274) — App test with stand-in Android channels and small files. No real download or phone. | — |
 | Go on after an update that did not finish | — | [Go on after an update that did not finish](setup.feature#L39) | [Source](../../apps/flutter/test/model_update_test.dart#L349) — One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels. | — |
-| Grant a folder and download | — | [Grant a folder and download](setup.feature#L45) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1203) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Grant a folder and download | — | [Grant a folder and download](setup.feature#L45) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1205) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Verify published files | — | [Verify published files](setup.feature#L52) | [Flutter](../../apps/flutter/test/android_shared_model_storage_test.dart#L151) — Mock channel. Real-provider revocation and recovery were not observed here. | — |
 | Supply matching local files | — | [Supply matching local files](setup.feature#L58) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L953) — Injected Android picker. Desktop path selection is documented separately. | — |
 | Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L64) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L427) — Widget checks selection, not reference recording or inference. | — |

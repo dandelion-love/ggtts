@@ -122,6 +122,10 @@ void main() {
       expect(find.textContaining(words), findsOneWidget, reason: reason);
       expect(find.textContaining('another'), findsOneWidget);
     }
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('shared_text_refused')), findsNothing);
+    expect(find.textContaining('another'), findsOneWidget);
   });
   testWidgets('the page moves to shared text and to its offer', (tester) async {
     tester.view.physicalSize = const Size(360, 640);

@@ -1426,6 +1426,7 @@ void main() {
       expect(desktop.loaded.last, talker5);
       await desktop.close();
       desktop.cache.clear();
+      // A model has loaded here before, so this is no first launch (#1560).
       harness = await desktop.start(
         tester,
         until: 'Download missing model files',

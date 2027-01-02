@@ -4126,6 +4126,7 @@ void main() {
         expect(await savedUi(harness, store), {
           'display_language': 'en',
           'player_collapsed': false,
+          'model_loaded': true,
         });
       } finally {
         await harness.close();
@@ -5968,6 +5969,12 @@ class Harness {
               : unsupportedSavedFrame
               ? {
                   'render': {'stream_unit': 'frame'},
+                }
+              // With a file of the person's own this is no first launch, which
+              // has a page of its own (#1560).
+              : downloadFirst
+              ? {
+                  'load': {'codec': '/mine/codec.gguf'},
                 }
               : {}),
     );

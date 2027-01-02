@@ -38,8 +38,9 @@ String get _plan => jsonEncode({
   ],
 });
 
-Widget _reader({Map<String, Object?>? caps}) => MaterialApp(
+Widget _reader({Map<String, Object?>? caps, bool? export}) => MaterialApp(
   home: ReadPage(
+    offlineExportEnabledOverride: export,
     loadSettings: () async => {},
     prepare: (_) async => {
       'schema': <String, Object?>{
@@ -329,4 +330,28 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  // The place to compare with once the page changes for #1561.
+  testWidgets('a chapter starts on the first screen of a 360 dp phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _reader(
+        export: true,
+        caps: {
+          'family': 'voxcpm',
+          'speakers': ['Ava'],
+          'cancellable': true,
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openBook(tester);
+    final top = tester.getTopLeft(find.byType(BookChapterView)).dy;
+    debugPrint('before #1561 the chapter starts at $top of 780 dp');
+    expect(top, lessThan(780));
+  });
 }

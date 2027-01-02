@@ -1,6 +1,6 @@
 # Inspect a benchmark read
 
-Prepare the model. **Optimize for this device** in the voice card configures a device profile. **Model details** there shows the profile and the decoder in use. A benchmark profile separately defines the passages and order. Open **More → Benchmark current model** and choose a fixed passage with three or ten measured repetitions, or the [live-read profile](../../apps/flutter/assets/benchmark/live-read-1.json) for varied passages. [Benchmark instructions](../app-benchmark.md) explain warm-up and comparable settings.
+Prepare the model. **Optimize for this device** in the voice card configures a device profile. **Model details** there shows the profile and the decoder in use. A benchmark profile separately defines the passages and order. Open **Settings → Benchmark current model**, at the end of the page, and choose a fixed passage with three or ten measured repetitions, or the [live-read profile](../../apps/flutter/assets/benchmark/live-read-1.json) for varied passages. [Benchmark instructions](../app-benchmark.md) explain warm-up and comparable settings.
 
 Open **Previous reports**. For a live report, check the device, build and text source before selecting a passage ID and attempt. Inspect the timing chart and table to relate a piece to its source span. Missing spans cannot locate a character. This is piece-level timing. It does not establish character alignment or pronunciation.
 
@@ -43,7 +43,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | --- | --- | --- | --- | --- |
 | Optimize for the device | — | [Optimize for the device](diagnostics.feature#L4) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L93) | — |
 | Handle configuration errors | — | [Handle configuration errors](diagnostics.feature#L10) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L119) | — |
-| Open Benchmark current model | — | [Open Benchmark current model](diagnostics.feature#L16) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L97) | [Emulator](walk-menu.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Open Benchmark current model | — | [Open Benchmark current model](diagnostics.feature#L16) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L97) | [Emulator](walk-settings-tools.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Compare fixed runs | — | [Compare fixed runs](diagnostics.feature#L22) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L54) | — |
 | Run the live profile | — | [Run the live profile](diagnostics.feature#L28) | [Flutter](../../apps/flutter/test/live_benchmark_test.dart#L44) — Fixture order only. See the linked device reports for measurements. | — |
 | Check report identity | — | [Check report identity](diagnostics.feature#L34) | [Flutter](../../apps/flutter/test/live_benchmark_test.dart#L85) | — |

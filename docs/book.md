@@ -8,7 +8,7 @@ Android renders in app-private storage and copies the finished file into the sel
 shows background progress. **Continue export** reopens the most recent unfinished job with its book,
 language, format and destination. See the [Android export implementation](../apps/flutter/lib/android_book_export.dart).
 
-On Windows, choose **Export audiobook** in the **More** menu, an EPUB and a new output file.
+On Windows, choose **Export audiobook** in the menu (⋮) beside the title, an EPUB and a new output file.
 The app retains a work directory beside the output so a cancelled or interrupted
 render can resume. Completed work is reused only when its recorded input,
 language and model identity match. A render interrupted before all chapters finish cannot be

@@ -52,41 +52,76 @@
   "walk-first-launch.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "2ca645b58c61cd1e58df271cbb66f91e13b5a2633bb16bc2933493c037cdd47e"
+    "sha256": "12686bbc3992dc5518e938c028601ccc1e940c3848926f0752eaa27724a46104"
   },
   "walk-model-choices.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "266badc8a6e0d071278d39848fc47dea4b0c24562b3cf3353f8925c48010fd07"
+    "sha256": "e9438cd4dcc0693c6b6b3a839e5d34b889a0b57113688b223265179843438be1"
   },
   "walk-saved-reads.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "43ee6b9f2dea8eebd70ba70dfee2cff84b1f1b5330dbcd9fdf02f4c4edd19544"
+    "sha256": "b8a41919f16397f5de043a32f9ebd0172ae69caeef9eac36a5559fc06da098f8"
   },
   "walk-book-open.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "8587d11bdabbbae72e7a8844adff77671c02078e8281f37c73a588c6ed8cbdbf"
+    "sha256": "b407f1ac19727496adfbb399abc9a80035c52fcf3cf658b7d5253b0757c40f85"
   },
   "walk-menu.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "f364f01edb1d5af56d084022027a1225169562a92ce47ff46df2f8729f1a322d"
+    "sha256": "87826ac4982420e2e7973627f56830dd3fd417e167cfee72d316cb95325971cd"
   },
   "walk-about.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "3325a2db8b45001f46ca1fd18422dfbe98b53b6648c8e31f1aacb5d52391a9c9"
+    "sha256": "5bb6b30acdfe256c7051202f3e1f912813115f9650bc727c73dc0d84f3686aae"
   },
   "walk-unsaved-settings.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "01a3c7ed9f42a17518007f166631e761ee010753f0d36bf5356274d425765b52"
+    "sha256": "ad265d6ac8392fa5677eda3a5793da764406995147d18e19c1ab52a83d2538de"
   },
   "walk-export-format.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "125cfa2f6793ef64dce5e2c02ee85794f5cd9324c15a3067d83d100b268769e1"
+    "sha256": "c36a3978afe2e8d5f8c1c789ab09da0c57b84899fb4db06c78e7fcf27aeb2739"
+  },
+  "walk-shared-text.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "8769ae754d82f384dcc350ba4c768476aa9618a4ca99e66edb5aba535d8337e2"
+  },
+  "walk-render-queue.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "85029739e3382e3c279deb037afa49384d076a331e85343080513fcf307e3bce"
+  },
+  "walk-render-queue-notification.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "915db67d6a369cb0de08c9decb998b570b34f05f4445c3ead29a2586b8040fe0"
+  },
+  "walk-read-options.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "5e02e2f4e607333e17a9863d321d5bbe2d35484bdfcbe6e2887767c5e87e537f"
+  },
+  "walk-feedback-page.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "a62708b544f4308ca410ef58c6f462ac1cf7774985d02bc57353e26f4a970cfd"
+  },
+  "walk-saved-read-playing.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "1d39ac5a1b2da9290ed2ded4f3d14cda86e52b5369c5b2b94f19ca3d14498c31"
+  },
+  "walk-settings-tools.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "dac4cb3a67308b530c3ba25296395bd5974578e9128f6f7307ef7b448eeff046"
   }
 }

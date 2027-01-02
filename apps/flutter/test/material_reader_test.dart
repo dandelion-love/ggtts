@@ -32,7 +32,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final title = find.text('ggtts');
+      final title = find.byKey(const Key('app_title'));
       final initial = tester.getTopLeft(title).dy;
       tester.view.padding = const FakeViewPadding(top: 36, bottom: 22);
       tester.view.viewPadding = const FakeViewPadding(top: 36, bottom: 22);

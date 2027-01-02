@@ -16,6 +16,16 @@ import 'model_catalog.dart';
 import 'model_labels.dart';
 import 'model_update.dart';
 import 'licence_page.dart';
+import 'listening_page.dart';
+
+/// The reader's tools that Settings opens (#1561): the timing trace of the next
+/// reads, and the benchmark, which runs on the reader's page after this one.
+typedef ReaderTools = ({
+  bool diagnostics,
+  ValueChanged<bool> onDiagnostics,
+  bool benchmarkReady,
+  ValueChanged<bool> onBenchmark,
+});
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -34,7 +44,9 @@ class SettingsPage extends StatefulWidget {
     this.settleDocumentGrants = settleModelDocumentGrants,
     this.standIn,
     this.onChosen,
+    this.onDownloadAgreed,
     this.appUpdates,
+    this.tools,
   });
   final SettingsStore store;
   final List<String> devices;
@@ -75,8 +87,16 @@ class SettingsPage extends StatefulWidget {
   /// With `update`, they pressed the offer's button.
   final void Function(String id, {required bool update})? onChosen;
 
+  /// Hears, once the choice is stored, which model the question on leaving
+  /// named with its download and the person agreed to: that one is not asked
+  /// about again.
+  final void Function(String id)? onDownloadAgreed;
+
   /// Updates of the app itself, held by the reader. Null where it has none.
   final AppUpdateController? appUpdates;
+
+  /// Null where the page is not opened from a reader: they are then not shown.
+  final ReaderTools? tools;
 
   /// Test seam: Android's picker returns freshly imported app-owned files.
   final bool? pickedFilesAreOwned;
@@ -176,13 +196,14 @@ class _SettingsPageState extends State<SettingsPage> {
   /// Whether the stored settings have a value of the advanced section.
   bool _advancedSet = false;
 
-  /// What Save would store, as one value, and what it was on opening.
+  /// The choices that the model has to be loaded again for, as one value, and
+  /// what it was on opening. They wait for one decision; the others are kept
+  /// as they are made (#1563).
   Object _choices() => jsonEncode([
     _modelSource,
     _engine,
     _device,
     _codecRuntime,
-    _scheduler,
     for (final field in [
       _model,
       _codec,
@@ -190,30 +211,166 @@ class _SettingsPageState extends State<SettingsPage> {
       _threads,
       _flowSteps,
       _flowGuidance,
-      _prebuffer,
-      _adaptiveWait,
       _cache,
       _codecLitert,
     ])
       field.text.trim(),
   ]);
   Object? _openedChoices;
+  bool get _reloads => _openedChoices != null && _openedChoices != _choices();
 
-  /// Leaving with choices that are not saved asks first. The display language
-  /// and the daily check are stored as they are chosen, and are not among them.
+  Future<void> _keeping = Future.value();
+
+  /// The last choice could not be stored, which the page says.
+  bool _keepFailed = false;
+
+  /// Back stopped for that once, so the next one leaves.
+  bool _stoppedForFailure = false;
+
+  /// Something was stored while the page was open, so the reader looks again.
+  bool _kept = false;
+
+  /// Stores the choices that need no reload. One that is not valid is left out,
+  /// so the last valid value stays.
+  Future<void> _keep() => _keeping = _keeping.then((_) async {
+    final stored = _document;
+    if (stored == null) return;
+    final document = withScheduler(stored, _scheduler);
+    final render = document['render'];
+    if (render is Map && render.isEmpty) document.remove('render');
+    final output = Map<String, Object?>.from(
+      (document['output'] as Map?) ?? {},
+    );
+    for (final (name, field) in [
+      ('adaptive_buffer_ms', _adaptiveWait),
+      ('playback_prebuffer_ms', _prebuffer),
+    ]) {
+      final text = field.text.trim();
+      if (text.isEmpty) {
+        output.remove(name);
+      } else if (_milliseconds(text) case final value?) {
+        output[name] = value;
+      }
+    }
+    if (output.isEmpty) {
+      document.remove('output');
+    } else {
+      document['output'] = output;
+    }
+    if (jsonEncode(document) == jsonEncode(stored)) {
+      // What could not be stored is as it was again.
+      _keepFailed = false;
+      return;
+    }
+    try {
+      playbackPrebufferMs(document);
+      adaptiveBufferWait(document);
+      await widget.store.save(document);
+      _document = document;
+      _kept = true;
+      _keepFailed = _stoppedForFailure = false;
+      if (mounted) setState(() => _error = null);
+    } catch (error) {
+      _keepFailed = true;
+      if (mounted) {
+        setState(
+          () => _error = error is FormatException
+              ? error.message
+              : appStrings(context).settingsSaveFailed,
+        );
+      }
+    }
+  });
+
+  static int? _milliseconds(String text) {
+    final value = int.tryParse(text);
+    return value == null || value < 0 || value > 20000 ? null : value;
+  }
+
+  /// What is wrong with a typed value, or null.
+  String? _waitProblem(TextEditingController field, String message) {
+    final text = field.text.trim();
+    return text.isEmpty || _milliseconds(text) != null ? null : message;
+  }
+
+  String? get _threadsProblem {
+    final text = _threads.text.trim();
+    return text.isEmpty || int.tryParse(text) != null
+        ? null
+        : appStrings(context).settingsThreadsNumber;
+  }
+
+  String? get _flowStepsProblem {
+    final flow = widget.flow, text = _flowSteps.text.trim();
+    if (flow == null || text.isEmpty) return null;
+    final value = int.tryParse(text);
+    return value == null || value < flow.minSteps || value > flow.maxSteps
+        ? appStrings(context)
+              .settingsFlowStepsRange(flow.minSteps, flow.maxSteps)
+        : null;
+  }
+
+  String? get _flowGuidanceProblem {
+    final flow = widget.flow, text = _flowGuidance.text.trim();
+    if (flow == null || text.isEmpty) return null;
+    final value = double.tryParse(text);
+    return value == null || value < flow.minGuidance || value > flow.maxGuidance
+        ? appStrings(context).settingsFlowGuidanceRange(
+            flow.minGuidance.toString(),
+            flow.maxGuidance.toString(),
+          )
+        : null;
+  }
+
+  bool _leaving = false;
+
+  /// A second Back while the first is at work would close the reader as well.
   Future<void> _leave() async {
-    final opened = _openedChoices;
-    if (_saving || opened == null || opened == _choices()) {
-      Navigator.of(context).pop();
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      await _leaveOnce();
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  /// Leaving asks only about choices that the model is loaded again for.
+  Future<void> _leaveOnce() async {
+    await _keep();
+    if (!mounted) return;
+    // The page says that the last choice was not stored. The next Back leaves.
+    // Whether it failed before Back was pressed does not count: on a desktop a
+    // field stores its value when the pointer goes down on the arrow.
+    if (_keepFailed && !_stoppedForFailure) {
+      _stoppedForFailure = true;
+      return;
+    }
+    if (_saving || !_reloads) {
+      // A file chosen again is the one in use: it is not thrown away.
+      _uncommittedImports.removeAll([_model.text, _codec.text, _voice.text]);
+      Navigator.of(context).pop(_kept);
       return;
     }
     final strings = appStrings(context);
+    // One question for the reload and the download (#1563).
+    final model = _publishedSource && _modelSource != _openedWith
+        ? _models.where((m) => m.id == _modelSource).firstOrNull
+        : null;
     final save = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('unsaved_settings'),
         title: Text(strings.settingsUnsaved),
-        content: Text(strings.settingsUnsavedHelp),
+        content: Text(
+          model == null
+              ? strings.settingsUnsavedHelp
+              : strings.settingsUnsavedDownload(
+                  model.displayTitle(strings),
+                  (publishedInstallBytes(model) / 1000000000)
+                      .toStringAsFixed(2),
+                ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -229,9 +386,20 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!mounted || save == null) return;
     if (save) {
-      await _save();
+      await _save(agreed: model?.id);
     } else {
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(_kept);
+    }
+  }
+
+  late bool _diagnostics = widget.tools?.diagnostics ?? false;
+
+  /// Leaves for the benchmark, unless the person stays or a save fails.
+  Future<void> _leaveForBenchmark(ReaderTools tools) async {
+    tools.onBenchmark(true);
+    await _leave();
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      tools.onBenchmark(false);
     }
   }
 
@@ -591,7 +759,26 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    // A typed value can be a choice to decide on, or not valid.
+    for (final field in [
+      _model,
+      _codec,
+      _voice,
+      _threads,
+      _flowSteps,
+      _flowGuidance,
+      _prebuffer,
+      _adaptiveWait,
+      _cache,
+      _codecLitert,
+    ]) {
+      field.addListener(_typed);
+    }
     _load();
+  }
+
+  void _typed() {
+    if (mounted && _openedChoices != null) setState(() {});
   }
 
   Future<void> _load() async {
@@ -837,7 +1024,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
       ],
-      onChanged: (value) => setState(() => _scheduler = value),
+      onChanged: (value) {
+        setState(() => _scheduler = value);
+        unawaited(_keep());
+      },
     );
   }
 
@@ -860,6 +1050,7 @@ class _SettingsPageState extends State<SettingsPage> {
         controller: _flowSteps,
         keyboardType: TextInputType.number,
         decoration: InputDecoration(
+          errorText: _flowStepsProblem,
           labelText: strings.settingsFlowSteps(
             flow.minSteps,
             flow.maxSteps,
@@ -873,6 +1064,7 @@ class _SettingsPageState extends State<SettingsPage> {
         controller: _flowGuidance,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         decoration: InputDecoration(
+          errorText: _flowGuidanceProblem,
           labelText: strings.settingsFlowGuidance(
             number(flow.minGuidance),
             number(flow.maxGuidance),
@@ -884,16 +1076,50 @@ class _SettingsPageState extends State<SettingsPage> {
     ];
   }
 
+  /// A wait in milliseconds, kept when the person leaves the field.
+  Widget _keptField(
+    Key key,
+    TextEditingController field, {
+    required String label,
+    required String help,
+    required String problem,
+  }) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onFocusChange: (focused) {
+      if (!focused) unawaited(_keep());
+    },
+    child: TextField(
+      key: key,
+      controller: field,
+      keyboardType: TextInputType.number,
+      onSubmitted: (_) => unawaited(_keep()),
+      decoration: InputDecoration(
+        labelText: label,
+        helperMaxLines: 5,
+        helperText: help,
+        errorMaxLines: 3,
+        errorText: _waitProblem(field, problem),
+      ),
+    ),
+  );
+
   Widget _threadsField() => TextField(
     controller: _threads,
     keyboardType: TextInputType.number,
-    decoration: InputDecoration(labelText: appStrings(context).settingsThreads),
+    decoration: InputDecoration(
+      labelText: appStrings(context).settingsThreads,
+      errorText: _threadsProblem,
+    ),
   );
 
-  Future<void> _save({bool update = false}) async {
+  /// [agreed] is the model whose download the person said yes to just now.
+  Future<void> _save({bool update = false, String? agreed}) async {
     if (_saving || _picking) return;
     setState(() => _saving = true);
     try {
+      await _keep();
+      if (!mounted) return;
       final doc = Map<String, Object?>.from(_document!);
       final load = Map<String, Object?>.from((doc['load'] as Map?) ?? {});
       final inUse = _update;
@@ -975,11 +1201,8 @@ class _SettingsPageState extends State<SettingsPage> {
       if (_threads.text.trim().isEmpty) {
         load.remove('threads');
       } else {
-        final value = int.tryParse(_threads.text.trim());
-        if (value == null) {
-          throw FormatException(appStrings(context).settingsThreadsNumber);
-        }
-        load['threads'] = value;
+        if (_threadsProblem case final problem?) throw FormatException(problem);
+        load['threads'] = int.parse(_threads.text.trim());
       }
       // The flow settings are values of two load options. They are kept only
       // for the engine that declares them: another engine refuses them.
@@ -992,31 +1215,19 @@ class _SettingsPageState extends State<SettingsPage> {
         if (steps.isEmpty) {
           load.remove('flow_steps');
         } else {
-          final value = int.tryParse(steps);
-          if (value == null || value < flow.minSteps || value > flow.maxSteps) {
-            throw FormatException(
-              appStrings(context)
-                  .settingsFlowStepsRange(flow.minSteps, flow.maxSteps),
-            );
+          if (_flowStepsProblem case final problem?) {
+            throw FormatException(problem);
           }
-          load['flow_steps'] = value;
+          load['flow_steps'] = int.parse(steps);
         }
         final guidance = _flowGuidance.text.trim();
         if (guidance.isEmpty) {
           load.remove('flow_guidance');
         } else {
-          final value = double.tryParse(guidance);
-          if (value == null ||
-              value < flow.minGuidance ||
-              value > flow.maxGuidance) {
-            throw FormatException(
-              appStrings(context).settingsFlowGuidanceRange(
-                flow.minGuidance.toString(),
-                flow.maxGuidance.toString(),
-              ),
-            );
+          if (_flowGuidanceProblem case final problem?) {
+            throw FormatException(problem);
           }
-          load['flow_guidance'] = value;
+          load['flow_guidance'] = double.parse(guidance);
         }
       }
       if (_cache.text.trim().isEmpty) {
@@ -1028,55 +1239,11 @@ class _SettingsPageState extends State<SettingsPage> {
         (doc['load'] as Map?) ?? {},
       );
       doc['load'] = load;
-      final previousRender = Map<String, Object?>.from(
-        (doc['render'] as Map?) ?? {},
-      );
-      final scheduled = withScheduler(doc, _scheduler);
-      final render = Map<String, Object?>.from(
-        (scheduled['render'] as Map?) ?? {},
-      );
-      if (render.isEmpty) {
-        doc.remove('render');
-      } else {
-        doc['render'] = render;
-      }
-      final previousOutput = Map<String, Object?>.from(
-        (doc['output'] as Map?) ?? {},
-      );
-      final output = Map<String, Object?>.from((doc['output'] as Map?) ?? {});
-      final waitText = _adaptiveWait.text.trim();
-      if (waitText.isEmpty) {
-        output.remove('adaptive_buffer_ms');
-      } else {
-        final wait = int.tryParse(waitText);
-        if (wait == null || wait < 0 || wait > 20000) {
-          throw FormatException(appStrings(context).settingsAdaptiveNumber);
-        }
-        output['adaptive_buffer_ms'] = wait;
-      }
-      if (_prebuffer.text.trim().isEmpty) {
-        output.remove('playback_prebuffer_ms');
-      } else {
-        final value = int.tryParse(_prebuffer.text.trim());
-        if (value == null)
-          throw FormatException(appStrings(context).settingsPrebufferNumber);
-        output['playback_prebuffer_ms'] = value;
-      }
-      if (output.isEmpty) {
-        doc.remove('output');
-      } else {
-        doc['output'] = output;
-      }
-      playbackPrebufferMs(doc);
-      adaptiveBufferWait(doc);
-      if (chosen == null &&
-          mapEquals(previousLoad, load) &&
-          mapEquals(previousOutput, output) &&
-          jsonEncode(previousRender) == jsonEncode(render)) {
+      if (chosen == null && mapEquals(previousLoad, load)) {
         _uncommittedImports.removeAll(
           [load['model'], load['codec'], load['voice']].whereType<String>(),
         );
-        if (mounted) Navigator.of(context).pop(false);
+        if (mounted) Navigator.of(context).pop(_kept);
         return;
       }
 
@@ -1087,11 +1254,15 @@ class _SettingsPageState extends State<SettingsPage> {
       ].whereType<String>().toSet();
       await widget.store.save(doc);
       _uncommittedImports.removeAll(committedPaths);
-      _retainedDocuments = committedPaths
-          .where((value) => value.startsWith('content://'))
-          .toSet();
+      _retainedDocuments = {
+        ...committedPaths.where((value) => value.startsWith('content://')),
+        // The published model may still have to be downloaded, and a no to that
+        // goes back to these.
+        if (_publishedSource) ..._retainedDocuments,
+      };
       await _settleDocumentGrants();
       if (chosen != null) widget.onChosen?.call(chosen.id, update: update);
+      if (agreed != null) widget.onDownloadAgreed?.call(agreed);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) {
@@ -1137,7 +1308,8 @@ class _SettingsPageState extends State<SettingsPage> {
     },
     child: Scaffold(
       appBar: AppBar(title: Text(appStrings(context).settingsTitle)),
-      bottomNavigationBar: _document == null
+      // Only where there is something to decide or to say.
+      bottomNavigationBar: _document == null || (!_reloads && _error == null)
           ? null
           : SafeArea(
               child: DecoratedBox(
@@ -1178,16 +1350,21 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                             const SizedBox(height: 8),
                           ],
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: FilledButton(
-                              onPressed: _picking || _saving ? null : _save,
-                              child: Text(
-                                appStrings(context).settingsSave,
-                                textAlign: TextAlign.center,
+                          if (_reloads) ...[
+                            Text(appStrings(context).settingsReloads),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: FilledButton(
+                                key: const Key('apply_settings'),
+                                onPressed: _picking || _saving ? null : _save,
+                                child: Text(
+                                  appStrings(context).settingsSave,
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -1398,29 +1575,21 @@ class _SettingsPageState extends State<SettingsPage> {
                                             .settingsLiteRtRequired,
                                 ),
                               ),
-                            TextField(
-                              key: const Key('adaptive_buffer_ms'),
-                              controller: _adaptiveWait,
-                              keyboardType: TextInputType.number,
-                              decoration: InputDecoration(
-                                labelText: appStrings(context)
-                                    .settingsAdaptiveWait,
-                                helperMaxLines: 5,
-                                helperText: appStrings(context)
-                                    .settingsAdaptiveWaitHelp,
-                              ),
+                            _keptField(
+                              const Key('adaptive_buffer_ms'),
+                              _adaptiveWait,
+                              label: appStrings(context).settingsAdaptiveWait,
+                              help: appStrings(context).settingsAdaptiveWaitHelp,
+                              problem: appStrings(context)
+                                  .settingsAdaptiveNumber,
                             ),
-                            TextField(
-                              key: const Key('playback_prebuffer_ms'),
-                              controller: _prebuffer,
-                              keyboardType: TextInputType.number,
-                              decoration: InputDecoration(
-                                labelText: appStrings(context)
-                                    .settingsPrebuffer,
-                                helperMaxLines: 5,
-                                helperText: appStrings(context)
-                                    .settingsPrebufferHelp,
-                              ),
+                            _keptField(
+                              const Key('playback_prebuffer_ms'),
+                              _prebuffer,
+                              label: appStrings(context).settingsPrebuffer,
+                              help: appStrings(context).settingsPrebufferHelp,
+                              problem: appStrings(context)
+                                  .settingsPrebufferNumber,
                             ),
                             ExpansionTile(
                               key: const Key('cache_override'),
@@ -1433,7 +1602,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     : appStrings(context).settingsCacheCustom,
                               ),
                               children: [
-                                if (Platform.isAndroid)
+                                if (_ownsPicks)
                                   Text(
                                     appStrings(context).settingsCacheSharedHelp,
                                   ),
@@ -1449,7 +1618,49 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 24),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            appStrings(context).settingsTools,
+                            key: const Key('tools_section'),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (widget.tools case final tools?) ...[
+                          SwitchListTile(
+                            key: const Key('playback_diagnostics'),
+                            secondary: const Icon(Icons.timeline),
+                            title: Text(appStrings(context).readerDiagnostics),
+                            value: _diagnostics,
+                            onChanged: (on) {
+                              setState(() => _diagnostics = on);
+                              tools.onDiagnostics(on);
+                            },
+                          ),
+                          ListTile(
+                            key: const Key('open_benchmark'),
+                            leading: const Icon(Icons.speed),
+                            title: Text(
+                              appStrings(context).readerBenchmarkTooltip,
+                            ),
+                            enabled:
+                                tools.benchmarkReady && !_saving && !_picking,
+                            onTap: () => unawaited(_leaveForBenchmark(tools)),
+                          ),
+                          ListTile(
+                            key: const Key('open_listening'),
+                            leading: const Icon(Icons.hearing),
+                            title: Text(appStrings(context).readerListening),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const ListeningPage(),
+                              ),
+                            ),
+                          ),
+                        ],
                         ListTile(
+                          key: const Key('open_about'),
                           leading: const Icon(Icons.info_outline),
                           title: Text(appStrings(context).readerAbout),
                           onTap: () => Navigator.of(context).push(

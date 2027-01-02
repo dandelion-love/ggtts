@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/chapter_picker.dart';
+import 'package:ggtts_app/export_format_picker.dart';
+import 'package:ggtts_app/reader_sheet.dart';
 
 void main() {
   testWidgets('navigates long chapter titles on a narrow enlarged display', (
@@ -22,8 +24,8 @@ void main() {
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () async {
-                selected = await showDialog<int>(
-                  context: context,
+                selected = await showReaderSheet<int>(
+                  context,
                   builder: (_) => ChapterPicker(
                     titles: List.generate(
                       1000,
@@ -109,8 +111,8 @@ void main() {
             body: Builder(
               builder: (context) => TextButton(
                 onPressed: () async {
-                  selected = await showDialog<int>(
-                    context: context,
+                  selected = await showReaderSheet<int>(
+                  context,
                     builder: (_) => ChapterPicker(
                       titles: List.generate(1000, (i) => 'Section ${i + 1}'),
                       selected: 0,
@@ -137,4 +139,41 @@ void main() {
       expect(selected, 998);
     },
   );
+
+  for (final width in const [360.0, 1200.0]) {
+    testWidgets('#1563: the lists are sheets with a handle and Close: $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final list in const <Widget>[
+        ChapterPicker(titles: ['One', 'Two'], selected: 0),
+        ExportFormatPicker(book: 'A book'),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () =>
+                      showReaderSheet<Object>(context, builder: (_) => list),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        final sheet = find.byType(BottomSheet);
+        expect(tester.widget<BottomSheet>(sheet).showDragHandle, isTrue);
+        expect(tester.getSize(find.byWidget(list)).width, lessThanOrEqualTo(640));
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('sheet_close')));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+      }
+    });
+  }
 }

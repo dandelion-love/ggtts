@@ -1,30 +1,48 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/settings_page.dart';
+import 'package:ggtts_app/settings_store.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Opens the reader's toolbar menu and picks the benchmark, as a person does.
-Future<void> openBenchmark(WidgetTester tester) async {
-  final item = find.widgetWithText(
-    PopupMenuItem<VoidCallback>,
-    'Benchmark current model',
+/// Settings with nothing in them, for a test that only opens the page.
+class EmptySettings extends SettingsStore {
+  EmptySettings() : super(File('/unused'));
+  @override
+  Future<Map<String, Object?>> load() async => {};
+}
+
+/// Opens Settings and picks [tool] in it, as a person does. The button waits
+/// for the page to finish what it is doing.
+Future<void> openTool(WidgetTester tester, Key tool) async {
+  final item = find.byKey(tool);
+  final settings = find.ancestor(
+    of: find.byIcon(Icons.settings),
+    matching: find.byType(IconButton),
   );
-  for (var i = 0; ; i++) {
-    await tester.tap(find.byKey(const Key('reader_menu')));
-    // Not until settled: a read in progress animates without end.
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    if (i == 100 || tester.widget<PopupMenuItem<VoidCallback>>(item).enabled) {
-      break;
+  for (var i = 0; i < 200 && item.evaluate().isEmpty; i++) {
+    if (find.byType(SettingsPage).evaluate().isEmpty &&
+        tester.widget<IconButton>(settings).onPressed != null) {
+      await tester.tap(settings);
     }
-    // The page is still finishing something: close the menu and look again.
-    await tester.tapAt(const Offset(4, 4));
+    // Not until settled: a read in progress animates without end.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
   }
+  await tester.ensureVisible(item);
+  await tester.pump();
   await tester.tap(item);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// Opens the benchmark's choices: Settings closes, and the reader asks.
+Future<void> openBenchmark(WidgetTester tester) async {
+  await openTool(tester, const Key('open_benchmark'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }
@@ -40,9 +58,12 @@ Future<void> showModelDetails(WidgetTester tester) async {
   await tester.pump();
 }
 
-/// Opens the toolbar menu and picks [item] there.
+/// Opens the menu beside the page's title and picks [item] there.
 Future<void> pickInMenu(WidgetTester tester, Finder item) async {
-  await tester.tap(find.byKey(const Key('reader_menu')));
+  final menu = find.byKey(const Key('page_menu'));
+  await tester.ensureVisible(menu);
+  await tester.pump();
+  await tester.tap(menu);
   // Not until settled: a read in progress animates without end.
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
@@ -51,19 +72,19 @@ Future<void> pickInMenu(WidgetTester tester, Finder item) async {
   await tester.pump(const Duration(milliseconds: 400));
 }
 
-/// Export audiobook: on the page with an open book, otherwise in the menu.
-Future<void> tapExport(WidgetTester tester) async {
-  final export = find.byKey(const Key('export_book'));
-  if (export.evaluate().isEmpty) return pickInMenu(tester, export);
-  await tester.ensureVisible(export);
-  await tester.pump();
-  await tester.tap(export);
-  await tester.pump();
-}
+Future<void> tapExport(WidgetTester tester) =>
+    pickInMenu(tester, find.byKey(const Key('export_book')));
+
+Future<void> changeBook(WidgetTester tester) =>
+    pickInMenu(tester, find.byKey(const Key('change_book')));
 
 /// Turns the timing trace of the next read on or off.
-Future<void> toggleDiagnostics(WidgetTester tester) =>
-    pickInMenu(tester, find.byKey(const Key('playback_diagnostics')));
+Future<void> toggleDiagnostics(WidgetTester tester) async {
+  await openTool(tester, const Key('playback_diagnostics'));
+  await tester.pageBack();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
 
 /// Opens the advanced part of Settings, if it is closed.
 Future<void> openAdvancedSettings(WidgetTester tester) async {
@@ -75,6 +96,21 @@ Future<void> openAdvancedSettings(WidgetTester tester) async {
     find.descendant(of: advanced, matching: find.byType(ListTile)).first,
   );
   await tester.pumpAndSettle();
+}
+
+/// Leaves Settings with the choices made: what loads the model again is applied,
+/// and the rest is kept already.
+Future<void> applySettings(WidgetTester tester) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+  final apply = find.byKey(const Key('apply_settings'));
+  if (apply.evaluate().isEmpty) {
+    await tester.binding.handlePopRoute();
+  } else {
+    await tester.ensureVisible(apply);
+    await tester.tap(apply);
+  }
+  await tester.pump();
 }
 
 /// Folds the reader's controls. With no read the page has no control for it,

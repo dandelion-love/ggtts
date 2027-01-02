@@ -7,6 +7,8 @@ import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/voice_references.dart';
 
+import 'support/reader_menu.dart';
+
 /// Settings whose save switches the model to [engine], as choosing another
 /// model in the settings does.
 class SwitchingSettings extends SettingsStore {
@@ -55,7 +57,7 @@ void main() {
     await t.pumpAndSettle();
     for (
       var i = 0;
-      i < 100 && find.text('Save settings').evaluate().isEmpty;
+      i < 100 && find.byKey(const Key('advanced_settings')).evaluate().isEmpty;
       i++
     ) {
       await t.runAsync(
@@ -64,12 +66,15 @@ void main() {
       await t.pump();
     }
     // A real change, so the page saves and the model is prepared again.
-    final buffer = find.byKey(const Key('playback_prebuffer_ms'));
+    final buffer = find.byWidgetPredicate(
+      (w) =>
+          w is TextField &&
+          w.decoration?.labelText == 'Threads (blank for default)',
+    );
     await t.ensureVisible(buffer);
-    await t.enterText(buffer, '${1000 + ++switches}');
+    await t.enterText(buffer, '${1 + ++switches}');
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Save settings'));
-    await t.tap(find.text('Save settings'));
+    await applySettings(t);
     await t.pumpAndSettle();
   }
 
@@ -126,7 +131,7 @@ void main() {
         await t.tap(find.text('Use'));
         for (
           var i = 0;
-          i < 200 && find.text('Saved references').evaluate().isNotEmpty;
+          i < 200 && find.text('Saved voices').evaluate().isNotEmpty;
           i++
         ) {
           await Future<void>.delayed(const Duration(milliseconds: 10));

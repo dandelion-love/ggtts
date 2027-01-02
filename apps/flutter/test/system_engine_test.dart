@@ -71,8 +71,10 @@ void main() {
       }, null),
       engine: 'qwen3-tts',
       files: const [],
+      scheduler: 'batched',
     );
-    expect(voice['render'], {'scheduler': 'auto'});
+    // The load document has no scheduler (#1563): it goes with the voice.
+    expect(voice['render'], {'scheduler': 'batched'});
     expect(voice['load'], containsPair('language', 'en'));
     expect(jsonEncode(voice), isNot(contains('read_language')));
   });

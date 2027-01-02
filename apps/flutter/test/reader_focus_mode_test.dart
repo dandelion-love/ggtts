@@ -38,8 +38,9 @@ String get _plan => jsonEncode({
   ],
 });
 
-Widget _reader({Map<String, Object?>? caps}) => MaterialApp(
+Widget _reader({Map<String, Object?>? caps, bool? export}) => MaterialApp(
   home: ReadPage(
+    offlineExportEnabledOverride: export,
     loadSettings: () async => {},
     prepare: (_) async => {
       'schema': <String, Object?>{
@@ -187,23 +188,24 @@ void main() {
   testWidgets('AC2: title, chapter selection and text are one block', (
     tester,
   ) async {
-    _display(tester, _unfolded);
+    // Low enough that the page scrolls: unfolded, a book now fits (#1561).
+    _display(tester, const Size(1768, 1600));
     await tester.pumpWidget(_reader());
     await tester.pumpAndSettle();
     await _openBook(tester);
     final block = find.byKey(const Key('book_block'));
     for (final part in [
       find.text('Taipei Story (Deluxe Limited Edition)'),
-      find.text('Change book'),
+      find.byKey(const Key('page_menu')),
       find.byKey(const Key('chapter')),
       find.byType(BookChapterView),
     ]) {
       expect(find.descendant(of: block, matching: part), findsOneWidget);
     }
-    // "Change book" and the chapter picker sit above the text, in its header.
+    // The book's menu and the chapter picker sit above the text, in its header.
     final text = tester.getRect(find.byType(BookChapterView));
     expect(
-      tester.getRect(find.text('Change book')).bottom,
+      tester.getRect(find.byKey(const Key('page_menu'))).bottom,
       lessThanOrEqualTo(text.top),
     );
     expect(
@@ -211,13 +213,13 @@ void main() {
       lessThanOrEqualTo(text.top),
     );
     // One block: scrolling the page moves its header and its text together.
-    final header = tester.getRect(find.text('Change book')).top;
+    final header = tester.getRect(find.byKey(const Key('page_menu'))).top;
     await tester.drag(
       find.byKey(const Key('reader_content')),
       const Offset(0, -120),
     );
     await tester.pumpAndSettle();
-    final moved = header - tester.getRect(find.text('Change book')).top;
+    final moved = header - tester.getRect(find.byKey(const Key('page_menu'))).top;
     expect(moved, greaterThan(0));
     expect(
       text.top - tester.getRect(find.byType(BookChapterView)).top,
@@ -329,4 +331,95 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('#1561: a book has the page, and one menu for what is done to it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _reader(
+        export: true,
+        caps: {
+          'family': 'voxcpm',
+          'speakers': ['Ava'],
+          'cancellable': true,
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openBook(tester);
+    final text = find.byType(BookChapterView);
+    expect(find.byKey(const Key('book_block')), findsOneWidget);
+    final top = tester.getTopLeft(text).dy;
+    debugPrint('#1561 the chapter starts at $top of 780 dp');
+    // It was at 54% of the screen in the walk's picture of v1.1.10.
+    expect(top, lessThan(780 * .42));
+    for (final label in ['Export audiobook', 'Change book', 'Close book']) {
+      expect(find.text(label), findsNothing, reason: label);
+    }
+    await tester.tap(find.byKey(const Key('page_menu')));
+    await tester.pumpAndSettle();
+    for (final label in ['Export audiobook', 'Change book', 'Close book']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.byKey(const Key('export_why')), findsNothing);
+    await tester.tap(find.text('Close book'));
+    await tester.pumpAndSettle();
+    expect(text, findsNothing);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(text, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('#1561: reading to the end is one chip that says its limit', (
+    tester,
+  ) async {
+    _display(tester, _folded);
+    await tester.pumpWidget(_reader());
+    await tester.pumpAndSettle();
+    await _openBook(tester);
+    final chip = find.byKey(const Key('read_to_end'));
+    final limit = find.byKey(const Key('read_to_end_limit'));
+    expect(tester.widget<FilterChip>(chip).selected, isFalse);
+    expect(limit, findsNothing);
+    await tester.ensureVisible(chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(limit, findsOneWidget);
+    final next = find.byTooltip('Next chapter');
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2 · Two'), findsOneWidget);
+    expect(tester.widget<FilterChip>(chip).selected, isTrue);
+    expect(limit, findsOneWidget);
+  });
+
+  testWidgets('#1561: the menu says why a book cannot be exported', (
+    tester,
+  ) async {
+    _display(tester, _folded);
+    await tester.pumpWidget(_reader(export: true));
+    await tester.pumpAndSettle();
+    await _openBook(tester);
+    final menu = find.byKey(const Key('page_menu'));
+    await tester.ensureVisible(menu);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    final export = find.byKey(const Key('export_book'));
+    expect(
+      tester.widget<PopupMenuItem<VoidCallback>>(export).enabled,
+      isFalse,
+    );
+    expect(
+      find.text('This model cannot export an audiobook.'),
+      findsOneWidget,
+    );
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.byType(BookChapterView), findsOneWidget);
+  });
 }

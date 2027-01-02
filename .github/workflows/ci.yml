@@ -1458,7 +1458,7 @@ jobs:
           # How a live read ends on the page, and its move controls (#1397).
           flutter test --no-pub test/live_read_status_test.dart test/live_seek_test.dart
           # The reading language: the list, what is sent and refused, exports, saved reads and their labels (#1391).
-          flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
+          flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/recovery_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
           # An app update keeps the model that is there, and a newer one is fetched only when asked for (#1428).
           flutter test --no-pub test/model_update_test.dart test/shared_model_release_update_test.dart test/settings_page_test.dart
           # The labels and steps of the reader's main paths, and the pages behind them (#1457).
@@ -1519,7 +1519,7 @@ jobs:
           flutter pub get
           flutter analyze --no-pub
           # The stories in a browser, then the build for it (#1531).
-          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
+          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/pages_test.dart test/phone_test.dart test/reader_catalog_test.dart
           flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
           # It opens also where no other host can be reached, such as Google's fonts in China (#1565).
           python3 tool/check_site.py build/web

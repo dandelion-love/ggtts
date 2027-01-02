@@ -99,6 +99,13 @@ Future<List<PublishedModel>> testModels() async => [
   ),
 ];
 
+/// Settings on a disk that is full.
+class FullStore extends FakeStore {
+  @override
+  Future<void> save(Map<String, Object?> value) async =>
+      throw const FileSystemException('full');
+}
+
 void main() {
   group(
     'compare model versions and languages before downloading',
@@ -126,9 +133,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
@@ -178,7 +187,7 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(asked, findsOneWidget);
-      await tester.tap(find.text('Discard changes'));
+      await tester.tap(find.text('Keep the current model'));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsPage), findsNothing);
       expect(store.document, isEmpty);
@@ -190,7 +199,7 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(
-        find.descendant(of: asked, matching: find.text('Save settings')),
+        find.descendant(of: asked, matching: find.text('Apply and reload')),
       );
       await tester.pumpAndSettle();
       expect(find.byType(SettingsPage), findsNothing);
@@ -209,7 +218,118 @@ void main() {
     });
   });
 
-  testWidgets('save stays available while browsing models', (tester) async {
+  group('#1563: settings are kept as they are chosen', () {
+    final wait = find.byKey(const Key('adaptive_buffer_ms'));
+    final apply = find.byKey(const Key('apply_settings'));
+    final asked = find.byKey(const Key('unsaved_settings'));
+
+    Future<FakeStore> open(WidgetTester tester) async {
+      final store = FakeStore()
+        ..document = {
+          'output': {'adaptive_buffer_ms': 2000},
+        };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SettingsPage(
+                    store: store,
+                    loadModels: testModels,
+                    schedulers: const ['sequential', 'batched'],
+                  ),
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      return store;
+    }
+
+    int stored(FakeStore store) =>
+        (store.document['output'] as Map)['adaptive_buffer_ms'] as int;
+
+    testWidgets('with no button and no question', (tester) async {
+      final store = await open(tester);
+      final scheduler = find.byKey(const Key('scheduler'));
+      await tester.ensureVisible(scheduler);
+      await tester.tap(scheduler);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('batched').last);
+      await tester.pumpAndSettle();
+      expect(store.document['render'], {'scheduler': 'batched'});
+      await tester.ensureVisible(wait);
+      await tester.enterText(wait, '5000');
+      await tester.pump();
+      expect(apply, findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(asked, findsNothing);
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(stored(store), 5000);
+    });
+
+    testWidgets('and a value that is not valid leaves the last one', (
+      tester,
+    ) async {
+      final store = await open(tester);
+      await tester.ensureVisible(wait);
+      await tester.enterText(wait, '20001');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('whole number from 0 to 20000'),
+        findsOneWidget,
+      );
+      expect(stored(store), 2000);
+      await tester.enterText(wait, '300');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('whole number from 0 to 20000'), findsNothing);
+      expect(stored(store), 300);
+    });
+  });
+
+  testWidgets('a choice that cannot be stored is said before the page closes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    SettingsPage(store: FullStore(), loadModels: testModels),
+              ),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await openAdvancedSettings(tester);
+    final wait = find.byKey(const Key('adaptive_buffer_ms'));
+    await tester.ensureVisible(wait);
+    await tester.enterText(wait, '5000');
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(find.textContaining('could not be saved'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsNothing);
+  });
+
+  testWidgets('a model choice is asked about while browsing models', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -220,7 +340,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final save = find.text('Save settings');
+    final save = find.text('Apply and reload');
+    expect(save, findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('model_source_compact')));
+    await tester.tap(find.byKey(const Key('model_source_compact')));
+    await tester.pumpAndSettle();
     expect(tester.getBottomLeft(save).dy, lessThanOrEqualTo(640));
     await tester.drag(
       find.byType(SingleChildScrollView).first,
@@ -306,8 +430,7 @@ void main() {
     expect(find.byKey(const Key('model_source_manual')), findsOneWidget);
     await tester.enterText(search, '');
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect((store.document['load'] as Map)['model'], 'release-37');
   });
@@ -340,15 +463,15 @@ void main() {
     await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, 'not a number');
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Threads must be a whole number.'), findsOneWidget);
+    // At the field, and beside the button that was pressed.
+    expect(find.text('Threads must be a whole number.'), findsNWidgets(2));
     expect(tester.takeException(), isNull, reason: 'validation error');
     await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect((store.document['load'] as Map)['threads'], 4);
     expect(tester.takeException(), isNull);
@@ -369,7 +492,7 @@ void main() {
     await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
     await tester.enterText(threads, '4');
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -454,11 +577,10 @@ void main() {
         find.byKey(const Key('model_source_hk-cantonese-kitten-tq1')),
       );
       await tester.pump();
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Choose a prepared reference voice'),
+        find.textContaining('Choose a prepared voice'),
         findsWidgets,
       );
       await tester.ensureVisible(find.byKey(const Key('published_voice_path')));
@@ -466,8 +588,7 @@ void main() {
         find.byKey(const Key('published_voice_path')),
         '/voice.json',
       );
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(store.document['load'], {
         'engine': 'kitten-tts-2',
@@ -504,8 +625,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('model_source_new-kitten')));
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(store.document['load'], {
         'engine': 'kitten-tts-2',
@@ -526,8 +646,7 @@ void main() {
     await tester.tap(find.byKey(const Key('model_source_compact')));
     await tester.pumpAndSettle();
     expect(find.text('Pre-release'), findsOneWidget);
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['load'], {'model': 'hk-cantonese-0.6b'});
     await tester.pumpWidget(const SizedBox());
@@ -571,8 +690,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('model_source_published')));
     await tester.tap(find.byKey(const Key('model_source_published')));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['load'], {'model': 'hk-cantonese-1.7b'});
   });
@@ -593,11 +711,10 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '20001');
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('output.playback_prebuffer_ms'),
+        find.textContaining('Playback prebuffer must be a whole number'),
         findsOneWidget,
       );
       expect(store.document, {
@@ -606,8 +723,7 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '1200');
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(store.document['output'], {
         'stream': 'raw',
@@ -634,8 +750,7 @@ void main() {
       find.byKey(const Key('model_path')),
       '/missing.gguf',
     );
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(
       find.textContaining('model must be an app-readable file'),
@@ -728,8 +843,7 @@ void main() {
       find.widgetWithText(TextField, 'Cache folder (blank for default)'),
       '/cache',
     );
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['load'], {'threads': 3, 'cache_dir': '/cache'});
   });
@@ -768,8 +882,7 @@ void main() {
         find.byKey(const Key('voice_path')),
         '/models/voice.json',
       );
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(store.document, {
         'load': {
@@ -807,8 +920,7 @@ void main() {
       for (final key in ['model_path', 'codec_path', 'voice_path']) {
         await tester.enterText(find.byKey(Key(key)), '');
       }
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(store.document, {
         'load': {'threads': 2},
@@ -834,8 +946,7 @@ void main() {
       find.byKey(const Key('model_path')),
       'content://provider/model',
     );
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(
       find.textContaining('cannot be a document-provider link'),
@@ -865,6 +976,8 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
@@ -909,6 +1022,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       Future<void> choose() async {
+        await tester.ensureVisible(find.byTooltip('Choose model file'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
       }
@@ -941,8 +1056,7 @@ void main() {
             .text,
         '/private/imported.gguf',
       );
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(
         (store.document['load'] as Map)['model'],
@@ -969,10 +1083,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     await chooseManual(tester);
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(
       (store.document['load'] as Map)['model'],
@@ -1008,6 +1123,8 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
@@ -1053,6 +1170,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         await chooseManual(tester);
+        await tester.ensureVisible(find.byTooltip('Choose model file'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox());
@@ -1075,10 +1194,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         await chooseManual(tester);
+        await tester.ensureVisible(find.byTooltip('Choose model file'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Save settings'));
-        await tester.tap(find.text('Save settings'));
+        await applySettings(tester);
         await tester.pump();
         await tester.pumpWidget(const SizedBox());
         await settleIo();
@@ -1154,16 +1274,16 @@ void main() {
     expect(find.text('Flow steps, 1 to 100 (blank for 10)'), findsOneWidget);
     expect(find.text('Flow guidance, 1 to 10 (blank for 2)'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('flow_steps')), '500');
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(
       find.text('Flow steps must be a whole number from 1 to 100.'),
-      findsOneWidget,
+      findsNWidgets(2),
     );
     expect((store.document['load'] as Map).containsKey('flow_steps'), isFalse);
     await tester.enterText(find.byKey(const Key('flow_steps')), '6');
     await tester.enterText(find.byKey(const Key('flow_guidance')), '1.5');
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     final load = store.document['load'] as Map;
     expect(load['flow_steps'], 6);
@@ -1196,12 +1316,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('flow_steps')), findsNothing);
-    await tester.tap(find.text('Save settings'));
+    await openAdvancedSettings(tester);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Threads (blank for default)'),
+      '3',
+    );
+    await tester.pump();
+    await applySettings(tester);
     await tester.pumpAndSettle();
     final load = store.document['load'] as Map;
     expect(load.containsKey('flow_steps'), isFalse);
     expect(load.containsKey('flow_guidance'), isFalse);
-    expect(load['threads'], 2);
+    expect(load['threads'], 3);
   });
 
   test('an engine states its flow range, or has none', () {
@@ -1375,7 +1501,7 @@ void main() {
       expect(offer, findsNothing);
       // Choosing it by its card is a choice too, and starts no download.
       await press(tester, find.byKey(const Key('model_source_published')));
-      await press(tester, find.text('Save settings'));
+      await applySettings(tester);
       expect(page.chosen, [(newer, false)]);
     });
 
@@ -1388,7 +1514,7 @@ void main() {
         };
       final before = jsonEncode(store.document);
       final page = await open(tester, store);
-      await press(tester, find.text('Save settings'));
+      await applySettings(tester);
       expect(page.chosen, isEmpty);
       expect(jsonEncode(store.document), before);
       // Another setting saved beside it keeps the name too.
@@ -1400,7 +1526,7 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(threads);
       await tester.enterText(threads, '2');
-      await press(tester, find.text('Save settings'));
+      await applySettings(tester);
       expect(page.chosen, isEmpty);
       expect(store.document['load'], {'model': newer, 'threads': 2});
     });

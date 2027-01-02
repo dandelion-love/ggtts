@@ -3,7 +3,6 @@
   "component": "Setup",
   "title": "Install and prepare a voice",
   "surface": "Android · Windows",
-  "external": true,
   "start": "catalog",
   "nodes": [
     {
@@ -79,6 +78,7 @@
     {
       "id": "download",
       "label": "Grant a folder and download",
+      "story": "Set up the first voice",
       "example": "download",
       "evidence": {
         "kind": "source",

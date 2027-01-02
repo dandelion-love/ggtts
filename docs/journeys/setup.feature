@@ -19,7 +19,7 @@ Feature: Install and prepare a voice
     Given the files of the model I chose are not on my device
     When I save the selection
     Then the reader says how large the download is and asks before it starts
-    And Not now goes back to the older version if I have it
+    And Not now keeps the model that I was using
 
   @offer
   Scenario: See that a newer version is available

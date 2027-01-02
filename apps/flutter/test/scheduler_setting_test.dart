@@ -6,6 +6,7 @@ import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/read_options.dart';
+import 'package:ggtts_app/resident_model.dart';
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 
@@ -100,15 +101,16 @@ void main() {
     );
   });
 
-  test('a saved scheduler reaches the read and the load documents', () {
+  test('a saved scheduler reaches the read, and never the load', () {
     final saved = withScheduler({}, 'batched');
     expect(
       (renderOptions(saved: saved)['render'] as Map)['scheduler'],
       'batched',
     );
+    // In the load it would load the model again at a change (#1563).
     expect(
-      (composeLoadDocument(saved, '/cache')['render'] as Map)['scheduler'],
-      'batched',
+      composeLoadDocument(saved, '/cache'),
+      composeLoadDocument(const {}, '/cache'),
     );
     // Unset sends nothing, so the engine's auto decides.
     expect(
@@ -117,6 +119,32 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('two reads with different schedulers keep the same model', () async {
+    var loads = 0;
+    final resident = ResidentModel<Object>(
+      load: (_) {
+        loads++;
+        return Object();
+      },
+      release: (_) {},
+    );
+    final models = <Object>[];
+    for (final scheduler in ['sequential', 'batched', null]) {
+      await resident.use(
+        composeLoadDocument(
+          withScheduler({
+            'load': {'threads': 4},
+          }, scheduler),
+          '/cache',
+        ),
+        models.add,
+      );
+    }
+    expect(loads, 1);
+    expect(models.toSet(), hasLength(1));
+    await resident.close();
   });
 
   test('a refused scheduler names the option and the way back', () {
@@ -159,7 +187,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('batched').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['render'], {
       'stream_unit': 'frame',
@@ -178,7 +206,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Fastest available (default)').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document.containsKey('render'), isFalse);
   });

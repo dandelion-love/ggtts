@@ -11,6 +11,8 @@ import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 
+import 'support/reader_menu.dart';
+
 void main() {
   test('bundled notices match the repository texts', () {
     for (final path in [
@@ -105,12 +107,17 @@ void main() {
             'capabilities': <String, Object?>{},
           },
           loadSettings: () async => {},
+          openSettingsStore: () async => EmptySettings(),
           readDirectory: () async => root,
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('About ggtts'));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('About ggtts'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('About ggtts'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ggtts · MIT'));
     await tester.pumpAndSettle();

@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/ggtts.dart';
+import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/read_files.dart';
 import 'package:ggtts_app/saved_reads.dart';
@@ -213,6 +217,334 @@ void main() {
     expect(now.sublist(12, 18), isNot(everyElement(0)));
     expect(find.text('old read'), findsOneWidget);
   });
+
+  group('cards (#1562)', () {
+    late Directory dir;
+    late SavedReads library;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('ggtts-saved-cards-');
+      library = SavedReads(dir);
+      addTearDown(() => dir.deleteSync(recursive: true));
+    });
+
+    /// A saved read of [seconds] of silence.
+    Future<SavedRead> save(WidgetTester tester, String text, int seconds) async =>
+        (await tester.runAsync(() async {
+          final pending = await library.begin(text: text, options: {});
+          pending.append(Pcm(Float32List(24000 * seconds), 24000));
+          return library.publish(pending.finish());
+        }))!;
+
+    Future<void> show(
+      WidgetTester tester,
+      SavedReads reads, {
+      DisplayLanguage language = DisplayLanguage.english,
+      double scale = 1,
+      CompletedReadAudio Function()? audio,
+    }) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: language.locale,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: DisplayLanguage.values.map((l) => l.locale),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: SavedReadsPage(library: reads, createAudio: audio),
+        ),
+      );
+    }
+
+    /// Lets the page's file work go on until [met].
+    Future<void> until(WidgetTester tester, bool Function() met) async {
+      for (var i = 0; i < 1000 && !met(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(met(), isTrue);
+    }
+
+    Finder card(SavedRead read) => find.byKey(ValueKey('card-${read.id}'));
+    Finder within(SavedRead read, Finder what) =>
+        find.descendant(of: card(read), matching: what);
+    bool shown(Finder finder) => finder.evaluate().isNotEmpty;
+
+    for (final language in DisplayLanguage.values) {
+      testWidgets('AC1: with nothing saved the page says how to save, '
+          '${language.tag}', (tester) async {
+        final none = FakeReads()
+          ..reads.clear()
+          ..pending.clear();
+        await show(tester, none, language: language, scale: 1.5);
+        await tester.pumpAndSettle();
+        final strings = AppLocalizations.of(
+          tester.element(find.byType(Scaffold)),
+        );
+        expect(find.text(strings.viewEmpty), findsOneWidget);
+        expect(find.text(strings.viewEmptyHint), findsOneWidget);
+        expect(strings.viewEmptyHint, contains(strings.readerSaveRead));
+        final empty = find.byKey(const Key('no_reads'));
+        expect(
+          find.descendant(of: empty, matching: find.byType(Icon)),
+          findsOneWidget,
+        );
+        final body = tester.getRect(find.byType(Scaffold));
+        final bar = tester.getRect(find.byType(AppBar));
+        expect(tester.getCenter(empty).dx, closeTo(body.center.dx, 1));
+        expect(
+          tester.getCenter(empty).dy,
+          closeTo((bar.bottom + body.bottom) / 2, 1),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets(
+      'AC2: a read plays in its card, pauses, shows where it is, and stops for another',
+      (tester) async {
+      final first = await save(tester, 'the first read', 65);
+      final second = await save(tester, 'the second read', 3);
+      final made = <_Audio>[];
+      await show(
+        tester,
+        library,
+        audio: () {
+          final audio = _Audio();
+          made.add(audio);
+          return audio;
+        },
+      );
+      await until(tester, () => shown(find.text('Length 1:05')));
+      expect(within(first, find.text('Length 1:05')), findsOneWidget);
+      expect(within(second, find.text('Length 0:03')), findsOneWidget);
+      expect(find.byType(CompletedReadPlayer), findsNothing);
+
+      await tester.tap(within(first, find.byTooltip('Play')));
+      await until(
+        tester,
+        () => made.isNotEmpty && made.last.calls.contains('resume'),
+      );
+      expect(made.single.calls.first, first.audioPath);
+      expect(find.byType(CompletedReadPlayer), findsOneWidget);
+      made.single.at.add(const Duration(seconds: 62));
+      await tester.pump();
+      expect(within(first, find.text('1:02 / 1:05')), findsOneWidget);
+
+      final button = within(first, find.byKey(const Key('player_play')));
+      await until(
+        tester,
+        () => tester.widget<IconButton>(button).onPressed != null,
+      );
+      await tester.tap(button);
+      await until(tester, () => made.single.calls.contains('pause'));
+      expect(within(first, find.text('1:02 / 1:05')), findsOneWidget);
+      await until(
+        tester,
+        () => tester.widget<IconButton>(button).onPressed != null,
+      );
+      await tester.tap(button);
+      await until(
+        tester,
+        () => made.single.calls.where((c) => c == 'resume').length == 2,
+      );
+
+      // The first is let go before the second starts.
+      await tester.tap(within(second, find.byTooltip('Play')));
+      await until(
+        tester,
+        () => made.length == 2 && made.last.calls.contains('resume'),
+      );
+      expect(made.first.calls.last, 'dispose');
+      expect(made.last.calls.first, second.audioPath);
+      expect(find.byType(CompletedReadPlayer), findsOneWidget);
+      expect(
+        within(second, find.byType(CompletedReadPlayer)),
+        findsOneWidget,
+      );
+      expect(within(first, find.byTooltip('Play')), findsOneWidget);
+
+      // Deleting the one that plays ends its sound first.
+      await until(
+        tester,
+        () => shown(within(second, find.byTooltip('Delete'))),
+      );
+      await tester.tap(within(second, find.byTooltip('Delete')));
+      await until(tester, () => !shown(card(second)));
+      expect(made.last.calls.last, 'dispose');
+      expect(Directory(second.audioPath).parent.existsSync(), isFalse);
+      expect(card(first), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+    );
+
+    testWidgets('AC2: a read plays on while its card is out of sight', (
+      tester,
+    ) async {
+      final reads = [
+        for (var i = 0; i < 30; i++) await save(tester, 'read $i', 2),
+      ];
+      // The newest is on top.
+      final top = reads.last;
+      final audio = _Audio();
+      await show(tester, library, audio: () => audio);
+      await until(tester, () => shown(within(top, find.byTooltip('Play'))));
+      await tester.tap(within(top, find.byTooltip('Play')));
+      await until(tester, () => shown(find.byType(CompletedReadPlayer)));
+      await until(tester, () => audio.calls.contains('resume'));
+      await tester.drag(find.byType(ListView), const Offset(0, -2500));
+      await tester.pumpAndSettle();
+      expect(find.byType(CompletedReadPlayer), findsNothing);
+      expect(audio.calls, isNot(contains('dispose')));
+      await tester.drag(find.byType(ListView), const Offset(0, 2500));
+      await tester.pumpAndSettle();
+      expect(within(top, find.byTooltip('Pause completed read')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    for (final language in DisplayLanguage.values) {
+      testWidgets('AC2: a card and its player fit at text size 1.5, '
+          '${language.tag}', (tester) async {
+        final plain = await save(tester, '我哋今日去咗海邊行，' * 12, 65);
+        final read = await save(tester, 'A long line to read. ' * 12, 65);
+        await show(
+          tester,
+          library,
+          language: language,
+          scale: 1.5,
+          audio: _Audio.new,
+        );
+        await until(
+          tester,
+          () => shown(find.byKey(ValueKey('length-${plain.id}'))),
+        );
+        final strings = AppLocalizations.of(
+          tester.element(find.byType(Scaffold)),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(within(read, find.byTooltip(strings.viewPlay)));
+        await until(
+          tester,
+          () => shown(within(read, find.byTooltip(strings.playerPause))),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final button in find.byType(IconButton).evaluate()) {
+          expect((button.widget as IconButton).tooltip, isNotEmpty);
+          expect(button.size!.width, greaterThanOrEqualTo(48));
+          expect(button.size!.height, greaterThanOrEqualTo(48));
+        }
+        final screen = tester.getRect(find.byType(Scaffold));
+        for (final part in [card(plain), card(read)]) {
+          expect(tester.getRect(part).left, greaterThanOrEqualTo(screen.left));
+          expect(tester.getRect(part).right, lessThanOrEqualTo(screen.right));
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    for (final language in DisplayLanguage.values) {
+      testWidgets('AC4: a missing, empty or damaged file is said on its card, '
+          '${language.tag}', (tester) async {
+        final good = await save(tester, 'good', 2);
+        final missing = await save(tester, 'missing', 2);
+        final empty = await save(tester, 'empty', 2);
+        final damaged = await save(tester, 'damaged', 2);
+        File(missing.audioPath).deleteSync();
+        File(empty.audioPath).writeAsBytesSync(const []);
+        File(damaged.audioPath).writeAsBytesSync(List.filled(4096, 7));
+        await show(tester, library, language: language, audio: _Audio.new);
+        await until(tester, () => shown(find.byKey(ValueKey('length-${good.id}'))));
+        final strings = AppLocalizations.of(
+          tester.element(find.byType(Scaffold)),
+        );
+        expect(
+          within(missing, find.text(strings.viewMissingAudio)),
+          findsOneWidget,
+        );
+        for (final read in [empty, damaged]) {
+          expect(
+            within(read, find.text(strings.viewDamagedAudio)),
+            findsOneWidget,
+          );
+        }
+        for (final read in [missing, empty, damaged]) {
+          expect(
+            tester
+                .widget<IconButton>(
+                  within(read, find.widgetWithIcon(IconButton, Icons.play_arrow)),
+                )
+                .onPressed,
+            isNull,
+          );
+          final delete = within(read, find.byIcon(Icons.delete));
+          await tester.ensureVisible(delete);
+          await tester.tap(delete);
+          await until(tester, () => !shown(card(read)));
+        }
+        await tester.tap(within(good, find.byTooltip(strings.viewPlay)));
+        await until(
+          tester,
+          () => shown(within(good, find.byTooltip(strings.playerPause))),
+        );
+
+        // One that is damaged after the list came says so once it is played.
+        final later = await save(tester, 'late', 2);
+        await tester.pumpWidget(const SizedBox());
+        await show(tester, library, language: language, audio: _Audio.new);
+        await until(
+          tester,
+          () => shown(find.byKey(ValueKey('length-${later.id}'))),
+        );
+        File(later.audioPath).writeAsBytesSync(const []);
+        await tester.tap(within(later, find.byTooltip(strings.viewPlay)));
+        await until(
+          tester,
+          () => shown(within(later, find.text(strings.viewDamagedAudio))),
+        );
+        expect(within(later, find.byType(CompletedReadPlayer)), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  });
+}
+
+/// A player that only says what it was asked.
+class _Audio implements CompletedReadAudio {
+  final calls = <Object>[];
+  final at = StreamController<Duration>.broadcast(sync: true);
+  final done = StreamController<void>.broadcast(sync: true);
+
+  @override
+  Stream<Duration> get positions => at.stream;
+  @override
+  Stream<void> get completions => done.stream;
+  @override
+  Future<Duration?> position() async => null;
+  @override
+  Future<Duration?> open(String path) async {
+    calls.add(path);
+    return null;
+  }
+
+  @override
+  Future<void> resume() async => calls.add('resume');
+  @override
+  Future<void> pause() async => calls.add('pause');
+  @override
+  Future<void> seek(Duration position) async => calls.add(position);
+  @override
+  Future<void> dispose() async => calls.add('dispose');
 }
 
 int _crc(List<int> bytes, int bits, int polynomial) {

@@ -3,7 +3,6 @@
   "component": "Library",
   "title": "Keep or replay a recording",
   "surface": "Flutter",
-  "external": true,
   "start": "pending",
   "nodes": [
     {
@@ -87,18 +86,31 @@
       }
     },
     {
-      "id": "play",
-      "label": "Play from Saved reads",
-      "example": "play",
+      "id": "empty",
+      "label": "Open Saved reads with nothing in them",
+      "story": "Nothing saved yet",
+      "example": "empty",
       "evidence": {
         "kind": "source",
-        "path": "apps/flutter/lib/saved_reads_page.dart",
-        "anchor": "play(DeviceFileSource(read.audioPath))"
+        "path": "apps/flutter/test/saved_reads_page_test.dart",
+        "anchor": "AC1: with nothing saved the page says how to save, "
       },
-      "limit": "Playback call only. Audible output unverified.",
+      "limit": "Widget test with an empty library."
+    },
+    {
+      "id": "play",
+      "label": "Play from Saved reads",
+      "story": "Play a saved read",
+      "example": "play",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/saved_reads_page_test.dart",
+        "anchor": "AC2: a read plays in its card, pauses, shows where it is, and stops for another"
+      },
+      "limit": "A test player. The emulator walk plays a saved read with another app open. Nobody listened.",
       "capture": {
         "kind": "Emulator",
-        "path": "walk-saved-reads.png"
+        "path": "walk-saved-read-playing.png"
       }
     },
     {
@@ -129,7 +141,7 @@
       "evidence": {
         "kind": "source",
         "path": "apps/flutter/lib/saved_reads_page.dart",
-        "anchor": "appStrings(context).viewDelete"
+        "anchor": ": strings.viewDelete,"
       },
       "limit": "Control visibility only. No deletion observation here."
     },
@@ -284,6 +296,16 @@
       "stopOpening",
       "Try Speak again",
       "savedReplay"
+    ],
+    [
+      "pending",
+      "Discard it and open library",
+      "empty"
+    ],
+    [
+      "empty",
+      "Finish a read",
+      "pending"
     ]
   ]
 }

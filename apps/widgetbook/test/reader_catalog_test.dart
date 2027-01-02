@@ -99,7 +99,8 @@ void main() {
   testWidgets('opens the Reader component from the Widgetbook sidebar', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1280, 800);
+    // Tall enough for the whole sidebar.
+    tester.view.physicalSize = const Size(1280, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);

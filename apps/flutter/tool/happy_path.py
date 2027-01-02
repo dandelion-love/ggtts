@@ -36,7 +36,11 @@ PLAY = r"^Play completed read$"
 DOCS = {
     "en-first-launch-settled", "en-model-choices", "en-model-versions", "en-folder-permission-lost", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
     "en-exported", "en-voice-variation", "en-menu", "en-about",
+    "en-shared-text", "en-render-queue-running", "en-render-queue-notification", "en-saved-read-menu", "en-saved-read-playing", "en-feedback-page", "en-feedback-page-again",
 }
+
+# The menu beside the title: "Book options" with a book open, else "More".
+PAGE_MENU = r"^(Book options|More|書籍選項|更多)$"
 
 
 class Walk:
@@ -144,7 +148,8 @@ class Walk:
     def home(self) -> None:
         """The reader's first screen, whatever is open."""
         for _ in range(5):
-            if self.d.find(r"^(More|更多)$"):
+            # Saved reads has its own name at the top, without the Settings button.
+            if self.d.find(r"^(Saved reads|已儲存的朗讀)$") and self.d.find(r"^(Settings|設定)$"):
                 return
             self.back()
         self.d.start()
@@ -298,7 +303,7 @@ class Walk:
 
     def book(self) -> None:
         self.swipe(up=False, times=3)
-        if not self.tap(r"^(Open EPUB|Open book|Change book)$", 20):
+        if not self.choose_book():
             return
         self.until(r".", 20, PICKER)
         self.screen("android-book-picker")
@@ -323,7 +328,7 @@ class Walk:
 
     def open_storybook(self, book: dict) -> bool:
         self.swipe(up=False, times=5)
-        if not self.tap(r"^(Open book|Change book|Open EPUB)$", 20):
+        if not self.choose_book():
             return False
         self.until(r".", 20, PICKER)
         self.pick_book(book["file"])
@@ -462,7 +467,7 @@ class Walk:
     def export(self) -> None:
         """The open book, without choosing its file again."""
         self.swipe(up=False, times=5)
-        if not self.tap(r"^Export audiobook$", 20):
+        if not self.in_menu(r"^Export audiobook"):
             return
         self.screen("export-format")
         self.tap(r"M4B audiobook", 20)
@@ -482,12 +487,12 @@ class Walk:
     def export_to_the_end(self) -> None:
         """A book of one sentence: an emulator takes most of an hour for the other one."""
         self.swipe(up=False, times=5)
-        if not self.tap(r"^Change book$|^Open EPUB$", 20):
+        if not self.choose_book():
             return
         self.until(r".", 20, PICKER)
         self.pick_book(SHORT)
         self.swipe(up=False, times=5)
-        if not self.tap(r"^Export audiobook$", 20):
+        if not self.in_menu(r"^Export audiobook"):
             return
         self.tap(r"M4B audiobook", 20)
         if self.until(r"use this folder", 20, PICKER):
@@ -501,7 +506,8 @@ class Walk:
             self.missing.append(f"{self.prefix}: an .m4b in the chosen folder")
 
     def other_pages(self) -> None:
-        if self.tap(r"^More$"):
+        self.swipe(up=False, times=5)
+        if self.tap(PAGE_MENU):
             self.screen("menu")
             self.back()
         for label, name in ((r"^Settings$", "settings"), (r"^About ggtts$", "about"),
@@ -512,13 +518,30 @@ class Walk:
             self.home()
 
     def open(self, label: str) -> bool:
-        """A page from the toolbar, or from its menu."""
-        if not self.d.find(label):
-            self.tap(r"^(More|更多)$")
+        """A page from the toolbar, or from the end of Settings."""
+        if self.d.find(label):
+            return self.tap(label, 15)
+        if not self.tap(r"^(Settings|設定)$", 15):
+            return False
+        time.sleep(2)
+        for _ in range(20):
+            if self.d.find(label):
+                break
+            self.swipe(up=True)
         return self.tap(label, 15)
 
+    def choose_book(self) -> bool:
+        """Android's picker, for the first book or another one."""
+        if self.d.find(r"^(Open EPUB|Open book)$"):
+            return self.tap(r"^(Open EPUB|Open book)$", 20)
+        return self.in_menu(r"^Change book$")
+
+    def in_menu(self, label: str) -> bool:
+        """An action in the menu beside the title of the text or the book."""
+        return self.tap(PAGE_MENU, 20) and self.tap(label, 20)
+
     def unsaved_settings(self) -> None:
-        """A choice that is not saved is asked about on the way out, and can be thrown away."""
+        """Another model is asked about on the way out, and can be left."""
         self.tap(r"^Settings$")
         time.sleep(2)
         self.screen("model-choices")
@@ -531,7 +554,7 @@ class Walk:
         if self.tap(r"^Qwen3-TTS 0\.6B", 10):
             self.back()
             self.screen("unsaved-settings")
-            self.tap(r"^Discard changes$", 10)
+            self.tap(r"^Keep the current model$", 10)
 
     def shared_text(self) -> None:
         self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
@@ -648,7 +671,7 @@ class Walk:
         self.d.start()
         self.until(r"Save read", 60)
         self.screen("read-finished-in-background")
-        self.tap(r"^Discard read$", 20)
+        self.saved_read_plays_on(playing)
 
         # Another read, ended from the notification.
         if not self.tap(r"^Speak$", 60) or not self.expect("a second read starts to sound", playing, 900):
@@ -665,6 +688,25 @@ class Walk:
         self.until(r"^Read stopped\.$", 60)
         self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
         self.screen("read-stopped-in-background")
+
+    def saved_read_plays_on(self, playing) -> None:
+        """The read just finished is kept, and plays on from its card with the reader away. Then it is deleted, so
+        that the next Speak makes the same text again."""
+        if not self.tap(r"^Save read$", 20) or not self.tap(r"^Saved reads$", 30):
+            return
+        if not self.tap(r"^Play$", 30) or not self.expect("a saved read starts to sound", playing):
+            return
+        self.d.shell("input keyevent HOME")
+        time.sleep(3)
+        self.expect("a saved read plays on with the reader away", playing, 5)
+        self.d.shell("cmd media_session dispatch pause")
+        self.expect("a headset pauses the saved read", lambda: self.playback_state() in ("PAUSED", "2"))
+        self.d.start()
+        self.until(r"^Resume completed read$", 20)
+        self.screen("saved-read-playing")
+        self.tap(r"^Delete$", 20)
+        self.expect("deleting the saved read ends its notice", lambda: not self.playback_service())
+        self.back()
 
     def below(self, pattern: str) -> bool:
         """Scrolls down to a control that is under the visible part of the page."""

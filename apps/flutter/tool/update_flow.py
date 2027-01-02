@@ -233,12 +233,28 @@ class Run:
             request.add_header("Authorization", f"Bearer {token}")
         latest = json.load(urllib.request.urlopen(request, timeout=60))["tag_name"][1:]
         d.fresh(self.apks / "real.apk")
-        d.wait(r"^About ggtts$", 120)
-        d.press(r"^About ggtts$", r"^ggtts 1\.1\.4$")
+        # It is the last line of Settings.
+        d.open_settings()
+        for _ in range(20):
+            if d.find(r"^About ggtts$"):
+                break
+            d.shell("input swipe 540 1500 540 700 500")
+            time.sleep(1)
+        # Settings shows the version and build too: wait for a line that only the information page has.
+        d.press(r"^About ggtts$", r"^ggtts · MIT")
+        d.wait(r"^ggtts 1\.1\.4$")
         d.wait(r"^Build 100100499$")
         d.shot("information-page")
         self.check("the information page shows the version and build", True)
         d.shell("input keyevent BACK")
+        # The line above About in Settings; "About ggtts" is the information page's own title as well.
+        d.wait(r"^Listening tests$", 15)
+        self.check("Back returns to the end of Settings", True)
+        for _ in range(20):
+            if d.find(r"^App version$") and d.find(r"^Check once a day"):
+                break
+            d.shell("input swipe 540 900 540 1600 500")
+            time.sleep(1)
         d.open_settings()
         d.shot("settings")
         self.check("no update is offered before a check", d.absent("is available", r"^App version$"))
@@ -309,9 +325,20 @@ class Run:
         self.check("nothing is requested before the person asks", server.requests == [], server.requests)
         self.ask(NEW)
         self.check("a check downloads nothing", server.requests == ["/latest"], server.requests)
+        # The offer that is there now has pushed it down, on some displays off the page.
+        for _ in range(6):
+            if d.find("Check once a day"):
+                break
+            d.shell("input swipe 540 1300 540 1000 500")
+            time.sleep(1)
         daily = d.wait("Check once a day")
         d.tap(daily)
         time.sleep(2)
+        for _ in range(6):
+            if d.find(r"^Update$"):
+                break
+            d.shell("input swipe 540 1000 540 1300 500")
+            time.sleep(1)
 
         server.altered = True
         d.tap(d.wait(r"^Update$"))

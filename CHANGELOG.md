@@ -11,12 +11,39 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+## v1.1.11 (2027-01-02)
+
+**豬豬TTS in English too.** The reader's title is 豬豬TTS with a pig's snout in both display languages. Until now it showed only in Hong Kong Chinese ([#1570](https://github.com/dandelion-love/ggtts/issues/1570)).
+
 **The last two things that only the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).
 - **Feedback on your own reads.** In **Saved reads**, **Read options** and **Give feedback** open a page where you mark the Chinese characters that sound wrong. It stays on the phone until you share it ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)).
 
 **The Widgetbook site says that it is loading.** The [reader's stories](https://dandelion-love.github.io/ggtts/) need about 5 MB before the first one is drawn, and the page was white until then. It now says so, and names the fault if it cannot start ([#1565](https://github.com/dandelion-love/ggtts/issues/1565)).
+
+**One button leads in the reader.** With a finished read of the text on the page, **Play** is the one filled button, also after you save or replay the read. Before, **Speak** was filled beside it again. For any other text it is **Speak**. A recording whose file is gone now says so and offers **Speak** instead of a player that does nothing, and a stopped read says so with the controls folded too ([#1559](https://github.com/dandelion-love/ggtts/issues/1559)).
+
+**One card before the first voice.** When ggtts has no model yet, the reader shows one card with the voice, its download size and **Download model**. The text box, the sound controls and the play area come when the voice is ready. If you choose no folder or stop the download, the card says so and offers it again. Windows shows the same card without a folder ([#1560](https://github.com/dandelion-love/ggtts/issues/1560)).
+
+**More of the page for a book** ([#1561](https://github.com/dandelion-love/ggtts/issues/1561)):
+
+- **One menu for the book.** **Export audiobook**, **Change book** and **Close book** are in the menu (⋮) beside the title. If a book cannot be exported, the menu says why.
+- **Less above the text.** The frame around the text is gone, and **Read to end of book** is one small button under the chapter bar.
+- **About, the benchmark, listening tests and playback diagnostics** are at the end of **Settings**. The top bar has **Saved reads** and **Settings**.
+
+**Settings are kept as you choose them** ([#1563](https://github.com/dandelion-love/ggtts/issues/1563)):
+
+- **No Save button** for settings that take effect with the next read. Another model, or an option that the model is loaded with, shows **Apply and reload**. Android's text-to-speech gets another scheduler the next time the reader loads a model. Going back first asks once, also about a download and its size, and **Keep the current model** changes nothing. Saying no to a model's download also keeps the one in use.
+- **A number that is not valid** says so at its field, and the last valid one stays.
+- **The chapter list and the audiobook formats** open from the bottom of the screen.
+- **Voice cloning** says "voice" throughout, and its errors are in plain words.
+
+**Saved reads are cards with a player.** Each read shows how long it is. Press **Play** and its card gets the player: pause, skip 10 seconds, and see or move the position. Starting another read stops the first. On Android it also plays on with another app open. A recording that is empty or damaged says so, and an empty page says how to save a read ([#1562](https://github.com/dandelion-love/ggtts/issues/1562)).
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). When you leave the reader on Android, speech may be made more slowly; how much has not been measured. At the very first start, the full reader page shows for a moment before the setup card. Text that you share during the first download is lost if Android closes the app before the voice is ready ([#1577](https://github.com/dandelion-love/ggtts/issues/1577)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)). If an in-app update says that ggtts is in use although it is not, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators, and nobody has tried the new first start, book page or Settings on a phone or a Windows computer. The speech engine is the same as in v1.1.10. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.11/benchmark-waiver.md) list what was and was not tested.
 
 ## v1.1.10 (2027-01-02)
 

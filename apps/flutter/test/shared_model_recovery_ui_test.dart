@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart';
+import 'package:ggtts_app/android_book_export.dart';
 import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/shared_model_inventory.dart';
 import 'package:ggtts_app/verified_model_transfer.dart';
 
@@ -20,6 +22,16 @@ class MemoryInventory extends SharedModelInventoryStore {
   Future<SharedModelInventory> load() async => value;
   @override
   Future<void> save(SharedModelInventory inventory) async => value = inventory;
+}
+
+/// The reader's own preferences, kept between two starts of the app.
+class MemoryUi extends SettingsStore {
+  MemoryUi() : super(File('/unused'));
+  Map<String, Object?> value = {};
+  @override
+  Future<Map<String, Object?>> load() async => {...value};
+  @override
+  Future<void> save(Map<String, Object?> document) async => value = document;
 }
 
 void main() {
@@ -561,7 +573,7 @@ void main() {
           await tester.tap(action);
           await tester.pumpAndSettle();
           onlyTheCard();
-          expect(notice, findsOneWidget);
+          expect(told(tester), strings.readerSetupFailed);
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
@@ -571,6 +583,97 @@ void main() {
         });
       }
     }
+
+    /// A start without a shared folder, whose cache lacks [model].
+    Widget desktop({
+      Map<String, Object?> load = const {},
+      SettingsStore? ui,
+      Future<Map<String, Object?>> Function()? online,
+      PendingBookExport? export,
+      bool missing = true,
+    }) => MaterialApp(
+      home: ReadPage(
+        key: UniqueKey(),
+        loadSettings: () async => {'load': load},
+        loadCatalogOverride: () async => [model],
+        openReaderUi: ui == null ? null : () async => ui,
+        pendingExportForTesting: export,
+        prepare: (document) async {
+          if ((document['load'] as Map)['offline'] != true) {
+            return await online!();
+          }
+          if (!missing) return ready;
+          throw StateError(
+            'ggtts error -3: talker model.gguf is not in the cache '
+            '(/cache/model.gguf) and offline mode does not download '
+            'it from https://example.com/model',
+          );
+        },
+      ),
+    );
+
+    testWidgets('is not shown again once a model has loaded, also after a '
+        'restart', (tester) async {
+      final ui = MemoryUi();
+      await tester.pumpWidget(desktop(ui: ui, missing: false));
+      await tester.pumpAndSettle();
+      theReader();
+      // Another model was chosen and not downloaded before the app closed.
+      await tester.pumpWidget(desktop(ui: ui, load: {'model': model.id}));
+      await tester.pumpAndSettle();
+      theReader();
+      expect(find.text('Download missing model files'), findsOneWidget);
+    });
+
+    testWidgets('is not shown where the person chose files of their own', (
+      tester,
+    ) async {
+      for (final load in [
+        {'model': '/mine/talker.gguf'},
+        {'codec': '/mine/codec.gguf'},
+      ]) {
+        await tester.pumpWidget(desktop(load: load));
+        await tester.pumpAndSettle();
+        expect(action, findsNothing, reason: '$load');
+        expect(find.byKey(const Key('text')), findsOneWidget);
+      }
+    });
+
+    testWidgets('leaves the page to an export that waits to go on', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        desktop(
+          export: PendingBookExport(
+            place: AndroidBookExportPlace(Directory('/unused')),
+            tree: newTree,
+            title: 'The Lantern Cat',
+            format: 'm4b',
+            language: null,
+            readIn: null,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(action, findsNothing);
+      expect(find.byKey(const Key('continue_export')), findsOneWidget);
+    });
+
+    testWidgets('can stop a download without a folder too', (tester) async {
+      final waiting = Completer<Map<String, Object?>>();
+      await tester.pumpWidget(desktop(online: () => waiting.future));
+      await tester.pumpAndSettle();
+      onlyTheCard();
+      await tester.tap(action);
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('stop_preparation')));
+      await tester.pump();
+      waiting.completeError(StateError('stopped'));
+      await tester.pumpAndSettle();
+      onlyTheCard();
+      expect(told(tester), startsWith('The download was stopped.'));
+    });
 
     testWidgets('keeps the card when the folder has no usable files', (
       tester,
@@ -639,6 +742,7 @@ void main() {
       await start(tester, download: () async {}, inbox: inbox);
       onlyTheCard();
       expect(find.byKey(const Key('shared_text_preview')), findsNothing);
+      expect(find.byKey(const Key('setup_text_waits')), findsOneWidget);
       await tester.tap(action);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Use shared text'));

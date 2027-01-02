@@ -1426,9 +1426,13 @@ void main() {
       expect(desktop.loaded.last, talker5);
       await desktop.close();
       desktop.cache.clear();
-      harness = await desktop.start(tester, until: 'Download model');
+      // A model has loaded here before, so this is no first launch (#1560).
+      harness = await desktop.start(
+        tester,
+        until: 'Download missing model files',
+      );
       expect(find.textContaining('v0.0.5'), findsNothing);
-      await press(tester, find.text('Download model'));
+      await press(tester, find.text('Download missing model files'));
       await _ready(harness, talker6, desktop.loaded);
       expect(desktop.fetched, [talker6, codec]);
       await desktop.close();

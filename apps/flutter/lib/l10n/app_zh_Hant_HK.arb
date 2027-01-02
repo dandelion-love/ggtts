@@ -611,6 +611,7 @@
   "readerSharedTooLong": "文字太長。每次最多可以使用 100,000 個字元。",
   "readerSharedNotText": "這個檔案不是 UTF-8 純文字，所以沒有開啟。",
   "readerSharedEmpty": "當中沒有文字。",
+  "readerSharedDismiss": "知道了",
   "readerSharedTextFailed": "無法接收分享的文字。",
   "readerPasteFailed": "無法貼上文字。請重試。",
   "readerBookCleanupFailed": "無法完成清理書籍匯入資料。請重試。",

@@ -1519,6 +1519,7 @@
   "readerSharedTooLong": "That text is too long. The reader takes up to 100,000 characters at a time.",
   "readerSharedNotText": "That file is not plain text in UTF-8, so it was not opened.",
   "readerSharedEmpty": "There is no text in that.",
+  "readerSharedDismiss": "OK",
   "readerSharedTextFailed": "Could not receive shared text.",
   "readerPasteFailed": "Could not paste text. Try again.",
   "readerBookCleanupFailed": "Could not finish cleaning up the book import. Try again.",

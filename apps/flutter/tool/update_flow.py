@@ -245,8 +245,13 @@ class Run:
         d.shot("information-page")
         self.check("the information page shows the version and build", True)
         d.shell("input keyevent BACK")
-        time.sleep(2)
-        d.shell("input keyevent BACK")
+        d.wait(r"^About ggtts$", 15)
+        self.check("Back returns to the end of Settings", True)
+        for _ in range(20):
+            if d.find(r"^App version$") and d.find(r"^Check once a day"):
+                break
+            d.shell("input swipe 540 900 540 1600 500")
+            time.sleep(1)
         d.open_settings()
         d.shot("settings")
         self.check("no update is offered before a check", d.absent("is available", r"^App version$"))

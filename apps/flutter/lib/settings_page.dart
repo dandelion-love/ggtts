@@ -16,6 +16,16 @@ import 'model_catalog.dart';
 import 'model_labels.dart';
 import 'model_update.dart';
 import 'licence_page.dart';
+import 'listening_page.dart';
+
+/// The reader's tools that Settings opens (#1561): the timing trace of the next
+/// reads, and the benchmark, which runs on the reader's page after this one.
+typedef ReaderTools = ({
+  bool diagnostics,
+  ValueChanged<bool> onDiagnostics,
+  bool benchmarkReady,
+  ValueChanged<bool> onBenchmark,
+});
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -35,6 +45,7 @@ class SettingsPage extends StatefulWidget {
     this.standIn,
     this.onChosen,
     this.appUpdates,
+    this.tools,
   });
   final SettingsStore store;
   final List<String> devices;
@@ -77,6 +88,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Updates of the app itself, held by the reader. Null where it has none.
   final AppUpdateController? appUpdates;
+
+  /// Null where the page is not opened from a reader: they are then not shown.
+  final ReaderTools? tools;
 
   /// Test seam: Android's picker returns freshly imported app-owned files.
   final bool? pickedFilesAreOwned;
@@ -232,6 +246,17 @@ class _SettingsPageState extends State<SettingsPage> {
       await _save();
     } else {
       Navigator.of(context).pop();
+    }
+  }
+
+  late bool _diagnostics = widget.tools?.diagnostics ?? false;
+
+  /// Leaves for the benchmark, unless the person stays or a save fails.
+  Future<void> _leaveForBenchmark(ReaderTools tools) async {
+    tools.onBenchmark(true);
+    await _leave();
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      tools.onBenchmark(false);
     }
   }
 
@@ -1449,7 +1474,49 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 24),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            appStrings(context).settingsTools,
+                            key: const Key('tools_section'),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (widget.tools case final tools?) ...[
+                          SwitchListTile(
+                            key: const Key('playback_diagnostics'),
+                            secondary: const Icon(Icons.timeline),
+                            title: Text(appStrings(context).readerDiagnostics),
+                            value: _diagnostics,
+                            onChanged: (on) {
+                              setState(() => _diagnostics = on);
+                              tools.onDiagnostics(on);
+                            },
+                          ),
+                          ListTile(
+                            key: const Key('open_benchmark'),
+                            leading: const Icon(Icons.speed),
+                            title: Text(
+                              appStrings(context).readerBenchmarkTooltip,
+                            ),
+                            enabled:
+                                tools.benchmarkReady && !_saving && !_picking,
+                            onTap: () => unawaited(_leaveForBenchmark(tools)),
+                          ),
+                          ListTile(
+                            key: const Key('open_listening'),
+                            leading: const Icon(Icons.hearing),
+                            title: Text(appStrings(context).readerListening),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const ListeningPage(),
+                              ),
+                            ),
+                          ),
+                        ],
                         ListTile(
+                          key: const Key('open_about'),
                           leading: const Icon(Icons.info_outline),
                           title: Text(appStrings(context).readerAbout),
                           onTap: () => Navigator.of(context).push(

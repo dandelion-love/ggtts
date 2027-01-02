@@ -821,11 +821,9 @@ void main() {
       await tester.ensureVisible(open);
       await tester.tap(open);
       await tester.pumpAndSettle();
-      expect(find.text('Change book'), findsOneWidget);
+      expect(open, findsNothing);
       // Another book, stopped while its copy is being made.
-      await tester.ensureVisible(open);
-      await tester.tap(open);
-      await tester.pump();
+      await changeBook(tester);
       await harness.tap('Stop EPUB import');
       keeping.complete(second.path);
       await tester.pumpAndSettle();
@@ -1224,7 +1222,7 @@ void main() {
         await tester.tap(find.byTooltip('Open EPUB'));
         await tester.pumpAndSettle();
         expect(
-          find.text('Speak and Render use only this chapter.'),
+          find.byTooltip('Speak and Render use only this chapter.'),
           findsOneWidget,
         );
         await harness.tap(action);
@@ -1261,18 +1259,14 @@ void main() {
       );
       expect(request['text'], 'First words');
       final scope = find.byKey(const Key('read_to_end'));
-      expect(tester.widget<SwitchListTile>(scope).onChanged, isNull);
+      expect(tester.widget<FilterChip>(scope).onSelected, isNull);
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
       await harness.waitSpeakReady();
-      await harness.tap('Change book');
+      await changeBook(tester);
       await tester.pumpAndSettle();
       expect(find.text('11 characters in this chapter'), findsOneWidget);
-      expect(tester.widget<SwitchListTile>(scope).value, isFalse);
-      expect(
-        find.text('Speak and Render use only this chapter.'),
-        findsOneWidget,
-      );
+      expect(tester.widget<FilterChip>(scope).selected, isFalse);
     } finally {
       await harness.close();
     }
@@ -1290,6 +1284,7 @@ void main() {
       book: true,
       followGeneration: true,
       enlargedText: true,
+      offlineExportEnabled: true,
     );
     try {
       expect(find.text('Open book'), findsOneWidget);
@@ -1297,7 +1292,7 @@ void main() {
       expect(find.byTooltip('Open EPUB').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('Open EPUB'));
       await tester.pumpAndSettle();
-      expect(find.text('Change book'), findsOneWidget);
+      expect(find.byKey(const Key('page_menu')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.byTooltip('Next chapter'));
       await tester.tap(find.byTooltip('Next chapter'));
@@ -1306,14 +1301,25 @@ void main() {
       expect(tester.takeException(), isNull);
       await harness.speak();
       await harness.waitFor('worker');
+      await tester.ensureVisible(find.byKey(const Key('page_menu')));
+      await tester.tap(find.byKey(const Key('page_menu')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(
         tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Change book'),
+            .widget<PopupMenuItem<VoidCallback>>(
+              find.byKey(const Key('change_book')),
             )
-            .onPressed,
-        isNull,
+            .enabled,
+        isFalse,
       );
+      expect(
+        find.text('Wait until the current work ends.'),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.widgetWithText(FilledButton, 'Speak'), findsNothing);
       expect(find.text('Stop'), findsOneWidget);
       expect(find.text('Pause'), findsOneWidget);
@@ -2612,7 +2618,7 @@ void main() {
         await harness.speak();
         await finish(harness);
         await harness.waitSpeakReady();
-        await harness.tap('Change book');
+        await changeBook(tester);
         await tester.pumpAndSettle();
         await idle(harness);
         expect(player, findsNothing);

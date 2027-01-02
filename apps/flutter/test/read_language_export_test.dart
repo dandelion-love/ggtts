@@ -366,7 +366,7 @@ void main() {
         expect(resident.released, before);
         // The reader is as it was: another language and it exports.
         await harness.waitSpeakReady();
-        await tester.tap(find.byKey(const Key('reader_menu')));
+        await tester.tap(find.byKey(const Key('page_menu')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         expect(

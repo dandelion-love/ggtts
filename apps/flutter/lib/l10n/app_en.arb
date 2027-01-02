@@ -2094,6 +2094,11 @@
   "readerSetupTitle": "Set up your first voice",
   "readerSetupNoFolder": "No folder was chosen. The voice needs a folder on this device for its files.",
   "readerSetupStopped": "The download was stopped. Files that have finished are kept.",
+  "readerBookMenu": "Book options",
+  "readerExportBusy": "Wait until the current work ends.",
+  "readerExportNoModel": "A model must be ready first.",
+  "readerExportUnsupported": "This model cannot export an audiobook.",
+  "settingsTools": "About and diagnostics",
   "readerExportBookFormat": "Export “{book}” as",
   "@readerExportBookFormat": {
     "placeholders": {

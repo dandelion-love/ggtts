@@ -1,6 +1,6 @@
 # Inspect a benchmark read
 
-Prepare the model. **Optimize for this device** in the voice card configures a device profile. **Model details** there shows the profile and the decoder in use. A benchmark profile separately defines the passages and order. Open **More → Benchmark current model** and choose a fixed passage with three or ten measured repetitions, or the [live-read profile](../../apps/flutter/assets/benchmark/live-read-1.json) for varied passages. [Benchmark instructions](../app-benchmark.md) explain warm-up and comparable settings.
+Prepare the model. **Optimize for this device** in the voice card configures a device profile. **Model details** there shows the profile and the decoder in use. A benchmark profile separately defines the passages and order. Open **Settings → Benchmark current model**, at the end of the page, and choose a fixed passage with three or ten measured repetitions, or the [live-read profile](../../apps/flutter/assets/benchmark/live-read-1.json) for varied passages. [Benchmark instructions](../app-benchmark.md) explain warm-up and comparable settings.
 
 Open **Previous reports**. For a live report, check the device, build and text source before selecting a passage ID and attempt. Inspect the timing chart and table to relate a piece to its source span. Missing spans cannot locate a character. This is piece-level timing. It does not establish character alignment or pronunciation.
 

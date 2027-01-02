@@ -54,7 +54,6 @@ import 'model_catalog.dart';
 import 'model_labels.dart';
 import 'model_onboarding_card.dart';
 import 'model_update.dart';
-import 'licence_page.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
 import 'shared_model_inventory.dart';
@@ -96,7 +95,6 @@ import 'reader_ui_preferences.dart';
 import 'l10n/app_localizations.dart';
 import 'saved_reads.dart';
 import 'saved_reads_page.dart';
-import 'listening_page.dart';
 import 'epub_import.dart';
 import 'offline_book_export.dart';
 import 'android_book_export.dart';
@@ -3458,12 +3456,108 @@ class _ReadPageState extends State<ReadPage>
 
   bool get _hasReadableText => _hasBookView || _text.text.trim().isNotEmpty;
 
+  bool get _opensBooks =>
+      Platform.isWindows ||
+      Platform.isAndroid ||
+      widget.androidEpubImport != null;
+
+  /// What is done to a whole book, beside its title (#1561). Without an open
+  /// book only the export is left, which asks for one. Null: nothing to offer.
+  Widget? _pageMenu(AppLocalizations strings) {
+    final book = _importedBook != null;
+    final change = book && _opensBooks;
+    if (!book && !_exportOffered) return null;
+    final why = _busy
+        ? strings.readerExportBusy
+        : _caps == null
+        ? strings.readerExportNoModel
+        : _caps?['cancellable'] != true
+        ? strings.readerExportUnsupported
+        : null;
+    return PopupMenuButton<VoidCallback>(
+      key: const Key('page_menu'),
+      tooltip: book ? strings.readerBookMenu : strings.readerMore,
+      onSelected: (action) => action(),
+      itemBuilder: (context) => [
+        if (_exportOffered)
+          PopupMenuItem(
+            key: const Key('export_book'),
+            enabled: why == null,
+            value: _exportOfflineBook,
+            child: why == null
+                ? Text(strings.readerExportAudiobook)
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(strings.readerExportAudiobook),
+                      Text(
+                        why,
+                        key: const Key('export_why'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+          ),
+        if (change)
+          PopupMenuItem(
+            key: const Key('change_book'),
+            enabled: !_busy,
+            value: _openEpub,
+            child: Text(strings.readerChangeBook),
+          ),
+        if (book)
+          PopupMenuItem(
+            key: const Key('close_book'),
+            enabled: !_locked,
+            value: _clearText,
+            child: Text(strings.readerCloseBook),
+          ),
+      ],
+    );
+  }
+
+  /// Whether the reading goes on to the end of the book, and how many chapters
+  /// have audio, in one short row under the chapter bar.
+  Widget _readingScope(AppLocalizations strings, ImportedBook book) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    final audio = identical(book, _audioBook) ? _chapterAudio.length : 0;
+    return Wrap(
+      spacing: 12,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (book.chapterTitles.length > 1)
+          FilterChip(
+            key: const Key('read_to_end'),
+            label: Text(strings.readerReadToEnd),
+            tooltip: _readToEnd ? null : strings.readerThisChapterHint,
+            selected: _readToEnd,
+            onSelected: _busy
+                ? null
+                : (value) => setState(() => _readToEnd = value),
+          ),
+        if (audio > 0)
+          Text(
+            strings.readerChaptersWithAudio(audio, book.chapterTitles.length),
+            key: const Key('chapters_audio'),
+            style: small,
+          ),
+        if (_readToEnd && book.chapterTitles.length > 1)
+          Text(
+            strings.readerAllChaptersHint(bookKeepBytes ~/ 1000000000),
+            key: const Key('read_to_end_limit'),
+            style: small,
+          ),
+      ],
+    );
+  }
+
   /// The text block's height. Collapsed, it takes at least 60% of the screen
   /// (#1388), less what keeps 48 dp of the page in view above the play row so
   /// the page can still be scrolled. Expanded, it keeps its earlier share.
   double _textBlockHeight(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    if (!_playerCollapsed) return (size.height * .46).clamp(240.0, 540.0);
+    if (!_playerCollapsed) return (size.height * .52).clamp(240.0, 600.0);
     // The page's own height: what the app bar, the play row, system bars and
     // the keyboard leave. Keep 48 dp of page in view beside the text block's
     // padding, and never less than a few lines of text.
@@ -10276,6 +10370,7 @@ class _ReadPageState extends State<ReadPage>
     _epubGeneration++;
     // The release the person chose there, and whether to update to it at once.
     ({String id, bool update})? chosen;
+    var benchmark = false;
     final before = _namedRelease;
     try {
       final store = await widget.openSettingsStore();
@@ -10299,6 +10394,13 @@ class _ReadPageState extends State<ReadPage>
               appUpdates: _appUpdates,
               onChosen: (id, {required update}) =>
                   chosen = (id: id, update: update),
+              tools: (
+                diagnostics: _playbackDiagnostics,
+                onDiagnostics: (on) =>
+                    setState(() => _playbackDiagnostics = on),
+                benchmarkReady: _caps != null && !_benchmarking,
+                onBenchmark: (wanted) => benchmark = wanted,
+              ),
             ),
           ),
         ),
@@ -10344,6 +10446,10 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) setState(() => _error = error.toString());
     } finally {
       _settingsOpening = false;
+      // It runs on this page, with the settings just left.
+      if (benchmark && mounted && _caps != null) {
+        unawaited(_launchBenchmark());
+      }
     }
   }
 
@@ -10574,53 +10680,9 @@ class _ReadPageState extends State<ReadPage>
           icon: const Icon(Icons.library_music),
         ),
         IconButton(
-          tooltip: strings.readerAbout,
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => LicencePage(models: _catalog)),
-          ),
-          icon: const Icon(Icons.info_outline),
-        ),
-        IconButton(
           tooltip: strings.readerSettings,
           onPressed: _busy || _savingStreamChoice ? null : _openSettings,
           icon: _settingsIcon(Icons.settings),
-        ),
-        PopupMenuButton<VoidCallback>(
-          key: const Key('reader_menu'),
-          tooltip: strings.readerMore,
-          onSelected: (open) => open(),
-          itemBuilder: (_) => [
-            if (_exportOffered && _importedBook == null)
-              PopupMenuItem(
-                key: const Key('export_book'),
-                enabled: !_busy && _caps?['cancellable'] == true,
-                value: _exportOfflineBook,
-                child: Text(strings.readerExportAudiobook),
-              ),
-            CheckedPopupMenuItem(
-              key: const Key('playback_diagnostics'),
-              enabled: !_busy,
-              checked: _playbackDiagnostics,
-              value: () => setState(
-                () => _playbackDiagnostics = !_playbackDiagnostics,
-              ),
-              child: Text(strings.readerDiagnostics),
-            ),
-            PopupMenuItem(
-              enabled: !_busy && !_benchmarking,
-              value: () => unawaited(_launchBenchmark()),
-              child: Text(strings.readerBenchmarkTooltip),
-            ),
-            PopupMenuItem(
-              enabled: !_busy,
-              value: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const ListeningPage(),
-                ),
-              ),
-              child: Text(strings.readerListening),
-            ),
-          ],
         ),
       ],
     );
@@ -11650,14 +11712,19 @@ class _ReadPageState extends State<ReadPage>
                             const SizedBox(height: 16),
                             DecoratedBox(
                               key: const Key('book_block'),
-                              decoration: BoxDecoration(
-                                border: Border.all(
-                                  color: colors.outlineVariant,
-                                ),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
+                              // A book's text has the page to itself.
+                              decoration: _importedBook != null
+                                  ? const BoxDecoration()
+                                  : BoxDecoration(
+                                      border: Border.all(
+                                        color: colors.outlineVariant,
+                                      ),
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
                               child: Padding(
-                                padding: const EdgeInsets.all(12),
+                                padding: _importedBook != null
+                                    ? EdgeInsets.zero
+                                    : const EdgeInsets.all(12),
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
@@ -11684,13 +11751,14 @@ class _ReadPageState extends State<ReadPage>
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                         );
-                                        if (!Platform.isWindows &&
-                                            !Platform.isAndroid &&
-                                            widget.androidEpubImport == null) {
+                                        final menu = _pageMenu(strings);
+                                        if (_importedBook != null ||
+                                            !_opensBooks) {
                                           return Row(
                                             children: [
                                               Expanded(child: title),
                                               focus,
+                                              ?menu,
                                             ],
                                           );
                                         }
@@ -11701,11 +11769,7 @@ class _ReadPageState extends State<ReadPage>
                                             icon: const Icon(
                                               Icons.book_outlined,
                                             ),
-                                            label: Text(
-                                              _importedBook == null
-                                                  ? strings.readerOpenBook
-                                                  : strings.readerChangeBook,
-                                            ),
+                                            label: Text(strings.readerOpenBook),
                                           ),
                                         );
                                         if (constraints.maxWidth /
@@ -11720,7 +11784,11 @@ class _ReadPageState extends State<ReadPage>
                                               Wrap(
                                                 crossAxisAlignment:
                                                     WrapCrossAlignment.center,
-                                                children: [openBook, focus],
+                                                children: [
+                                                  openBook,
+                                                  focus,
+                                                  ?menu,
+                                                ],
                                               ),
                                             ],
                                           );
@@ -11730,26 +11798,11 @@ class _ReadPageState extends State<ReadPage>
                                             Expanded(child: title),
                                             openBook,
                                             focus,
+                                            ?menu,
                                           ],
                                         );
                                       },
                                     ),
-                                    // Without an open book it is in the menu.
-                                    if (_exportOffered && _importedBook != null)
-                                      OutlinedButton.icon(
-                                        key: const Key('export_book'),
-                                        onPressed:
-                                            !_busy &&
-                                                _caps?['cancellable'] == true
-                                            ? _exportOfflineBook
-                                            : null,
-                                        icon: const Icon(
-                                          Icons.download_outlined,
-                                        ),
-                                        label: Text(
-                                          strings.readerExportAudiobook,
-                                        ),
-                                      ),
                                     if (_pendingExport != null &&
                                         _offlineExport == null &&
                                         (_exportsAsAndroid ||
@@ -11782,48 +11835,7 @@ class _ReadPageState extends State<ReadPage>
                                                 .chapterTitles
                                                 .length) ...[
                                       _chapterBar(_importedBook!),
-                                      if (identical(
-                                            _importedBook,
-                                            _audioBook,
-                                          ) &&
-                                          _chapterAudio.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 4,
-                                          ),
-                                          child: Text(
-                                            strings.readerChaptersWithAudio(
-                                              _chapterAudio.length,
-                                              _importedBook!
-                                                  .chapterTitles
-                                                  .length,
-                                            ),
-                                            key: const Key('chapters_audio'),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall,
-                                          ),
-                                        ),
-                                      if (_importedBook!.chapterTitles.length >
-                                          1)
-                                        SwitchListTile(
-                                          key: const Key('read_to_end'),
-                                          contentPadding: EdgeInsets.zero,
-                                          title: Text(strings.readerReadToEnd),
-                                          subtitle: Text(
-                                            _readToEnd
-                                                ? strings.readerAllChaptersHint(
-                                                    bookKeepBytes ~/ 1000000000,
-                                                  )
-                                                : strings.readerThisChapterHint,
-                                          ),
-                                          value: _readToEnd,
-                                          onChanged: _busy
-                                              ? null
-                                              : (value) => setState(
-                                                  () => _readToEnd = value,
-                                                ),
-                                        ),
+                                      _readingScope(strings, _importedBook!),
                                       Wrap(
                                         key: const Key(
                                           'chapter_follow_controls',
@@ -11901,18 +11913,9 @@ class _ReadPageState extends State<ReadPage>
                                         ],
                                       ),
                                       const SizedBox(height: 8),
-                                      Container(
+                                      SizedBox(
                                         key: const Key('text_block'),
                                         height: _textBlockHeight(context),
-                                        padding: const EdgeInsets.all(16),
-                                        decoration: BoxDecoration(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .surfaceContainerLow,
-                                          borderRadius: BorderRadius.circular(
-                                            16,
-                                          ),
-                                        ),
                                         child: _chapterView(_importedBook!),
                                       ),
                                     ] else
@@ -11980,17 +11983,7 @@ class _ReadPageState extends State<ReadPage>
                                               .bodySmall,
                                         );
                                         final actions = [
-                                          if (_importedBook != null)
-                                            TextButton(
-                                              key: const Key('close_book'),
-                                              onPressed: _locked
-                                                  ? null
-                                                  : _clearText,
-                                              child: Text(
-                                                strings.readerCloseBook,
-                                              ),
-                                            )
-                                          else ...[
+                                          if (_importedBook == null) ...[
                                             TextButton(
                                               onPressed: _locked
                                                   ? null

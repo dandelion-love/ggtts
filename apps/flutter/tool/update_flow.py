@@ -233,11 +233,19 @@ class Run:
             request.add_header("Authorization", f"Bearer {token}")
         latest = json.load(urllib.request.urlopen(request, timeout=60))["tag_name"][1:]
         d.fresh(self.apks / "real.apk")
-        d.wait(r"^About ggtts$", 120)
+        # It is the last line of Settings.
+        d.open_settings()
+        for _ in range(20):
+            if d.find(r"^About ggtts$"):
+                break
+            d.shell("input swipe 540 1500 540 700 500")
+            time.sleep(1)
         d.press(r"^About ggtts$", r"^ggtts 1\.1\.4$")
         d.wait(r"^Build 100100499$")
         d.shot("information-page")
         self.check("the information page shows the version and build", True)
+        d.shell("input keyevent BACK")
+        time.sleep(2)
         d.shell("input keyevent BACK")
         d.open_settings()
         d.shot("settings")

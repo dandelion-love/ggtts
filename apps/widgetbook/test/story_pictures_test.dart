@@ -41,6 +41,12 @@ Future<void> _loadFonts() async {
   await (FontLoader(
     'HK',
   )..addFont(File(_hkFont).readAsBytes().then(ByteData.sublistView))).load();
+  await (FontLoader('packages/ggtts_app/ChironGoRoundTC')..addFont(
+        File('../flutter/assets/fonts/ChironGoRoundTC-700B-subset.ttf')
+            .readAsBytes()
+            .then(ByteData.sublistView),
+      ))
+      .load();
   await (FontLoader(
     'MaterialIcons',
   )..addFont(read('materialicons-regular.otf'))).load();

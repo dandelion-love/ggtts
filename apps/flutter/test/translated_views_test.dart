@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_title.dart';
+import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/chapter_picker.dart';
 import 'package:ggtts_app/read_timing.dart';
@@ -207,21 +208,13 @@ void main() {
     expect(find.text('片段時間及輸出'), findsOneWidget);
   });
 
-  testWidgets(
-    'HK app bar shows 豬豬TTS with pig snout while English stays ggtts',
-    (tester) async {
-      await tester.pumpWidget(host(const AppTitle()));
+  testWidgets('both languages show 豬豬TTS with the pig snout', (tester) async {
+    for (final locale in DisplayLanguage.values.map((l) => l.locale)) {
+      await tester.pumpWidget(host(const AppTitle(), locale: locale));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('app_title_hk')), findsOneWidget);
+      expect(find.byKey(const Key('app_title')), findsOneWidget);
       expect(find.byKey(const Key('pig_snout_mark')), findsOneWidget);
       expect(find.text('ggtts'), findsNothing);
-
-      await tester.pumpWidget(
-        host(const AppTitle(), locale: const Locale('en')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('ggtts'), findsOneWidget);
-      expect(find.byKey(const Key('pig_snout_mark')), findsNothing);
-    },
-  );
+    }
+  });
 }

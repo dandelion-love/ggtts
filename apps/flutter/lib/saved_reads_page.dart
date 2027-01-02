@@ -429,6 +429,9 @@ class SavedReadsList extends StatelessWidget {
     );
   }
 
+  /// With the 48 dp button and the gap after it, text starts at 72.
+  static const _tilePadding = EdgeInsetsDirectional.fromSTEB(8, 0, 4, 0);
+
   Widget _card(
     BuildContext context, {
     required String id,
@@ -467,7 +470,9 @@ class SavedReadsList extends StatelessWidget {
                     : strings.viewReadLength(playerClock(strings, length!)),
                 key: ValueKey('length-$id'),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: damaged ? theme.colorScheme.error : null,
+                  color: damaged
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -486,6 +491,7 @@ class SavedReadsList extends StatelessWidget {
       broken: read.invalid,
       tile: ListTile(
         key: ValueKey('pending-${read.token}'),
+        contentPadding: _tilePadding,
         title: Text(
           read.invalid ? strings.viewInvalidPending : read.text,
           maxLines: 2,
@@ -522,6 +528,9 @@ class SavedReadsList extends StatelessWidget {
       player: active ? player(read) : null,
       tile: ListTile(
         key: ValueKey('saved-${read.id}'),
+        contentPadding: active
+            ? const EdgeInsetsDirectional.fromSTEB(16, 0, 4, 0)
+            : _tilePadding,
         title: Text(
           read.invalid ? strings.viewInvalidRead : read.text,
           maxLines: 2,

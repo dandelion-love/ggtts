@@ -11,7 +11,9 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**What the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
+## v1.1.10 (2027-01-02)
+
+**More the reader can do on Android** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Read aloud from other apps.** Select text in any app and choose **Read aloud**, or open or share a `.txt` file. The text waits in the reader until you use it ([#1542](https://github.com/dandelion-love/ggtts/issues/1542)).
 - **Share a saved read, or save it to Music.** In **Saved reads**, **Read options** (⋮) sends the audio file to another app or puts a copy in the phone's `Music/ggtts` folder. Saving to Music needs Android 10 or later ([#1543](https://github.com/dandelion-love/ggtts/issues/1543)).
@@ -48,6 +50,10 @@ that a merge places under a released heading is caught.
 - **Models in Settings:** each card has the model's name and the same short facts in the same order: languages, download size, voices, and a note such as **Recommended** or **Pre-release**. The list of languages is under **Version and size**.
 
 **A small Android sample replaces the native demo.** [`android/sample`](https://github.com/dandelion-love/ggtts/tree/main/android/sample) shows how to add ggtts to an Android app: load a model, type a line, speak it and stop it, in three Kotlin files ([#446](https://github.com/dandelion-love/ggtts/issues/446)). It is built from the AAR file, as your app would be. Releases now carry `android-sample-debug.apk` instead of `android-demo-debug.apk`. To read or listen on Android, use the reader, `flutter-android.apk`. Two things only the demo did are not in the reader yet: queue single passages to render for later ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)), and take feedback on a read made on the phone ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)). The old demo does not update to the sample: if you have it, save the recordings you want before you uninstall it. Its source is in the [v1.1.9 tag](https://github.com/dandelion-love/ggtts/tree/v1.1.9/android/demo). The sample has not been tried on a phone yet.
+
+**Known limitations.** The 1.7B voice can still omit the last words of a long passage ([#1432](https://github.com/dandelion-love/ggtts/issues/1432)). When you leave the reader on Android, speech may be made more slowly; how much has not been measured. In some tests of earlier versions on Android emulators, the in-app update stopped and said that ggtts was in use although it was not. Two possible causes are fixed, but the real one is not proven. If you see that message, stop any playback and try **Install** ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)). If you picked your own model files on Android instead of a published model, pick them again in **Settings** after you reinstall ggtts ([#1488](https://github.com/dandelion-love/ggtts/issues/1488)).
+
+**Device checks.** This version was released without a phone test or a GPU test. The Android reader was checked on emulators. Nobody has listened to the changed splitting of English and other languages; a speech recognizer heard the words. The [device check exceptions](https://github.com/dandelion-love/ggtts/releases/download/v1.1.10/benchmark-waiver.md) list what was and was not tested.
 
 ## v1.1.9 (2027-01-01)
 

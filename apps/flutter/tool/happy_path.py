@@ -3,8 +3,8 @@
 
     python3 apps/flutter/tool/happy_path.py --apk real.apk --out DIR [--serial emulator-5554]
 
-It downloads the default model into a folder it picks through Android's own picker, speaks, renders, saves, opens an
-EPUB, starts an export and opens every page of the app, then repeats the main screens in Hong Kong Chinese and with
+It downloads the default model into a folder it picks through Android's own picker, speaks, renders, saves, listens to
+the storybooks of storybooks.json chapter by chapter, opens another EPUB, starts an export and opens every page of the app, then repeats the main screens in Hong Kong Chinese and with
 larger text. For each screen it writes a screenshot and what a screen reader would hear, and lists controls without a
 label and touch targets under 48 dp. A step whose control is missing is reported and the walk goes on.
 
@@ -29,7 +29,9 @@ from update_flow import PACKAGE, Device, Failed
 MODELS = "ggtts-models"
 SHORT = "ggtts-uiflows-short.epub"
 PICKER = r"documentsui"
+STORYBOOKS = json.loads(Path(__file__).with_name("storybooks.json").read_text(encoding="utf-8"))["books"]
 ANY = r"."
+PLAY = r"^Play completed read$"
 # The screens that the guides in docs/journeys show.
 DOCS = {
     "en-first-launch-settled", "en-model-choices", "en-model-versions", "en-folder-permission-lost", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
@@ -227,6 +229,21 @@ class Walk:
         self.tap(r"^Saved reads$")
         time.sleep(2)
         self.scrolled("saved-reads")
+        self.give_away()
+
+    def give_away(self) -> None:
+        """The newest saved read, in Music and in Android's share sheet."""
+        if not self.tap(r"^Read options$", 20):
+            return
+        self.screen("saved-read-menu")
+        if self.tap(r"^Save to Music$", 10) and self.until(r"Saved in Music/ggtts as .+\.flac", 60):
+            kept = self.d.shell("ls -s /sdcard/Music/ggtts", check=False)
+            self.expect("the read is in Music", lambda: bool(re.search(r"^\s*[1-9]\d* .+\.flac$", kept, re.M)), 5)
+        sheet = r"intentresolver|^android$"
+        if self.tap(r"^Read options$", 20) and self.tap(r"^Share$", 10):
+            self.expect("Android's share sheet has the audio", lambda: self.d.find(r"\.flac", sheet) is not None)
+            self.screen("share-sheet")
+            self.back()
 
     def render(self) -> None:
         if not self.tap(r"^Render$", 30):
@@ -239,6 +256,7 @@ class Walk:
         self.tap(r"^Shrink the player to one row$", 10)
         self.screen("player-collapsed")
         self.tap(r"^Show all reading controls$", 10)
+        self.screen("player-unfolded")
         self.tap(r"^Discard read$", 20)
         self.screen("read-discarded")
 
@@ -266,7 +284,7 @@ class Walk:
 
     def book(self) -> None:
         self.swipe(up=False, times=3)
-        if not self.tap(r"^(Open EPUB|Open book)$", 20):
+        if not self.tap(r"^(Open EPUB|Open book|Change book)$", 20):
             return
         self.until(r".", 20, PICKER)
         self.screen("android-book-picker")
@@ -276,6 +294,156 @@ class Walk:
         self.swipe(up=False, times=5)
         if self.tap(r"/ \d+ · 第一章$", 10):
             self.screen("chapters")
+            self.tap(r"第二章$", 10)
+        if self.tap(r"^Focus on the text$", 10):
+            self.screen("book-focus")
+            self.tap(r"^Leave focus mode$", 10)
+
+    # Listening to a book (#1523)
+
+    def gone(self, pattern: str, beside: str) -> None:
+        if not self.d.absent(pattern, beside):
+            self.missing.append(f"{self.prefix}: {pattern} is shown")
+            print(f"MISSING {self.prefix}: {pattern} is shown", flush=True)
+            self.screen("unexpected-" + re.sub(r"\W+", "-", pattern).strip("-")[:40])
+
+    def open_storybook(self, book: dict) -> bool:
+        self.swipe(up=False, times=5)
+        if not self.tap(r"^(Open book|Change book|Open EPUB)$", 20):
+            return False
+        self.until(r".", 20, PICKER)
+        self.pick_book(book["file"])
+        return self.until(re.escape(f"1 / {len(book['chapters'])} · {book['chapters'][0][0]}"), 30)
+
+    def speak_in(self, language: str) -> None:
+        if not self.d.find(rf"^Reading language: {language}$") and self.tap(r"^Reading language: ", 10):
+            self.tap(rf"^{language}$", 10)
+
+    def storybook(self) -> None:
+        """A book with a contents page, listened to as a person would: skip what comes before the story, go on to the
+        next chapter, look around in full screen, and come back to the book later."""
+        book = STORYBOOKS[0]
+        story, home = (re.escape(name) for name, _ in book["chapters"][2:])
+        if not self.open_storybook(book):
+            return
+        self.speak_in("English")
+        self.screen("storybook-open")
+        # The contents are being read. Two taps later the story is, and nothing else was pressed.
+        self.tap(r"^Speak$", 30)
+        self.until(r"^Stop$", 60)
+        self.screen("storybook-contents-read")
+        self.tap(r"^Next chapter$", 10)
+        self.tap(r"^Next chapter$", 10)
+        self.until(rf"^3 / 4 · {story}$", 20)
+        self.until(r"^Stop$", 300)
+        self.screen("storybook-story-read")
+        self.until(r"^Save read$", 1500)
+        self.until(r"^1 of 4 chapters have audio$", 20)
+        self.screen("storybook-story-heard")
+        # The next chapter, while the recording of this one plays.
+        following, play = self.d.find(r"^Next chapter$"), self.d.find(PLAY)
+        if following and play:
+            self.d.tap(play)
+            # The recording is about 12 s long. Its moving position keeps uiautomator from reading the screen, so
+            # the place of Next chapter was found before, and what follows shows whether the tap came in time.
+            time.sleep(3)
+            self.d.tap(following)
+        else:
+            self.missing.append(f"{self.prefix}: storybook: no Play or Next chapter after the story")
+        self.until(rf"^4 / 4 · {home}$", 20)
+        self.until(r"^Stop$", 120)
+        self.screen("storybook-home-read")
+        self.until(r"^Save read$", 1500)
+        self.until(r"^2 of 4 chapters have audio$", 20)
+        # Full screen: the player in place of Speak, the chapter list, and a chapter without audio.
+        self.tap(r"^Focus on the text$", 10)
+        self.until(PLAY, 20)
+        self.gone(r"^Speak$", rf"^4 / 4 · {home}$")
+        self.screen("storybook-full-screen")
+        self.tap(r"^Previous chapter$", 10)
+        self.until(rf"^3 / 4 · {story}$", 20)
+        self.until(PLAY, 20)
+        self.tap(rf"^3 / 4 · {story}$", 10)
+        self.until(rf"{story}\s+Has audio", 20)
+        self.screen("storybook-chapters")
+        self.tap(r"^2\s+Words to know$", 10)
+        self.until(r"^Speak$", 20)
+        self.gone(PLAY, r"^2 / 4 · Words to know$")
+        self.screen("storybook-full-screen-no-audio")
+        self.tap(r"^Leave focus mode$", 10)
+        # Another day: the book is opened again.
+        self.d.shell(f"am force-stop {PACKAGE}")
+        self.d.start()
+        self.until(r"Model ready|^Speak$", 600)
+        if self.open_storybook(book):
+            self.until(r"^2 of 4 chapters have audio$", 60)
+            self.screen("storybook-opened-again")
+        self.recordings(book)
+
+    def storybook_hk(self) -> None:
+        """The Cantonese book: a chapter is rendered while another one is looked at."""
+        book = STORYBOOKS[1]
+        if not self.open_storybook(book):
+            return
+        self.speak_in("Cantonese")
+        self.tap(r"^Next chapter$", 10)
+        self.tap(r"^Next chapter$", 10)
+        self.until(r"^3 / 4 · 海邊$", 20)
+        self.tap(r"^Render$", 30)
+        self.until(r"^Stop$", 60)
+        self.tap(r"^Next chapter$", 10)
+        self.until(r"^4 / 4 · 返屋企$", 20)
+        self.until(r"^Stop$", 20)
+        self.screen("storybook-hk-render-goes-on")
+        self.until(r"^1 of 4 chapters have audio$", 1500)
+        self.gone(PLAY, r"^4 / 4 · 返屋企$")
+        self.tap(r"^Previous chapter$", 10)
+        self.until(PLAY, 20)
+        self.screen("storybook-hk-chapter-heard")
+        self.read_to_the_end()
+        self.recordings(book)
+
+    def read_to_the_end(self) -> None:
+        """From the second chapter on with the phone put away: it is read, the third one's recording plays, and the last
+        one is read. Android would let no second service start off screen, so the first one has to last."""
+        self.tap(r"^Previous chapter$", 10)
+        self.until(r"^2 / 4 · 生字$", 20)
+        for _ in range(6):
+            if self.d.find(r"^Read to end of book"):
+                break
+            self.swipe(up=True)
+        if not self.tap(r"^Read to end of book", 10):
+            return
+        self.screen("storybook-hk-read-to-end")
+        if not self.tap(r"^Speak$", 30) or not self.expect("the book's service starts", self.playback_service, 300):
+            return
+        self.d.shell("input keyevent HOME")
+        self.expect("the service ends with the book", lambda: not self.playback_service(), 2400)
+        self.d.start()
+        self.until(r"^4 / 4 · 返屋企$", 60)
+        self.until(r"^3 of 4 chapters have audio$", 60)
+        self.screen("storybook-hk-read-to-the-end")
+
+    def recordings(self, book: dict) -> None:
+        """Copies what was recorded of `book` out of the app, for storybook_audio.py."""
+        out = self.d.out / "recordings"
+        out.mkdir(exist_ok=True)
+        self.d.adb("root")
+        time.sleep(5)
+        self.d.adb("wait-for-device")
+        found = 0
+        for path in self.d.shell(f"find /data/data/{PACKAGE}/ -name pending.json", check=False).splitlines():
+            read = json.loads(self.d.shell(f"cat '{path}'"))
+            chapter = next((i for i, (_, text) in enumerate(book["chapters"]) if text[0] in read["text"]), None)
+            if chapter is None:
+                continue
+            name = f"{book['language']}-{chapter + 1}"
+            self.d.adb("pull", path.rsplit("/", 1)[0] + "/audio.flac", str(out / f"{name}.flac"))
+            (out / f"{name}.json").write_text(json.dumps({"text": read["text"], "language": book["language"]}, ensure_ascii=False), encoding="utf-8")
+            found += 1
+        print(f"RECORDINGS {found} of {book['title']}", flush=True)
+        if not found:
+            self.missing.append(f"{self.prefix}: no recording of {book['title']}")
 
     def export(self) -> None:
         """The open book, without choosing its file again."""
@@ -343,10 +511,10 @@ class Walk:
         if self.tap(r"^Version and size", 10):
             self.screen("model-versions")
         for _ in range(8):
-            if self.d.find(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B"):
+            if self.d.find(r"^Qwen3-TTS 0\.6B"):
                 break
             self.swipe(up=True)
-        if self.tap(r"Hong Kong Cantonese · Qwen3-TTS 0\.6B", 10):
+        if self.tap(r"^Qwen3-TTS 0\.6B", 10):
             self.back()
             self.screen("unsaved-settings")
             self.tap(r"^Discard changes$", 10)
@@ -358,6 +526,128 @@ class Walk:
         self.screen("shared-text")
         self.tap(r"^Use shared text$", 10)
         self.screen("shared-text-used")
+
+        # "Read aloud" in another app's text selection menu.
+        offered = self.d.shell("cmd package query-activities --brief -a android.intent.action.PROCESS_TEXT -t text/plain")
+        self.expect("other apps are offered Read aloud", lambda: PACKAGE in offered, 1)
+        self.d.shell(f"am start -W -a android.intent.action.PROCESS_TEXT -t text/plain "
+                     f"--es android.intent.extra.PROCESS_TEXT 'Picked in another app.' -n {PACKAGE}/.MainActivity")
+        self.until(r"Picked in another app\.", 20)
+        self.screen("read-aloud-picked")
+        self.tap(r"^Use shared text$", 10)
+        # A .txt file, by the content URI that a file manager hands over.
+        self.text_file("walk.txt", "Opened from a text file.".encode())
+        self.until(r"Opened from a text file\.", 20)
+        self.screen("text-file-offered")
+        self.tap(r"^Use shared text$", 10)
+        # The same kind of file, shared instead of opened.
+        self.text_file("walk-shared.txt", "Shared as a text file.".encode(), share=True)
+        self.until(r"Shared as a text file\.", 20)
+        self.tap(r"^Use shared text$", 10)
+        self.text_file("walk-big5.txt", "今日天氣".encode("big5"))
+        self.until(r"not plain text in UTF-8", 20)
+        self.screen("text-file-refused")
+
+    def text_file(self, name: str, content: bytes, share: bool = False) -> None:
+        """Puts a file in Download, and opens it with the reader or shares it to the reader."""
+        path = f"/sdcard/Download/{name}"
+        self.d.shell(f"echo {base64.b64encode(content).decode()} | base64 -d > {path}")
+        self.d.shell(f"content call --uri content://media --method scan_file --arg {path}", check=False)
+        uri = ""
+        for _ in range(15):
+            rows = self.d.shell(f"content query --uri content://media/external/file --projection _id "
+                                f"--where \"_display_name='{name}'\"", check=False)
+            if found := re.search(r"_id=(\d+)", rows):
+                uri = f"content://media/external/file/{found[1]}"
+                break
+            time.sleep(1)
+        if not uri:
+            raise Failed(f"Android did not list {path}: {rows[:200]}")
+        # With share the address is also the intent's data, which is what am can give the reader access to.
+        how = f"SEND --eu android.intent.extra.STREAM {uri}" if share else "VIEW"
+        self.d.shell(f"am start -W -a android.intent.action.{how} -t text/plain -d {uri} "
+                     f"--grant-read-uri-permission -n {PACKAGE}/.MainActivity")
+
+    def share(self, text: str) -> None:
+        self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
+                     f"'{text}' -n {PACKAGE}/.MainActivity")
+        time.sleep(3)
+        self.tap(r"^Use shared text$", 10)
+
+    def playback_service(self) -> bool:
+        services = self.d.shell(f"dumpsys activity services {PACKAGE}")
+        if "ACTIVITY MANAGER SERVICES" not in services:
+            raise Failed(f"the services could not be read: {services[:200]}")
+        return "ReadPlaybackService" in services
+
+    def playback_state(self) -> str:
+        """The read's state as Android's media controls have it, "NONE" without a session."""
+        sessions = self.d.shell("dumpsys media_session", check=False)
+        found = re.search(r"ggtts-read .*?state=PlaybackState \{state=(\w+)", sessions, re.S)
+        return found[1] if found else "NONE"
+
+    def expect(self, what: str, true, seconds: float = 30) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if true():
+                print(f"CHECK {what}", flush=True)
+                return True
+            time.sleep(2)
+        self.missing.append(f"{self.prefix}: {what} (media state {self.playback_state()})")
+        print(f"MISSING {self.missing[-1]}", flush=True)
+        self.screen("not-" + re.sub(r"\W+", "-", what)[:40])
+        return False
+
+    def background_read(self) -> None:
+        """A read plays on after the reader is left, under the notification's buttons, until its end or Stop."""
+        ui = r"^com\.android\.systemui$"
+        playing = lambda: self.playback_state() in ("PLAYING", "3")
+        self.share("今日天氣好好，我哋一齊去公園行下。行完之後去食飯。食完飯再去睇戲，套戲好長，要成三個鐘頭。"
+                   "睇完戲天都黑晒，我哋慢慢行返屋企，一路行一路傾偈。")
+        if not self.tap(r"^Speak$", 60) or not self.expect("the read starts to sound", playing, 900):
+            return
+        self.d.shell("input keyevent HOME")
+        time.sleep(3)
+        self.d.shell("cmd statusbar expand-notifications")
+        time.sleep(3)
+        self.screen("read-notification")
+        if self.tap(r"^Pause$", 20, ui):
+            self.expect("the notification pauses the read", lambda: self.playback_state() in ("PAUSED", "2"))
+            self.screen("read-notification-paused")
+        if self.tap(r"^(Play|Resume)$", 20, ui):
+            self.expect("the notification resumes the read", lambda: self.playback_state() in ("PLAYING", "3"))
+        self.d.shell("cmd statusbar collapse")
+        # A headset's button reaches the read through the media session.
+        self.d.shell("cmd media_session dispatch pause")
+        self.expect("a headset pauses the read", lambda: self.playback_state() in ("PAUSED", "2"))
+        self.d.shell("cmd media_session dispatch play")
+        self.expect("a headset resumes the read", lambda: self.playback_state() in ("PLAYING", "3"))
+        self.d.shell("input keyevent SLEEP")
+        time.sleep(5)
+        self.expect("the read goes on with the screen off", self.playback_service, 5)
+        self.expect("the service ends with the read", lambda: not self.playback_service(), 900)
+        self.d.shell("input keyevent WAKEUP; wm dismiss-keyguard")
+        time.sleep(2)
+        self.d.start()
+        self.until(r"Save read", 60)
+        self.screen("read-finished-in-background")
+        self.tap(r"^Discard read$", 20)
+
+        # Another read, ended from the notification.
+        if not self.tap(r"^Speak$", 60) or not self.expect("a second read starts to sound", playing, 900):
+            return
+        self.d.shell("input keyevent HOME")
+        time.sleep(2)
+        self.d.shell("cmd statusbar expand-notifications")
+        time.sleep(3)
+        if self.tap(r"^Stop$", 20, ui):
+            self.expect("Stop in the notification ends the read", lambda: not self.playback_service(), 180)
+        self.d.shell("cmd statusbar collapse")
+        self.d.start()
+        # A read that came to its end by itself offers Save read instead.
+        self.until(r"^Read stopped\.$", 60)
+        self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
+        self.screen("read-stopped-in-background")
 
     def reinstalled(self) -> None:
         """The app is removed and installed again, and Android's backup brings its files back: all but what it leaves
@@ -431,12 +721,14 @@ def main() -> int:
     device_flows.make_epub(book)
     device_flows.make_epub(short, "短篇", [("第一章", ["今日天氣好好。"])])
     device.shell(f"mkdir -p /sdcard/Documents/{MODELS} /sdcard/Download")
-    for file in (book, short):
+    for made in STORYBOOKS:
+        device_flows.make_epub(args.out / made["file"], made["title"], made["chapters"], made["language"])
+    for file in (book, short, *(args.out / made["file"] for made in STORYBOOKS)):
         device.adb("push", str(file), "/sdcard/Download/")
         device.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/" + file.name, check=False)
     walk = Walk(device, args.print_images, args.apk)
     device.fresh(args.apk)
-    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "book",
+    for name in ("first_launch", "get_model", "speak", "saved_reads", "render", "reading_language", "reader_controls", "shared_text", "background_read", "storybook", "storybook_hk", "book",
                  "export", "export_to_the_end", "other_pages", "unsaved_settings", "reinstalled", "hong_kong", "large_text"):
         walk.step(name, getattr(walk, name))
     # A control cut off by scrolling looks small, so each is judged by the largest it was seen.

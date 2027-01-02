@@ -725,7 +725,7 @@ void main() {
       await tester.tap(find.byTooltip(_english.readerLeaveFocus).first);
       await tester.pumpAndSettle();
 
-      await press(tester, find.byKey(const Key('player_collapse')));
+      await foldControls(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('player_play')).hitTestable());
       await settle(harness);
@@ -1010,6 +1010,31 @@ void main() {
             moreOrLessEquals(speak.center.dy, epsilon: 1),
           );
           expect(tester.getSize(code).width, greaterThanOrEqualTo(48));
+          // Speak and Render share the rest of the bar, all one height, and
+          // with nothing read the page has no arrow to fold or unfold (#1514).
+          Rect button(IconData icon) => tester.getRect(
+            find
+                .ancestor(
+                  of: find.byIcon(icon),
+                  matching: find.byWidgetPredicate(
+                    (w) => w is ButtonStyleButton,
+                  ),
+                )
+                .first,
+          );
+          final buttons = [
+            button(Icons.volume_up_outlined),
+            button(Icons.multitrack_audio),
+          ];
+          expect(buttons.first.width, closeTo(buttons.last.width, 1));
+          expect(buttons.first.left, lessThanOrEqualTo(16));
+          expect(tester.getRect(code).right, greaterThanOrEqualTo(343));
+          for (final rect in [...buttons, tester.getRect(code)]) {
+            expect(rect.height, 48);
+          }
+          for (final arrow in [Icons.expand_more, Icons.expand_less]) {
+            expect(find.byIcon(arrow), findsNothing);
+          }
           await tester.tap(code);
           await tester.pumpAndSettle();
           expect(
@@ -1150,7 +1175,7 @@ void main() {
                   ),
                 );
               case 'folded play area':
-                await press(tester, find.byKey(const Key('player_collapse')));
+                await foldControls(tester);
                 await tester.pumpAndSettle();
                 await tester.tap(
                   find.byKey(const Key('player_play')).hitTestable(),

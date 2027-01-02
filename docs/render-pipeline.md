@@ -153,8 +153,8 @@ states what is true of the engine before it is loaded:
 | `variants` | the values of each variant option it runs beyond the default | `Variant::runs_on`, so the schedulers and stream units |
 
 The options schema states the registry under `load.engine`: its `enum` is `auto` and every registered name, and
-`x-ggtts-engines` lists the model engines and the scripted ones. The Android demo and the Flutter app read their
-engine lists from that schema through their bindings, and keep none of their own. A name that is not registered gets
+`x-ggtts-engines` lists the model engines and the scripted ones. The Flutter app reads its
+engine list from that schema through its binding, and keeps none of its own. A name that is not registered gets
 one refusal, `ggtts_core::engines::unknown`, which lists the registered engines.
 
 Adding an engine is two edits: its row in the registry, and the arm that opens it in `ggtts_load::load`

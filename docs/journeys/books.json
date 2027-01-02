@@ -3,12 +3,12 @@
   "component": "Books",
   "title": "Open and follow an EPUB",
   "surface": "Android · Windows",
-  "external": true,
   "start": "open",
   "nodes": [
     {
       "id": "open",
       "label": "Select an EPUB",
+      "story": "Open a storybook",
       "example": "open",
       "evidence": {
         "kind": "source",
@@ -24,6 +24,7 @@
     {
       "id": "search",
       "label": "Search or choose a chapter",
+      "story": "Choose from the list",
       "example": "search",
       "evidence": {
         "kind": "dart",
@@ -42,6 +43,17 @@
         "anchor": "$action submits only the selected EPUB chapter by default"
       },
       "limit": "Worker payload test with a 200,000-character later chapter. No device latency measurement."
+    },
+    {
+      "id": "onward",
+      "label": "Go on to the next chapter",
+      "example": "onward",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "#1521 AC1: the next chapter starts by itself"
+      },
+      "limit": "Widget flow with a fake engine. The emulator walk reads a small book to its end with the app off screen. No phone was used."
     },
     {
       "id": "follow",
@@ -83,13 +95,50 @@
     {
       "id": "restart",
       "label": "Read from the selected chapter",
+      "story": "Change chapter while it reads",
       "example": "restart",
       "evidence": {
         "kind": "dart",
         "path": "apps/flutter/test/read_control_integration_test.dart",
-        "anchor": "reading from a selected chapter stops and closes before restarting"
+        "anchor": "#1520 AC1: choosing a chapter of an EPUB moves the read there, closed first"
       },
       "limit": "Widget flow with fake audio and engine controls."
+    },
+    {
+      "id": "audio",
+      "label": "Play the audio a chapter has",
+      "story": "Chapters with audio",
+      "example": "audio",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "AC2, AC5: each chapter has and plays its own audio"
+      },
+      "limit": "Widget flow with a fake player."
+    },
+    {
+      "id": "fullScreen",
+      "label": "Read in full screen",
+      "story": "Full screen",
+      "example": "fullscreen",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/books_test.dart",
+        "anchor": "Full screen plays a chapter that has audio and reads one that has none"
+      },
+      "limit": "The story simulates the read. The app test and the emulator walk use the reader itself."
+    },
+    {
+      "id": "rendering",
+      "label": "Look around while a chapter renders",
+      "story": "Look around while it renders",
+      "example": "rendering",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/books_test.dart",
+        "anchor": "A render stays at its chapter while another one is on screen"
+      },
+      "limit": "The story simulates the render. The app test uses the reader with a fake engine."
     },
     {
       "id": "cleanup",
@@ -101,6 +150,17 @@
         "anchor": "chapter restart does not begin if audio cleanup fails"
       },
       "limit": "Injected cleanup failure."
+    },
+    {
+      "id": "storybook",
+      "label": "Listen to a book from start to end",
+      "example": "storybook",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/tool/happy_path.py",
+        "anchor": "def storybook(self)"
+      },
+      "limit": "An emulator with the real voice and two small storybooks. A speech recogniser reads the English back. Nobody listened, and no phone was used."
     },
     {
       "id": "linux",
@@ -130,6 +190,16 @@
     ],
     [
       "scope",
+      "The chapter ends",
+      "onward"
+    ],
+    [
+      "onward",
+      "A chapter has audio",
+      "audio"
+    ],
+    [
+      "scope",
       "Speak",
       "follow"
     ],
@@ -155,13 +225,48 @@
     ],
     [
       "browse",
-      "Read from selected chapter",
+      "Choose another chapter",
       "restart"
     ],
     [
       "restart",
       "Cleanup succeeds",
       "follow"
+    ],
+    [
+      "restart",
+      "The chapter has audio",
+      "audio"
+    ],
+    [
+      "audio",
+      "Choose another chapter",
+      "restart"
+    ],
+    [
+      "audio",
+      "Full screen",
+      "fullScreen"
+    ],
+    [
+      "fullScreen",
+      "Leave full screen",
+      "audio"
+    ],
+    [
+      "scope",
+      "Render",
+      "rendering"
+    ],
+    [
+      "rendering",
+      "Recording ready",
+      "audio"
+    ],
+    [
+      "audio",
+      "Listen to the end",
+      "storybook"
     ],
     [
       "restart",

@@ -28,6 +28,7 @@ class SettingsPage extends StatefulWidget {
     this.schedulers = const [],
     this.engines = const [],
     this.pickFile = pickModelFile,
+    this.checkFile = checkPickedModelFile,
     this.pickedFilesAreOwned,
     this.loadModels = loadPublishedModels,
     this.settleDocumentGrants = settleModelDocumentGrants,
@@ -59,6 +60,9 @@ class SettingsPage extends StatefulWidget {
   /// saved choice are then offered.
   final List<String> engines;
   final Future<String?> Function(String) pickFile;
+
+  /// Compares a picked file with the published one of its name.
+  final Future<void> Function(String, List<PublishedModel>) checkFile;
   final Future<List<PublishedModel>> Function() loadModels;
   final Future<void> Function(Set<String>) settleDocumentGrants;
 
@@ -97,7 +101,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _scheduler;
   String? _device;
   String? _error;
-  bool _picking = false;
+  bool _picking = false, _checking = false;
   bool _saving = false;
   bool _savingDisplayLanguage = false;
   bool _displayLanguageError = false;
@@ -354,10 +358,10 @@ class _SettingsPageState extends State<SettingsPage> {
         (_matchesModel(lead) ? lead : family.firstWhere(_matchesModel));
     return _modelChoice(
       model.id,
-      family.length > 1 && model == lead
-          ? model.displayFamily(strings)
-          : model.displayTitle(strings, stacked: true),
-      model.displayDetails(strings),
+      model.displayName(strings),
+      // The version and size that the selected model has are on the row that
+      // changes them.
+      pills: model.pills(strings, exact: model != lead && selected == null),
       name: lead.id,
       languages: model.listedLanguages(strings),
       versions: selected != null && family.length > 1
@@ -429,6 +433,17 @@ class _SettingsPageState extends State<SettingsPage> {
               selected: model == selected,
             ),
         ],
+        if (selected.listedLanguages(strings) case final languages
+            when languages.isNotEmpty) ...[
+          _optionHeading(strings.modelListedHeading),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Text(languages.join(' · ')),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
       ],
     );
@@ -469,8 +484,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// [name] is what the card is called where it stands for several releases.
   Widget _modelChoice(
     String value,
-    String title,
-    String description, {
+    String title, {
+    String? description,
+    List<String> pills = const [],
     String? name,
     List<String> languages = const [],
     Widget? versions,
@@ -486,7 +502,7 @@ class _SettingsPageState extends State<SettingsPage> {
           Semantics(
             key: Key('model_source_${_choiceKey(name ?? value)}'),
             container: true,
-            label: '$title, $description',
+            label: [title, ?description, ...pills].join(', '),
             selected: selected,
             button: true,
             enabled: enabled,
@@ -494,7 +510,16 @@ class _SettingsPageState extends State<SettingsPage> {
             child: ExcludeSemantics(
               child: ListTile(
                 title: Text(title),
-                subtitle: Text(description),
+                subtitle: description != null
+                    ? Text(description)
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [for (final pill in pills) _Pill(pill)],
+                        ),
+                      ),
                 trailing: selected
                     ? const Icon(Icons.check_circle)
                     : const Icon(Icons.circle_outlined),
@@ -502,7 +527,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
-          if (languages.length > 2)
+          // With other versions to choose from, the list is among them.
+          if (selected && versions == null && languages.length > 2)
             ExpansionTile(
               key: ValueKey('model_languages_$value'),
               shape: const Border(),
@@ -659,6 +685,14 @@ class _SettingsPageState extends State<SettingsPage> {
         if (_ownsPicks && !selected.startsWith('content://')) {
           _uncommittedImports.add(selected);
         }
+        if (mounted) setState(() => _checking = true);
+        try {
+          await widget.checkFile(selected, _models);
+        } catch (_) {
+          // An unsaved document's access is given back when the page closes.
+          if (_uncommittedImports.remove(selected)) _discardImport(selected);
+          rethrow;
+        }
         if (mounted) {
           setState(() {
             controller.text = selected;
@@ -670,12 +704,18 @@ class _SettingsPageState extends State<SettingsPage> {
           _discardImport(selected);
         }
       }
+    } on ModelFileMismatch catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = appStrings(context).settingsPickMismatch(error.name),
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _error = appStrings(context).settingsPickFailed);
       }
     } finally {
-      if (mounted) setState(() => _picking = false);
+      if (mounted) setState(() => _picking = _checking = false);
     }
   }
 
@@ -1228,7 +1268,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         _modelChoice(
                           'manual',
                           appStrings(context).settingsManualModel,
-                          appStrings(context).settingsManualModelHelp,
+                          description: appStrings(context)
+                              .settingsManualModelHelp,
                         ),
                         if (_selectedModel?.requiresVoice == true) ...[
                           Text(appStrings(context).settingsPreparedVoiceHelp),
@@ -1297,7 +1338,12 @@ class _SettingsPageState extends State<SettingsPage> {
                             _voice,
                           ),
                         ],
-                        if (_picking) Text(appStrings(context).settingsPicking),
+                        if (_picking)
+                          Text(
+                            _checking
+                                ? appStrings(context).settingsChecking
+                                : appStrings(context).settingsPicking,
+                          ),
                         const SizedBox(height: 24),
                         if (widget.appUpdates case final updates?
                             when !_updateFirst)
@@ -1458,3 +1504,28 @@ List<String> schedulerChoices(List<String> supported, String? saved) => [
   ...supported,
   if (saved != null && !supported.contains(saved)) saved,
 ];
+
+/// One short fact on a model's card.
+class _Pill extends StatelessWidget {
+  const _Pill(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+}

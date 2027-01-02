@@ -3,7 +3,7 @@
 # Kitten-TTS 2's Q4_0 and TQ1_0 LMs. Same S3Gen, voice, story, seed and 4 threads as tq1-measure.sh. ABBA order per
 # model so warming reaches both builds. Each run's raw stream is hashed: the builds should give the same audio.
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 [ -f tq1-story.txt ] || { echo "tq1-story.txt missing (tq1-measure.sh writes it)" >&2; exit 1; }
 fail=0
 for run in base-q4-1 armv86-q4-1 armv86-q4-2 base-q4-2 base-tq1-1 armv86-tq1-1 armv86-tq1-2 base-tq1-2; do

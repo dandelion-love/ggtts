@@ -7,7 +7,7 @@
 # The codec decoder's `litert-cpu` and `litert-gpu` runtimes (load.codec_runtime) open libLiteRt.so with dlopen and
 # call LiteRT's C API (crates/ggtts-qwen3-tts/src/litert.rs). On the GPU, LiteRT itself opens its GPU accelerator,
 # libLiteRtClGlAccelerator.so from the separate `litert-gpu` AAR, from the directory libLiteRt.so is in. Nothing links
-# either, so the Android builds ship both beside libggtts_ffi.so: scripts/android_build.sh in the AAR and the demo
+# either, so the Android builds ship both beside libggtts_ffi.so: scripts/android_build.sh in the AAR and the sample
 # APK, apps/flutter/tool/build_native.sh in the Flutter APK.
 #
 # The AARs are downloaded once into a cache (GGTTS_LITERT_HOME, else $XDG_CACHE_HOME/ggtts-litert) and checked against

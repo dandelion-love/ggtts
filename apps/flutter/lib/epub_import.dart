@@ -25,6 +25,7 @@ class ImportedBook {
     this.chapterChunks, {
     this.chapterOffsets = const [],
     this.title = '',
+    this.startChapter = 0,
   });
   final String text;
   final List<String> chapterTitles;
@@ -32,6 +33,10 @@ class ImportedBook {
 
   /// Display metadata only; the book text and chapter offsets remain unchanged.
   final String title;
+
+  /// The chapter the book opens at: where it says its body starts, after any
+  /// cover and contents, else its first (#1521).
+  final int startChapter;
 
   /// UTF-16 offsets in [text], in the same order as [chapterTitles].
   final List<int> chapterOffsets;
@@ -59,7 +64,9 @@ class ImportedBook {
     final counts = <int>[], offsets = <int>[];
     var textUnits = 0;
     var joinedUnits = 0;
-    for (final chapter in doc['chapters'] as List) {
+    final start = doc['start'];
+    int? startChapter;
+    for (final (at, chapter) in (doc['chapters'] as List).indexed) {
       if (chapter is! Map ||
           chapter['skippable'] is! bool ||
           chapter['blocks'] is! List ||
@@ -96,6 +103,7 @@ class ImportedBook {
         }
       }
       if (blocks.isEmpty) continue;
+      if (start is int && at >= start) startChapter ??= names.length;
       final title = chapter['title'];
       final trimmedTitle = title is String ? title.trim() : '';
       names.add(
@@ -121,6 +129,7 @@ class ImportedBook {
       counts,
       chapterOffsets: offsets,
       title: title,
+      startChapter: startChapter ?? 0,
     );
   }
 }

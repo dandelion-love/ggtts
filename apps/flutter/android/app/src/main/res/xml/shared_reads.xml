@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What ReadFiles shares: a saved read's audio, one file at a time. -->
+<paths>
+    <files-path name="reads" path="reads/" />
+</paths>

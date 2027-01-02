@@ -16,6 +16,7 @@ void main() {
     for (final path in [
       'LICENSE',
       'licenses/Apache-2.0.txt',
+      'licenses/chiron-go-round-tc-OFL-1.1.txt',
       'THIRD_PARTY.md',
     ]) {
       expect(

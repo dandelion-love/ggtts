@@ -8,7 +8,10 @@
     <!-- An audiobook export renders on with the app in the background (AudiobookExportService): mediaProcessing on
          Android 15 and later, dataSync before. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
-    <!-- An export renders with the screen off: a partial wake lock for exactly its life (AudiobookExportService). -->
+    <!-- A read plays on after the listener leaves the app (ReadPlaybackService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- An export renders, and a read is made and played, with the screen off: a partial wake lock while that runs
+         (AudiobookExportService, ReadPlaybackService). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Settings can update the app from its GitHub release (AppUpdater). The person must also allow it in Android's
@@ -56,7 +59,29 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <!-- "Read aloud" in the text selection menu of other apps, and a .txt file opened with the reader. Like
+                 shared text, each is offered on the page and starts nothing by itself (SharedTextQueue). -->
+            <intent-filter android:label="@string/read_aloud">
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="text/plain"/>
+            </intent-filter>
         </activity>
+        <!-- A saved read that the person shares, one file at a time (ReadFiles). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.reads"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_reads" />
+        </provider>
         <!-- A model download in progress, kept alive while the reader is in the background. Not exported. -->
         <service
             android:name="dev.ggtts.ggtts_app.ModelDownloadService"
@@ -72,6 +97,11 @@
             android:name="dev.ggtts.ggtts_app.AudiobookExportService"
             android:exported="false"
             android:foregroundServiceType="mediaProcessing|dataSync" />
+        <!-- A read in progress, playing on while another app is in front or the screen is off. Not exported. -->
+        <service
+            android:name="dev.ggtts.ggtts_app.ReadPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- Android's installer answers an update of the app here. Not exported. -->
         <receiver
             android:name="dev.ggtts.ggtts_app.AppUpdateReceiver"

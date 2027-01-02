@@ -731,6 +731,26 @@ jobs:
             exit 1
           fi
           cp "$RUNNER_TEMP/cp_requant.py" "$s/cp_requant.py"
+      - name: Test the LiteRT parity gates (a planted plain min, which passes NaN output, is red)
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/litert-parity"
+          "$RUNNER_TEMP/litert-parity/bin/pip" install -q numpy==2.2.6
+          py="$RUNNER_TEMP/litert-parity/bin/python"
+          "$py" scripts/litert/test_talker_parity.py
+          "$py" scripts/litert/test_cp_npu_parity.py
+          cp scripts/litert/talker_parity.py "$RUNNER_TEMP/talker_parity.py"
+          sed -i 's/^    return math.nan if any(math.isnan(v) for v in values) else min(values)$/    return min(values)/' scripts/litert/talker_parity.py
+          if cmp -s scripts/litert/talker_parity.py "$RUNNER_TEMP/talker_parity.py"; then echo "::error::the plant did not apply"; exit 1; fi
+          if "$py" scripts/litert/test_talker_parity.py > planted-parity.txt 2>&1; then
+            cat planted-parity.txt
+            echo "::error::the talker parity tests passed with a plain min, which lets NaN output through"
+            exit 1
+          fi
+          cat planted-parity.txt
+          grep -q '^FAILED (failures=' planted-parity.txt
+          cp "$RUNNER_TEMP/talker_parity.py" scripts/litert/talker_parity.py
+          rm planted-parity.txt
       - name: Test the promotion gate and its probes (a planted reuse fault in rc_gate.py is red)
         run: |
           set -u
@@ -1448,13 +1468,42 @@ jobs:
           flutter test --no-pub test/main_path_labels_test.dart test/optimize_offer_test.dart test/device_profile_ui_test.dart test/codec_runtime_test.dart test/voice_selector_test.dart
           # Updating the app from its release: what is accepted, the download's checks, and Settings.
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart test/device_room_test.dart test/playback_timeline_test.dart test/buffered_reader_test.dart test/shared_book_label_test.dart test/shared_text_test.dart test/delivery_estimate_test.dart test/scheduler_setting_test.dart test/reading_flow_test.dart
+          # The page's rows, and folding its controls (#1388, #1514).
+          flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart test/chapter_picker_test.dart test/chapter_audio_test.dart
 
+  flutter-widgetbook:
+    name: Widgetbook stories (browser, pictures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: The app the stories use
+        working-directory: apps/flutter
+        run: |
+          flutter precache --universal --web
+          flutter pub get
+          flutter gen-l10n
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook
         run: |
           flutter pub get
           flutter analyze --no-pub
-          flutter test --no-pub
+          # The stories in a browser, then the build for it (#1531).
+          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
+          flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
+          # The stories' pictures need Hong Kong glyphs: Noto Sans CJK HK 2.004, pinned, so that they never change by it.
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/hk.otf" \
+            https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChineseHK/NotoSansCJKhk-Regular.otf
+          echo "97c937514d645eae90415d30ba025e08a94d5bdffdc627404864f90aa0c7d83b  $RUNNER_TEMP/hk.otf" | sha256sum -c -
+          flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.otf"
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
@@ -1566,8 +1615,8 @@ jobs:
         run: |
           set -euo pipefail
           files=$(git diff --name-only "$BASE_SHA...HEAD")
-          if grep -q 'tool/happy_path\.py' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator|happy_path))|workflows/ci\.yml' <<< "$files"; then
+          if grep -qE 'tool/(happy_path\.py|storybook)' <<< "$files"; then echo "walk=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^apps/flutter/(lib/(app_update|app_build|main|settings_page|reader_ui_preferences|licence_page)|lib/l10n/|android/|pubspec|tool/(android_version|update_flow|build_update_test|start_emulator|happy_path|storybook))|workflows/ci\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -1680,6 +1729,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/walk"
           "$RUNNER_TEMP/walk/bin/pip" install -q pillow==12.0.0
           "$RUNNER_TEMP/walk/bin/python" apps/flutter/tool/happy_path.py --apk apks/real.apk --out happy-path --print-images
+      - name: Read back what the storybooks sound like
+        if: success() || failure()
+        run: |
+          "$RUNNER_TEMP/walk/bin/pip" install -q --only-binary :all: faster-whisper==1.2.1 av==16.1.0
+          "$RUNNER_TEMP/walk/bin/python" apps/flutter/tool/storybook_audio.py happy-path/recordings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

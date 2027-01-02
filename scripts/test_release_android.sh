@@ -9,7 +9,7 @@ tag=v0.0.1-rc.1
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 pin=$(sed -n 's/^pub const GGML_COMMIT: &str = "\([0-9a-f]\{7\}\)[0-9a-f]*";$/\1/p' "$root/crates/ggtts-ggml-sys/src/lib.rs")
 files=("ggtts-$tag-android-arm64-cli-ggml-$pin.tar.gz" "ggtts-$tag-android-arm64.aar"
-    "ggtts-$tag-android-demo-debug.apk" "ggtts-$tag-flutter-android.apk")
+    "ggtts-$tag-android-sample-debug.apk" "ggtts-$tag-flutter-android.apk")
 fill() { local g; rm -rf "$d/out"; mkdir -p "$d/out"; for g in "${files[@]}"; do echo x > "$d/out/$g"; done; }
 refused() { # WHAT
     if bash "$s" check "$tag" "$d/out" 2> "$d/err"; then echo "FAILED: $1 passed the check" >&2; exit 1; fi
@@ -35,7 +35,7 @@ cat > "$mock/scripts/android_build.sh" <<'EOF'
 #!/usr/bin/env bash
 set -e
 mkdir -p "$2"
-for f in ggtts-render libggml.so BUILDINFO.json ggtts.aar ggtts-demo-debug.apk; do echo x > "$2/$f"; done
+for f in ggtts-render libggml.so BUILDINFO.json ggtts.aar ggtts-sample-debug.apk; do echo x > "$2/$f"; done
 EOF
 cat > "$mock/apps/flutter/tool/build_app.sh" <<'EOF'
 #!/usr/bin/env bash

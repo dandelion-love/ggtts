@@ -3,7 +3,6 @@
 
 Requires Pillow and the Android SDK's aapt2. Run from the repository root:
 python scripts/check_launcher.py path/to/app-release.apk --aapt2 path/to/aapt2
-Pass --demo for the native demo APK.
 """
 import argparse
 import io
@@ -30,15 +29,14 @@ def resource(table, name):
     return entry[1], files, entry[2]
 
 
-def verify(apk, aapt2, demo):
+def verify(apk, aapt2):
     def dump(*args):
         return subprocess.check_output([aapt2, "dump", *args, apk], encoding="utf-8")
 
-    package = "ggtts.demo" if demo else "dev.ggtts.ggtts_app"
+    package = "dev.ggtts.ggtts_app"
     badging = dump("badging")
     require(f"package: name='{package}'" in badging, "unexpected application ID")
-    if not demo:
-        require("application-label:'ggtts'" in badging, "wrong launcher label")
+    require("application-label:'ggtts'" in badging, "wrong launcher label")
     table = dump("resources")
     icon, legacy, _ = resource(table, "mipmap/ic_launcher")
     foreground, layers, _ = resource(table, "mipmap/ic_launcher_foreground")
@@ -73,6 +71,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--aapt2", default="aapt2")
-    parser.add_argument("--demo", action="store_true")
     args = parser.parse_args()
-    verify(args.apk, args.aapt2, args.demo)
+    verify(args.apk, args.aapt2)

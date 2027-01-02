@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ggtts sample</string>
+    <string name="choose_model">1. Choose the talker file (.gguf)</string>
+    <string name="choose_codec">2. Choose the codec file (.gguf)</string>
+    <string name="load">3. Load the model</string>
+    <string name="text_hint">What to say</string>
+    <string name="text_default">今日天氣好好，我哋去海邊行下。</string>
+    <string name="speak">Speak</string>
+    <string name="stop">Stop</string>
+    <string name="status_choose">Choose the two model files.</string>
+    <string name="status_ready_to_load">Both files are here. Load the model.</string>
+    <string name="status_copying">Copying %1$s: %2$d MB</string>
+    <string name="status_loading">Loading. This can take a while.</string>
+    <string name="status_loaded">Ready to speak.</string>
+    <string name="status_speaking">Working on it. The first sound can take a while.</string>
+    <string name="status_done">Done.</string>
+    <string name="status_stopping">Stopping…</string>
+    <string name="status_stopped">Stopped.</string>
+    <string name="error">Error: %1$s</string>
+    <string name="error_abi">This phone cannot run ggtts: it needs a 64-bit ARM processor.</string>
+    <string name="error_open">The file could not be opened.</string>
+    <string name="error_save">The file could not be saved.</string>
+</resources>

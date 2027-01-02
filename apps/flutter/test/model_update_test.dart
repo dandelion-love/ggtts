@@ -500,18 +500,13 @@ void main() {
       await _asked(harness);
       expect(phone.loaded, hasLength(loads));
       expect(phone.fetched, isEmpty);
+      // A no keeps the model that was in use (#1563), also for the next start.
       await press(tester, find.text('Not now'));
-      await _ready(harness, talker5, phone.loaded);
-      expect(phone.fetched, isEmpty);
-      await _openSettings(harness);
-      expect(_offer, findsOneWidget);
-      Navigator.of(tester.element(find.byType(SettingsPage))).pop();
-      await tester.pumpAndSettle();
-      harness = await phone.restart(tester);
-      expect(phone.loaded.last, talker5);
-      // And with a yes, it is downloaded and stays.
-      await _choose(harness, 'compact');
       await _ready(harness, talkerSmall, phone.loaded);
+      expect(phone.fetched, isEmpty);
+      harness = await phone.restart(tester);
+      expect(phone.loaded.last, talkerSmall);
+      // And with a yes, it is downloaded and stays.
       await _choose(harness, 'published');
       await _asked(harness);
       await press(tester, _download);
@@ -522,8 +517,8 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('with the older files in the folder but not noted finds them '
-        'after Not now', (tester) async {
+    testWidgets('with the older files in the folder but not noted keeps the '
+        'model in use after Not now', (tester) async {
       final phone = Phone()
         ..put([talker5])
         ..install(talkerSmall, id: 'hk-cantonese-0.6b', decoder: false);
@@ -538,7 +533,8 @@ void main() {
       await _choose(harness, 'published');
       await _asked(harness);
       await press(tester, find.text('Not now'));
-      await _ready(harness, talker5, phone.loaded);
+      await _ready(harness, talkerSmall, phone.loaded);
+      expect(phone.loaded, isNot(contains(talker5)));
       expect(phone.fetched, isEmpty);
       await phone.close();
     });
@@ -1343,7 +1339,7 @@ void main() {
     });
 
     testWidgets('that read with another model is asked before the newer one is '
-        'downloaded, and Not now goes on with the older', (tester) async {
+        'downloaded, and Not now keeps the one in use', (tester) async {
       final desktop = Desktop()
         ..cache.addAll([talker5, talkerSmall, codec])
         ..settings = {
@@ -1355,10 +1351,38 @@ void main() {
       await _asked(harness);
       expect(desktop.loaded, [talkerSmall]);
       await press(tester, find.text('Not now'));
-      await _ready(harness, talker5, desktop.loaded);
+      await _ready(harness, talkerSmall, desktop.loaded);
       harness = await desktop.restart(tester);
-      expect(desktop.loaded.last, talker5);
+      expect(desktop.loaded.last, talkerSmall);
       expect(desktop.fetched, isEmpty);
+      await desktop.close();
+    });
+
+    testWidgets('a no to the download keeps the model and its settings where '
+        'no older release is here (#1563)', (tester) async {
+      final desktop = Desktop()
+        ..cache.addAll([talkerSmall, codec])
+        ..settings = {
+          'load': {'model': 'hk-cantonese-0.6b', 'threads': 3},
+          'output': {'adaptive_buffer_ms': 500},
+        };
+      final harness = await desktop.start(tester);
+      expect(desktop.loaded, [talkerSmall]);
+      await _choose(harness, 'published');
+      await _asked(harness);
+      await press(tester, find.text('Not now'));
+      await _until(
+        harness,
+        () => desktop.loaded.length == 2,
+        'the model in use is not loaded again',
+      );
+      await harness.waitSpeakReady();
+      expect(desktop.loaded.last, talkerSmall);
+      expect(desktop.fetched, isEmpty);
+      expect(harness.settings.value, {
+        'load': {'model': 'hk-cantonese-0.6b', 'threads': 3},
+        'output': {'adaptive_buffer_ms': 500},
+      });
       await desktop.close();
     });
 

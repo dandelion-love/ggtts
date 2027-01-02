@@ -3248,6 +3248,10 @@ class _ReadPageState extends State<ReadPage>
   int _pendingScanGeneration = 0;
   SharedTextInbox? _sharedInbox;
   String? _sharedPending;
+  /// Why the last text from another app was not taken. Apart from [_error],
+  /// which preparing the model clears: the refused text may have opened the
+  /// app.
+  String? _sharedRefusal;
   bool _sharedPolling = false;
   bool _sharedRepoll = false;
   final _diagnosticBoundary = GlobalKey();
@@ -4291,7 +4295,7 @@ class _ReadPageState extends State<ReadPage>
       _sharedRepoll = true;
       if (mounted) {
         setState(
-          () => _error = switch (refused.reason) {
+          () => _sharedRefusal = switch (refused.reason) {
             'too_long' => 'That text is too long.',
             'not_text' => 'That file is not plain text.',
             'empty' => 'There is no text in that.',
@@ -4321,7 +4325,7 @@ class _ReadPageState extends State<ReadPage>
         );
         _importedBook = null;
       }
-      _sharedPending = null;
+      _sharedPending = _sharedRefusal = null;
     });
     if (use) _bringIntoViewNext(_textInput);
     _pollSharedText();
@@ -10815,6 +10819,24 @@ class _ReadPageState extends State<ReadPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (_sharedRefusal case final refusal?) ...[
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _readerMessage(strings, refusal),
+                                  key: const Key('shared_text_refused'),
+                                  style: TextStyle(color: colors.error),
+                                ),
+                              ),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton(
+                                  onPressed: () =>
+                                      setState(() => _sharedRefusal = null),
+                                  child: Text(strings.readerSharedDismiss),
+                                ),
+                              ),
+                            ],
                             // Waiting for a choice, so it comes first.
                             if (_sharedPending != null) ...[
                               KeyedSubtree(

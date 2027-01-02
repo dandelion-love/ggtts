@@ -3000,6 +3000,7 @@ void main() {
       );
       try {
         await later(harness, 'a passage');
+        await harness.waitButton('Start');
         await harness.tap('Start');
         await harness.waitFor('worker');
         await harness.waitSpeakReady();

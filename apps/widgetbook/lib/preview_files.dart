@@ -59,6 +59,9 @@ class _File implements File {
       _all._files[path] ?? (throw PathNotFoundException(path, const OSError()));
 
   @override
+  Directory get parent =>
+      _Directory(_all, path.substring(0, path.lastIndexOf('/')));
+  @override
   bool existsSync() => _all._files.containsKey(path);
   @override
   Future<bool> exists() async => existsSync();

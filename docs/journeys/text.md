@@ -1,6 +1,6 @@
 # Paste or share text
 
-In [Reader](reader.md), paste the passage you want to read. With a book open, choose **Close book** first. **Undo** brings that book and its selected chapter back.
+In [Reader](reader.md), paste the passage you want to read. With a book open, choose **Close book** in the menu (⋮) beside its title first. **Undo** brings that book and its selected chapter back.
 
 On Android, use another app’s **Share** menu and choose ggtts. Review the queued text in the app, then choose **Use shared text** to bring the passage into Reader or **Discard shared text** to keep your current draft or book. This works when opening the app from a share or when it is already running. While preparation or playback controls are busy, wait for them to become available before accepting the share. A share hands over text for review. Choose **Speak** yourself when ready. Clients invoking Android’s text-to-speech API follow a separate route. [Android system speech](system.md)
 
@@ -32,10 +32,10 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Paste into Reader | — | [Paste into Reader](text.feature#L4) | [Source](../flutter-reader-design.md#L65) — Design and linked widget coverage. | — |
-| Undo closing a book | — | [Undo closing a book](text.feature#L10) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L99) — Composite widget check covering share decisions and Undo after Close book. | — |
+| Undo closing a book | — | [Undo closing a book](text.feature#L10) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L101) — Composite widget check covering share decisions and Undo after Close book. | — |
 | Review cold and warm shares | — | [Review cold and warm shares](text.feature#L16) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L240) — Injected Android share path, without the OS share sheet. | — |
 | Wait without overwriting | — | [Wait without overwriting](text.feature#L22) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L280) — Widget checks preparation and the draft. Combined busy-book preservation on a real device remains unobserved. | — |
-| Discard a share | — | [Discard a share](text.feature#L28) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L99) — Injected book and share. | — |
+| Discard a share | — | [Discard a share](text.feature#L28) | [Flutter](../../apps/flutter/test/shared_book_label_test.dart#L101) — Injected book and share. | — |
 | Use the passage in Reader | — | [Use the passage in Reader](text.feature#L34) | [Flutter](../../apps/flutter/test/shared_text_test.dart#L240) — Injected share and Flutter reader, without acoustic observation. | — |
 
 [Journey source](text.json) · [How to update](README.md)

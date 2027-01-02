@@ -3,6 +3,8 @@ import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/reader_menu.dart';
+
 /// The labels a person meets on the reader's main paths (#1457).
 void main() {
   Future<void> pump(WidgetTester tester, {Locale? locale}) async {
@@ -16,6 +18,8 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: ReadPage(
           loadSettings: () async => {},
+          loadCatalogOverride: () async => [],
+          openSettingsStore: () async => EmptySettings(),
           prepare: (_) async => {
             'schema': <String, Object?>{},
             'capabilities': <String, Object?>{},
@@ -26,19 +30,50 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the toolbar menu holds the benchmark and listening tests', (
+  testWidgets('Settings holds About, the benchmark and listening tests', (
     tester,
   ) async {
     await pump(tester);
-    expect(find.byTooltip('About ggtts'), findsOneWidget);
+    final bar = tester.widget<AppBar>(find.byType(AppBar));
+    expect(bar.actions, hasLength(2));
+    expect(find.byTooltip('Saved reads'), findsOneWidget);
     expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.text('Benchmark current model'), findsNothing);
-    await tester.tap(find.byKey(const Key('reader_menu')));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Benchmark current model'), findsOneWidget);
+    for (final tool in [
+      'Playback diagnostics',
+      'Benchmark current model',
+      'Listening tests',
+      'About ggtts',
+    ]) {
+      expect(find.text(tool), findsOneWidget, reason: tool);
+    }
+    await tester.ensureVisible(find.text('Listening tests'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Listening tests'));
     await tester.pumpAndSettle();
     expect(find.textContaining('invited you'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final trace = find.byKey(const Key('playback_diagnostics'));
+    await tester.ensureVisible(trace);
+    await tester.pumpAndSettle();
+    await tester.tap(trace);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(trace).value, isTrue);
+    // It is kept by the reader, with nothing to save on the way out.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(trace).value, isTrue);
+    final benchmark = find.byKey(const Key('open_benchmark'));
+    await tester.ensureVisible(benchmark);
+    await tester.pumpAndSettle();
+    await tester.tap(benchmark);
+    await tester.pumpAndSettle();
+    expect(find.text('Benchmark this model'), findsOneWidget);
   });
 
   testWidgets('Hong Kong labels are written Chinese', (tester) async {
@@ -50,7 +85,6 @@ void main() {
         countryCode: 'HK',
       ),
     );
-    expect(find.byTooltip('關於 ggtts'), findsOneWidget);
     expect(find.byTooltip('已儲存的朗讀'), findsOneWidget);
   });
 }

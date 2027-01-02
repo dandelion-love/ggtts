@@ -37,9 +37,8 @@ class ReadFeedback {
   /// Names the page's draft, which the host keeps until [forget].
   static File _draftOf(SavedRead read) => _beside(read, 'feedback-draft.txt');
 
-  static File _beside(SavedRead read, String name) => File(
-    '${File(read.audioPath).parent.path}${Platform.pathSeparator}$name',
-  );
+  static File _beside(SavedRead read, String name) =>
+      File('${File(read.audioPath).parent.path}/$name');
 
   /// Deletes the draft of [read], which is about to be deleted itself.
   Future<void> forget(SavedRead read) async {

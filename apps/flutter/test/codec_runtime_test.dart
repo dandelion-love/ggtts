@@ -168,8 +168,7 @@ void main() {
       find.byKey(const Key('codec_litert_path')),
       '/decoder.tflite',
     );
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['load'], {'codec_litert': '/decoder.tflite'});
   });
@@ -187,8 +186,7 @@ void main() {
       find.byKey(const Key('codec_litert_path')),
       '/decoder.tflite',
     );
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['load'], {
       'codec_runtime': 'litert-cpu',
@@ -207,8 +205,7 @@ void main() {
     await tester.tap(find.text('ggml').last);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('codec_litert_path')), findsNothing);
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['load'], {'codec_runtime': 'ggml'});
   });

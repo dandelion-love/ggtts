@@ -87,6 +87,7 @@ Map<String, Object?> systemEngineVoice(
   Map<String, Object?> document, {
   required String engine,
   required List<SharedModelDocument> files,
+  Object? scheduler,
 }) {
   final load = Map<String, Object?>.from(document['load'] as Map? ?? {});
   for (final role in ['model', 'codec', 'codec_litert', 'voice']) {
@@ -98,9 +99,11 @@ Map<String, Object?> systemEngineVoice(
   for (final file in files) {
     load[file.role] = file.uri.toString();
   }
-  return {
-    'load': load,
-    if (document['render'] is Map)
-      'render': Map<String, Object?>.from(document['render'] as Map),
+  // Android's reads have no options of their own, so the chosen scheduler goes
+  // with the voice. The load document has none (#1563).
+  final render = {
+    ...?(document['render'] as Map?)?.cast<String, Object?>(),
+    'scheduler': ?scheduler,
   };
+  return {'load': load, if (render.isNotEmpty) 'render': render};
 }

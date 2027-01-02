@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 
+import 'support/reader_menu.dart';
+
 class MemorySettings extends SettingsStore {
   MemorySettings() : super(File('/unused'));
   Map<String, Object?> document = {};
@@ -85,7 +87,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(offline, [true]);
-    final download = find.text('Download missing model files');
+    final download = find.text('Download model');
     expect(download, findsOneWidget);
     await tester.tap(download);
     await tester.pumpAndSettle();
@@ -117,7 +119,7 @@ void main() {
     await tester.pumpAndSettle();
     for (
       var i = 0;
-      i < 100 && find.text('Save settings').evaluate().isEmpty;
+      i < 100 && find.byKey(const Key('advanced_settings')).evaluate().isEmpty;
       i++
     ) {
       await tester.runAsync(
@@ -125,7 +127,7 @@ void main() {
       );
       await tester.pump();
     }
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(preparations, 1);
     expect(store.document, isEmpty);
@@ -160,7 +162,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('is not in the cache'), findsNothing);
     expect(find.text('Choose model or files'), findsOneWidget);
-    expect(find.text('Download missing model files'), findsOneWidget);
+    expect(find.text('Download model'), findsOneWidget);
     await tester.tap(find.text('Choose model or files'));
     await tester.pumpAndSettle();
     for (
@@ -183,8 +185,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('model_path')), model);
     await tester.enterText(find.byKey(const Key('codec_path')), codec);
-    await tester.ensureVisible(find.text('Save settings'));
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(loads, hasLength(2));
     expect(loads.last['model'], model);

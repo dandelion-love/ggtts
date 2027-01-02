@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
-import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/read_progress.dart';
+import 'package:ggtts_app/reader_dock.dart';
 
 import 'preview_audio.dart';
+import 'preview_frame.dart';
 
 part 'reader.g.dart';
 
@@ -40,6 +42,9 @@ class _ReaderPreviewState extends State<ReaderPreview> {
   bool _paused = false;
   bool _failNextPlayback = false;
   bool _retiringPlayer = false;
+
+  /// The finished read is in Saved reads.
+  bool _kept = false;
   Locale? _locale;
 
   bool get _busy => switch (_phase) {
@@ -94,6 +99,7 @@ class _ReaderPreviewState extends State<ReaderPreview> {
       '${dir.path}/preview.fixture',
     )..writeAsBytesSync(previewClip)).path;
     _phase = _ReadPhase.completed;
+    _kept = false;
   }
 
   Future<void> _start(_ReadMode mode) async {
@@ -148,6 +154,11 @@ class _ReaderPreviewState extends State<ReaderPreview> {
     });
   }
 
+  void _keep() => setState(() => _kept = true);
+
+  /// The player leaves the page with the read, which ends its sound.
+  void _discard() => setState(() => _phase = _ReadPhase.input);
+
   CompletedReadAudio _createAudio() {
     final fail = _failNextPlayback;
     _failNextPlayback = false;
@@ -179,17 +190,28 @@ class _ReaderPreviewState extends State<ReaderPreview> {
       _ReadPhase.active => strings.readerReadingStatus,
       _ReadPhase.stopping => strings.readerStopping,
       _ReadPhase.stopped => strings.readerReadStopped,
+      _ReadPhase.completed when _kept => strings.readerReadSaved,
       _ReadPhase.completed =>
         _silent ? strings.readerRenderComplete : strings.readerReadyToSave,
     };
+    final done = _phase == _ReadPhase.completed;
+    // It folds the app's play area to one row, which has no story.
+    final fold = FoldPlayerButton(onPressed: () {});
     final canStart = !_busy && _text.text.trim().isNotEmpty;
     final hk = _locale?.languageCode == 'zh';
-    return Scaffold(
+    return PreviewFrame(
+      hint: switch (widget.scenario) {
+        ReaderScenario.stop =>
+          hk
+              ? '按「停止」，再選擇「朗讀」或「生成錄音」。'
+              : 'Select Stop, then start Speak or Render again.',
+        ReaderScenario.playbackError =>
+          hk ? '首次播放會模擬失敗。再按「播放」重試。' : 'The first playback attempt simulates a failure. Select Play again to retry.',
+        _ => null,
+      },
+      child: Scaffold(
       backgroundColor: colors.surface,
-      appBar: AppBar(
-        backgroundColor: colors.surfaceContainer,
-        title: const AppTitle(),
-      ),
+      appBar: previewAppBar(),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Center(
@@ -198,23 +220,6 @@ class _ReaderPreviewState extends State<ReaderPreview> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  hk ? '預覽：合成、聲音及時間均為模擬。「朗讀」會顯示即時朗讀狀態；「生成錄音」不會播放聲音。' : 'Preview only. Synthesis, sound and timing are simulated. Speak shows live playback; Render prepares audio silently.',
-                  style: theme.textTheme.bodySmall,
-                ),
-                if (widget.scenario == ReaderScenario.stop)
-                  Text(
-                    hk
-                        ? '按「停止」，再選擇「朗讀」或「生成錄音」。'
-                        : 'Select Stop, then start Speak or Render again.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                if (widget.scenario == ReaderScenario.playbackError)
-                  Text(
-                    hk ? '首次播放會模擬失敗。再按「播放」重試。' : 'The first playback attempt simulates a failure. Select Play again to retry.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                const SizedBox(height: 16),
                 TextField(
                   controller: _text,
                   enabled: !_busy,
@@ -258,106 +263,66 @@ class _ReaderPreviewState extends State<ReaderPreview> {
           ),
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHigh,
-            border: Border(top: BorderSide(color: colors.outlineVariant)),
-          ),
-          child: Align(
-            alignment: Alignment.topCenter,
-            heightFactor: 1,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 960,
-                maxHeight: MediaQuery.sizeOf(context).height * .45,
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (_busy && !_retiringPlayer) ...[
-                          FilledButton.tonalIcon(
-                            onPressed: _phase == _ReadPhase.stopping
-                                ? null
-                                : _stop,
-                            icon: const Icon(Icons.stop),
-                            label: Text(strings.readerStop),
-                          ),
-                          if (!_silent)
-                            TextButton(
-                              onPressed: _phase == _ReadPhase.active
-                                  ? _togglePause
-                                  : null,
-                              child: Text(
-                                _paused
-                                    ? strings.readerResume
-                                    : strings.readerPause,
-                              ),
-                            ),
-                        ] else ...[
-                          FilledButton.icon(
-                            onPressed: canStart
-                                ? () => _start(_ReadMode.speak)
-                                : null,
-                            icon: const Icon(Icons.play_arrow),
-                            label: Text(strings.readerSpeak),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: canStart
-                                ? () => _start(_ReadMode.render)
-                                : null,
-                            icon: const Icon(Icons.multitrack_audio),
-                            label: Text(strings.readerRender),
-                          ),
-                        ],
-                        if (status != null) ...[
-                          Icon(
-                            _busy ? Icons.graphic_eq : Icons.multitrack_audio,
-                            size: 20,
-                            color: colors.primary,
-                          ),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              status,
-                              style: theme.textTheme.titleSmall,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (_busy && !_retiringPlayer && !_paused) ...[
-                      const SizedBox(height: 10),
-                      LinearProgressIndicator(
-                        value: _silent && _phase == _ReadPhase.active
-                            ? _piece / _pieces
+      bottomNavigationBar: ReaderDock(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ReaderActivity(
+                buttons: _busy && !_retiringPlayer
+                    ? null
+                    : ReaderPlayButtons(
+                        playLeads: done,
+                        onSpeak: canStart
+                            ? () => _start(_ReadMode.speak)
                             : null,
-                        semanticsLabel: _silent
-                            ? strings.readerRenderingAudio
-                            : strings.readerWorking,
+                        onRender: canStart
+                            ? () => _start(_ReadMode.render)
+                            : null,
                       ),
-                    ],
-                    if (_phase == _ReadPhase.completed)
-                      CompletedReadPlayer(
-                        key: _player,
-                        path: _fixturePath!,
-                        enabled: !_busy,
-                        createAudio: _createAudio,
-                      ),
-                  ],
-                ),
+                row: status != null,
+                fold: done ? null : fold,
+                children: [
+                  if (_busy && !_retiringPlayer)
+                    ReadControls(
+                      onStop: _phase == _ReadPhase.stopping ? null : _stop,
+                      heard: !_silent,
+                      paused: _paused,
+                      onPause: _phase == _ReadPhase.active
+                          ? _togglePause
+                          : null,
+                    ),
+                  if (done && !_kept)
+                    KeepReadButtons(onSave: _keep, onDiscard: _discard),
+                  if (status != null) ReaderStatus(status, busy: _busy),
+                ],
               ),
-            ),
+              if (done)
+                CompletedReadPlayer(
+                  key: _player,
+                  path: _fixturePath!,
+                  enabled: !_busy,
+                  createAudio: _createAudio,
+                  trailing: [fold],
+                ),
+              if (_phase == _ReadPhase.active && !_silent && _piece > 0) ...[
+                const SizedBox(height: 10),
+                Text(readProgress(_piece, _pieces, null, null, strings: strings)),
+              ] else if (_busy && !_retiringPlayer && !_paused)
+                ReaderProgressBar(
+                  share: _silent && _phase == _ReadPhase.active
+                      ? _piece / _pieces
+                      : null,
+                  label: _silent
+                      ? strings.readerRenderingAudio
+                      : strings.readerWorking,
+                ),
+            ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -581,33 +581,35 @@ class Driver {
     }
   }
 
-  /// Turns the timing trace on or off in the toolbar menu, where it is not so.
-  Future<void> diagnostics({required bool on}) async {
+  /// Opens Settings and shows [tool] in it.
+  Future<void> openTool(Finder tool) async {
     FocusManager.instance.primaryFocus?.unfocus();
     await pump(200);
-    final item = find.byKey(const Key('playback_diagnostics'));
-    await tap(find.byKey(const Key('reader_menu')));
+    await tap(find.byTooltip('Settings'));
     await waitAny(
-      [item],
-      const Duration(seconds: 5),
-      what: 'playback diagnostics in the menu',
+      [tool],
+      const Duration(seconds: 10),
+      what: 'the tools in Settings',
     );
-    if (tester.widget<CheckedPopupMenuItem<VoidCallback>>(item).checked != on) {
-      await tap(item);
-    } else {
-      await tester.tapAt(const Offset(4, 4));
-    }
     await pump(400);
+    await tester.ensureVisible(tool);
+    await pump(200);
   }
 
-  /// Export audiobook: on the page with an open book, otherwise in the menu.
+  /// Turns the timing trace on or off in Settings, where it is not so.
+  Future<void> diagnostics({required bool on}) async {
+    final item = find.byKey(const Key('playback_diagnostics'));
+    await openTool(item);
+    if (tester.widget<SwitchListTile>(item).value != on) await tap(item);
+    await tester.pageBack();
+    await pump(600);
+  }
+
+  /// Export audiobook, in the menu beside the page's title.
   Future<void> tapExport() async {
-    final export = find.byKey(const Key('export_book'));
-    if (!shown(export)) {
-      await tap(find.byKey(const Key('reader_menu')));
-      await pump(400);
-    }
-    await tap(export);
+    await tap(find.byKey(const Key('page_menu')));
+    await pump(400);
+    await tap(find.byKey(const Key('export_book')));
   }
 
   Future<void> discard() async {
@@ -833,7 +835,9 @@ Future<void> switchInSettings(Driver d, PublishedModel model) async {
     final id => id,
   };
   final tile = find.byKey(Key('model_source_$key'));
-  await d.waitAny([find.text('Save settings')], const Duration(seconds: 30));
+  await d.waitAny([
+    find.byKey(const Key('advanced_settings')),
+  ], const Duration(seconds: 30));
   if (tile.evaluate().isEmpty) {
     await d.tester.scrollUntilVisible(
       tile,
@@ -844,7 +848,7 @@ Future<void> switchInSettings(Driver d, PublishedModel model) async {
     await d.tester.ensureVisible(tile);
   }
   await d.tap(tile);
-  await d.tap(find.text('Save settings'));
+  await d.tap(find.text('Apply and reload'));
   await d.ready(limit: const Duration(minutes: 40));
   final family = (d.tester.state(
     find.byType(ReadPage),
@@ -1134,8 +1138,8 @@ Future<void> importClip(
 
     await reach(find.byType(CheckboxListTile));
     await d.tap(find.byType(CheckboxListTile));
-    await reach(find.text('Save reference'));
-    await d.tap(find.text('Save reference'));
+    await reach(find.text('Save voice'));
+    await d.tap(find.text('Save voice'));
     final row = find.ancestor(
       of: find.text(name),
       matching: find.byType(ListTile),
@@ -1147,7 +1151,7 @@ Future<void> importClip(
     );
     await d.tap(find.descendant(of: row, matching: find.text('Use')));
     final clock = Stopwatch()..start();
-    while (d.shown(find.text('Saved references'))) {
+    while (d.shown(find.text('Saved voices'))) {
       if (clock.elapsed > const Duration(minutes: 2)) {
         throw StateError('The references page stayed open after Use');
       }
@@ -1259,9 +1263,9 @@ void main() {
     final before = await dir.exists()
         ? dir.listSync().map((f) => f.path).toSet()
         : <String>{};
-    await d.tap(find.byKey(const Key('reader_menu')));
-    await d.pump(400);
-    await d.tap(find.text('Benchmark current model'));
+    await d.openTool(find.byKey(const Key('open_benchmark')));
+    await d.tap(find.byKey(const Key('open_benchmark')));
+    await d.pump(600);
     await d.tap(find.text('3 runs'));
     await d.waitAny(
       [find.text('Benchmark report')],
@@ -1304,9 +1308,9 @@ void main() {
     final before = await dir.exists()
         ? dir.listSync().map((f) => f.path).toSet()
         : <String>{};
-    await d.tap(find.byKey(const Key('reader_menu')));
-    await d.pump(400);
-    await d.tap(find.text('Benchmark current model'));
+    await d.openTool(find.byKey(const Key('open_benchmark')));
+    await d.tap(find.byKey(const Key('open_benchmark')));
+    await d.pump(600);
     await d.tap(find.text('Live-read profile'));
     await d.waitAny(
       [find.byKey(const ValueKey('live-benchmark-details'))],
@@ -2435,7 +2439,7 @@ void main() {
       await d.tap(find.byKey(const Key('codec_runtime')));
       await d.pump(500);
       await d.tap(find.text('ggml').last);
-      await d.tap(find.text('Save settings'));
+      await d.tap(find.text('Apply and reload'));
       await d.ready();
       final decoder = await d.decoder();
       if (decoder != 'Decoder: ggml') {

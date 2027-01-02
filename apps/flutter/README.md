@@ -3,7 +3,7 @@
 [Download the reader](https://github.com/dandelion-love/ggtts/releases/latest) · [Prepare a model](../../docs/journeys/setup.md) · [Open an EPUB](../../docs/journeys/books.md) · [Export an audiobook](../../docs/journeys/export.md)
 
 Install the Flutter APK on Android or extract the Flutter x64 ZIP on Windows. Model files are separate.
-In **Settings**, choose a model and save. Download its files or, on Android, select a folder that already contains them.
+In **Settings**, choose a model and press **Apply and reload**. Download its files or, on Android, select a folder that already contains them.
 Once the model is ready, expand the model row to see the voice controls and the reading language.
 
 | Read a passage | Focus on a chapter |
@@ -26,7 +26,7 @@ Read a Cantonese prompt or choose an existing WAV, M4A, FLAC or MP3 recording
 (up to 32 MB, subject to device playback support). Listen back, correct the
 transcript and name the voice. Only use recordings you have permission to use.
 
-The app stores the pair locally. Select a saved reference to replay or delete
+The app stores the pair locally. Select a saved voice to replay or delete
 the app's copy. The original imported file stays in place. Saving leaves the reader voice unchanged.
 For Qwen3-TTS, tap **Use** to prepare and select a reference. The [Android release recipe](../../scripts/release_android.sh)
 uses [android-icl](tool/icl/README.md) to include the encoder. A plain local `android` build omits that step.

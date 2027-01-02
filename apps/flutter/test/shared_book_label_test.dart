@@ -13,6 +13,8 @@ import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/shared_text.dart';
 
+import 'support/reader_menu.dart';
+
 class ShareInbox implements SharedTextInbox {
   final queue = Queue<String>();
   void Function()? listener;
@@ -196,9 +198,7 @@ void main() {
         // A chapter is not edited: no Paste or Clear, and one way out.
         expect(find.text('Paste'), findsNothing);
         expect(find.text('Clear'), findsNothing);
-        await tester.ensureVisible(find.byKey(const Key('close_book')));
-        await tester.tap(find.byKey(const Key('close_book')));
-        await tester.pump();
+        await pickInMenu(tester, find.byKey(const Key('close_book')));
         expect(find.text('Paste'), findsOneWidget);
         expect(find.byKey(const Key('chapter')), findsNothing);
         await tester.pump(const Duration(milliseconds: 500));

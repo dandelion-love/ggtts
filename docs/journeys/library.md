@@ -12,7 +12,13 @@ On Android, **Read options** (⋮) beside a saved read has **Share**, which send
 
 **Give feedback**, in the same menu, opens a page with the read’s text and audio. Tap the Chinese characters that sound wrong, choose a rating and add notes, then press **Submit feedback**. Submitting saves the feedback beside the recording on your phone, and sends nothing. To send it, choose **Share feedback** in the same menu. Open the page again to change what you marked. If you close the page without submitting, it keeps a draft. Deleting the read deletes its feedback and the draft. The page takes a read of up to about four minutes, and its own words are in English only.
 
-To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
+| Read options | The feedback page |
+| --- | --- |
+| <img src="walk-read-options.png" width="240" alt="The menu of a saved read: Share, Save to Music and Give feedback"> | <img src="walk-feedback-page.png" width="240" alt="The feedback page with one character marked"> |
+
+[Every step, with previews to try](phone.md)
+
+To hear a particular take, open Saved reads and press Play on its card. The card then has the player, where you pause, skip and see the position. One take plays at a time, and it plays on while you scroll. Each card shows how long the take is and names the language it was made in. If the file is missing, empty or damaged, the card says so, and you can still delete it. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
 <!-- journey:start -->
 
@@ -28,6 +34,7 @@ flowchart TD
   step_discard["Discard pending audio"]
   step_save["Save to the library"]
   step_savedReplay["Speak after saving"]
+  step_empty["Open Saved reads with nothing in them"]
   step_play["Play from Saved reads"]
   step_language["See its language"]
   step_missing["Remove a missing entry"]
@@ -59,27 +66,30 @@ flowchart TD
   step_savedReplay -->|Stop then Render| step_render
   step_savedReplay -->|Stop during open| step_stopOpening
   step_stopOpening -->|Try Speak again| step_savedReplay
+  step_pending -->|Discard it and open library| step_empty
+  step_empty -->|Finish a read| step_pending
 ```
 
-Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.
+Open **Journeys → Library** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
 | Finish a recording | — | [Finish a recording](library.feature#L4) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L19) | — |
-| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2872) | — |
-| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2872) | — |
-| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2844) | — |
+| Speak the same text | — | [Speak the same text](library.feature#L10) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2878) | — |
+| Render a fresh copy | — | [Render a fresh copy](library.feature#L16) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2878) | — |
+| Recover from player failure | — | [Recover from player failure](library.feature#L22) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2850) | — |
 | Reopen pending reads | — | [Reopen pending reads](library.feature#L28) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L117) | — |
 | Discard pending audio | — | [Discard pending audio](library.feature#L34) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L70) | — |
-| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3092) | — |
-| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2909) | — |
-| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L83) — Playback call only. Audible output unverified. | [Emulator](walk-saved-reads.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3098) | — |
+| Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2915) | — |
+| Open Saved reads with nothing in them | [Nothing saved yet](../../apps/widgetbook/lib/library.g.dart#L7) | [Open Saved reads with nothing in them](library.feature#L97) | [Source](../../apps/flutter/test/saved_reads_page_test.dart#L283) — Widget test with an empty library. | — |
+| Play from Saved reads | [Play a saved read](../../apps/widgetbook/lib/library.g.dart#L8) | [Play from Saved reads](library.feature#L65) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L313) — A test player. The emulator walk plays a saved read with another app open. Nobody listened. | [Emulator](walk-saved-read-playing.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L298) — The app test uses a stand-in engine and player. | — |
-| Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L21) | — |
-| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L319) — Control visibility only. No deletion observation here. | — |
-| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2958) | — |
+| Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L25) | — |
+| Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L580) — Control visibility only. No deletion observation here. | — |
+| Finish a saved replay | — | [Finish a saved replay](library.feature#L53) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2964) | — |
 | Compare saved and pending takes | — | [Compare saved and pending takes](library.feature#L59) | [Flutter](../../apps/flutter/test/replay_test.dart#L266) | — |
-| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L90) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3014) | — |
+| Stop while opening a saved file | — | [Stop while opening a saved file](library.feature#L90) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3020) | — |
 
 [Journey source](library.json) · [How to update](README.md)
 

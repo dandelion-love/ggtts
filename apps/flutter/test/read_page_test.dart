@@ -243,7 +243,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    final download = find.text('Download missing model files');
+    final download = find.text('Download model');
     await tester.ensureVisible(download);
     await tester.tap(download);
     await tester.pumpAndSettle();
@@ -513,16 +513,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Model not downloaded yet.'), findsOneWidget);
+      expect(find.text('Set up your first voice'), findsOneWidget);
       expect(find.textContaining('is not in the cache'), findsNothing);
       expect(find.text('Choose model or files'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Speak'))
-            .onPressed,
-        isNull,
-      );
-      final download = find.text('Download missing model files');
+      expect(find.widgetWithText(FilledButton, 'Speak'), findsNothing);
+      final download = find.text('Download model');
       await tester.ensureVisible(download);
       await tester.tap(download);
       await tester.pumpAndSettle();
@@ -560,7 +555,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(model.title), findsOneWidget);
     expect(find.text('Up to 1.25 GB'), findsOneWidget);
-    expect(find.text('Download missing model files'), findsOneWidget);
+    expect(find.text('Download model'), findsOneWidget);
     expect(find.text('Choose model or files'), findsOneWidget);
   });
 

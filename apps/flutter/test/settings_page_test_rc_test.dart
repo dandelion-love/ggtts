@@ -70,8 +70,7 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '5000');
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       expect(store.document['output'], {
         'stream': 'raw',
@@ -97,8 +96,7 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '20001');
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(
         find.textContaining('whole number from 0 to 20000'),
@@ -108,8 +106,7 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '5000');
-      await tester.ensureVisible(find.text('Save settings'));
-      await tester.tap(find.text('Save settings'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(find.textContaining('cannot be combined'), findsOneWidget);
       expect(store.document['output'], {'playback_prebuffer_ms': 100});

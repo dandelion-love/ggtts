@@ -109,16 +109,16 @@ void main() {
     expect(t.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
     await t.tap(find.byType(Checkbox));
     await t.pumpAndSettle();
-    await tap('Save reference');
+    await tap('Save voice');
     expect(find.text('Morning'), findsOneWidget);
   });
-  testWidgets('Select a saved reference', (tester) async {
+  testWidgets('Select a saved voice', (tester) async {
     await show(tester, CloningScenario.saved);
     await tap('Use');
     expect(find.text('Morning'), findsOneWidget);
     expect(find.text('Use'), findsNothing);
   });
-  testWidgets('Keep a reference after failure', (tester) async {
+  testWidgets('Keep a voice after failure', (tester) async {
     await show(tester, CloningScenario.missing);
     await tap('Use');
     expect(find.textContaining('Could not prepare'), findsOneWidget);

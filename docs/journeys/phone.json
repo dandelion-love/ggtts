@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "component": "Phone",
+  "title": "Queue passages and share reads on Android",
+  "surface": "Android",
+  "start": "shared",
+  "nodes": [
+    {
+      "id": "shared",
+      "label": "Take text from another app",
+      "story": "Text from another app",
+      "example": "shared",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/phone_test.dart",
+        "anchor": "Shared text leaves the page alone until it is used"
+      },
+      "limit": "The story simulates it. The emulator walk uses the app itself.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-shared-text.png"
+      }
+    },
+    {
+      "id": "queue",
+      "label": "Queue passages to render later",
+      "story": "A queue that waits",
+      "example": "queue",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/phone_test.dart",
+        "anchor": "A passage is added to the queue and removed from it"
+      },
+      "limit": "The story simulates it. The emulator walk uses the app itself."
+    },
+    {
+      "id": "running",
+      "label": "Render the queue",
+      "story": "A queue that runs",
+      "example": "running",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/phone_test.dart",
+        "anchor": "The queue renders each passage, and Stop keeps the one in hand"
+      },
+      "limit": "The story simulates it. The emulator walk uses the app itself.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-render-queue.png"
+      }
+    },
+    {
+      "id": "failed",
+      "label": "Try a failed passage again",
+      "story": "A passage that failed",
+      "example": "failed",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/phone_test.dart",
+        "anchor": "A failed passage says why and is tried again with Start"
+      },
+      "limit": "The story simulates the failure. The app test uses the reader with a fake engine."
+    },
+    {
+      "id": "notice",
+      "label": "Follow the queue from its notification",
+      "example": "notice",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/tool/happy_path.py",
+        "anchor": "the notification has Stop"
+      },
+      "limit": "An emulator, in the walk that CI runs. Android draws the notification, so it has no story.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-render-queue-notification.png"
+      }
+    },
+    {
+      "id": "options",
+      "label": "Give a saved read away",
+      "story": "Read options",
+      "example": "options",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/widgetbook/test/phone_test.dart",
+        "anchor": "Read options has Share, Save to Music and feedback"
+      },
+      "limit": "The story simulates it. The emulator walk uses the app itself.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-read-options.png"
+      }
+    },
+    {
+      "id": "feedback",
+      "label": "Mark what sounds wrong",
+      "example": "feedback",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_feedback_test.dart",
+        "anchor": "the result is checked and kept beside the audio"
+      },
+      "limit": "The page is a web page over the reader, so it has no story. The emulator walk opens and submits it.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-feedback-page.png"
+      }
+    }
+  ],
+  "edges": [
+    [
+      "shared",
+      "Choose Render later",
+      "queue"
+    ],
+    [
+      "queue",
+      "Press Start",
+      "running"
+    ],
+    [
+      "running",
+      "Leave the app",
+      "notice"
+    ],
+    [
+      "running",
+      "A passage fails",
+      "failed"
+    ],
+    [
+      "failed",
+      "Press Start again",
+      "running"
+    ],
+    [
+      "running",
+      "Open Saved reads",
+      "options"
+    ],
+    [
+      "options",
+      "Choose Give feedback",
+      "feedback"
+    ]
+  ]
+}

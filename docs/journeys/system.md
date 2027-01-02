@@ -1,6 +1,6 @@
 # Android system speech
 
-Install the Flutter APK and [prepare a voice](../../android/README.md#androids-text-to-speech-engine) from the shared model folder. The system service reopens the last successfully loaded voice for each language. It cannot download a missing model for you.
+Install the Flutter APK and [prepare a voice](../../android/README.md#androids-text-to-speech-engine) from the shared model folder. The system service reopens the last successfully loaded voice for each language. It cannot download a missing model for you. A scheduler that you choose in Settings reaches it the next time the Reader loads a model.
 
 | Choose the preferred engine | Choose Cantonese (Hong Kong) |
 | --- | --- |
@@ -55,7 +55,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Prepare the voice | — | [Prepare the voice](system.feature#L4) | [Source](../../apps/flutter/test/system_engine_test.dart#L124) — The staged-load test uses a fake handoff. | — |
+| Prepare the voice | — | [Prepare the voice](system.feature#L4) | [Source](../../apps/flutter/test/system_engine_test.dart#L126) — The staged-load test uses a fake handoff. | — |
 | Select ggtts in Settings | — | [Select ggtts in Settings](system.feature#L10) | [Source](../../android/README.md#L93) — Manual OS choice. | [Fold5](../images/systts-engine.png) [origin](system.md) |
 | Choose Cantonese | — | [Choose Cantonese](system.feature#L16) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt#L128) — Locale lookup only. | [Fold5](../images/systts-settings.png) [origin](system.md) |
 | Listen to an example | — | [Listen to an example](system.feature#L22) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt#L100) — No acoustic observation. | — |

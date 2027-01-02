@@ -435,7 +435,7 @@ void main() {
           },
           'output': {'stream': 'levelled', 'playback_prebuffer_ms': 600},
         },
-        '{"load":{"model":"hk-cantonese-1.7b","language":"auto","cache_dir":"/cache","offline":true,"speaker":"hk_voice_777"},"render":{"instruction":"calm","scheduler":"auto"}}',
+        '{"load":{"model":"hk-cantonese-1.7b","language":"auto","cache_dir":"/cache","offline":true,"speaker":"hk_voice_777"},"render":{"instruction":"calm"}}',
         '{"render":{"instruction":"calm","scheduler":"auto","stream_unit":"chunk","seed_salt":"42"},"output":{"stream":"levelled"}}',
       ),
     ]) {

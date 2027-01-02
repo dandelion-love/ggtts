@@ -3,7 +3,6 @@
   "component": "Export",
   "title": "Export an audiobook",
   "surface": "Android · Windows",
-  "external": true,
   "start": "choose",
   "nodes": [
     {
@@ -13,13 +12,18 @@
       "evidence": {
         "kind": "source",
         "path": "docs/book.md",
-        "anchor": "On Windows, choose **Export audiobook** in the **More** menu"
+        "anchor": "On Windows, choose **Export audiobook** in the menu (⋮) beside the title"
       },
-      "limit": "Windows file chooser. Integration flows supply paths."
+      "limit": "Windows file chooser. Integration flows supply paths.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-menu.png"
+      }
     },
     {
       "id": "android",
       "label": "Choose a format and folder on Android",
+      "story": "Choose an audiobook format",
       "example": "android",
       "evidence": {
         "kind": "source",

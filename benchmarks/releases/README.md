@@ -49,6 +49,7 @@ Each release's own notes say which it used. The scope of these releases:
 | v1.1.8 | whole stage: device checks and speed; also the GPU rerun | waived, no phone run; emulator checks and a shared Mac only | [benchmark-waiver.md](v1.1.8/benchmark-waiver.md) |
 | v1.1.9 | whole stage: device checks and speed; also the GPU rerun | waived, no phone run; emulator checks and a shared Mac only | [benchmark-waiver.md](v1.1.9/benchmark-waiver.md) |
 | v1.1.10 | whole stage: device checks and speed; also the GPU rerun | waived, no phone run; emulator checks and a shared Mac only | [benchmark-waiver.md](v1.1.10/benchmark-waiver.md) |
+| v1.1.11 | whole stage: device checks and speed; also the GPU rerun | waived, no phone run; emulator checks and a shared Mac only | [benchmark-waiver.md](v1.1.11/benchmark-waiver.md) |
 
 ## Reference benchmarks only
 

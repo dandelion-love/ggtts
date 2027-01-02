@@ -34,6 +34,7 @@ Widget _page({
   home: ReadPage(
     prepare: _ready,
     loadSettings: () async => settings ?? {},
+    openSettingsStore: () async => EmptySettings(),
     controlEntry: control,
     renderEntry: render ?? (_) {},
     readDirectory: reads,

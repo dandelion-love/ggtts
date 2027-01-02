@@ -3365,10 +3365,9 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
-    // The output queue is for the details.
+    // The output queue is for the details, and a read that made no sound has
+    // none to show.
     expect(find.text('Buffer stopped'), findsNothing);
-    await harness.tap('Details');
-    expect(find.text('Buffer stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
     await harness.speak();

@@ -155,7 +155,7 @@ void main() {
         'phone-${s.name}',
         PhonePreview(scenario: s),
         switch (s) {
-          PhoneScenario.failed => (tester) => _press(
+          PhoneScenario.running || PhoneScenario.failed => (tester) => _press(
             tester,
             find.byKey(const Key('render_queue')),
           ),

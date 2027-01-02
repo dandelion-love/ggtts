@@ -271,6 +271,7 @@ class _SavedReadsStoryState extends State<_SavedReadsStory> {
 
   @override
   Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Expanded(
         child: SavedReadsPage(

@@ -160,6 +160,10 @@ class ReferenceAudio {
   AudioPlayer get player => _audio ??= AudioPlayer();
   Future<Directory> _work() async =>
       _tmp ??= await (await getTemporaryDirectory()).createTemp('voice-');
+
+  /// Times a recording. A story has one that a test's own time moves.
+  Stopwatch stopwatch() => Stopwatch();
+
   Future<bool> start() async {
     final mic = _mic ??= AudioRecorder();
     if (!await mic.hasPermission()) return false;

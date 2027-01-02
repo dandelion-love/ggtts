@@ -21,7 +21,7 @@
       const slow = setTimeout(() => say('Still loading. A slow connection can take a minute or more…'), 15000);
       const failed = (what) => {
         clearTimeout(slow);
-        say(`The stories could not start. Reload the page to try again. (${what})`);
+        say('The stories could not start. Reload the page to try again.' + (what ? ` (${what})` : ''));
       };
       addEventListener('flutter-first-frame', () => { clearTimeout(slow); loading.remove(); });
       addEventListener('error', (e) => failed(e.message || (e.target && e.target.src) || 'error'), true);

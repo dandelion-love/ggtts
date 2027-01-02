@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -490,8 +489,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       confirmed = false;
   String? error;
   int promptIndex = 0;
-  // From package:clock, so that a test's own time moves it too.
-  final watch = clock.stopwatch();
+  late final watch = widget.audio.stopwatch();
   Timer? timer;
   @override
   void initState() {

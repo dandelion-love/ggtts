@@ -91,11 +91,11 @@
       "label": "Play from Saved reads",
       "example": "play",
       "evidence": {
-        "kind": "source",
-        "path": "apps/flutter/lib/saved_reads_page.dart",
-        "anchor": "play(DeviceFileSource(read.audioPath))"
+        "kind": "dart",
+        "path": "apps/flutter/test/saved_reads_page_test.dart",
+        "anchor": "AC2: a read plays in its card, pauses, shows where it is, and stops for another"
       },
-      "limit": "Playback call only. Audible output unverified.",
+      "limit": "A test player. The emulator walk plays a saved read with another app open. Nobody listened.",
       "capture": {
         "kind": "Emulator",
         "path": "walk-saved-reads.png"
@@ -129,7 +129,7 @@
       "evidence": {
         "kind": "source",
         "path": "apps/flutter/lib/saved_reads_page.dart",
-        "anchor": "appStrings(context).viewDelete"
+        "anchor": ": strings.viewDelete,"
       },
       "limit": "Control visibility only. No deletion observation here."
     },

@@ -36,7 +36,7 @@ PLAY = r"^Play completed read$"
 DOCS = {
     "en-first-launch-settled", "en-model-choices", "en-model-versions", "en-folder-permission-lost", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
     "en-exported", "en-voice-variation", "en-menu", "en-about",
-    "en-shared-text", "en-render-queue-running", "en-render-queue-notification", "en-saved-read-menu", "en-feedback-page", "en-feedback-page-again",
+    "en-shared-text", "en-render-queue-running", "en-render-queue-notification", "en-saved-read-menu", "en-saved-read-playing", "en-feedback-page", "en-feedback-page-again",
 }
 
 # The menu beside the title: "Book options" with a book open, else "More".
@@ -671,7 +671,7 @@ class Walk:
         self.d.start()
         self.until(r"Save read", 60)
         self.screen("read-finished-in-background")
-        self.tap(r"^Discard read$", 20)
+        self.saved_read_plays_on(playing)
 
         # Another read, ended from the notification.
         if not self.tap(r"^Speak$", 60) or not self.expect("a second read starts to sound", playing, 900):
@@ -688,6 +688,25 @@ class Walk:
         self.until(r"^Read stopped\.$", 60)
         self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
         self.screen("read-stopped-in-background")
+
+    def saved_read_plays_on(self, playing) -> None:
+        """The read just finished is kept, and plays on from its card with the reader away. Then it is deleted, so
+        that the next Speak makes the same text again."""
+        if not self.tap(r"^Save read$", 20) or not self.tap(r"^Saved reads$", 30):
+            return
+        if not self.tap(r"^Play$", 30) or not self.expect("a saved read starts to sound", playing):
+            return
+        self.d.shell("input keyevent HOME")
+        time.sleep(3)
+        self.expect("a saved read plays on with the reader away", playing, 5)
+        self.d.shell("cmd media_session dispatch pause")
+        self.expect("a headset pauses the saved read", lambda: self.playback_state() in ("PAUSED", "2"))
+        self.d.start()
+        self.until(r"^Resume completed read$", 20)
+        self.screen("saved-read-playing")
+        self.tap(r"^Delete$", 20)
+        self.expect("deleting the saved read ends its notice", lambda: not self.playback_service())
+        self.back()
 
     def below(self, pattern: str) -> bool:
         """Scrolls down to a control that is under the visible part of the page."""

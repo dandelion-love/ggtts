@@ -11,11 +11,7 @@ import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/settings_store.dart';
 
-class _Settings extends SettingsStore {
-  _Settings() : super(File('/unused'));
-  @override
-  Future<Map<String, Object?>> load() async => {};
-}
+import 'support/reader_menu.dart';
 
 void main() {
   test('bundled notices match the repository texts', () {
@@ -111,7 +107,7 @@ void main() {
             'capabilities': <String, Object?>{},
           },
           loadSettings: () async => {},
-          openSettingsStore: () async => _Settings(),
+          openSettingsStore: () async => EmptySettings(),
           readDirectory: () async => root,
         ),
       ),

@@ -1,16 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart';
-import 'package:ggtts_app/settings_store.dart';
 import 'package:material_ui/material_ui.dart';
 
-class _Settings extends SettingsStore {
-  _Settings() : super(File('/unused'));
-  @override
-  Future<Map<String, Object?>> load() async => {};
-}
+import 'support/reader_menu.dart';
 
 /// The labels a person meets on the reader's main paths (#1457).
 void main() {
@@ -26,7 +19,7 @@ void main() {
         home: ReadPage(
           loadSettings: () async => {},
           loadCatalogOverride: () async => [],
-          openSettingsStore: () async => _Settings(),
+          openSettingsStore: () async => EmptySettings(),
           prepare: (_) async => {
             'schema': <String, Object?>{},
             'capabilities': <String, Object?>{},

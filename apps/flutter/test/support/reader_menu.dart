@@ -1,7 +1,17 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/settings_page.dart';
+import 'package:ggtts_app/settings_store.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// Settings with nothing in them, for a test that only opens the page.
+class EmptySettings extends SettingsStore {
+  EmptySettings() : super(File('/unused'));
+  @override
+  Future<Map<String, Object?>> load() async => {};
+}
 
 /// Opens Settings and picks [tool] in it, as a person does. The button waits
 /// for the page to finish what it is doing.

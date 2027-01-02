@@ -489,7 +489,7 @@ class _SetupState extends State<ReferenceEditor> with WidgetsBindingObserver {
       confirmed = false;
   String? error;
   int promptIndex = 0;
-  final watch = Stopwatch();
+  late final watch = widget.sound.stopwatch();
   Timer? timer;
   @override
   void initState() {

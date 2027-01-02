@@ -97,6 +97,11 @@
             android:name="dev.ggtts.ggtts_app.AudiobookExportService"
             android:exported="false"
             android:foregroundServiceType="mediaProcessing|dataSync" />
+        <!-- Passages being rendered for later, while the reader is in the background. Not exported. -->
+        <service
+            android:name="dev.ggtts.ggtts_app.RenderQueueService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
         <!-- A read in progress, playing on while another app is in front or the screen is off. Not exported. -->
         <service
             android:name="dev.ggtts.ggtts_app.ReadPlaybackService"

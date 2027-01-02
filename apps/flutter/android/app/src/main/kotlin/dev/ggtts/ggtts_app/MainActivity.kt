@@ -210,6 +210,10 @@ class MainActivity : FlutterActivity() {
         val exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudiobookExportService.NAME)
         exportChannel.setMethodCallHandler { call, result -> AudiobookExportService.handle(this, call, result) }
         BackgroundWork.channels[BackgroundWorkKind.EXPORT] = exportChannel
+        val queueChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BackgroundWorkKind.QUEUE.channel)
+        queueChannel.setMethodCallHandler { call, result ->
+            BackgroundWork.handleOwned(this, BackgroundWorkKind.QUEUE, queueChannel, call, result)
+        }
         val readChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ReadPlaybackService.NAME)
         readChannel.setMethodCallHandler { call, result -> ReadPlayback.handle(this, readChannel, call, result) }
         val messengerForExport = flutterEngine.dartExecutor.binaryMessenger
@@ -224,6 +228,13 @@ class MainActivity : FlutterActivity() {
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")
             .setMethodCallHandler { call, result ->
+                if (call.method == "forget") {
+                    // The read is being deleted, and the draft of its feedback with it.
+                    val gone = call.argument<String>("digest")
+                    if (gone != null && gone.matches(Regex("[0-9a-f]{64}"))) draftFile(gone).delete()
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
                 if (call.method != "open") { result.notImplemented(); return@setMethodCallHandler }
                 val input = call.argument<String>("input")
                 val digest = call.argument<String>("digest")
@@ -255,9 +266,11 @@ class MainActivity : FlutterActivity() {
         sharedModelFolderPicker.result(requestCode, resultCode, data)
     }
 
+    private fun draftFile(digest: String) = File(filesDir, "feedback-draft-$digest.json")
+
     private fun showPage(page: String, digest: String, result: MethodChannel.Result) {
         active = true
-        val draft = FeedbackDraft(File(filesDir, "feedback-draft-" + digest + ".json"))
+        val draft = FeedbackDraft(draftFile(digest))
         val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
         val view = WebView(this)
         var returned = false

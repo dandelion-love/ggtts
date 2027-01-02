@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
 import 'package:ggtts_app/app_title.dart';
@@ -31,6 +32,8 @@ class _Audio extends ReferenceAudio {
   _Audio(this.denied);
   final bool denied;
   Timer? timer;
+  @override
+  Stopwatch stopwatch() => clock.stopwatch();
   @override
   Future<bool> start() async => !denied;
   @override

@@ -116,7 +116,7 @@ class FakeDevice extends AppUpdateDevice {
 class FakeNotice extends ModelDownloadNotice {
   final said = <String>[];
   @override
-  Future<void> start(String title, {String? channel}) async =>
+  Future<void> start(String title, {String? channel, String? stop}) async =>
       said.add('start $title / $channel');
   @override
   Future<void> progress(

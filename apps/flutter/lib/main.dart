@@ -3192,12 +3192,23 @@ class _ReadPageState extends State<ReadPage>
   ({String token, String path, String? language})? _completedRead;
   var _completedPlayer = GlobalKey<CompletedReadPlayerState>();
 
-  /// A finished read whose file is gone or damaged, as Play found.
+  /// What [_completedRead] says.
+  String? _completedText;
+
+  /// A finished read whose file is gone or is no audio, as Play found.
   ({String token, String path, String? language})? _lostRead;
 
-  /// Play leads where the page has a finished read that can be played: saved or
-  /// not, and heard or not (#1559). Else Speak does.
-  bool get _playLeads => _completedRead != null && !_readLost;
+  /// Play leads where the page has a finished read of what it shows, saved or
+  /// not and heard or not (#1559). Else Speak does, also beside the player of an
+  /// earlier text.
+  bool get _playLeads =>
+      _completedRead != null &&
+      !_readLost &&
+      (_chapterPlayed ||
+          _completedText ==
+              (_hasBookView
+                  ? _currentChapterText(_importedBook!)
+                  : _text.text));
   bool get _readLost => _completedRead != null && _completedRead == _lostRead;
 
   /// Takes the place of the player of a read that cannot be played.
@@ -3211,7 +3222,11 @@ class _ReadPageState extends State<ReadPage>
   );
 
   void _loseRead(({String token, String path, String? language}) read) {
-    if (mounted && _completedRead == read) setState(() => _lostRead = read);
+    if (!mounted || _completedRead != read) return;
+    setState(() {
+      _lostRead = read;
+      _forgetChapterAudio([read.token]);
+    });
   }
 
   /// Shows the player of a finished read, made in [language]. A read that ends
@@ -3281,6 +3296,7 @@ class _ReadPageState extends State<ReadPage>
       _pendingToken = null;
     } else {
       _selectCompletedRead(audio.token, audio.path, audio.language);
+      _completedText = _currentChapterText(_importedBook!);
       _pendingToken = audio.pending ? audio.token : null;
     }
   }
@@ -3543,24 +3559,26 @@ class _ReadPageState extends State<ReadPage>
       icon: const Icon(Icons.expand_less),
     );
     final completed = _completedRead;
-    final showCompleted = _playLeads && !_locked && !_benchmarking;
+    final showCompleted =
+        completed != null && !_readLost && !_locked && !_benchmarking;
     final live = _busy && _control != null;
     final exporting = _offlineExport != null;
     // An unsaved read keeps Save read (badged: not saved yet) and Discard
     // read in the row itself, so the row stays one block.
     final unsaved = [
       if (_pendingToken != null && !_replayActive) ...[
-        IconButton(
-          key: const Key('collapsed_save'),
-          tooltip: strings.readerSaveRead,
-          onPressed: _locked ? null : _saveRead,
-          icon: Badge(
-            key: const Key('collapsed_unsaved'),
-            smallSize: 8,
-            child: Semantics(
-              label: strings.playerUnsaved,
-              child: const Icon(Icons.save_outlined),
-            ),
+        if (!_readLost)
+          IconButton(
+            key: const Key('collapsed_save'),
+            tooltip: strings.readerSaveRead,
+            onPressed: _locked ? null : _saveRead,
+            icon: Badge(
+              key: const Key('collapsed_unsaved'),
+              smallSize: 8,
+              child: Semantics(
+                label: strings.playerUnsaved,
+                child: const Icon(Icons.save_outlined),
+              ),
           ),
         ),
         IconButton(
@@ -3627,7 +3645,10 @@ class _ReadPageState extends State<ReadPage>
         );
         return CompactPlayerRow(
           sliderKey: _liveSliderKey,
-          message: idle && _error == null && _status == 'Read stopped.'
+          message:
+              idle &&
+                  _error == null &&
+                  const {'Read stopped.', 'Replay stopped.'}.contains(_status)
               ? _displayReaderStatus()
               : null,
           playing: (pausable && !_paused) || _replayActive,
@@ -3703,6 +3724,8 @@ class _ReadPageState extends State<ReadPage>
         _error == null &&
         (_preparing ||
             exporting ||
+            // The row itself says it where it has no player.
+            (showCompleted && !_busy && _status == 'Read stopped.') ||
             (_workStatus &&
                 !_busy &&
                 !_replayActive &&
@@ -3731,7 +3754,19 @@ class _ReadPageState extends State<ReadPage>
                     path: completed.path,
                     language: completed.language,
                     enabled: showCompleted,
-                    trailing: [if (!narrow) ...unsaved, expand],
+                    leads: _playLeads,
+                    trailing: [
+                      // The page's text has changed: reading it leads.
+                      if (!_playLeads)
+                        IconButton.filled(
+                          key: const Key('collapsed_speak'),
+                          tooltip: strings.readerSpeak,
+                          onPressed: _mayRead ? _readFirst : null,
+                          icon: const Icon(Icons.volume_up_outlined),
+                        ),
+                      if (!narrow) ...unsaved,
+                      expand,
+                    ],
                   ),
                 ),
               if (!showCompleted) ...[
@@ -3944,6 +3979,7 @@ class _ReadPageState extends State<ReadPage>
                             path: read.path,
                             language: read.language,
                             enabled: !_locked && !_benchmarking,
+                            leads: _playLeads,
                           ),
                         ),
                       if (_readLost && !_locked && !_benchmarking)
@@ -7822,6 +7858,7 @@ class _ReadPageState extends State<ReadPage>
                 saved.audioPath,
                 language.shown,
               );
+              _completedText = text;
               if (startChapter != null && identical(book, _audioBook)) {
                 _chapterAudio[startChapter] = (
                   token: saved.token,
@@ -8745,6 +8782,7 @@ class _ReadPageState extends State<ReadPage>
               );
               if (path != null && isCurrent()) {
                 _selectCompletedRead(kept, path, language.shown);
+                _completedText = text;
                 if (startChapter != null && identical(book, _audioBook)) {
                   _chapterAudio[startChapter] = (
                     token: kept,
@@ -10419,7 +10457,8 @@ class _ReadPageState extends State<ReadPage>
         _preparing ||
         _replayActive ||
         _offlineExport != null;
-    final player = _playLeads && !_locked && !_benchmarking;
+    final player =
+        _completedRead != null && !_readLost && !_locked && !_benchmarking;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -10629,13 +10668,14 @@ class _ReadPageState extends State<ReadPage>
                                             if (_pendingToken != null &&
                                                 !_replayActive) ...[
                                               // Play leads, in the player below.
-                                              FilledButton.tonal(
-                                                onPressed: _locked
-                                                    ? null
-                                                    : _saveRead,
-                                                child: Text(
-                                                  strings.readerSaveRead,
-                                                ),
+                                              if (!_readLost)
+                                                FilledButton.tonal(
+                                                  onPressed: _locked
+                                                      ? null
+                                                      : _saveRead,
+                                                  child: Text(
+                                                    strings.readerSaveRead,
+                                                  ),
                                               ),
                                               TextButton(
                                                 onPressed: _locked
@@ -10858,6 +10898,7 @@ class _ReadPageState extends State<ReadPage>
                                             path: read.path,
                                             language: read.language,
                                             enabled: !_locked && !_benchmarking,
+                                            leads: _playLeads,
                                             trailing: [if (!foldHere) fold],
                                           ),
                                         ),

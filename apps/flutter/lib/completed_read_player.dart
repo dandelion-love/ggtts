@@ -108,6 +108,7 @@ class CompactPlayerRow extends StatelessWidget {
     this.sliderKey,
     this.ready,
     this.message,
+    this.leads = true,
   });
 
   final bool playing;
@@ -116,6 +117,9 @@ class CompactPlayerRow extends StatelessWidget {
   /// What is said where the position would be, while there is none: the row
   /// keeps its size.
   final String? message;
+
+  /// Whether Play is the one thing to do here. Where it is not, it steps back.
+  final bool leads;
   final VoidCallback? onPlay;
   final VoidCallback? onBack;
   final VoidCallback? onForward;
@@ -163,7 +167,7 @@ class CompactPlayerRow extends StatelessWidget {
         icon: const Icon(Icons.replay_10),
       ),
       // The one thing to do with a read: it is filled, the rest is not.
-      IconButton.filled(
+      (leads ? IconButton.filled : IconButton.filledTonal)(
         key: const Key('player_play'),
         tooltip: playTooltip,
         onPressed: onPlay,
@@ -306,6 +310,7 @@ class CompletedReadPlayer extends StatefulWidget {
     this.language,
     this.onEnded,
     this.onLost,
+    this.leads = true,
     ReadPlaybackNotice? notice,
   }) : createAudio = createAudio ?? _FileAudio.new,
        notice = notice ?? ReadPlaybackNotice.instance;
@@ -327,9 +332,12 @@ class CompletedReadPlayer extends StatefulWidget {
   /// another chapter, which then takes over the notice it is given (#1521).
   final bool Function(ReadPlaybackTurn? turn)? onEnded;
 
-  /// The recording did not play, and its file is gone or damaged: another Play
-  /// would fail too.
+  /// The recording did not play, and its file is gone, empty or no audio:
+  /// another Play would fail too.
   final VoidCallback? onLost;
+
+  /// Whether Play is the page's first choice.
+  final bool leads;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -800,6 +808,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
           timeSemantics: strings.playerTimeSemantics(elapsed, total),
           trailing: widget.trailing,
           sliderKey: _sliderKey,
+          leads: widget.leads,
         ),
         if (_error != null)
           Semantics(

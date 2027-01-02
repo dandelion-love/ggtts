@@ -4,7 +4,7 @@ A Hong Kong Cantonese reader wants to check how a passage sounds. They can liste
 
 **Speak** starts audio as the reader generates it. With an eligible [saved or pending match](library.md), Speak replays the most recently completed take. Saving it keeps it eligible. **Render** always starts a new generation, runs without waiting for playback and stays silent until the listener presses Play.
 
-One button leads at a time. Before a read it is **Speak**. Once the page has a finished read, saved or not, it is **Play**, and **Speak** steps back. If that recording cannot be played, because its file is gone or damaged, the page says so and **Speak** leads again, to make a new one.
+One button leads at a time. Before a read it is **Speak**. Once the page has a finished read of the text it shows, saved or not, it is **Play**, and **Speak** steps back. Change the text, and **Speak** leads again. The earlier recording stays beside it until the next one is made. If a recording cannot be played because its file is gone, empty or no longer audio, the page says so and **Speak** leads again, to make a new one.
 
 **On Android, other apps can send text to the reader.** Share text to ggtts, select a passage in any app and choose **Read aloud** in the menu that appears, or open or share a `.txt` file. Some phones put **Read aloud** behind the menu’s **More**. The text waits at the top of the page until you choose **Use shared text** or **Discard shared text**. A text file must be UTF-8. The limit is 100,000 characters at a time, and a longer text is refused, not cut.
 

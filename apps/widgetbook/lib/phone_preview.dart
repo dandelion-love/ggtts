@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
+import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/read_feedback.dart';
 import 'package:ggtts_app/read_files.dart';
 import 'package:ggtts_app/read_language.dart';
@@ -180,7 +181,7 @@ class _ReaderStoryState extends State<_ReaderStory> {
     final theme = Theme.of(context);
     final shared = _shared;
     return Scaffold(
-      appBar: AppBar(title: const Text('ggtts')),
+      appBar: AppBar(title: const AppTitle()),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

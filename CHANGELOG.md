@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**豬豬TTS in English too.** The reader's title is 豬豬TTS with a pig's snout in both display languages. Until now it showed only in Hong Kong Chinese ([#1570](https://github.com/dandelion-love/ggtts/issues/1570)).
+
 **The last two things that only the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).

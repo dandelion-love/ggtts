@@ -36,6 +36,7 @@ PLAY = r"^Play completed read$"
 DOCS = {
     "en-first-launch-settled", "en-model-choices", "en-model-versions", "en-folder-permission-lost", "en-unsaved-settings", "en-saved-reads", "en-book-open", "en-export-format",
     "en-exported", "en-voice-variation", "en-menu", "en-about",
+    "en-shared-text", "en-render-queue-running", "en-render-queue-notification", "en-saved-read-menu", "en-feedback-page", "en-feedback-page-again",
 }
 
 

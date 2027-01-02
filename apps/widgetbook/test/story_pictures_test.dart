@@ -14,6 +14,7 @@ import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_widgetbook/books_preview.dart';
 import 'package:ggtts_widgetbook/cloning_preview.dart';
+import 'package:ggtts_widgetbook/phone_preview.dart';
 import 'package:ggtts_widgetbook/reader_preview.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -146,6 +147,22 @@ void main() {
             await _pumps(tester, 900);
             await _pumps(tester, 1500);
           },
+          _ => null,
+        },
+      ),
+    for (final s in PhoneScenario.values)
+      (
+        'phone-${s.name}',
+        PhonePreview(scenario: s),
+        switch (s) {
+          PhoneScenario.running || PhoneScenario.failed => (tester) => _press(
+            tester,
+            find.byKey(const Key('render_queue')),
+          ),
+          PhoneScenario.options => (tester) => _press(
+            tester,
+            find.byTooltip('Read options').first,
+          ),
           _ => null,
         },
       ),

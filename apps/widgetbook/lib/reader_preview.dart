@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
+import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 
 import 'preview_audio.dart';
@@ -91,7 +92,7 @@ class _ReaderPreviewState extends State<ReaderPreview> {
     );
     _fixturePath ??= (File(
       '${dir.path}/preview.fixture',
-    )..writeAsBytesSync([0])).path;
+    )..writeAsBytesSync(previewClip)).path;
     _phase = _ReadPhase.completed;
   }
 
@@ -187,7 +188,7 @@ class _ReaderPreviewState extends State<ReaderPreview> {
       backgroundColor: colors.surface,
       appBar: AppBar(
         backgroundColor: colors.surfaceContainer,
-        title: const Text('ggtts'),
+        title: const AppTitle(),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),

@@ -12,13 +12,13 @@ class _GateEngine extends SystemEngine {
   bool open;
   final calls = <String>[];
   @override
-  Future<bool> readStarted() async {
+  Future<bool> readStarted({bool load = false}) async {
     calls.add('readStarted');
     return open;
   }
 
   @override
-  Future<void> readEnded() async => calls.add('readEnded');
+  Future<void> readEnded({bool load = false}) async => calls.add('readEnded');
 }
 
 void main() {

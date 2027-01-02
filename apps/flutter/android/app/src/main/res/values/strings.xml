@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The reader's entry in the text selection menu of other apps. -->
+    <string name="read_aloud">Read aloud</string>
+</resources>

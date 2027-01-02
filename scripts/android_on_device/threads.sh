@@ -2,7 +2,7 @@
 # threads.sh: the same story ("Parity 1") at 2, 4, 6 and 8 threads, both engines, for the real-time factor and the
 # time each takes. Peak memory per run in NAME.mem.
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 QA="--model $M/qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf --codec $M/qwen-tokenizer-12hz-q8_0.gguf --speaker hk_voice_343"
 KA="--model $M/kitten-lm.gguf --codec $M/kitten-s3gen.gguf --voice $M/voice.json"
 for n in 2 4 6 8; do

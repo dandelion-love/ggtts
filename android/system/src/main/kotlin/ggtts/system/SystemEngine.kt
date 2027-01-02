@@ -14,7 +14,7 @@ interface KeyValue {
 }
 
 /**
- * The request each engine last spoke with in the demo; the system engine uses the same. Stored as its options
+ * The request each engine last spoke with in the app; the system engine uses the same. Stored as its options
  * document, so whatever the request carries (an instruction, steering, a stream mode) is saved with it. A voice saved
  * before the document, as the old positional list (model, codec, voice, speaker, threads on five lines), still loads as
  * the same request.
@@ -195,30 +195,36 @@ object SystemVoices {
  * One read at a time between a host app's own reads and the system engine, in one process. The app may run several
  * reads in a row (a stopped book chapter restarts the next one before the last one has finished closing), so its
  * side is a count; the system engine reads one request at a time, so its side is a flag. Each refuses while the
- * other is in.
+ * other is in. A model load of the app takes its turn like a read, and is counted apart: unlike a read, nothing a
+ * person listens to or made is lost when it ends early.
  */
 class ReadGate {
     private var appReads = 0
+    private var appLoads = 0
     private var systemRead = false
 
     /** The app starts a read. False while the system engine is reading: the app shows a refusal instead. */
     @Synchronized
-    fun enterApp(): Boolean {
+    fun enterApp(load: Boolean = false): Boolean {
         if (systemRead) return false
-        appReads++
+        if (load) appLoads++ else appReads++
         return true
     }
 
     /** An app read from [enterApp] ended (finished, stopped or failed). */
     @Synchronized
-    fun exitApp() {
-        if (appReads > 0) appReads--
+    fun exitApp(load: Boolean = false) {
+        if (load) {
+            if (appLoads > 0) appLoads--
+        } else if (appReads > 0) {
+            appReads--
+        }
     }
 
     /** The system engine starts a read. False while any app read runs. */
     @Synchronized
     fun enterSystem(): Boolean {
-        if (systemRead || appReads > 0) return false
+        if (systemRead || appReads > 0 || appLoads > 0) return false
         systemRead = true
         return true
     }
@@ -228,9 +234,17 @@ class ReadGate {
         systemRead = false
     }
 
-    /** Whether either side is reading now. */
+    /** Whether either side is in now, to read or to load a model. */
     val busy: Boolean
+        @Synchronized get() = systemRead || appReads > 0 || appLoads > 0
+
+    /** Whether either side is reading now: what ends this process, an update of the app, waits for that (#1479). */
+    val reading: Boolean
         @Synchronized get() = systemRead || appReads > 0
+
+    /** Who is in, for a log. */
+    val holders: String
+        @Synchronized get() = "system=${if (systemRead) 1 else 0} reads=$appReads loads=$appLoads"
 
     companion object {
         /** The process's gate: the app's channel and its TextToSpeechService share this one. */
@@ -252,12 +266,12 @@ class SynthesisSession(
     private val binding: TtsBinding,
     private val voices: VoiceStore,
     log: (String) -> Unit = {},
-    /** Where engines are loaded and held; the app passes the one it shares with the demo's screen. */
+    /** Where engines are loaded and held; an app that reads through the same cache passes it. */
     private val cache: EngineCache = EngineCache(binding, log),
     /**
      * The host app's own reads and the system engine take turns through this, when the app reads on an engine of
      * its own (the Flutter app's Dart engine): a system read is refused with ERROR_SERVICE while an app read runs.
-     * Null when the app reads through [cache] itself, as the demo does.
+     * Null when the app reads through [cache] itself.
      */
     private val gate: ReadGate? = null,
 ) {

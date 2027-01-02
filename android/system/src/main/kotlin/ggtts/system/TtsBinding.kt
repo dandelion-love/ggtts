@@ -1,4 +1,4 @@
-// The small interface the demo codes against, so a test can swap the native binding for a fake one. Plain Kotlin over
+// The small interface an app and the system engine code against, so a test can swap the native binding for a fake one. Plain Kotlin over
 // the binding (no Android), so scripts/kotlin_binding_test.sh runs the real GgttsBinding on the host too.
 package ggtts.system
 
@@ -10,7 +10,7 @@ import ggtts.Pcm
  * names its keys. The screen's choices (the files, the speaker, the threads) are values in it; anything else the
  * binding takes (a style instruction, steering, an edge, redraws, the stream's level step) is a key in the same
  * document, carried to the binding unread. A file is a path on the device, or a content URI in the picked models
- * folder (Storage.kt); a key not given is "none picked".
+ * folder ([PathResolver]); a key not given is "none picked".
  */
 data class LoadRequest(val options: Options) {
     /** The screen's request: [engine] and the files picked; null is "none picked". */
@@ -92,7 +92,7 @@ data class LoadRequest(val options: Options) {
     }
 }
 
-/** A path the engine can open (Storage.kt's ContentPaths makes one for a picked file), and what keeps it open (closed when the engine is). */
+/** A path the engine can open (the app's [PathResolver] makes one for a picked file), and what keeps it open (closed when the engine is). */
 class Opened(val path: String, private val handle: AutoCloseable? = null) : AutoCloseable {
     override fun close() {
         handle?.close()
@@ -124,16 +124,14 @@ interface TtsEngine : AutoCloseable {
      * was stopped.
      */
     fun renderStream(text: String, seed: Long, onPiece: (FloatArray, Int) -> Boolean): Boolean
-    val supportsEvidence: Boolean get() = false
-    fun renderEvidence(text: String, seed: Long, onPiece: (Int, String, Long, Int, Int, Long, Long, FloatArray, Int) -> Boolean): Boolean = error("evidence unsupported")
 }
 
 /**
  * The real binding: ggtts.Ggtts over JNI, given the request's documents. [cacheDir] is where Qwen3-TTS looks for its
- * default model files when no model is picked. The demo never downloads them: `allowDownload = false` is given beside
+ * default model files when no model is picked. It never downloads them: `allowDownload = false` is given beside
  * the document, so a document that names `load.offline` is refused by the binding, and a missing default file is the
  * binding's error. [paths] turns each file's location into a path the engine opens: a file in the picked models
- * folder is a content URI, opened as `/proc/self/fd/<n>` and held open until the engine is closed (Storage.kt).
+ * folder is a content URI, opened as `/proc/self/fd/<n>` and held open until the engine is closed.
  */
 class GgttsBinding(private val cacheDir: String?, private val paths: PathResolver = PathResolver.PLAIN) : TtsBinding {
     override fun load(request: LoadRequest): TtsEngine {
@@ -156,11 +154,6 @@ class GgttsBinding(private val cacheDir: String?, private val paths: PathResolve
             override fun render(text: String, seed: Long): Pcm = tts.render(text, seed, options = whole)
             override fun renderStream(text: String, seed: Long, onPiece: (FloatArray, Int) -> Boolean): Boolean =
                 tts.renderStream(text, seed, options = stream) { samples, rate -> onPiece(samples, rate) }
-            override val supportsEvidence: Boolean get() = true
-            override fun renderEvidence(text: String, seed: Long, onPiece: (Int, String, Long, Int, Int, Long, Long, FloatArray, Int) -> Boolean): Boolean =
-                tts.renderStreamEvidence(text, seed, options = stream) { i, t, s, d, stop, start, speechEnd, samples, rate ->
-                    onPiece(i, t, s, d, stop, start, speechEnd, samples, rate)
-                }
             override fun close() {
                 try { tts.close() } finally { held.forEach { runCatching { it.close() } } }
             }

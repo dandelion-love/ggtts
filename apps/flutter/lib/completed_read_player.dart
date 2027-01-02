@@ -8,6 +8,7 @@ import 'app_strings.dart';
 import 'flac.dart';
 import 'l10n/app_localizations.dart';
 import 'read_language_view.dart';
+import 'read_playback_notice.dart';
 import 'saved_reads.dart';
 
 Future<bool> _readableAudio(String path) async =>
@@ -35,6 +36,9 @@ Future<String?> completedReadAudioPath({
 abstract interface class CompletedReadAudio {
   Stream<Duration> get positions;
   Stream<void> get completions;
+
+  /// Where the recording is now, asked rather than waited for.
+  Future<Duration?> position();
   Future<Duration?> open(String path);
   Future<void> resume();
   Future<void> pause();
@@ -49,6 +53,8 @@ class _FileAudio implements CompletedReadAudio {
   Stream<Duration> get positions => _player.onPositionChanged;
   @override
   Stream<void> get completions => _player.onPlayerComplete;
+  @override
+  Future<Duration?> position() => _player.getCurrentPosition();
 
   @override
   Future<Duration?> open(String path) async {
@@ -263,24 +269,34 @@ class CompactPlayerRow extends StatelessWidget {
 /// Transport for a completed file, independent of the synthesis session.
 /// Give a new key when the path changes.
 class CompletedReadPlayer extends StatefulWidget {
-  const CompletedReadPlayer({
+  CompletedReadPlayer({
     super.key,
     required this.path,
     required this.enabled,
     CompletedReadAudio Function()? createAudio,
     this.trailing = const [],
     this.language,
-  }) : createAudio = createAudio ?? _FileAudio.new;
+    this.onEnded,
+    ReadPlaybackNotice? notice,
+  }) : createAudio = createAudio ?? _FileAudio.new,
+       notice = notice ?? ReadPlaybackNotice.instance;
 
   final String path;
   final bool enabled;
   final CompletedReadAudio Function() createAudio;
+
+  /// Keeps the recording playing after the listener leaves the app (#1516).
+  final ReadPlaybackNotice notice;
 
   /// Controls after the time, such as the play area's expand button.
   final List<Widget> trailing;
 
   /// The language the read was made in (#1391), or null when it names none.
   final String? language;
+
+  /// The recording played to its end. True where the reading goes on with
+  /// another chapter, which then takes over the notice it is given (#1521).
+  final bool Function(ReadPlaybackTurn? turn)? onEnded;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -311,6 +327,48 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   /// Whether the recording is sounding now.
   bool get playing => _playing;
+  ReadPlaybackTurn? _turn;
+  late final _stall = PlaybackStallWatch(
+    position: () async => _audio?.position(),
+    onStalled: () {
+      if (_playing) _run(_togglePlay);
+    },
+  );
+
+  /// Brings the notification in line with the recording: one starts with the
+  /// first Play, stays through a pause, and ends with the recording.
+  void _syncNotice() {
+    // Only where a notice runs: elsewhere a paused player costs nothing.
+    if (_playing && !_closing && mounted && widget.notice.enabled) {
+      _stall.start();
+    } else {
+      _stall.stop();
+    }
+    if (_playing && !_closing && mounted) {
+      final turn = _turn;
+      if (turn != null) {
+        turn.show(ReadPhase.playing);
+        return;
+      }
+      _turn = widget.notice.begin(
+        appStrings(context),
+        phase: ReadPhase.playing,
+        onPlay: () {
+          if (!_playing) _run(_togglePlay);
+        },
+        onPause: () {
+          if (_playing) _run(_togglePlay);
+        },
+        onStop: () => unawaited(interrupt().catchError((Object _) {})),
+      );
+    } else if (_audio == null || _ended || _closing || !mounted) {
+      _turn?.end();
+      _turn = null;
+    } else {
+      _turn?.show(ReadPhase.paused);
+    }
+  }
+
   bool _ended = false;
   bool _closing = false;
   bool _cleanupFailed = false;
@@ -347,6 +405,8 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
           _ended = true;
           _position = _totalDuration;
         });
+        if (widget.onEnded?.call(_turn) ?? false) _turn = null;
+        _syncNotice();
       }
     }, onError: (Object error) => _outputFailed(audio));
     final duration = await audio.open(widget.path);
@@ -388,6 +448,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     _duration = Duration.zero;
     _dragMs = null;
     _error = _PlayerFailure.playback;
+    _stall.stop();
+    _turn?.end();
+    _turn = null;
   }
 
   Future<void> _releaseAfterFailure() async {
@@ -435,6 +498,26 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     if (mounted) setState(() {});
   }
 
+  bool _starting = false;
+
+  /// Whether the recording sounds, or is about to after [play].
+  bool get sounding => _playing || _starting;
+
+  /// Starts the recording, unless it is sounding already. Ends once it sounds,
+  /// or could not.
+  Future<void> play() async {
+    if (sounding || _closing || _cleanupFailed || _operation != null) return;
+    _starting = true;
+    _run(() async {
+      try {
+        await _togglePlay();
+      } finally {
+        _starting = false;
+      }
+    });
+    await _operation;
+  }
+
   Future<void> _togglePlay() async {
     await _open();
     final audio = _audio;
@@ -442,12 +525,14 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
     if (_playing) {
       // Shown now: Resume appears as the pause is asked for.
       if (mounted) setState(() => _playing = false);
+      _syncNotice();
       await audio.pause();
       return;
     }
     if (_ended) await _seek(Duration.zero);
     if (_closing || identical(_failedAudio, audio)) return;
     _playing = true;
+    _syncNotice();
     await audio.resume();
   }
 
@@ -528,6 +613,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       }
       _position = _totalDuration;
       _ended = true;
+      _syncNotice();
       return;
     }
     await _seek(target);
@@ -561,6 +647,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   Future<void> _interrupt() async {
     _closing = true;
+    _stall.stop();
+    _turn?.end();
+    _turn = null;
     // A waiting drag or skip must not move the next Play.
     _seekTo = null;
     _skipTo = null;
@@ -584,6 +673,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
 
   @override
   void dispose() {
+    _stall.stop();
+    _turn?.end();
+    _turn = null;
     if (!_closing) {
       _closing = true;
       unawaited(
@@ -641,7 +733,11 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         CompactPlayerRow(
           playing: _playing,
           playTooltip: playLabel,
-          onPlay: enabled ? () => _run(_togglePlay) : null,
+          onPlay: !enabled
+              ? null
+              : _playing
+              ? () => _run(_togglePlay)
+              : play,
           onBack: canSkipNow ? () => _queueSkip(-playerSkip) : null,
           onForward: canSkipNow ? () => _queueSkip(playerSkip) : null,
           position: shownMs,

@@ -61,6 +61,22 @@ class HostAppTest {
     }
 
     @Test
+    fun aModelLoadTakesItsTurnButHoldsNoUpdateBack() {
+        val g = ReadGate()
+        assertTrue(g.enterApp(load = true))
+        assertFalse("no second model beside it", g.enterSystem())
+        assertTrue(g.busy)
+        assertFalse("an update may end a load", g.reading)
+        assertEquals("system=0 reads=0 loads=1", g.holders)
+        assertTrue(g.enterApp())
+        assertTrue("and not a read", g.reading)
+        g.exitApp(load = true)
+        assertTrue("a load's end is not the read's", g.reading)
+        g.exitApp()
+        assertFalse(g.busy)
+    }
+
+    @Test
     fun aSystemReadIsRefusedWhileTheAppReads() {
         val gate = ReadGate()
         var loads = 0

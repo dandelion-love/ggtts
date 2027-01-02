@@ -245,9 +245,26 @@ apps/flutter/tool/start_emulator.sh 36 8192
 python3 apps/flutter/tool/happy_path.py --apk /tmp/apks/real.apk --out /tmp/happy-path
 ```
 
-It takes about 45 minutes and downloads 1.8 GB. `--print-images` also prints the screens that the [guides](../../docs/journeys/README.md) show, at the size they use. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
+It takes about 80 minutes and downloads 1.8 GB. `--print-images` also prints the screens that the [guides](../../docs/journeys/README.md) show, at the size they use. `/tmp/happy-path` gets a screenshot per screen and `walk.json`: the labels a
 screen reader would hear, steps whose control was not found, and touch targets under 48 dp. In CI it runs only when
 `happy_path.py` changes, and keeps the same files under **Artifacts** for 14 days.
+
+### The storybooks
+
+The walk listens to two small books from [`storybooks.json`](tool/storybooks.json), one in English and one in Hong Kong
+Cantonese ([#1523](https://github.com/dandelion-love/ggtts/issues/1523)). In the English one it skips the contents page
+while it is being read, hears the story, goes on to the next chapter, looks around in full screen, and opens the book
+again later. A wrong state is a missing step, and fails the walk.
+
+`/tmp/happy-path/recordings` gets each chapter that was heard. A speech recogniser then reads the chapters back:
+
+```bash
+pip install faster-whisper==1.2.1 av==16.1.0
+python3 apps/flutter/tool/storybook_audio.py /tmp/happy-path/recordings
+```
+
+It prints the text beside the words that it heard, and fails when it hears under 80% of the words of the English
+chapters together, or under 60% of one. It does not say whether the reading sounds good. That takes a person.
 
 ## Offline live read timing replay
 

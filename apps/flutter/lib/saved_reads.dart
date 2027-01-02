@@ -4,7 +4,7 @@ import 'dart:isolate';
 import 'dart:math';
 
 import 'flac.dart';
-import 'ggtts.dart';
+import 'pcm.dart';
 
 class SavedRead {
   SavedRead({

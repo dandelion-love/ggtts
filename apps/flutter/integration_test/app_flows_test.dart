@@ -2175,10 +2175,8 @@ void main() {
     }
   });
 
-  // Leaving the app (Home, then back) after a move: the read ends early,
-  // stopped or with the app's "left the screen" notice, never completed and
-  // never otherwise failed (#1396, #1397). How soon it ends depends on the
-  // engine's next piece, which the engine log times.
+  // Leaving the app (Home, then back) after a move: the read plays on and
+  // completes (#1516), and its service does not outlive it.
   flow('live-leave-app', (d) async {
     await d.ready();
     await d.enterText(storyText);
@@ -2209,13 +2207,8 @@ void main() {
         );
       }
     }
-    // Leaving the screen interrupts the output, so the read must end early:
-    // stopped, or with the app's left-the-screen notice. A read that
-    // completed played on, or generated the rest for nobody. The host also
-    // checks the engine made fewer pieces than planned (#1397).
-    final leftScreen = '${read['error']}'.contains('left the screen');
-    if (read['ended'] == 'completed' ||
-        (read['ended'] == 'failed' && !leftScreen)) {
+    // The host also checks that the engine made every planned piece.
+    if (read['ended'] != 'completed') {
       throw StateError(
         'Leaving the app ended the read ${read['ended']}: ${read['status']} '
         '${read['error'] ?? ''}',
@@ -2267,11 +2260,8 @@ void main() {
     final dispatcher = d.tester.platformDispatcher;
     final fullSize = view.physicalSize;
     if (!d.shown(find.byKey(const Key('player_expand')))) {
-      final collapse = find.byKey(const Key('player_collapse'));
-      if (!d.shown(collapse)) {
-        throw StateError('No collapse control on the play area');
-      }
-      await d.tap(collapse);
+      // With no read there is nothing to fold, so the page has no control.
+      (d.tester.state(find.byType(ReadPage)) as dynamic).foldControls();
       await d.waitAny(
         [find.byKey(const Key('player_expand'))],
         const Duration(seconds: 10),

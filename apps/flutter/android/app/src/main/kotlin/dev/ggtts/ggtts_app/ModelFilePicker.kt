@@ -27,6 +27,36 @@ internal class ModelFilePicker(private val activity: Activity) {
         newGrants.settle(keep.toSet())
     }
 
+    /**
+     * What a picked document is ("describe": its name and size, where its provider tells them) or its SHA-256, which
+     * takes seconds for a model. The reader compares them with the published files.
+     */
+    fun examine(what: String, uri: String?, result: MethodChannel.Result) {
+        val document = uri?.let(Uri::parse)
+        if (document == null || document.scheme != "content") {
+            result.error("unavailable", "The selected document is unavailable.", null)
+            return
+        }
+        val resolver = activity.applicationContext.contentResolver
+        worker.execute {
+            val outcome = runCatching {
+                if (what == "describe") describe(resolver, document)
+                else sha256(resolver.openInputStream(document) ?: error("Document could not be opened"))
+            }
+            main.post {
+                outcome.fold({ result.success(it) }, { result.error("unavailable", "Could not read the selected file.", null) })
+            }
+        }
+    }
+
+    private fun describe(resolver: android.content.ContentResolver, document: Uri): Map<String, Any?> {
+        val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
+        return resolver.query(document, columns, null, null, null)?.use {
+            if (!it.moveToFirst()) null
+            else mapOf("name" to it.getString(0), "size" to if (it.isNull(1)) null else it.getLong(1))
+        } ?: emptyMap()
+    }
+
     fun pick(kind: String?, result: MethodChannel.Result, retainDocument: Boolean = false) {
         if (pending != null || kind !in listOf("model", "codec", "voice")) {
             result.error("unavailable", "A file selection is already active or invalid.", null)
@@ -115,5 +145,20 @@ internal class ModelFilePicker(private val activity: Activity) {
         reply?.error("picker_failed", message, null)
     }
 
-    companion object { private const val REQUEST = 49312 }
+    companion object {
+        private const val REQUEST = 49312
+
+        /** Ends with an error when the activity closes, which interrupts the worker. */
+        fun sha256(input: java.io.InputStream): String = input.use {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                check(!Thread.currentThread().isInterrupted) { "Interrupted" }
+                val n = it.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+            digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        }
+    }
 }

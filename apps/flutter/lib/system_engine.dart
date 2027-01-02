@@ -33,20 +33,24 @@ class SystemEngine {
 
   /// The app starts a read. False while Android's text-to-speech is reading
   /// with ggtts: the app then refuses the read instead of loading beside it.
-  Future<bool> readStarted() async {
+  ///
+  /// [load] for a model load: it takes its turn like a read, and holds back no
+  /// update of the app (#1479).
+  Future<bool> readStarted({bool load = false}) async {
     if (!_android) return true;
     try {
-      return await _channel.invokeMethod<bool>('readStarted') ?? true;
+      return await _channel.invokeMethod<bool>('readStarted', {'load': load}) ??
+          true;
     } on MissingPluginException catch (_) {
       return true;
     }
   }
 
   /// The read from [readStarted] ended, however it ended.
-  Future<void> readEnded() async {
+  Future<void> readEnded({bool load = false}) async {
     if (!_android) return;
     try {
-      await _channel.invokeMethod<void>('readEnded');
+      await _channel.invokeMethod<void>('readEnded', {'load': load});
     } on MissingPluginException catch (_) {}
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/main.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Opens the reader's toolbar menu and picks the benchmark, as a person does.
@@ -74,4 +75,17 @@ Future<void> openAdvancedSettings(WidgetTester tester) async {
     find.descendant(of: advanced, matching: find.byType(ListTile)).first,
   );
   await tester.pumpAndSettle();
+}
+
+/// Folds the reader's controls. With no read the page has no control for it,
+/// but it may start folded, so a test can still ask for that state.
+Future<void> foldControls(WidgetTester tester) async {
+  final fold = find.byKey(const Key('player_collapse'));
+  if (fold.evaluate().isEmpty) {
+    (tester.state(find.byType(ReadPage)) as dynamic).foldControls();
+  } else {
+    await tester.ensureVisible(fold);
+    await tester.tap(fold);
+  }
+  await tester.pump();
 }

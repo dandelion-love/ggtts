@@ -1,11 +1,12 @@
 // Long work as user-visible background work: a foreground service with a progress notification, so Android does not
-// stop the work once the reader leaves the screen. One implementation serves three kinds of work, each on its own
+// stop the work once the reader leaves the screen. One implementation serves four kinds of work, each on its own
 // channel and service, so their notifications and lifetimes stay apart:
 // - a model download, on ggtts/model_download (ModelDownloadService, type dataSync). Without it, a 1.5 GB download
 //   switched away from came back as "Connection closed while receiving data";
 // - an update of the app itself, on ggtts/update_download (AppUpdateDownloadService, type dataSync);
 // - an audiobook export, on ggtts/book_export (AudiobookExportService), which renders for minutes to hours: type
-//   mediaProcessing on Android 15 and later, dataSync before, where mediaProcessing does not exist.
+//   mediaProcessing on Android 15 and later, dataSync before, where mediaProcessing does not exist;
+// - a read that plays on (ReadPlaybackService.kt), type mediaPlayback, with a media notification of its own.
 // Each channel takes:
 // - start {title, channel}: the service, with a notification naming the work. Both strings come from the reader, in
 //   its display language; channel names the notification category in Android's settings. On Android 13 and later
@@ -66,16 +67,20 @@ internal enum class BackgroundWorkKind(
 ) {
     DOWNLOAD("ggtts/model_download", "model_downloads", "Model downloads", "Model download", 0x6d64),
     UPDATE("ggtts/update_download", "app_updates", "App updates", "App update", 0x7570),
-    EXPORT("ggtts/book_export", "book_exports", "Audiobook exports", "Audiobook export", 0x6265);
+    EXPORT("ggtts/book_export", "book_exports", "Audiobook exports", "Audiobook export", 0x6265),
+    READ("ggtts/read_playback", "read_playback", "Reading aloud", "Reading aloud", 0x7264);
 
     /** CPU-bound work holds a partial wake lock while it runs; a download waits on the network and does not. */
-    val keepsCpuAwake: Boolean get() = this == EXPORT
+    val keepsCpuAwake: Boolean get() = this == EXPORT || this == READ
+
+    /** Android shows the controls of playing media without the permission to notify, so a read does not ask for it. */
+    val asksToNotify: Boolean get() = this != READ
 
     /** Work Android's daily limit ends is paused for the reader to continue, rather than ended without a word. */
     val pausesOnTimeout: Boolean get() = this == EXPORT
 
     /** Bytes from the network: the figures are megabytes and the icon is Android's download. */
-    val downloads: Boolean get() = this != EXPORT
+    val downloads: Boolean get() = this == DOWNLOAD || this == UPDATE
 
     /** The id of the paused or finished notice, beside the running one's so the two never replace each other. */
     val pausedNotificationId: Int get() = notificationId + 1
@@ -86,6 +91,7 @@ internal enum class BackgroundWorkKind(
 
     /** The foreground service type for this work on Android [sdk]. */
     fun serviceType(sdk: Int): Int = when {
+        this == READ -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         this == EXPORT && sdk >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
         else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
     }
@@ -138,13 +144,22 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     /** The service is in the foreground. Only then may it be stopped from outside. */
     private var begun = false
 
+    /** Whether the work needs the CPU now; a read can be paused before its service has begun. */
+    private var awake = true
+
     /** A stop was asked of the service and it has not gone yet: what started since is a new run. */
     private var stopping = false
 
     /** The service is in the foreground: work that keeps the CPU awake takes its hold. */
     fun began() {
         begun = true
-        if (running && kind.keepsCpuAwake) hold?.take()
+        if (running && awake && kind.keepsCpuAwake) hold?.take()
+    }
+
+    /** Work that waits for the person (a paused read) lets the phone sleep until it goes on. */
+    fun keepAwake(needed: Boolean) {
+        awake = needed
+        if (!needed) hold?.drop() else if (running && begun && kind.keepsCpuAwake) hold?.take()
     }
 
     /**
@@ -167,7 +182,10 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
     fun start(newTitle: String, screen: Any? = null): Boolean {
         title = newTitle
         val starts = !running
-        if (starts) owner = screen
+        if (starts) {
+            owner = screen
+            awake = true
+        }
         running = true
         return starts
     }
@@ -237,6 +255,7 @@ internal object BackgroundWork {
         BackgroundWorkKind.DOWNLOAD -> ModelDownloadService::class.java
         BackgroundWorkKind.UPDATE -> AppUpdateDownloadService::class.java
         BackgroundWorkKind.EXPORT -> AudiobookExportService::class.java
+        BackgroundWorkKind.READ -> ReadPlaybackService::class.java
     }
 
     fun startForeground(service: Service, kind: BackgroundWorkKind, intent: Intent?) {
@@ -307,15 +326,21 @@ internal object BackgroundWork {
                 "start" -> {
                     val title = call.argument<String>("title") ?: ""
                     call.argument<String>("channel")?.takeIf { it.isNotBlank() }?.let { channelNames[kind] = it }
-                    askPermission(activity)
+                    if (kind.asksToNotify) askPermission(activity)
                     if (state.start(title, activity)) {
                         val intent = Intent(context, serviceClass(kind))
                             .putExtra(EXTRA_TITLE, title)
                             .putExtra(EXTRA_CHANNEL, channelNames.getValue(kind))
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            context.startForegroundService(intent)
-                        } else {
-                            context.startService(intent)
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                context.startForegroundService(intent)
+                            } else {
+                                context.startService(intent)
+                            }
+                        } catch (e: RuntimeException) {
+                            // Android refused the service, so nothing runs that could be shown or stopped.
+                            state.ended()
+                            throw e
                         }
                     }
                     result.success(null)
@@ -366,7 +391,7 @@ internal object BackgroundWork {
         }
     }
 
-    private fun builder(context: Context, kind: BackgroundWorkKind): Notification.Builder =
+    fun builder(context: Context, kind: BackgroundWorkKind): Notification.Builder =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager(context).createNotificationChannel(
                 NotificationChannel(kind.channelId, channelNames.getValue(kind), NotificationManager.IMPORTANCE_LOW)
@@ -377,7 +402,7 @@ internal object BackgroundWork {
             Notification.Builder(context)
         }
 
-    private fun manager(context: Context): NotificationManager =
+    fun manager(context: Context): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     private fun notification(
@@ -388,6 +413,7 @@ internal object BackgroundWork {
         total: Long,
         text: String?,
     ): Notification {
+        if (kind == BackgroundWorkKind.READ) return ReadPlayback.notification(context)
         val percent = ModelDownloadNotice.percent(received, total)
         return builder(context, kind)
             .setSmallIcon(

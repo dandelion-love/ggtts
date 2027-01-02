@@ -46,6 +46,9 @@ pub struct Book {
     /// Where the chapters came from.
     pub toc_source: TocSource,
     pub chapters: Vec<Chapter>,
+    /// The chapter where the book says its body starts, after any cover and contents: its `bodymatter` landmark, else
+    /// its guide's `text` or `start`. Null where it says nothing.
+    pub start: Option<usize>,
     /// Things that were odd but not fatal: a table-of-contents entry that points nowhere, say.
     pub warnings: Vec<String>,
 }
@@ -178,6 +181,10 @@ impl Book {
         let mut chapters: Vec<Chapter> = Vec::new();
         let mut from_toc: Vec<Option<usize>> = Vec::new();
         let mut opened: HashSet<usize> = HashSet::new();
+        let body = body_start(&toc.landmarks, &["bodymatter"]).or_else(|| body_start(&pkg.guide, &["text", "start"]));
+        // The body is reached in the files read so far; the first block from there says which chapter it is in.
+        let mut reached = false;
+        let mut start: Option<usize> = None;
         for sf in &spine {
             let bytes = zip.read(&sf.path)?.unwrap_or_default();
             let root = zip.parse(&bytes).map_err(|reason| BookError::Content {
@@ -197,9 +204,12 @@ impl Book {
                 from_toc.push(file_start);
                 opened.extend(file_start);
             }
+            reached |= body.is_some_and(|p| p.file == sf.path && p.fragment.is_none());
             for item in doc.items {
                 match item {
                     Item::Anchor { id, types } => {
+                        reached |=
+                            body.is_some_and(|p| p.file == sf.path && p.fragment.as_deref() == Some(id.as_str()));
                         let Some(&entry) = starts.get(&(sf.path.clone(), Some(id.clone()))) else {
                             continue;
                         };
@@ -214,6 +224,9 @@ impl Book {
                         opened.insert(entry);
                     }
                     Item::Block(block) => {
+                        if reached && start.is_none() {
+                            start = Some(chapters.len() - 1);
+                        }
                         let current = chapters.last_mut().expect("a chapter is open before any block");
                         current.blocks.push(block);
                     }
@@ -239,6 +252,8 @@ impl Book {
                 ));
             }
         }
+        // A chapter with no text is left out, so the chapters after it move up. The start has text.
+        let start = start.map(|at| chapters[..at].iter().filter(|c| !c.blocks.is_empty()).count());
         let mut kept = Vec::new();
         for (mut chapter, entry) in chapters.into_iter().zip(from_toc) {
             if chapter.blocks.is_empty() {
@@ -268,6 +283,7 @@ impl Book {
             language: pkg.language,
             toc_source: toc.source,
             chapters: kept,
+            start,
             warnings,
         })
     }
@@ -282,6 +298,7 @@ impl Book {
             "authors": self.authors,
             "language": self.language,
             "toc_source": self.toc_source.as_str(),
+            "start": self.start,
             "chapters": self.chapters.iter().enumerate().map(|(i, c)| json!({
                 "index": i,
                 "id": c.id,
@@ -313,6 +330,13 @@ fn new_chapter(entries: &[toc::Entry], entry: Option<usize>, id: String, reason:
         files: Vec::new(),
         blocks: Vec::new(),
     }
+}
+
+/// The first of `pointers` that names one of `types`.
+fn body_start<'a>(pointers: &'a [Pointer], types: &[&str]) -> Option<&'a Pointer> {
+    pointers
+        .iter()
+        .find(|p| p.types.iter().any(|t| types.contains(&t.as_str())))
 }
 
 /// The first reason a chapter starting here is front or back matter, or `None`.

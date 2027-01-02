@@ -5,6 +5,68 @@ The Kotlin binding is one class, `ggtts.Ggtts`, in
 library over JNI, so it needs `libggtts_ffi` built with the JNI entry points. It runs in an Android app and on a
 desktop JVM. [All bindings](README.md) compares it with C and Python.
 
+## Start from the sample app
+
+[`android/sample`](../../android/sample/README.md) is a small app that uses the released AAR: choose the model files, type
+a line, speak it, stop it. CI builds it against each AAR. To do the same in your app:
+
+**1. Add the AAR.** Download the file ending in `-android-arm64.aar` from the
+[latest release](https://github.com/dandelion-love/ggtts/releases/latest), save it as `libs/ggtts.aar` in your app's
+module, and add this to the module's `build.gradle.kts`:
+
+```kts
+dependencies {
+    implementation(files("libs/ggtts.aar"))
+}
+```
+
+**2. Load and speak.** This is every call the sample makes to ggtts:
+
+<!-- example: ../../android/sample/src/main/kotlin/ggtts/sample/Speaker.kt -->
+```kotlin
+package ggtts.sample
+
+import ggtts.Ggtts
+import java.io.File
+
+/** All this app asks of ggtts: load a model, speak with it, release it. Every call blocks, so use a worker thread. */
+class Speaker : AutoCloseable {
+    private var engine: Ggtts? = null
+
+    /** Load Qwen3-TTS from its two files. A file ggtts cannot use throws GgttsException, whose message says why. */
+    fun load(model: File, codec: File) {
+        close() // Two models at once may not fit in memory.
+        engine = Ggtts.load("qwen3-tts", model = model.path, codec = codec.path)
+    }
+
+    /** Speak [text] and return once it has played: true if it reached the end, false if [reading] was stopped. */
+    fun speak(text: String, reading: Reading): Boolean {
+        val tts = checkNotNull(engine) { "load a model first" }
+        try {
+            // ggtts calls back on this thread with each piece as soon as it is ready. True asks for the next one, and
+            // false ends the read. An options document, even an empty one, gives pieces at an even listening volume.
+            val finished = tts.renderStream(text, options = "{}") { samples, sampleRate ->
+                reading.play(samples, sampleRate)
+            }
+            return finished && reading.finish()
+        } finally {
+            reading.stop()
+        }
+    }
+
+    override fun close() {
+        engine?.close()
+        engine = null
+    }
+}
+```
+
+[`Reading`](../../android/sample/src/main/kotlin/ggtts/sample/Reading.kt) plays the pieces on a second thread, because
+ggtts makes no speech while its callback runs.
+
+**3. Stop.** Call `reading.stop()` from any thread, such as a button's. The sound ends at once and `play` returns false,
+which tells ggtts to end the read after the piece it is making. `speak` then returns false.
+
 ## Get it
 
 Download the file ending in `-android-arm64.aar` from the [latest release](https://github.com/dandelion-love/ggtts/releases/latest).
@@ -12,8 +74,7 @@ It includes the Kotlin binding and native libraries for arm64-v8a. For a desktop
 source. The desktop C archives omit the JNI entry points.
 
 **The AAR.** [`android/`](../../android/README.md) is a Gradle project. Its `ggtts` module packs `Ggtts.kt` and the
-arm64-v8a library into an AAR, and its `demo` module is a one-screen app that uses it.
-`scripts/android_build.sh app OUT_DIR` builds both, and CI's `android-arm64` job uploads them as its artifact. Add the
+arm64-v8a library into an AAR. `scripts/android_build.sh app OUT_DIR` builds it and the sample app above, and CI's `android-arm64` job uploads them as its artifact. Add the
 AAR to your app as a file dependency. It carries its licence notices and build record under `META-INF/ggtts/`
 ([what the AAR carries](../../android/README.md#what-the-aar-carries)).
 

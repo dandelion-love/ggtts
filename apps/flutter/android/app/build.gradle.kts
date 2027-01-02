@@ -82,6 +82,8 @@ flutter {
 
 
 dependencies {
+    // FileProvider, for sharing a saved read (ReadFiles). The plugins already bring this library into the app.
+    implementation("androidx.core:core:1.13.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
 }

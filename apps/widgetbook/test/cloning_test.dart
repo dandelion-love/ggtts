@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_widgetbook/cloning_preview.dart';
+import 'package:ggtts_widgetbook/preview_files.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  usePreviewFiles();
   late WidgetTester t;
   Future<void> show(
     WidgetTester tester,

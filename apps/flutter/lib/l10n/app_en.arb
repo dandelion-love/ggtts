@@ -1,5 +1,6 @@
 {
   "@@locale": "en",
+  "appTitle": "ggtts",
   "settingsTitle": "Settings",
   "settingsDisplayLanguage": "Display language",
   "settingsLanguageEnglish": "English",
@@ -181,6 +182,9 @@
   "settingsModelPath": "Model file path (blank for default)",
   "settingsCodecPath": "Codec file path (blank for default)",
   "settingsVoicePath": "Prepared voice file path (optional)",
+  "settingsChecking": "Checking the file…",
+  "settingsPickMismatch": "{name} is damaged or changed: it does not match the published file. Your earlier choice was kept. Download the file again.",
+  "@settingsPickMismatch": {"placeholders": {"name": {"type": "String"}}},
   "settingsPicking": "Selecting or importing a file…",
   "settingsRuntime": "Advanced",
   "settingsRuntimeHelp": "Most people can leave these as they are.",
@@ -207,6 +211,13 @@
   "viewPlay": "Play",
   "viewRemoveInvalid": "Remove invalid read",
   "viewRemoveMissing": "Remove missing read",
+  "viewMore": "Read options",
+  "viewShare": "Share",
+  "viewSaveToMusic": "Save to Music",
+  "viewSavedToMusic": "Saved in Music/ggtts as {name}",
+  "@viewSavedToMusic": {"placeholders": {"name": {"type": "String"}}},
+  "viewShareFailed": "Could not share the read.",
+  "viewMusicFailed": "Could not save the read to Music.",
   "viewDelete": "Delete",
   "viewLoadError": "Could not load reads: {reason}",
   "@viewLoadError": {
@@ -235,6 +246,7 @@
   "viewChapters": "Chapters",
   "viewSearch": "Find a chapter",
   "viewNoChapters": "No matching chapters",
+  "viewChapterHasAudio": "Has audio",
   "viewClose": "Close",
   "viewRetryAction": "Could not complete the action. Please try again.",
   "viewCredentials": "Enter source URL, username and password.",
@@ -834,7 +846,12 @@
   "readerFollowReading": "Follow reading",
   "readerFromChapter": "Read from this chapter",
   "readerThisChapterHint": "Speak and Render use only this chapter.",
-  "readerAllChaptersHint": "Speak and Render include this chapter and all later chapters.",
+  "readerAllChaptersHint": "Goes on by itself. Keeps up to {gigabytes} GB of unsaved chapters.",
+  "@readerAllChaptersHint": {
+    "placeholders": {
+      "gigabytes": {"type": "int"}
+    }
+  },
   "readerStartFailed": "Could not start the read. Try again.",
   "readerText": "Text",
   "readerPaste": "Paste",
@@ -1017,6 +1034,10 @@
   "readerInterrupted": "Playback was interrupted. Start the read again.",
   "readerInterruptedFocusTransient": "Another app took the audio for a moment, such as a call or a notification, so the read stopped. Continue reading starts it again.",
   "readerInterruptedFocus": "Another app started playing audio, so the read stopped. Continue reading starts it again.",
+  "readerPlaybackChannel": "Reading aloud",
+  "readerPlaybackYourText": "Your text",
+  "readerPlaybackPreparing": "Getting ready…",
+  "readerPlaybackPaused": "Paused",
   "readerInterruptedAppLeft": "The read stopped when the app left the screen. Continue reading starts it again.",
   "readerContinueReading": "Continue reading",
   "readerReadCouldNotComplete": "The read could not be completed. Check your settings and try again.",
@@ -1206,6 +1227,17 @@
       },
       "title": {
         "type": "String"
+      }
+    }
+  },
+  "readerChaptersWithAudio": "{count} of {total} chapters have audio",
+  "@readerChaptersWithAudio": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
       }
     }
   },
@@ -1466,6 +1498,10 @@
   "readerBenchmarkTimingLimits": "Times in s. First piece: stream start to the first piece (model load excluded).",
   "readerBenchmarkSizeLegend": "size: longest gap median [worst] · silence median [worst] · RTF · first piece",
   "readerBenchmarkReadLegend": "read: longest gap · silence · RTF · first piece",
+  "readerSharedTooLong": "That text is too long. The reader takes up to 100,000 characters at a time.",
+  "readerSharedNotText": "That file is not plain text in UTF-8, so it was not opened.",
+  "readerSharedEmpty": "There is no text in that.",
+  "readerSharedDismiss": "OK",
   "readerSharedTextFailed": "Could not receive shared text.",
   "readerPasteFailed": "Could not paste text. Try again.",
   "readerBookCleanupFailed": "Could not finish cleaning up the book import. Try again.",
@@ -2044,13 +2080,22 @@
   "settingsUnsaved": "Save your changes?",
   "settingsUnsavedHelp": "The model and advanced options you changed are not saved yet.",
   "settingsDiscard": "Discard changes",
-  "modelOwnRecording": "Uses your own recording",
+  "modelOwnRecording": "Recording optional",
+  "modelRecordingText": "Your recording and its text",
+  "modelVoiceFile": "Needs a prepared voice file",
+  "modelPreRelease": "Pre-release",
+  "modelMoreErrors": "More reading errors",
+  "modelChineseEnglish": "Chinese, English",
+  "modelLanguageCount": "{count} languages",
+  "@modelLanguageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "modelSmallTitle": "Hong Kong Cantonese · Qwen3-TTS 0.6B",
-  "modelSmallDetails": "Smaller pre-release · more reading errors",
   "modelKittenTitle": "Hong Kong Cantonese · Kitten-TTS 2",
-  "modelKittenDetails": "Ternary · requires a prepared reference voice",
   "modelVoxTitle": "Multilingual · VoxCPM2 2B",
-  "modelVoxDetails": "48 kHz · clones a voice from a clip",
-  "modelVoxSmallTitle": "Chinese and English · VoxCPM 1.5 0.8B",
-  "modelVoxSmallDetails": "44.1 kHz · smaller · clones a voice from a clip with its transcript"
+  "modelVoxSmallTitle": "Chinese and English · VoxCPM 1.5 0.8B"
 }

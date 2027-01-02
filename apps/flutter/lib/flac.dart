@@ -10,7 +10,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'ggtts.dart';
+import 'pcm.dart';
 
 /// Read the declared duration of a finalized native FLAC without a decoder.
 Future<Duration?> readFlacDuration(File file) async {

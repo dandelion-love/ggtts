@@ -63,8 +63,12 @@ jobs:
           sudo chmod 666 /dev/kvm
           apps/flutter/tool/start_emulator.sh 36 8192
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-      - name: Exercise immersive review and Cantonese rendering
-        run: python3 -u apps/flutter/tool/immersive_walk.py
+      - name: Score with public d1 and apply a direction
+        run: python3 -u apps/flutter/tool/immersive_walk.py score
+      - name: Load Cantonese and verify saved review
+        run: python3 -u apps/flutter/tool/immersive_walk.py setup
+      - name: Render chapter and check FLAC
+        run: python3 -u apps/flutter/tool/immersive_walk.py render
       - name: Inspect errors
         if: failure()
         run: |

@@ -11,6 +11,8 @@ import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/saved_reads_page.dart';
 import 'package:ggtts_app/shared_text_offer.dart';
 
+import 'preview_audio.dart';
+
 part 'phone.g.dart';
 
 typedef _Words = ({
@@ -248,13 +250,16 @@ class _SavedReadsStoryState extends State<_SavedReadsStory> {
   late final Directory _dir = Directory.systemTemp.createTempSync(
     'ggtts-widgetbook-',
   );
+  // Each says that it is 20 seconds long; the simulated audio plays nothing.
+  String _clip(int i) =>
+      (File('${_dir.path}/$i.flac')..writeAsBytesSync(previewClip)).path;
   late final _library = _Library(_dir, [
     for (final (i, text) in widget.words.passages.indexed)
       SavedRead(
         id: '$i',
         text: text,
         options: {readLanguageOption: widget.hk ? 'yue' : 'en'},
-        audioPath: '${_dir.path}/$i.flac',
+        audioPath: _clip(i),
         missing: false,
         savedAt: DateTime(2027, 1, 2, 9, 30 - i),
       ),
@@ -275,6 +280,7 @@ class _SavedReadsStoryState extends State<_SavedReadsStory> {
           library: _library,
           files: const _Files(),
           feedback: const _Feedback(),
+          createAudio: () => PreviewAudio(failOpen: false),
         ),
       ),
       Material(

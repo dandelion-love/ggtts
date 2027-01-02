@@ -35,6 +35,8 @@ that a merge places under a released heading is caught.
 - **The chapter list and the audiobook formats** open from the bottom of the screen.
 - **Voice cloning** says "voice" throughout, and its errors are in plain words.
 
+**Saved reads are cards with a player.** Each read shows how long it is. Press **Play** and its card gets the player: pause, skip 10 seconds, and see or move the position. Starting another read stops the first. On Android it also plays on with another app open. A recording that is empty or damaged says so, and an empty page says how to save a read ([#1562](https://github.com/dandelion-love/ggtts/issues/1562)).
+
 ## v1.1.10 (2027-01-02)
 
 **More the reader can do on Android** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):

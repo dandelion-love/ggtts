@@ -399,3 +399,28 @@ chapter = render_chapter(
 - A pause specifies a minimum of 0 to 60,000 milliseconds before the cue. Exact zero samples on either side count toward the request. Low-level sound is preserved, so perceived pauses can be longer. Different sample rates raise an error. No resampling or loudness matching is performed.
 - The helper uses each engine's normal render path. Qwen3-TTS can use a supported named speaker, Kitten-TTS 2 uses its prepared reference and VoxCPM uses the loaded configuration. Verify the language and model permissions for every voice. Mixing engines requires matching sample rates.
 - Render one chapter at a time. The result holds the whole chapter in memory. Each span covers the cue's original rendered audio in samples, excluding added padding. WebVTT uses these boundaries for passage-level captions. Only the original display text goes into captions. Store the captions privately if they contain book text.
+
+## Remember characters and scenes across chapters
+
+The experimental `ggtts.memory.BookMemory` API stores one SQLite checkpoint per book edition. Use it when preparing a Cantonese chapter script before rendering. A checkpoint holds alias links, the previous character, the current location, its age, the latest suggestion and ordering fingerprints. Provide the same ordered roster and an opaque, edition-specific key each time. Use a private directory. SQLite is unencrypted. Names and aliases can identify a book even though the checkpoint omits dialogue and narration.
+
+The optional `ggtts.d1.Native` adapter runs two choices per turn against a trusted local `eval_choice` executable and the mixed d1-omni-600M Q8 scorer. It verifies the GGUF digest before starting. Neither executable nor weights are included in the Python wheel. The [public research recipe](https://github.com/dandelion-love/d1-cantonese-recipe) describes building the evaluator and producing the matching GGUF. Do not use the stock checkpoint with this adapter. You can supply a separate local predictor with the same callback contract.
+
+```python
+from ggtts.d1 import Native
+from ggtts.memory import BookMemory
+
+names = ("小雲", "阿海")
+turn = {"chapter": 1, "context": "原來過客就係小雲。過客入到茶樓問：", "target": "仲有冇位？"}
+with Native(executable_path, model_path) as d1, BookMemory(database_path) as memory:
+    suggestion = memory.advance("edition-1", 1, names, turn, d1.predict)
+    cue = suggestion.cue(turn["target"])  # neutral narrator until reviewed
+```
+
+Pass a complete dialogue turn and its preceding narration. The context is evidence only. Include a separate narrator cue for any narration that should be read. Model history is never sent to the synthesizer. Inspect `speaker`, `scene`, `speaker_source`, `scene_source` and `changed` before calling `suggestion.cue(text, approve_voice=True, approve_change=True, pause_ms=350)`. This selects the canonical role and a requested pause at scene entry. Map each canonical name to its chosen engine in `render_chapter`. An unknown role stays with the narrator. No sound effects or automatic voice changes are enabled.
+
+- Number turns from one across the book. A retry of the latest identical turn returns its stored result. Gaps, rewinds, a different cast or a changed latest turn fail. Use a new key for a changed edition or predictor. `memory.forget(key)` deletes the checkpoint. Replay from the beginning if seeking backwards.
+- Use `memory.correct(key, seq, names, speaker="阿海", scene="hall")` on the latest turn before continuing. Either field may be omitted. Use `"unknown"` to clear an uncertain inference. Corrections affect the next turn. A corrected scene does not request a pause.
+- Identity links learned from explicit reveals survive chapter boundaries. A conflicting alias becomes unknown. A chapter boundary resets the recent speaker and place. The continuation rule is conservative and scene carry expires after four turns. These heuristics can mistake references for arrivals or miss indirect attributions.
+- The callback receives a dictionary with chapter, context and target plus two to four candidate names. Return a mapping from `speaker` and `scene` to pairs of label and probability. Supported scenes are `tavern`, `outdoors`, `hall`, `chamber` and `unknown`. For larger casts, mentioned characters and a recent speaker take priority over roster order. A speaker outside the shortlist may be missed.
+- The model supplies fallback choices at 0.75 confidence. Explicit cues and carried context have priority. Optional `contextual=True` prepends relevant history to model input. Keep the setting fixed for a book and pass it to corrections too. No automatic transition is safe to assume from a remembered location alone.

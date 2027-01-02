@@ -61,6 +61,7 @@ import 'verified_model_transfer.dart';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'app_title.dart';
 import 'ggtts.dart';
 import 'chunk_evidence_index.dart';
 import 'evidence_text_alignment.dart';
@@ -155,7 +156,7 @@ class _ReadAppState extends State<ReadApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'ggtts',
+    onGenerateTitle: (context) => appStrings(context).appTitle,
     locale: _language.locale,
     localizationsDelegates: [
       AppLocalizations.delegate,
@@ -10040,7 +10041,7 @@ class _ReadPageState extends State<ReadPage>
             backgroundColor: colors.surface,
             appBar: AppBar(
               backgroundColor: colors.surfaceContainer,
-              title: const Text('ggtts'),
+              title: const AppTitle(),
               actions: [
                 IconButton(
                   tooltip: strings.readerSavedReads,

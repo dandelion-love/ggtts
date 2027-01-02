@@ -62,7 +62,7 @@
   "walk-saved-reads.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "43ee6b9f2dea8eebd70ba70dfee2cff84b1f1b5330dbcd9fdf02f4c4edd19544"
+    "sha256": "88d1277d4683846b3c1376bfc772949bd644d744c90f39e5fcd7f80a0ec29841"
   },
   "walk-book-open.png": {
     "kind": "Emulator",
@@ -107,11 +107,16 @@
   "walk-read-options.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
-    "sha256": "49c7d40ba764857e6b0325e0fa00fcac174278f6bed4eca0d4f09011555aa729"
+    "sha256": "6e86d95370b0caadc8414d5e5df7c3fbdb8cf368561052c5d06d4bbf5a84159d"
   },
   "walk-feedback-page.png": {
     "kind": "Emulator",
     "source": "apps/flutter/tool/happy_path.py",
     "sha256": "a62708b544f4308ca410ef58c6f462ac1cf7774985d02bc57353e26f4a970cfd"
+  },
+  "walk-saved-read-playing.png": {
+    "kind": "Emulator",
+    "source": "apps/flutter/tool/happy_path.py",
+    "sha256": "ef764ccc296360bea8a91217d6837bbd071f23995626baa1b6e96c20e3a2900c"
   }
 }

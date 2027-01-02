@@ -126,6 +126,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
     await applySettings(tester);
@@ -422,7 +424,8 @@ void main() {
     await tester.enterText(threads, 'not a number');
     await applySettings(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Threads must be a whole number.'), findsOneWidget);
+    // At the field, and beside the button that was pressed.
+    expect(find.text('Threads must be a whole number.'), findsNWidgets(2));
     expect(tester.takeException(), isNull, reason: 'validation error');
     await openAdvancedSettings(tester);
     await tester.ensureVisible(threads);
@@ -536,7 +539,7 @@ void main() {
       await applySettings(tester);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Choose a prepared reference voice'),
+        find.textContaining('Choose a prepared voice'),
         findsWidgets,
       );
       await tester.ensureVisible(find.byKey(const Key('published_voice_path')));
@@ -667,10 +670,10 @@ void main() {
       await openAdvancedSettings(tester);
       await tester.ensureVisible(field);
       await tester.enterText(field, '20001');
-      await applySettings(tester);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('output.playback_prebuffer_ms'),
+        find.textContaining('Playback prebuffer must be a whole number'),
         findsOneWidget,
       );
       expect(store.document, {
@@ -933,6 +936,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
     expect(find.text('Checking the file…'), findsOneWidget);
@@ -976,6 +981,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       Future<void> choose() async {
+        await tester.ensureVisible(find.byTooltip('Choose model file'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
       }
@@ -1035,6 +1042,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await chooseManual(tester);
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
     await applySettings(tester);
@@ -1073,6 +1082,8 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose model file'));
     await tester.pumpAndSettle();
@@ -1118,6 +1129,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         await chooseManual(tester);
+        await tester.ensureVisible(find.byTooltip('Choose model file'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox());
@@ -1140,6 +1153,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         await chooseManual(tester);
+        await tester.ensureVisible(find.byTooltip('Choose model file'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Choose model file'));
         await tester.pumpAndSettle();
         await applySettings(tester);
@@ -1222,7 +1237,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text('Flow steps must be a whole number from 1 to 100.'),
-      findsOneWidget,
+      findsNWidgets(2),
     );
     expect((store.document['load'] as Map).containsKey('flow_steps'), isFalse);
     await tester.enterText(find.byKey(const Key('flow_steps')), '6');

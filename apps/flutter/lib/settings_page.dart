@@ -709,7 +709,26 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    // A typed value can be a choice to decide on, or not valid.
+    for (final field in [
+      _model,
+      _codec,
+      _voice,
+      _threads,
+      _flowSteps,
+      _flowGuidance,
+      _prebuffer,
+      _adaptiveWait,
+      _cache,
+      _codecLitert,
+    ]) {
+      field.addListener(_typed);
+    }
     _load();
+  }
+
+  void _typed() {
+    if (mounted && _openedChoices != null) setState(() {});
   }
 
   Future<void> _load() async {
@@ -980,7 +999,6 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('flow_steps'),
         controller: _flowSteps,
         keyboardType: TextInputType.number,
-        onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
           errorText: _flowStepsProblem,
           labelText: strings.settingsFlowSteps(
@@ -995,7 +1013,6 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('flow_guidance'),
         controller: _flowGuidance,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
           errorText: _flowGuidanceProblem,
           labelText: strings.settingsFlowGuidance(
@@ -1026,7 +1043,6 @@ class _SettingsPageState extends State<SettingsPage> {
       key: key,
       controller: field,
       keyboardType: TextInputType.number,
-      onChanged: (_) => setState(() {}),
       onSubmitted: (_) => unawaited(_keep()),
       decoration: InputDecoration(
         labelText: label,
@@ -1041,7 +1057,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _threadsField() => TextField(
     controller: _threads,
     keyboardType: TextInputType.number,
-    onChanged: (_) => setState(() {}),
     decoration: InputDecoration(
       labelText: appStrings(context).settingsThreads,
       errorText: _threadsProblem,

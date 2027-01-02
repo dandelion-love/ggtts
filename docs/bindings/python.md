@@ -380,3 +380,22 @@ Every failure is a `ggtts.GgttsError` with `code` (one of the constants below, t
   per render, as `render.instruction` in a render document.)
 * A cache directory argument: use `GGTTS_CACHE_DIR`, or `load.cache_dir` in a load document.
 * Play audio. Pass `audio.samples` and `audio.sample_rate` to the audio library you use.
+
+## Direct a chapter
+
+Use [chapter.py](examples/python/chapter.py) to render a short chapter to FLAC with a WebVTT sidecar. Pass `fake` to check file creation or `qwen3-tts` to use the default Cantonese model and its two voices. Run in an empty output directory. The example writes fixed filenames.
+
+```python
+from ggtts.audiobook import Cue, render_chapter
+
+chapter = render_chapter(
+    [Cue("雨停咗。"), Cue("「3日？」", "guest", reading="「三日？」", pause_before_ms=350)],
+    {"narrator": narrator, "guest": actor},
+)
+```
+
+- Supply open ggtts engines as the cast. A role uses the same engine on every appearance. The caller manages engine lifetime. For one voice, map several roles to the same engine. Several open models can require substantial memory.
+- Use one complete line or paragraph per cue. A reading replaces the entire spoken passage and leaves the displayed passage intact. It is ordinary text in the voice's language. There is no SSML parser or automatic casting.
+- A pause specifies a minimum of 0 to 60,000 milliseconds before the cue. Exact zero samples on either side count toward the request. Low-level sound is preserved, so perceived pauses can be longer. Different sample rates raise an error. No resampling or loudness matching is performed.
+- The helper uses each engine's normal render path. Qwen3-TTS can use a supported named speaker, Kitten-TTS 2 uses its prepared reference and VoxCPM uses the loaded configuration. Verify the language and model permissions for every voice. Mixing engines requires matching sample rates.
+- Render one chapter at a time. The result holds the whole chapter in memory. Each span covers the cue's original rendered audio in samples, excluding added padding. WebVTT uses these boundaries for passage-level captions. Only the original display text goes into captions. Store the captions privately if they contain book text.

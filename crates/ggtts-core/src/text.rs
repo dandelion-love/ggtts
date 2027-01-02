@@ -519,6 +519,8 @@ pub(crate) fn spoken_thirds(text: &str) -> usize {
     text.chars()
         .map(|c| match c {
             _ if is_cjk(c) => 3,
+            // The middle dot and the lone voicing marks sit among the kana and are not said.
+            '\u{30fb}' | '\u{309b}' | '\u{309c}' => 0,
             // Kana, full and half width, and whole Korean syllables.
             '\u{3041}'..='\u{30ff}' | '\u{ff66}'..='\u{ff9d}' | '\u{ac00}'..='\u{d7a3}' => 3,
             // Korean written letter by letter: each syllable has one of the leading letters.

@@ -272,6 +272,8 @@ fn the_judge_counts_ascii_and_chinese_as_before() {
         ("用iPhone 15影相", 3 + 8 / 3),
         ("Hello", 1),
         ("？", 1),
+        ("哈利・波特", 4),
+        ("え・・・・・・", 1),
     ] {
         assert_eq!(judge_chars(text), count, "{text}");
     }

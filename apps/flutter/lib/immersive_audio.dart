@@ -65,6 +65,7 @@ Future<String> synthesize(
         handle = null;
         if (old != null) api.free(old);
         final load = document['load'] as Map;
+        load['threads'] = 2;
         load.remove('speaker');
         if (!generated && part.voice.isNotEmpty) load['speaker'] = part.voice;
         handle = api.load(document);

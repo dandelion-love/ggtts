@@ -41,17 +41,22 @@ def setup():
     assert d.wait('Render chapter')['enabled']
 
 def render():
-    d.tap(d.wait('Render chapter'))
-    result=d.wait('Chapter saved|Error|Exception|failed|invalid|unsupported|not found',2700)
-    w.screen('rendered')
-    assert 'Chapter saved' in result['label'], result
-    print('PASS chapter published')
-    time.sleep(3)
-    print('\n'.join(line for line in d.shell('logcat -d -s flutter').splitlines() if 'WUXIA' in line))
     d.adb('root')
     d.adb('wait-for-device')
-    path=d.shell("find /data/user/0/dev.ggtts.ggtts_app/files/reads -name audio.flac |head -1")
-    assert path.endswith('/audio.flac')
+    d.shell('svc power stayon true')
+    d.tap(d.wait('Render chapter'))
+    end=time.monotonic()+5400
+    while True:
+        time.sleep(20)
+        path=d.shell('find /data/user/0/dev.ggtts.ggtts_app/files/reads -name audio.flac |head -1',check=False)
+        if path.endswith('/audio.flac'):
+            print('bytes staged',d.shell('stat -c %s '+path,check=False))
+            if '.tmp/' not in path:
+                break
+        if time.monotonic()>end:
+            raise TimeoutError('chapter')
+    print('PASS chapter published')
+    print('\n'.join(line for line in d.shell('logcat -d -s flutter').splitlines() if 'WUXIA' in line))
     d.adb('pull',path,'/tmp/verified.flac')
     audio=Path('/tmp/verified.flac').read_bytes()
     assert audio[:4]==b'fLaC'

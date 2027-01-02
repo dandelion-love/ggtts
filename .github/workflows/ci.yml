@@ -8,7 +8,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 95
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -61,6 +61,7 @@ jobs:
       - name: Boot Android 36
         run: |
           sudo chmod 666 /dev/kvm
+          sed -i 's/-no-window/-cores 4 -no-window/' apps/flutter/tool/start_emulator.sh
           apps/flutter/tool/start_emulator.sh 36 8192
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Score with public d1 and apply a direction

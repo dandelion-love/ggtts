@@ -92,3 +92,9 @@ Feature: Keep or replay a recording
     When I press Stop
     Then the player closes without waiting for the file to open
     And a late opening error does not start generation
+
+  @empty
+  Scenario: Open Saved reads with nothing in them
+    Given no read was saved
+    When I open Saved reads
+    Then the page says how to save one

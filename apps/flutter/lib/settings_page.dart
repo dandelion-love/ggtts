@@ -1547,7 +1547,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     : appStrings(context).settingsCacheCustom,
                               ),
                               children: [
-                                if (Platform.isAndroid)
+                                if (_ownsPicks)
                                   Text(
                                     appStrings(context).settingsCacheSharedHelp,
                                   ),

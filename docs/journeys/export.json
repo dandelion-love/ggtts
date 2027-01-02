@@ -3,7 +3,6 @@
   "component": "Export",
   "title": "Export an audiobook",
   "surface": "Android · Windows",
-  "external": true,
   "start": "choose",
   "nodes": [
     {
@@ -20,6 +19,7 @@
     {
       "id": "android",
       "label": "Choose a format and folder on Android",
+      "story": "Choose an audiobook format",
       "example": "android",
       "evidence": {
         "kind": "source",

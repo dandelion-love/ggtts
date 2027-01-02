@@ -40,9 +40,9 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 | --- | --- | --- |
 | <img src="../../docs/images/stories/cloning-importClip.png" width="240" alt="Pair audio with text"> | <img src="../../docs/images/stories/cloning-denied.png" width="240" alt="Recover from denied access"> | <img src="../../docs/images/stories/cloning-review.png" width="240" alt="Review the words and consent"> |
 
-| Select a saved reference | Keep a reference after failure | Return to a model voice |
+| Select a saved voice | Keep a voice after failure | Return to a model voice |
 | --- | --- | --- |
-| <img src="../../docs/images/stories/cloning-saved.png" width="240" alt="Select a saved reference"> | <img src="../../docs/images/stories/cloning-missing.png" width="240" alt="Keep a reference after failure"> | <img src="../../docs/images/stories/cloning-reset.png" width="240" alt="Return to a model voice"> |
+| <img src="../../docs/images/stories/cloning-saved.png" width="240" alt="Select a saved voice"> | <img src="../../docs/images/stories/cloning-missing.png" width="240" alt="Keep a voice after failure"> | <img src="../../docs/images/stories/cloning-reset.png" width="240" alt="Return to a model voice"> |
 
 ### Phone
 
@@ -53,6 +53,44 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 | A passage that failed | Read options |
 | --- | --- |
 | <img src="../../docs/images/stories/phone-failed.png" width="240" alt="A passage that failed"> | <img src="../../docs/images/stories/phone-options.png" width="240" alt="Read options"> |
+
+### Setup, Settings, export and Saved reads
+
+| Set up the first voice | Settings and models | Choose an audiobook format |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/setup-download.png" width="240" alt="Set up the first voice"> | <img src="../../docs/images/stories/preferences-default.png" width="240" alt="Settings and models"> | <img src="../../docs/images/stories/export-android.png" width="240" alt="Choose an audiobook format"> |
+
+| Play a saved read | Nothing saved yet |
+| --- | --- |
+| <img src="../../docs/images/stories/library-play.png" width="240" alt="Play a saved read"> | <img src="../../docs/images/stories/library-empty.png" width="240" alt="Nothing saved yet"> |
+
+### In Hong Kong Chinese
+
+| Chapters with audio, Hong Kong Chinese | Open the Voice menu, Hong Kong Chinese | Choose an audiobook format, Hong Kong Chinese |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/books-audio-hk.png" width="240" alt="Chapters with audio, Hong Kong Chinese"> | <img src="../../docs/images/stories/cloning-picker-hk.png" width="240" alt="Open the Voice menu, Hong Kong Chinese"> | <img src="../../docs/images/stories/export-android-hk.png" width="240" alt="Choose an audiobook format, Hong Kong Chinese"> |
+
+| Play a saved read, Hong Kong Chinese | A queue that waits, Hong Kong Chinese | Settings and models, Hong Kong Chinese |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/library-play-hk.png" width="240" alt="Play a saved read, Hong Kong Chinese"> | <img src="../../docs/images/stories/phone-queue-hk.png" width="240" alt="A queue that waits, Hong Kong Chinese"> | <img src="../../docs/images/stories/preferences-default-hk.png" width="240" alt="Settings and models, Hong Kong Chinese"> |
+
+| Completed Speak, Hong Kong Chinese | Set up the first voice, Hong Kong Chinese |
+| --- | --- |
+| <img src="../../docs/images/stories/reader-completedSpeak-hk.png" width="240" alt="Completed Speak, Hong Kong Chinese"> | <img src="../../docs/images/stories/setup-download-hk.png" width="240" alt="Set up the first voice, Hong Kong Chinese"> |
+
+### In dark colours
+
+| Chapters with audio, dark | Open the Voice menu, dark | Choose an audiobook format, dark |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/books-audio-dark.png" width="240" alt="Chapters with audio, dark"> | <img src="../../docs/images/stories/cloning-picker-dark.png" width="240" alt="Open the Voice menu, dark"> | <img src="../../docs/images/stories/export-android-dark.png" width="240" alt="Choose an audiobook format, dark"> |
+
+| Play a saved read, dark | A queue that waits, dark | Settings and models, dark |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/library-play-dark.png" width="240" alt="Play a saved read, dark"> | <img src="../../docs/images/stories/phone-queue-dark.png" width="240" alt="A queue that waits, dark"> | <img src="../../docs/images/stories/preferences-default-dark.png" width="240" alt="Settings and models, dark"> |
+
+| Completed Speak, dark | Set up the first voice, dark |
+| --- | --- |
+| <img src="../../docs/images/stories/reader-completedSpeak-dark.png" width="240" alt="Completed Speak, dark"> | <img src="../../docs/images/stories/setup-download-dark.png" width="240" alt="Set up the first voice, dark"> |
 
 After a change to a story, write its picture again from this folder. `HK_FONT` is the [Noto Sans CJK HK 2.004](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChineseHK/NotoSansCJKhk-Regular.otf) file that CI uses:
 
@@ -121,8 +159,8 @@ The **Phone** stories show what the Android reader does with other apps and whil
 The reader screen uses a simulated session. It shows delivery states and
 advances a silent 20-second playback clock through the production player's
 audio interface. A temporary, non-audio file satisfies the player's file check.
-The catalog covers text through completed transport. Model setup, audible output,
-save and discard, and the reader's Android integrations are outside its scope.
+The top bar, play area, book page, setup card, Settings, format list and saved reads are the app's own widgets
+(#1564). What stands around them is simulated: no model is downloaded, and nothing is heard or exported.
 
 `tool/check_site.py build/web` opens the built site in Chrome with every other host out of reach, and waits for its
 first frame. CI does so too, since some hosts are blocked for some readers (#1565).

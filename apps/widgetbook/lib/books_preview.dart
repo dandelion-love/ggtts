@@ -4,11 +4,15 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
+import 'package:ggtts_app/book_reading_view.dart';
 import 'package:ggtts_app/chapter_picker.dart';
 import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/export_format_picker.dart';
+import 'package:ggtts_app/reader_dock.dart';
 import 'package:ggtts_app/reader_sheet.dart';
 
 import 'preview_audio.dart';
+import 'preview_frame.dart';
 
 part 'books.g.dart';
 
@@ -72,7 +76,7 @@ class _BooksPreviewState extends State<BooksPreview> {
   Timer? _timer;
   int _chapter = 0;
   int? _reading;
-  bool _silent = false, _full = false;
+  bool _silent = false, _full = false, _toEnd = false;
   int _done = 0;
 
   @override
@@ -195,28 +199,13 @@ class _BooksPreviewState extends State<BooksPreview> {
               ),
             ],
           )
-        : Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => setState(() => _begin(silent: false)),
-                  icon: const Icon(Icons.volume_up_outlined),
-                  label: Text(strings.readerSpeak),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => setState(() => _begin(silent: true)),
-                  icon: const Icon(Icons.multitrack_audio),
-                  label: Text(strings.readerRender),
-                ),
-              ),
-            ],
+        : ReaderPlayButtons(
+            playLeads: played,
+            onSpeak: () => setState(() => _begin(silent: false)),
+            onRender: () => setState(() => _begin(silent: true)),
           );
-    final bottom = ColoredBox(
-      color: colors.surfaceContainerHigh,
-      child: SafeArea(
+    final bottom = ReaderDock(
+      child: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -247,49 +236,42 @@ class _BooksPreviewState extends State<BooksPreview> {
         ),
       ),
     );
-    return Scaffold(
-      backgroundColor: colors.surface,
-      appBar: _full
-          ? null
-          : AppBar(
-              title: Text(book.title),
-              actions: [
-                IconButton(
-                  tooltip: strings.readerFocus,
-                  onPressed: () => setState(() => _full = true),
-                  icon: const Icon(Icons.fullscreen),
-                ),
-              ],
-            ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!_full) ...[
-                Text(
-                  hk ? '預覽：朗讀、聲音及時間均為模擬。' : 'Preview only. Reading, sound and timing are simulated.',
-                  style: theme.textTheme.bodySmall,
-                ),
-                const SizedBox(height: 8),
-                bar,
-                if (_audio.isNotEmpty)
-                  Text(
-                    strings.readerChaptersWithAudio(
-                      _audio.length,
-                      titles.length,
+    return PreviewFrame(
+      child: Scaffold(
+        backgroundColor: colors.surface,
+        appBar: _full ? null : previewAppBar(),
+        body: _full
+            ? Padding(padding: const EdgeInsets.all(16), child: text)
+            : SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: BookReadingView(
+                  title: book.title,
+                  menu: PageMenu(
+                    book: true,
+                    onExport: () => unawaited(
+                      showReaderSheet<String>(
+                        context,
+                        builder: (_) => ExportFormatPicker(book: book.title),
+                      ),
                     ),
-                    style: theme.textTheme.bodySmall,
+                    onChange: () {},
+                    onClose: () {},
                   ),
-                const SizedBox(height: 12),
-              ],
-              Expanded(child: text),
-            ],
-          ),
-        ),
+                  onFocus: () => setState(() => _full = true),
+                  chapters: bar,
+                  scope: ReadingScope(
+                    chapters: titles.length,
+                    withAudio: _audio.length,
+                    toEnd: _toEnd,
+                    keptGigabytes: 1,
+                    onToEnd: (on) => setState(() => _toEnd = on),
+                  ),
+                  text: text,
+                  textHeight: 300,
+                ),
+              ),
+        bottomNavigationBar: bottom,
       ),
-      bottomNavigationBar: bottom,
     );
   }
 }

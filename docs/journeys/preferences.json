@@ -3,12 +3,12 @@
   "component": "Preferences",
   "title": "Set the display language",
   "surface": "Android · Windows",
-  "external": true,
   "start": "default",
   "nodes": [
     {
       "id": "default",
       "label": "Open Settings in English",
+      "story": "Settings and models",
       "example": "default",
       "evidence": {
         "kind": "dart",

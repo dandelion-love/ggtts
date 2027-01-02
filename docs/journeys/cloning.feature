@@ -37,14 +37,14 @@ Feature: Prepare a local voice
     Then I must confirm again before saving
 
   @saved
-  Scenario: Select a saved reference
+  Scenario: Select a saved voice
     Given a reference is saved
     When I choose Use
     Then the reader selects the prepared voice
     And the next read uses that voice with the model files still open
 
   @missing
-  Scenario: Keep a reference after failure
+  Scenario: Keep a voice after failure
     Given the encoder is missing
     When I choose Use
     Then the reference stays saved and the reader selection stays unchanged

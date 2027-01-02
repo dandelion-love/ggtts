@@ -3,9 +3,6 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
-import 'package:ggtts_app/app_title.dart';
-import 'package:ggtts_app/read_feedback.dart';
-import 'package:ggtts_app/read_files.dart';
 import 'package:ggtts_app/read_language.dart';
 import 'package:ggtts_app/render_queue.dart';
 import 'package:ggtts_app/saved_reads.dart';
@@ -13,6 +10,8 @@ import 'package:ggtts_app/saved_reads_page.dart';
 import 'package:ggtts_app/shared_text_offer.dart';
 
 import 'preview_audio.dart';
+import 'preview_frame.dart';
+import 'preview_library.dart';
 
 part 'phone.g.dart';
 
@@ -20,7 +19,6 @@ typedef _Words = ({
   String shared,
   String draft,
   List<String> passages,
-  String note,
 });
 
 const _Words _english = (
@@ -31,13 +29,11 @@ const _Words _english = (
     'Bring a lantern, for the harbour wall is dark.',
     'The little grey cat is waiting at home.',
   ],
-  note: 'Preview only. Rendering, sharing and feedback are simulated.',
 );
 const _Words _hongKong = (
   shared: '尾班船九點開，麻煩八點半到碼頭。',
   draft: '頁面上原有嘅文字。',
   passages: ['尾班船九點開。', '記得帶燈籠，海邊好黑。', '隻灰色貓仔喺屋企等緊你。'],
-  note: '預覽：生成、分享及意見均為模擬。',
 );
 
 const _model = 'preview', _otherModel = 'another';
@@ -55,9 +51,11 @@ class PhonePreview extends StatelessWidget {
     final words = hk ? _hongKong : _english;
     // Another language is another story: it starts again.
     final key = ValueKey((scenario, hk));
-    return scenario == PhoneScenario.options
-        ? _SavedReadsStory(key: key, words: words, hk: hk)
-        : _ReaderStory(key: key, scenario: scenario, words: words);
+    return PreviewFrame(
+      child: scenario == PhoneScenario.options
+          ? _SavedReadsStory(key: key, words: words, hk: hk)
+          : _ReaderStory(key: key, scenario: scenario, words: words),
+    );
   }
 }
 
@@ -178,15 +176,12 @@ class _ReaderStoryState extends State<_ReaderStory> {
   @override
   Widget build(BuildContext context) {
     final strings = appStrings(context);
-    final theme = Theme.of(context);
     final shared = _shared;
     return Scaffold(
-      appBar: AppBar(title: const AppTitle()),
+      appBar: previewAppBar(),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(widget.words.note, style: theme.textTheme.bodySmall),
-          const SizedBox(height: 16),
           if (shared != null) ...[
             SharedTextOffer(
               text: shared,
@@ -254,7 +249,7 @@ class _SavedReadsStoryState extends State<_SavedReadsStory> {
   // Each says that it is 20 seconds long; the simulated audio plays nothing.
   String _clip(int i) =>
       (File('${_dir.path}/$i.flac')..writeAsBytesSync(previewClip)).path;
-  late final _library = _Library(_dir, [
+  late final _library = PreviewLibrary(_dir, [
     for (final (i, text) in widget.words.passages.indexed)
       SavedRead(
         id: '$i',
@@ -273,70 +268,10 @@ class _SavedReadsStoryState extends State<_SavedReadsStory> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Expanded(
-        child: SavedReadsPage(
-          library: _library,
-          files: const _Files(),
-          feedback: const _Feedback(),
-          createAudio: () => PreviewAudio(failOpen: false),
-        ),
-      ),
-      Material(
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              widget.words.note,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        ),
-      ),
-    ],
+  Widget build(BuildContext context) => SavedReadsPage(
+    library: _library,
+    files: const PreviewShare(),
+    feedback: const PreviewFeedback(),
+    createAudio: () => PreviewAudio(failOpen: false),
   );
-}
-
-class _Library extends SavedReads {
-  _Library(super.root, this._reads);
-  final List<SavedRead> _reads;
-
-  @override
-  Future<List<SavedRead>> list() async => [..._reads];
-  @override
-  Future<List<PendingReadInfo>> completedPending() async => const [];
-  @override
-  Future<int> upgradeAudioLayout() async => 0;
-  @override
-  Future<void> delete(SavedRead read) async =>
-      _reads.removeWhere((r) => r.id == read.id);
-}
-
-class _Files extends ReadFiles {
-  const _Files();
-
-  @override
-  Future<bool> canSaveToMusic() async => true;
-  @override
-  Future<void> share(SavedRead read) async {}
-  @override
-  Future<void> shareFeedback(SavedRead read, String feedback) async {}
-  @override
-  Future<String> saveToMusic(SavedRead read) async => 'ggtts ${read.id}.flac';
-}
-
-class _Feedback extends ReadFeedback {
-  const _Feedback();
-
-  @override
-  Future<bool> open(SavedRead read) async {
-    ReadFeedback.fileOf(read).writeAsBytesSync(const []);
-    return true;
-  }
-
-  @override
-  Future<void> forget(SavedRead read) async {}
 }

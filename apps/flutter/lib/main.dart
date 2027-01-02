@@ -52,6 +52,7 @@ import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
 import 'model_catalog.dart';
 import 'model_labels.dart';
+import 'model_onboarding_card.dart';
 import 'model_update.dart';
 import 'licence_page.dart';
 import 'shared_model_binding.dart';
@@ -2284,6 +2285,12 @@ class _ReadPageState extends State<ReadPage>
   /// From a first launch without any model until one has loaded.
   bool _settingUp = false;
 
+  /// The folder picker was left without a folder, which the setup card says.
+  bool _noFolder = false;
+
+  /// The last preparation was allowed to download, so trying it again is too.
+  bool _mayDownload = false;
+
   /// No model folder has been chosen yet, and the model has to be downloaded.
   bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
   SharedModelUnavailable? _unavailableSharedModel;
@@ -3835,6 +3842,96 @@ class _ReadPageState extends State<ReadPage>
     );
   }
 
+  /// The page before the first model (#1560): the setup card alone. The text and
+  /// what another app shared wait, and are there once a model is ready.
+  Widget _setupPage(AppLocalizations strings, AppBar appBar) {
+    final model = _selectedPublishedModel;
+    final download = _downloadProgress;
+    final (action, onAction) = _missingCachedModel
+        ? (
+            _firstSharedDownload
+                ? strings.readerDownloadModel
+                : strings.readerDownloadMissing,
+            _downloadModel,
+          )
+        : _interruptedDownload
+        ? (strings.readerResumeDownload, _downloadModel)
+        : _mayDownload
+        ? (strings.readerDownloadModel, _downloadModel)
+        : (strings.readerRetryPreparation, () => _prepare(offline: true));
+    return Scaffold(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      appBar: appBar,
+      body: SingleChildScrollView(
+        key: const Key('reader_content'),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.all(16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: ModelOnboardingCard(
+                key: const Key('model_panel'),
+                model: !_settingsKnown
+                    ? null
+                    : model?.displayTitle(strings, stacked: true) ??
+                          strings.readerCustomModel,
+                size: model == null
+                    ? null
+                    : strings.readerModelSize(
+                        (_missingBytes(model) / 1000000000).toStringAsFixed(2),
+                      ),
+                notice: _error != null
+                    ? _shownError(strings)
+                    : _noFolder
+                    ? strings.readerSetupNoFolder
+                    : _prepareStopped && _mayDownload
+                    ? strings.readerSetupStopped
+                    : _firstSharedDownload
+                    ? null
+                    : _displayReaderStatus(),
+                failed: _error != null,
+                details: _error != null && _error == _detailsErrorLabel
+                    ? _errorDetails
+                    : null,
+                progress: !_preparing
+                    ? null
+                    : (
+                        status: _displayReaderStatus(),
+                        share: download == null ? null : download.percent / 100,
+                        percent: download == null
+                            ? null
+                            : '${download.percent}%',
+                        size: download == null
+                            ? null
+                            : (download.whole
+                                  ? strings.readerDownloadWhole
+                                  : strings.readerDownloadFile)(
+                                download.completedMb.toStringAsFixed(0),
+                                download.totalMb.toStringAsFixed(0),
+                              ),
+                        speed: download == null || download.speedMb <= 0
+                            ? null
+                            : strings.readerDownloadRate(
+                                download.speedMb.toStringAsFixed(1),
+                              ),
+                      ),
+                stopLabel: download?.whole == true
+                    ? strings.readerStopDownload
+                    : strings.readerStopPreparation,
+                onStop: _prepareStopped ? null : _stopPreparation,
+                actionLabel: action,
+                onAction: _busy ? null : onAction,
+                onUseFolder: _busy ? null : _changeSharedFolder,
+                onChooseModel: _busy ? null : _openSettings,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Focus mode (#1300): the text block and one compact bar with Speak or
   /// Render, pause and resume, the position and Stop. Model, voice and engine
   /// selection are hidden. One tap on the bar's close control, or Back, leaves.
@@ -5330,6 +5427,8 @@ class _ReadPageState extends State<ReadPage>
       _workStatus = true;
       _downloadProgress = null;
       _prepareStopped = false;
+      _noFolder = false;
+      _mayDownload = !offline;
       _error = null;
       _errorDetails = null;
       _detailsErrorLabel = null;
@@ -5574,6 +5673,7 @@ class _ReadPageState extends State<ReadPage>
             if (error is _SharedFolderCancelled) {
               _missingCachedModel = true;
               _missingSharedModel = true;
+              _noFolder = true;
             }
             _status = 'Model preparation stopped.';
           } else if (error is ModelDownloadInterrupted) {
@@ -5672,7 +5772,10 @@ class _ReadPageState extends State<ReadPage>
 
   Future<void> _changeSharedFolder() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _noFolder = false;
+    });
     var changed = false;
     try {
       final store = await _sharedInventoryStore();
@@ -5694,6 +5797,8 @@ class _ReadPageState extends State<ReadPage>
         }
         await store.save(inventory.prefer(folder));
         changed = true;
+      } else if (mounted) {
+        setState(() => _noFolder = true);
       }
     } catch (error) {
       if (mounted) {
@@ -10459,74 +10564,82 @@ class _ReadPageState extends State<ReadPage>
         _offlineExport != null;
     final player =
         _completedRead != null && !_readLost && !_locked && !_benchmarking;
+    final appBar = AppBar(
+      backgroundColor: colors.surfaceContainer,
+      title: const AppTitle(),
+      actions: [
+        IconButton(
+          tooltip: strings.readerSavedReads,
+          onPressed: _locked ? null : _openReads,
+          icon: const Icon(Icons.library_music),
+        ),
+        IconButton(
+          tooltip: strings.readerAbout,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => LicencePage(models: _catalog)),
+          ),
+          icon: const Icon(Icons.info_outline),
+        ),
+        IconButton(
+          tooltip: strings.readerSettings,
+          onPressed: _busy || _savingStreamChoice ? null : _openSettings,
+          icon: _settingsIcon(Icons.settings),
+        ),
+        PopupMenuButton<VoidCallback>(
+          key: const Key('reader_menu'),
+          tooltip: strings.readerMore,
+          onSelected: (open) => open(),
+          itemBuilder: (_) => [
+            if (_exportOffered && _importedBook == null)
+              PopupMenuItem(
+                key: const Key('export_book'),
+                enabled: !_busy && _caps?['cancellable'] == true,
+                value: _exportOfflineBook,
+                child: Text(strings.readerExportAudiobook),
+              ),
+            CheckedPopupMenuItem(
+              key: const Key('playback_diagnostics'),
+              enabled: !_busy,
+              checked: _playbackDiagnostics,
+              value: () => setState(
+                () => _playbackDiagnostics = !_playbackDiagnostics,
+              ),
+              child: Text(strings.readerDiagnostics),
+            ),
+            PopupMenuItem(
+              enabled: !_busy && !_benchmarking,
+              value: () => unawaited(_launchBenchmark()),
+              child: Text(strings.readerBenchmarkTooltip),
+            ),
+            PopupMenuItem(
+              enabled: !_busy,
+              value: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ListeningPage(),
+                ),
+              ),
+              child: Text(strings.readerListening),
+            ),
+          ],
+        ),
+      ],
+    );
+    // A failure that has its own way out keeps the whole page, and so does a
+    // read that is still here.
+    final onboarding =
+        settingUp &&
+        _unavailableSharedModel == null &&
+        !_schedulerRefused &&
+        !_codecRuntimeRefused &&
+        _completedRead == null &&
+        _pendingToken == null;
     final page = _focusMode
         ? _focusPage(context, strings)
+        : onboarding
+        ? _setupPage(strings, appBar)
         : Scaffold(
             backgroundColor: colors.surface,
-            appBar: AppBar(
-              backgroundColor: colors.surfaceContainer,
-              title: const AppTitle(),
-              actions: [
-                IconButton(
-                  tooltip: strings.readerSavedReads,
-                  onPressed: _locked ? null : _openReads,
-                  icon: const Icon(Icons.library_music),
-                ),
-                IconButton(
-                  tooltip: strings.readerAbout,
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => LicencePage(models: _catalog),
-                    ),
-                  ),
-                  icon: const Icon(Icons.info_outline),
-                ),
-                IconButton(
-                  tooltip: strings.readerSettings,
-                  onPressed: _busy || _savingStreamChoice
-                      ? null
-                      : _openSettings,
-                  icon: _settingsIcon(Icons.settings),
-                ),
-                PopupMenuButton<VoidCallback>(
-                  key: const Key('reader_menu'),
-                  tooltip: strings.readerMore,
-                  onSelected: (open) => open(),
-                  itemBuilder: (_) => [
-                    if (_exportOffered && _importedBook == null)
-                      PopupMenuItem(
-                        key: const Key('export_book'),
-                        enabled: !_busy && _caps?['cancellable'] == true,
-                        value: _exportOfflineBook,
-                        child: Text(strings.readerExportAudiobook),
-                      ),
-                    CheckedPopupMenuItem(
-                      key: const Key('playback_diagnostics'),
-                      enabled: !_busy,
-                      checked: _playbackDiagnostics,
-                      value: () => setState(
-                        () => _playbackDiagnostics = !_playbackDiagnostics,
-                      ),
-                      child: Text(strings.readerDiagnostics),
-                    ),
-                    PopupMenuItem(
-                      enabled: !_busy && !_benchmarking,
-                      value: () => unawaited(_launchBenchmark()),
-                      child: Text(strings.readerBenchmarkTooltip),
-                    ),
-                    PopupMenuItem(
-                      enabled: !_busy,
-                      value: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const ListeningPage(),
-                        ),
-                      ),
-                      child: Text(strings.readerListening),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+            appBar: appBar,
             bottomNavigationBar: SafeArea(
               child: DecoratedBox(
                 decoration: BoxDecoration(

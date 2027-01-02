@@ -20,6 +20,8 @@ that a merge places under a released heading is caught.
 
 **One button leads in the reader.** With a finished read of the text on the page, **Play** is the one filled button, also after you save or replay the read. Before, **Speak** was filled beside it again. For any other text it is **Speak**. A recording whose file is gone now says so and offers **Speak** instead of a player that does nothing, and a stopped read says so with the controls folded too ([#1559](https://github.com/dandelion-love/ggtts/issues/1559)).
 
+**One card before the first voice.** When ggtts has no model yet, the reader shows one card with the voice, its download size and **Download model**. The text box, the sound controls and the play area come when the voice is ready. If you choose no folder or stop the download, the card says so and offers it again ([#1560](https://github.com/dandelion-love/ggtts/issues/1560)).
+
 ## v1.1.10 (2027-01-02)
 
 **More the reader can do on Android** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):

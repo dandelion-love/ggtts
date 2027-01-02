@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -8,6 +9,9 @@ import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_app/main.dart';
 import 'package:ggtts_app/model_catalog.dart';
 import 'package:ggtts_app/shared_model_inventory.dart';
+import 'package:ggtts_app/verified_model_transfer.dart';
+
+import 'shared_text_test.dart' show FakeSharedTextInbox;
 
 class MemoryInventory extends SharedModelInventoryStore {
   MemoryInventory(this.value) : super(File('/unused'));
@@ -331,5 +335,215 @@ void main() {
     expect(store.value.missingFilesFor(oldTree, model), [file]);
     expect(store.value.preferredTree, oldTree);
     expect(find.text('Model ready.'), findsOneWidget);
+  });
+
+  group('the first launch (#1560)', () {
+    const hk = Locale.fromSubtags(
+      languageCode: 'zh',
+      scriptCode: 'Hant',
+      countryCode: 'HK',
+    );
+
+    /// A phone without a model. [download] is what a download ends in, and
+    /// [folder] what the system's picker gives.
+    Future<void> start(
+      WidgetTester tester, {
+      required Future<void> Function() download,
+      Uri? folder,
+      FakeSharedTextInbox? inbox,
+      Locale locale = const Locale('en'),
+      double scale = 1,
+    }) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryInventory(SharedModelInventory.empty());
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: ReadPage(
+            loadSettings: () async => {},
+            loadCatalogOverride: () async => [model],
+            prepare: (_) async => ready,
+            sharedTextInbox: inbox,
+            sharedInventoryStore: () async => store,
+            sharedFolderPicker: () async => folder,
+            sharedDocumentOverride: (document, offline) async {
+              if (offline) {
+                throw SharedModelMissing(
+                  hasFolder: store.value.preferredTree != null,
+                );
+              }
+              await download();
+              return document;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final action = find.byKey(const Key('setup_action'));
+    final notice = find.byKey(const Key('setup_notice'));
+    final filled = find.bySubtype<FilledButton>();
+    String told(WidgetTester tester) => tester
+        .widget<Text>(find.descendant(of: notice, matching: find.byType(Text)))
+        .data!;
+    void onlyTheCard() {
+      expect(filled, findsOneWidget);
+      expect(action, findsOneWidget);
+      for (final key in const [
+        'text',
+        'book_block',
+        'advanced_panel',
+        'activity_controls',
+      ]) {
+        expect(find.byKey(Key(key)), findsNothing, reason: key);
+      }
+    }
+
+    void theReader() {
+      expect(action, findsNothing);
+      for (final key in const [
+        'text',
+        'advanced_panel',
+        'activity_controls',
+      ]) {
+        expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      }
+    }
+
+    for (final locale in const [Locale('en'), hk]) {
+      for (final scale in const [1.0, 1.6]) {
+        testWidgets('is one card with one filled button: $locale at $scale', (
+          tester,
+        ) async {
+          await start(
+            tester,
+            download: () async {},
+            locale: locale,
+            scale: scale,
+          );
+          final strings = lookupAppLocalizations(locale);
+          onlyTheCard();
+          expect(find.text(strings.readerSetupTitle), findsOneWidget);
+          expect(find.text('Model'), findsOneWidget);
+          expect(find.byKey(const Key('model_state')), findsOneWidget);
+          expect(find.byKey(const Key('download_why')), findsOneWidget);
+          expect(find.text(strings.readerUseFolder), findsOneWidget);
+          expect(find.text(strings.readerChooseModel), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          theReader();
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+
+    testWidgets('keeps the card and says so when no folder is chosen', (
+      tester,
+    ) async {
+      await start(tester, download: () async {});
+      await tester.tap(find.text('Use existing folder'));
+      await tester.pumpAndSettle();
+      onlyTheCard();
+      expect(told(tester), startsWith('No folder was chosen.'));
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      theReader();
+    });
+
+    testWidgets('keeps the card when the folder has no usable files', (
+      tester,
+    ) async {
+      await start(tester, download: () async {}, folder: newTree);
+      await tester.tap(find.text('Use existing folder'));
+      await tester.pumpAndSettle();
+      onlyTheCard();
+      expect(
+        told(tester),
+        'Some model files are missing or do not match this release.',
+      );
+      await tester.tap(find.text('Download missing model files'));
+      await tester.pumpAndSettle();
+      theReader();
+    });
+
+    testWidgets('a stopped download is not ready, and can start again', (
+      tester,
+    ) async {
+      var attempts = 0;
+      final waiting = Completer<void>();
+      await start(
+        tester,
+        download: () => attempts++ == 0 ? waiting.future : Future.value(),
+      );
+      await tester.tap(action);
+      await tester.pump();
+      await tester.pump();
+      expect(filled, findsNothing);
+      expect(find.byKey(const Key('activity_progress')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('stop_preparation')));
+      await tester.pump();
+      waiting.completeError(const ModelTransferCancelled());
+      await tester.pumpAndSettle();
+      onlyTheCard();
+      expect(told(tester), startsWith('The download was stopped.'));
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      theReader();
+    });
+
+    testWidgets('an interrupted download offers to resume', (tester) async {
+      var attempts = 0;
+      await start(
+        tester,
+        download: () async {
+          if (attempts++ == 0) throw const ModelDownloadInterrupted(1, 2);
+        },
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      onlyTheCard();
+      expect(notice, findsOneWidget);
+      await tester.tap(find.text('Resume download'));
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      theReader();
+    });
+
+    testWidgets('text from another app waits until a model is ready', (
+      tester,
+    ) async {
+      final inbox = FakeSharedTextInbox()..send('A shared passage');
+      await start(tester, download: () async {}, inbox: inbox);
+      onlyTheCard();
+      expect(find.byKey(const Key('shared_text_preview')), findsNothing);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use shared text'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('text')))
+            .controller!
+            .text,
+        'A shared passage',
+      );
+    });
   });
 }

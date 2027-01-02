@@ -2091,6 +2091,9 @@
     }
   },
   "readerDownloadWhy": "Download a voice to begin. Android then asks for a folder: the files stay there if you reinstall ggtts.",
+  "readerSetupTitle": "Set up your first voice",
+  "readerSetupNoFolder": "No folder was chosen. The voice needs a folder on this device for its files.",
+  "readerSetupStopped": "The download was stopped. Files that have finished are kept.",
   "readerExportBookFormat": "Export “{book}” as",
   "@readerExportBookFormat": {
     "placeholders": {

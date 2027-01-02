@@ -79,7 +79,7 @@ flowchart TD
   step_allow -->|Same folder allowed| step_ready
 ```
 
-Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.
+Open **Journeys → Setup** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | See that a newer version is available | — | [See that a newer version is available](setup.feature#L25) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1382) — Widget test with two releases and injected sizes. | — |
 | Update the model | — | [Update the model](setup.feature#L32) | [Flutter](../../apps/flutter/test/model_update_test.dart#L274) — App test with stand-in Android channels and small files. No real download or phone. | — |
 | Go on after an update that did not finish | — | [Go on after an update that did not finish](setup.feature#L39) | [Source](../../apps/flutter/test/model_update_test.dart#L349) — One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels. | — |
-| Grant a folder and download | — | [Grant a folder and download](setup.feature#L45) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1207) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Grant a folder and download | [Set up the first voice](../../apps/widgetbook/lib/setup.g.dart#L7) | [Grant a folder and download](setup.feature#L45) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1207) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Verify published files | — | [Verify published files](setup.feature#L52) | [Flutter](../../apps/flutter/test/android_shared_model_storage_test.dart#L151) — Mock channel. Real-provider revocation and recovery were not observed here. | — |
 | Supply matching local files | — | [Supply matching local files](setup.feature#L58) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1026) — Injected Android picker. Desktop path selection is documented separately. | — |
 | Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L64) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L509) — Widget checks selection, not reference recording or inference. | — |

@@ -10,8 +10,8 @@ enum CloningScenario {
   importClip('Pair audio with text'),
   denied('Recover from denied access'),
   review('Review the words and consent'),
-  saved('Select a saved reference'),
-  missing('Keep a reference after failure'),
+  saved('Select a saved voice'),
+  missing('Keep a voice after failure'),
   reset('Return to a model voice');
 
   const CloningScenario(this.title);

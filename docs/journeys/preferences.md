@@ -28,11 +28,11 @@ flowchart TD
   step_default -->|Choose a model and go back| step_unsaved
 ```
 
-Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.
+Open **Journeys → Preferences** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Open Settings in English | — | [Open Settings in English](preferences.feature#L4) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget test with a Chinese platform locale. | — |
+| Open Settings in English | [Settings and models](../../apps/widgetbook/lib/preferences.g.dart#L7) | [Open Settings in English](preferences.feature#L4) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget test with a Chinese platform locale. | — |
 | Choose Hong Kong Traditional Chinese | — | [Choose Hong Kong Traditional Chinese](preferences.feature#L10) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget remount with the same preference store. | — |
 | Fall back to English | — | [Fall back to English](preferences.feature#L16) | [Flutter](../../apps/flutter/test/display_language_test.dart#L23) — Tag parser check. Corrupt preference file handling has a separate widget case. | — |
 | Switch while paused and resume | — | [Switch while paused and resume](preferences.feature#L22) | [Source](../android/data/language-tabs9-v1.0.12/README.md#L5) — One isolated Tab S9 probe. It checks the recorded voice selection and playback position. | — |

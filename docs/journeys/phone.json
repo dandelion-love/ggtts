@@ -15,7 +15,11 @@
         "path": "apps/widgetbook/test/phone_test.dart",
         "anchor": "Shared text leaves the page alone until it is used"
       },
-      "limit": "The story simulates it. The emulator walk uses the app itself."
+      "limit": "The story simulates it. The emulator walk uses the app itself.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-shared-text.png"
+      }
     },
     {
       "id": "queue",
@@ -39,7 +43,11 @@
         "path": "apps/widgetbook/test/phone_test.dart",
         "anchor": "The queue renders each passage, and Stop keeps the one in hand"
       },
-      "limit": "The story simulates it. The emulator walk uses the app itself."
+      "limit": "The story simulates it. The emulator walk uses the app itself.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-render-queue.png"
+      }
     },
     {
       "id": "failed",
@@ -62,7 +70,11 @@
         "path": "apps/flutter/tool/happy_path.py",
         "anchor": "the notification has Stop"
       },
-      "limit": "An emulator, in the walk that CI runs. Android draws the notification, so it has no story."
+      "limit": "An emulator, in the walk that CI runs. Android draws the notification, so it has no story.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-render-queue-notification.png"
+      }
     },
     {
       "id": "options",
@@ -74,7 +86,11 @@
         "path": "apps/widgetbook/test/phone_test.dart",
         "anchor": "Read options has Share, Save to Music and feedback"
       },
-      "limit": "The story simulates it. The emulator walk uses the app itself."
+      "limit": "The story simulates it. The emulator walk uses the app itself.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-read-options.png"
+      }
     },
     {
       "id": "feedback",
@@ -85,7 +101,11 @@
         "path": "apps/flutter/test/read_feedback_test.dart",
         "anchor": "the result is checked and kept beside the audio"
       },
-      "limit": "The page is a web page over the reader, so it has no story. The emulator walk opens and submits it."
+      "limit": "The page is a web page over the reader, so it has no story. The emulator walk opens and submits it.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-feedback-page.png"
+      }
     }
   ],
   "edges": [

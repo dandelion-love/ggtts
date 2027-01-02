@@ -12,6 +12,12 @@ On Android, **Read options** (⋮) beside a saved read has **Share**, which send
 
 **Give feedback**, in the same menu, opens a page with the read’s text and audio. Tap the Chinese characters that sound wrong, choose a rating and add notes, then press **Submit feedback**. Submitting saves the feedback beside the recording on your phone, and sends nothing. To send it, choose **Share feedback** in the same menu. Open the page again to change what you marked. If you close the page without submitting, it keeps a draft. Deleting the read deletes its feedback and the draft. The page takes a read of up to about four minutes, and its own words are in English only.
 
+| Read options | The feedback page |
+| --- | --- |
+| <img src="walk-read-options.png" width="240" alt="The menu of a saved read: Share, Save to Music and Give feedback"> | <img src="walk-feedback-page.png" width="240" alt="The feedback page with one character marked"> |
+
+[Every step, with previews to try](phone.md)
+
 To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
 <!-- journey:start -->

@@ -2275,6 +2275,72 @@ void main() {
       }
     });
 
+    testWidgets('#1521 AC3: Stop as a replayed chapter ends starts nothing', (
+      tester,
+    ) async {
+      final (_, pressStop) = watchNotice(tester);
+      final ends = StreamController<void>.broadcast();
+      final closing = Completer<void>();
+      var disposing = false;
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        replayTesting: true,
+        replayEnds: ends.stream,
+        replayDispose: () {
+          disposing = true;
+          return closing.future;
+        },
+        playbackNotice: ReadPlaybackNotice(enabled: true),
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await harness.waitSpeakReady();
+        await harness.tap('Read to end of book');
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        ends.add(null);
+        await until(harness, () => disposing, 'the replay does not end');
+        await pressStop();
+        closing.complete();
+        await idle(harness);
+        expect(workers(harness), 1);
+        expect(find.text('1 / 2 · One'), findsOneWidget);
+      } finally {
+        if (!closing.isCompleted) closing.complete();
+        await harness.close();
+        await ends.close();
+      }
+    });
+
+    testWidgets('#1521: a chapter with nothing to say is passed over', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        starsBetween: true,
+        realPending: true,
+      );
+      try {
+        await openBook(harness);
+        await harness.tap('Read to end of book');
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness), ['First words', 'Last words']);
+        expect(find.text('3 / 3 · Three'), findsOneWidget);
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    });
+
     testWidgets('#1521: Render goes on past chapters that have audio, and '
         'leaves the chapter on screen', (tester) async {
       final harness = await Harness.start(
@@ -5175,6 +5241,9 @@ class Harness {
 
     /// A second book opened is another one.
     bool otherBook = false,
+
+    /// Its second of three chapters is only stars.
+    bool starsBetween = false,
     ReadPlaybackNotice? playbackNotice,
     Future<SettingsStore> Function()? readerUi,
     bool throughReadApp = false,
@@ -5437,6 +5506,8 @@ class Harness {
                 (_) {},
                 (_, _) async => otherBook && booksOpened++ > 0
                     ? '{"format":"ggtts-book-chapters/1","title":"Other","start":2,"chapters":[{"title":"Contents","skippable":false,"blocks":[{"text":"Begin"}],"chunks":[{"paragraph":0}]},{"title":"Cover","skippable":true,"blocks":[],"chunks":[]},{"title":"Begin","skippable":false,"blocks":[{"text":"Other words"}],"chunks":[{"paragraph":0}]}]}'
+                    : starsBetween
+                    ? '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"* * *"}],"chunks":[{"paragraph":0}]},{"title":"Three","skippable":false,"blocks":[{"text":"Last words"}],"chunks":[{"paragraph":0}]}]}'
                     : twoLines
                     ? '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"},{"text":"Second words"}],"chunks":[{"paragraph":0},{"paragraph":1}]},{"title":"Two","skippable":false,"blocks":[{"text":"Last words"}],"chunks":[{"paragraph":0}]}]}'
                     : '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',

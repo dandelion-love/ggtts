@@ -6895,10 +6895,10 @@ class _ReadPageState extends State<ReadPage>
   /// the reading goes on with the next chapter.
   bool _recordingEnded(ReadPlaybackTurn? turn) {
     final book = _importedBook;
-    final next = _chapter + 1;
-    if (!_readToEnd ||
-        book == null ||
-        next >= book.chapterTitles.length ||
+    final next = book == null || !_readToEnd
+        ? null
+        : _chapterAfter(book, _chapter, silent: false);
+    if (next == null ||
         _busy ||
         _benchmarking ||
         _handingOver ||
@@ -6914,18 +6914,19 @@ class _ReadPageState extends State<ReadPage>
 
   /// The chapter a reading to the end of [book] goes on with after [chapter],
   /// or null at the end. Live, a chapter chosen as this one ended counts.
-  /// Render skips chapters that have audio.
+  /// Render skips chapters that have audio, and both skip one with nothing to
+  /// say, such as a line of stars.
   int? _chapterAfter(ImportedBook book, int chapter, {required bool silent}) {
     if (!silent && _chapter != chapter) return _chapter;
     for (var i = chapter + 1; i < book.chapterTitles.length; i++) {
-      if (!silent ||
-          !identical(book, _audioBook) ||
-          !_chapterAudio.containsKey(i)) {
-        return i;
-      }
+      final made =
+          silent && identical(book, _audioBook) && _chapterAudio.containsKey(i);
+      if (!made && _sayable.hasMatch(book.chapterText(i))) return i;
     }
     return null;
   }
+
+  static final _sayable = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
   static String _errorText(Object error) =>
       error is StateError ? error.message : error.toString();
@@ -7282,7 +7283,9 @@ class _ReadPageState extends State<ReadPage>
               _stopRead();
             } else {
               stopFirst = true;
-              // Nor does a chapter chosen before the press start (#1535).
+              // Nothing follows: not the next chapter, and not one chosen
+              // before the press (#1535).
+              _endHere = true;
               _restartBook = null;
               _restartChapter = null;
             }

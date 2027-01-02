@@ -345,10 +345,12 @@ void main() {
     );
 
     /// A phone without a model. [download] is what a download ends in, and
-    /// [folder] what the system's picker gives.
+    /// [folder] what the system's picker gives. With a [picker] it is the app's
+    /// own installation that runs, up to the folder.
     Future<void> start(
       WidgetTester tester, {
-      required Future<void> Function() download,
+      Future<void> Function()? download,
+      Future<Uri?> Function()? picker,
       Uri? folder,
       FakeSharedTextInbox? inbox,
       Locale locale = const Locale('en'),
@@ -377,14 +379,17 @@ void main() {
             prepare: (_) async => ready,
             sharedTextInbox: inbox,
             sharedInventoryStore: () async => store,
-            sharedFolderPicker: () async => folder,
-            sharedDocumentOverride: (document, offline) async {
+            sharedFolderPicker: picker ?? () async => folder,
+            sharedInstallForTesting: picker != null,
+            sharedDocumentOverride: picker != null
+                ? null
+                : (document, offline) async {
               if (offline) {
                 throw SharedModelMissing(
                   hasFolder: store.value.preferredTree != null,
                 );
               }
-              await download();
+              await download!();
               return document;
             },
           ),
@@ -465,6 +470,107 @@ void main() {
       await tester.pumpAndSettle();
       theReader();
     });
+
+    testWidgets('keeps the card when a download is given no folder', (
+      tester,
+    ) async {
+      var asked = 0;
+      await start(
+        tester,
+        picker: () async {
+          asked++;
+          return null;
+        },
+      );
+      onlyTheCard();
+      // Nothing is asked for before the person presses the button.
+      expect(asked, 0);
+      for (var press = 1; press <= 2; press++) {
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(asked, press);
+        onlyTheCard();
+        expect(told(tester), startsWith('No folder was chosen.'));
+        expect(find.text('Download model'), findsOneWidget);
+      }
+    });
+
+    testWidgets('says why shared text was refused', (tester) async {
+      final inbox = FakeSharedTextInbox()..refusal = 'too_long';
+      await start(tester, download: () async {}, inbox: inbox);
+      onlyTheCard();
+      expect(find.textContaining('too long'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('too long'), findsNothing);
+      onlyTheCard();
+    });
+
+    // Windows has no shared folder: the engine says what its cache lacks.
+    for (final locale in const [Locale('en'), hk]) {
+      for (final scale in const [1.0, 1.6]) {
+        testWidgets('is the same card without a folder: $locale at $scale', (
+          tester,
+        ) async {
+          tester.view.physicalSize = const Size(360, 780);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          var downloads = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: ReadPage(
+                loadSettings: () async => {},
+                loadCatalogOverride: () async => [model],
+                prepare: (document) async {
+                  if ((document['load'] as Map)['offline'] == true) {
+                    throw StateError(
+                      'ggtts error -3: talker model.gguf is not in the cache '
+                      '(/cache/model.gguf) and offline mode does not download '
+                      'it from https://example.com/model',
+                    );
+                  }
+                  // The first download fails.
+                  if (downloads++ == 0) throw StateError('no connection');
+                  return ready;
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final strings = lookupAppLocalizations(locale);
+          onlyTheCard();
+          expect(find.text('Model'), findsOneWidget);
+          expect(find.text(strings.readerSetupWhy), findsOneWidget);
+          expect(find.text(strings.readerDownloadModel), findsOneWidget);
+          expect(find.text(strings.readerChooseModel), findsOneWidget);
+          expect(find.text(strings.readerUseFolder), findsNothing);
+          expect(tester.takeException(), isNull);
+
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          onlyTheCard();
+          expect(notice, findsOneWidget);
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          expect(downloads, 2);
+          theReader();
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
 
     testWidgets('keeps the card when the folder has no usable files', (
       tester,

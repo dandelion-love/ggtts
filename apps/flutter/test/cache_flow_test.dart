@@ -87,7 +87,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(offline, [true]);
-    final download = find.text('Download missing model files');
+    final download = find.text('Download model');
     expect(download, findsOneWidget);
     await tester.tap(download);
     await tester.pumpAndSettle();
@@ -162,7 +162,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('is not in the cache'), findsNothing);
     expect(find.text('Choose model or files'), findsOneWidget);
-    expect(find.text('Download missing model files'), findsOneWidget);
+    expect(find.text('Download model'), findsOneWidget);
     await tester.tap(find.text('Choose model or files'));
     await tester.pumpAndSettle();
     for (

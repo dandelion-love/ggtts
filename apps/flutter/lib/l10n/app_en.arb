@@ -2095,6 +2095,7 @@
     }
   },
   "readerDownloadWhy": "Download a voice to begin. Android then asks for a folder: the files stay there if you reinstall ggtts.",
+  "readerSetupWhy": "Download a voice to begin. After that, reading works without an internet connection.",
   "readerSetupTitle": "Set up your first voice",
   "readerSetupNoFolder": "No folder was chosen. The voice needs a folder on this device for its files.",
   "readerSetupStopped": "The download was stopped. Files that have finished are kept.",

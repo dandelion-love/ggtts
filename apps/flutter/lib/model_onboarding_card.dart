@@ -26,6 +26,9 @@ class ModelOnboardingCard extends StatelessWidget {
     this.progress,
     this.stopLabel,
     this.onStop,
+    this.inFolder = true,
+    this.refusedText,
+    this.onDismissRefusal,
     required this.actionLabel,
     this.onAction,
     this.onUseFolder,
@@ -46,6 +49,14 @@ class ModelOnboardingCard extends StatelessWidget {
   final SetupProgress? progress;
   final String? stopLabel;
   final VoidCallback? onStop;
+
+  /// The files go into a folder that the person chooses, which may have them
+  /// already. Without one, the card does not speak of folders.
+  final bool inFolder;
+
+  /// Why something that another app shared was refused, and what hides it.
+  final String? refusedText;
+  final VoidCallback? onDismissRefusal;
 
   /// The one filled button. A null callback turns a button off.
   final String actionLabel;
@@ -71,6 +82,24 @@ class ModelOnboardingCard extends StatelessWidget {
               child: Text(strings.readerSetupTitle, style: type.headlineSmall),
             ),
             const SizedBox(height: 16),
+            if (refusedText case final refused?) ...[
+              Semantics(
+                container: true,
+                liveRegion: true,
+                child: Text(
+                  refused,
+                  key: const Key('shared_text_refused'),
+                  style: TextStyle(color: colors.error),
+                ),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  onPressed: onDismissRefusal,
+                  child: Text(strings.readerSharedDismiss),
+                ),
+              ),
+            ],
             if (model case final name?) Text(name, style: type.titleMedium),
             if (size case final size?)
               Text(size, key: const Key('model_state'), style: quiet),
@@ -90,7 +119,7 @@ class ModelOnboardingCard extends StatelessWidget {
                 )
               else
                 Text(
-                  strings.readerDownloadWhy,
+                  inFolder ? strings.readerDownloadWhy : strings.readerSetupWhy,
                   key: const Key('download_why'),
                 ),
               if (details case final details?)
@@ -109,13 +138,14 @@ class ModelOnboardingCard extends StatelessWidget {
                 child: Text(actionLabel, textAlign: TextAlign.center),
               ),
               const SizedBox(height: 8),
-              TextButton(
-                onPressed: onUseFolder,
-                child: Text(
-                  strings.readerUseFolder,
-                  textAlign: TextAlign.center,
+              if (inFolder)
+                TextButton(
+                  onPressed: onUseFolder,
+                  child: Text(
+                    strings.readerUseFolder,
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-              ),
               TextButton(
                 onPressed: onChooseModel,
                 child: Text(

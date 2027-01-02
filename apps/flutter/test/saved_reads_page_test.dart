@@ -11,6 +11,12 @@ import 'package:ggtts_app/saved_reads_page.dart';
 
 import 'recovery_page_test.dart' show FakeReads;
 
+/// Reads whose files need no rewriting, so none is opened.
+class UpgradedReads extends FakeReads {
+  @override
+  Future<int> upgradeAudioLayout() async => 0;
+}
+
 void main() {
   testWidgets('missing audio is marked and can be removed', (tester) async {
     final library = FakeReads();
@@ -61,7 +67,7 @@ void main() {
         null,
       ),
     );
-    final library = FakeReads()..pending.clear();
+    final library = UpgradedReads()..pending.clear();
     library.reads.add(
       SavedRead(
         id: 'kept',

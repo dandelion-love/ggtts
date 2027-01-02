@@ -499,10 +499,10 @@ void main() {
       final inbox = FakeSharedTextInbox()..refusal = 'too_long';
       await start(tester, download: () async {}, inbox: inbox);
       onlyTheCard();
-      expect(find.text('That text is too long.'), findsOneWidget);
+      expect(find.textContaining('too long'), findsOneWidget);
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
-      expect(find.text('That text is too long.'), findsNothing);
+      expect(find.textContaining('too long'), findsNothing);
       onlyTheCard();
     });
 

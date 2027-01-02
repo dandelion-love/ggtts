@@ -1,13 +1,21 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ggtts_app/read_files.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:ggtts_app/saved_reads_page.dart';
 
 import 'recovery_page_test.dart' show FakeReads;
+
+/// Reads whose files need no rewriting, so none is opened.
+class UpgradedReads extends FakeReads {
+  @override
+  Future<int> upgradeAudioLayout() async => 0;
+}
 
 void main() {
   testWidgets('missing audio is marked and can be removed', (tester) async {
@@ -39,6 +47,90 @@ void main() {
     await tester.tap(find.byTooltip('Remove missing read'));
     await tester.pumpAndSettle();
     expect(find.text('sample'), findsNothing);
+  });
+
+  testWidgets('a read is shared and saved to Music', (tester) async {
+    const channel = MethodChannel('ggtts/read_files');
+    final calls = <MethodCall>[];
+    var music = true, fails = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'canSaveToMusic') return music;
+      calls.add(call);
+      if (fails) throw PlatformException(code: 'failed');
+      return call.method == 'saveToMusic' ? 'sample (1).flac' : null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    final library = UpgradedReads()..pending.clear();
+    library.reads.add(
+      SavedRead(
+        id: 'kept',
+        text: 'sample',
+        options: {},
+        audioPath: '/reads/kept/audio.flac',
+        missing: false,
+        savedAt: DateTime.utc(2027),
+      ),
+    );
+    Future<void> open() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SavedReadsPage(
+            key: UniqueKey(),
+            library: library,
+            files: const ReadFiles(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> choose(String item) async {
+      await tester.tap(find.byTooltip('Read options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    expect(
+      find.byTooltip('Read options'),
+      findsOneWidget,
+      reason: 'the unreadable entry has no audio to give',
+    );
+    await choose('Share');
+    await choose('Save to Music');
+    expect(calls.map((c) => c.method), ['share', 'saveToMusic']);
+    for (final call in calls) {
+      expect(call.arguments, {
+        'path': '/reads/kept/audio.flac',
+        'text': 'sample',
+      });
+    }
+    expect(
+      find.text('Saved in Music/ggtts as sample (1).flac'),
+      findsOneWidget,
+    );
+    fails = true;
+    await choose('Save to Music');
+    expect(find.text('Could not save the read to Music.'), findsOneWidget);
+    expect(find.textContaining('Saved in Music'), findsNothing);
+    await choose('Share');
+    expect(find.text('Could not share the read.'), findsOneWidget);
+
+    // An Android that wants a storage permission: Share alone.
+    music = false;
+    await open();
+    await tester.tap(find.byTooltip('Read options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Save to Music'), findsNothing);
   });
 
   testWidgets('a read is dated for a person, under one heading', (

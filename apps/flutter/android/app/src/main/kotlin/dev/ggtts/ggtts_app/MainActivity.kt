@@ -28,7 +28,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) acceptSharedText(intent)
+        // A task started again from the recent apps still holds its old intent, whose text was already offered.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            acceptSharedText(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -39,11 +42,41 @@ class MainActivity : FlutterActivity() {
     private fun acceptSharedText(intent: Intent?) {
         if (intent == null) return
         try {
-            if (sharedText.offer(intent.action, intent.type, intent.getCharSequenceExtra(Intent.EXTRA_TEXT))) {
-                sharedTextChannel?.invokeMethod("available", null)
+            @Suppress("DEPRECATION")
+            val stream = intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? android.net.Uri
+            val incoming = IncomingText.of(
+                intent.action, intent.type, packageName, intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
+                intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT), stream?.toString(), intent.dataString,
+            )
+            when (incoming) {
+                null -> {}
+                is IncomingText.Text -> if (sharedText.offer(incoming.text)) announceSharedText()
+                is IncomingText.Refused -> if (sharedText.refuse(incoming.why)) announceSharedText()
+                is IncomingText.File -> readSharedFile(incoming.uri)
             }
         } catch (_: RuntimeException) {
             // Malformed or unparcelable external intent: preserve the current draft.
+        }
+    }
+
+    private fun announceSharedText() {
+        sharedTextChannel?.invokeMethod("available", null)
+    }
+
+    /** Off the main thread: the app that offers the file may be slow to hand it over. */
+    private fun readSharedFile(uri: String) {
+        val resolver = applicationContext.contentResolver
+        kotlin.concurrent.thread(name = "shared-text") {
+            val item = try {
+                resolver.openInputStream(android.net.Uri.parse(uri))!!.use(sharedText::read)
+            } catch (_: Exception) {
+                SharedTextQueue.Item(null, TextRefusal.UNAVAILABLE)
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                val why = item.refusal
+                if (if (why == null) sharedText.offer(item.text) else sharedText.refuse(why)) announceSharedText()
+            }
         }
     }
 
@@ -127,7 +160,11 @@ class MainActivity : FlutterActivity() {
             }
         sharedTextChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_text").also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method == "take") result.success(sharedText.take()) else result.notImplemented()
+                if (call.method == "take") {
+                    val item = sharedText.take()
+                    val why = item?.refusal
+                    if (why == null) result.success(item?.text) else result.error(why.code, null, null)
+                } else result.notImplemented()
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/model_picker")
@@ -138,6 +175,7 @@ class MainActivity : FlutterActivity() {
                         modelPicker.settleDocuments(requireNotNull(call.argument<List<String>>("keep")))
                         result.success(null)
                     } catch (_: Exception) { result.error("grant_cleanup", "Could not release unused document access.", null) }
+                    "describe", "sha256" -> modelPicker.examine(call.method, call.argument<String>("uri"), result)
                     else -> result.notImplemented()
                 }
             }
@@ -178,6 +216,10 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messengerForExport, SafAudiobookFolder.NAME, io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
             messengerForExport.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
             SafAudiobookFolder.handle(applicationContext.contentResolver, call, result)
+        }
+        MethodChannel(messengerForExport, ReadFiles.NAME, io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messengerForExport.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            ReadFiles.handle(this, call, result)
         }
         AndroidPlaybackBridge.configure(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ggtts/shared_feedback")

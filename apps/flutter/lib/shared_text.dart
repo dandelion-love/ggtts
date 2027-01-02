@@ -2,6 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+/// Another app's text was not taken: `too_long`, `not_text`, `empty` or
+/// `unavailable`.
+class SharedTextRefused implements Exception {
+  const SharedTextRefused(this.reason);
+  final String reason;
+}
+
 abstract interface class SharedTextInbox {
   Future<String?> take();
   void onAvailable(void Function()? callback);
@@ -21,7 +28,13 @@ class AndroidSharedTextInbox implements SharedTextInbox {
   }
 
   @override
-  Future<String?> take() => _channel.invokeMethod<String>('take');
+  Future<String?> take() async {
+    try {
+      return await _channel.invokeMethod<String>('take');
+    } on PlatformException catch (error) {
+      throw SharedTextRefused(error.code);
+    }
+  }
 
   @override
   void close() {

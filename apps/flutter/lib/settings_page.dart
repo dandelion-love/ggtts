@@ -28,6 +28,7 @@ class SettingsPage extends StatefulWidget {
     this.schedulers = const [],
     this.engines = const [],
     this.pickFile = pickModelFile,
+    this.checkFile = checkPickedModelFile,
     this.pickedFilesAreOwned,
     this.loadModels = loadPublishedModels,
     this.settleDocumentGrants = settleModelDocumentGrants,
@@ -59,6 +60,9 @@ class SettingsPage extends StatefulWidget {
   /// saved choice are then offered.
   final List<String> engines;
   final Future<String?> Function(String) pickFile;
+
+  /// Compares a picked file with the published one of its name.
+  final Future<void> Function(String, List<PublishedModel>) checkFile;
   final Future<List<PublishedModel>> Function() loadModels;
   final Future<void> Function(Set<String>) settleDocumentGrants;
 
@@ -97,7 +101,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _scheduler;
   String? _device;
   String? _error;
-  bool _picking = false;
+  bool _picking = false, _checking = false;
   bool _saving = false;
   bool _savingDisplayLanguage = false;
   bool _displayLanguageError = false;
@@ -681,6 +685,14 @@ class _SettingsPageState extends State<SettingsPage> {
         if (_ownsPicks && !selected.startsWith('content://')) {
           _uncommittedImports.add(selected);
         }
+        if (mounted) setState(() => _checking = true);
+        try {
+          await widget.checkFile(selected, _models);
+        } catch (_) {
+          // An unsaved document's access is given back when the page closes.
+          if (_uncommittedImports.remove(selected)) _discardImport(selected);
+          rethrow;
+        }
         if (mounted) {
           setState(() {
             controller.text = selected;
@@ -692,12 +704,18 @@ class _SettingsPageState extends State<SettingsPage> {
           _discardImport(selected);
         }
       }
+    } on ModelFileMismatch catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = appStrings(context).settingsPickMismatch(error.name),
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _error = appStrings(context).settingsPickFailed);
       }
     } finally {
-      if (mounted) setState(() => _picking = false);
+      if (mounted) setState(() => _picking = _checking = false);
     }
   }
 
@@ -1320,7 +1338,12 @@ class _SettingsPageState extends State<SettingsPage> {
                             _voice,
                           ),
                         ],
-                        if (_picking) Text(appStrings(context).settingsPicking),
+                        if (_picking)
+                          Text(
+                            _checking
+                                ? appStrings(context).settingsChecking
+                                : appStrings(context).settingsPicking,
+                          ),
                         const SizedBox(height: 24),
                         if (widget.appUpdates case final updates?
                             when !_updateFirst)

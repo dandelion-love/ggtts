@@ -59,7 +59,29 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <!-- "Read aloud" in the text selection menu of other apps, and a .txt file opened with the reader. Like
+                 shared text, each is offered on the page and starts nothing by itself (SharedTextQueue). -->
+            <intent-filter android:label="@string/read_aloud">
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="text/plain"/>
+            </intent-filter>
         </activity>
+        <!-- A saved read that the person shares, one file at a time (ReadFiles). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.reads"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_reads" />
+        </provider>
         <!-- A model download in progress, kept alive while the reader is in the background. Not exported. -->
         <service
             android:name="dev.ggtts.ggtts_app.ModelDownloadService"

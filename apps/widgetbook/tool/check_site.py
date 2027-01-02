@@ -1,29 +1,31 @@
 """Opens the built Widgetbook site in Chrome with every other host out of reach, and waits for its first frame (#1565).
 
-Where Google's servers are blocked, Flutter's own default font never comes, and a site that needs it stays blank. The
-addresses of all other hosts are mapped to one that never answers, as a block does.
+Every other host leads to a port that takes the connection and never answers, as a block often does. The check also
+says how much the first frame needed, which is what a slow phone waits for.
 
     python3 tool/check_site.py build/web
 """
 
 import functools
+import gzip
 import http.server
 import re
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 BASE = "/ggtts/"
 SECONDS = 90
-# Reserved for documentation (RFC 5737): nothing answers there.
-NOWHERE = "192.0.2.1"
 TELL = "<script>addEventListener('flutter-first-frame', () => fetch('/first-frame'))</script>"
 
 
 class Site(http.server.SimpleHTTPRequestHandler):
     drawn: threading.Event
+    sent: dict[str, int]
 
     def do_GET(self) -> None:
         if self.path == "/first-frame":
@@ -44,28 +46,42 @@ class Site(http.server.SimpleHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def copyfile(self, source, outputfile) -> None:
+        data = source.read()
+        outputfile.write(data)
+        # GitHub Pages sends text and WebAssembly compressed.
+        self.sent[self.path] = len(gzip.compress(data))
+
     def log_message(self, *_args) -> None:
         pass
 
 
 def first_frame(site: Path, chrome: str = "google-chrome", seconds: float = SECONDS) -> bool:
     drawn = threading.Event()
-    handler = type("Handler", (Site,), {"drawn": drawn})
+    sent: dict[str, int] = {}
+    handler = type("Handler", (Site,), {"drawn": drawn, "sent": sent})
+    silent = socket.create_server(("127.0.0.1", 0), backlog=128)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         browser = subprocess.Popen(
             [chrome, "--headless=new", "--no-sandbox", "--no-first-run", "--no-proxy-server",
              "--remote-debugging-port=0", f"--user-data-dir={profile}", "--window-size=400,800",
-             f"--host-resolver-rules=MAP * {NOWHERE}, EXCLUDE 127.0.0.1",
+             f"--host-resolver-rules=MAP * 127.0.0.1:{silent.getsockname()[1]}, EXCLUDE 127.0.0.1",
              f"http://127.0.0.1:{server.server_port}{BASE}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            return drawn.wait(seconds)
+            start = time.monotonic()
+            done = drawn.wait(seconds)
+            print(f"{time.monotonic() - start:.1f} s, {sum(sent.values()) / 1e6:.1f} MB compressed:")
+            for path, size in sorted(sent.items(), key=lambda item: -item[1])[:8]:
+                print(f"  {size / 1e6:.2f} MB {path}")
+            return done
         finally:
             browser.kill()
             browser.wait()
             server.shutdown()
+            silent.close()
 
 
 def main(site: Path) -> int:

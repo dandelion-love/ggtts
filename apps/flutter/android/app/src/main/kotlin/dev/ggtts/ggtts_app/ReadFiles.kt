@@ -1,6 +1,7 @@
-// A saved read's audio, given to another app or to the phone's Music folder, on the ggtts/read_files channel (#1543).
+// A saved read's audio or the feedback on it, given to another app or to the phone's Music folder, on the ggtts/read_files channel (#1543).
 // - canSaveToMusic: whether the phone lets an app add music without a storage permission (Android 10 and later).
-// - share {path, text}: Android's share sheet with the FLAC. The app that the person picks may read that one file.
+// - share {path, text}: Android's share sheet with the FLAC, or with feedback.json beside it (#1546). The app that the
+//   person picks may read that one file.
 // - saveToMusic {path, text}: a copy in Music/ggtts; answers the name it got. Nothing is replaced, and a copy that
 //   fails is deleted.
 package dev.ggtts.ggtts_app
@@ -31,18 +32,20 @@ internal interface MusicEntry {
 internal object ReadFiles {
     const val NAME = "ggtts/read_files"
     private const val MIME = "audio/flac"
+    private const val FEEDBACK = "feedback.json"
 
     /** A file name from the start of the read's first line. */
-    fun name(text: String): String {
+    fun name(text: String, ending: String = ".flac"): String {
         val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
         val end = line.offsetByCodePoints(0, minOf(40, line.codePointCount(0, line.length)))
-        return AudiobookPublisher.stem(line.substring(0, end), "ggtts read") + ".flac"
+        return AudiobookPublisher.stem(line.substring(0, end), "ggtts read") + ending
     }
 
-    /** Only the audio of a saved read leaves the app: a file directly in a folder of [reads]. */
-    fun audio(reads: File, path: String): File {
+    /** Only a saved read's audio and feedback leave the app: a file directly in a folder of [reads]. */
+    fun owned(reads: File, path: String): File {
         val file = File(path).canonicalFile
-        require(file.isFile && file.extension == "flac" && file.parentFile?.parentFile == reads.canonicalFile) {
+        require(file.isFile && (file.extension == "flac" || file.name == FEEDBACK) &&
+            file.parentFile?.parentFile == reads.canonicalFile) {
             "Not a saved read"
         }
         return file
@@ -100,11 +103,13 @@ internal object ReadFiles {
         }
         if (call.method != "share" && call.method != "saveToMusic") { result.notImplemented(); return }
         try {
-            val file = audio(File(activity.filesDir, "reads"), requireNotNull(call.argument<String>("path")))
-            val name = name(call.argument<String>("text") ?: "")
+            val file = owned(File(activity.filesDir, "reads"), requireNotNull(call.argument<String>("path")))
+            val feedback = file.name == FEEDBACK
+            require(!feedback || call.method == "share") { "Not audio" }
+            val name = name(call.argument<String>("text") ?: "", if (feedback) " feedback.json" else ".flac")
             if (call.method == "share") {
                 val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.reads", file, name)
-                val send = Intent(Intent.ACTION_SEND).setType(MIME).putExtra(Intent.EXTRA_STREAM, uri)
+                val send = Intent(Intent.ACTION_SEND).setType(if (feedback) "application/json" else MIME).putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 send.clipData = ClipData.newUri(activity.contentResolver, name, uri)
                 activity.startActivity(Intent.createChooser(send, null))

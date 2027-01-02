@@ -244,6 +244,15 @@ class Walk:
             self.expect("Android's share sheet has the audio", lambda: self.d.find(r"\.flac", sheet) is not None)
             self.screen("share-sheet")
             self.back()
+        # The feedback page is a web page over the reader.
+        if self.tap(r"^Read options$", 20) and self.tap(r"^Give feedback$", 10) and self.until(r"^Submit feedback$", 60):
+            self.screen("feedback-page")
+            self.tap(r"^Submit feedback$", 10)
+            self.until(r"Feedback saved on this phone", 30)
+            self.screen("feedback-saved")
+            if self.tap(r"^Read options$", 20):
+                self.until(r"^Share feedback$", 10)
+                self.back()
 
     def render(self) -> None:
         if not self.tap(r"^Render$", 30):

@@ -60,7 +60,7 @@ Open **Journeys → Export** in [Widgetbook](../../apps/widgetbook/README.md). S
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Choose the book and destination | — | [Choose the book and destination](export.feature#L4) | [Source](../book.md#L11) — Windows file chooser. Integration flows supply paths. | — |
+| Choose the book and destination | — | [Choose the book and destination](export.feature#L4) | [Source](../book.md#L11) — Windows file chooser. Integration flows supply paths. | [Emulator](walk-menu.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Choose a format and folder on Android | [Choose an audiobook format](../../apps/widgetbook/lib/export.g.dart#L7) | [Choose a format and folder on Android](export.feature#L12) | [Source](../../apps/flutter/lib/main.dart#L6447) — Reader flow only. A device provider must grant folder access. | [Emulator](walk-export-format.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Continue an interrupted Android export | — | [Continue an interrupted Android export](export.feature#L18) | [Source](../../apps/flutter/lib/main.dart#L6497) — Source entry point. Background limits and notification delivery depend on the device. | — |
 | Publish FLAC or chaptered M4B | — | [Publish FLAC or chaptered M4B](export.feature#L25) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L2479) — Opt-in fixture checks a nonempty file. It does not verify M4B chapter metadata. | — |

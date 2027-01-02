@@ -1,8 +1,8 @@
 # Install and prepare a voice
 
-Open **Settings**, choose a published model and save. The Qwen3-TTS 1.7B card gives you the latest version in 4-bit, which suits most people. For the 8-bit file or an older version, select the card and open **Version and size**. If the files are not on your device, the reader tells you the size and asks before it downloads them. The [publisher’s language lists](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF#asking-for-a-language) are there too, before you download. Both v0.0.6 files include Cantonese, Mandarin and English. The 4-bit file lists eight languages. The 8-bit file adds Japanese, Portuguese and Italian. The reader can offer more choices than the publisher lists for a particular file. Cantonese is the default. The smaller 0.6B is a pre-release with more reading errors. For Kitten, select a prepared voice JSON before downloading. VoxCPM2 can start with a generated voice. Expand the model row after loading to choose a voice, use a saved clip, or describe the voice. [Reference setup](cloning.md) covers permission and transcripts.
+Open **Settings**, choose a published model and press **Apply and reload**. The Qwen3-TTS 1.7B card gives you the latest version in 4-bit, which suits most people. For the 8-bit file or an older version, select the card and open **Version and size**. If the files are not on your device, the reader tells you the size and asks before it downloads them. The [publisher’s language lists](https://huggingface.co/jmtl/hk-cantonese-cc0-qwen3-tts-GGUF#asking-for-a-language) are there too, before you download. Both v0.0.6 files include Cantonese, Mandarin and English. The 4-bit file lists eight languages. The 8-bit file adds Japanese, Portuguese and Italian. The reader can offer more choices than the publisher lists for a particular file. Cantonese is the default. The smaller 0.6B is a pre-release with more reading errors. For Kitten, select a prepared voice JSON before downloading. VoxCPM2 can start with a generated voice. Expand the model row after loading to choose a voice, use a saved clip, or describe the voice. [Reference setup](cloning.md) covers permission and transcripts.
 
-<img src="walk-first-launch.png" width="270" alt="First launch: a sentence about the folder, and one main button, Download model">
+<img src="walk-first-launch.png" width="270" alt="First launch: one card with the voice, its size, Download model, and two quieter buttons for an existing folder and another model">
 
 After you reinstall ggtts on Android, the Reader may say that it needs permission to open the model folder again. Choose **Allow folder access** and pick the same folder. Your model files are still there, and nothing is downloaded again. If the Reader offers **Use existing folder** instead, choose that and select the folder directly containing the published files. The app checks original filenames and ggtts-generated names against the expected size and SHA-256. A complete set loads offline. If any files are missing or different, choose **Download missing model files**. Existing files stay in place.
 
@@ -48,7 +48,7 @@ flowchart TD
   step_recover["Recover the previous selection"]
   step_retry["Explicitly redownload"]
   step_catalog -->|Open Version and size| step_versions
-  step_versions -->|Save selection| step_ask
+  step_versions -->|Apply and reload| step_ask
   step_catalog -->|Files missing| step_ask
   step_ask -->|Download| step_verify
   step_ask -->|Not now| step_ready
@@ -61,7 +61,7 @@ flowchart TD
   step_catalog -->|Desktop download| step_verify
   step_catalog -->|Choose manual files| step_manual
   step_catalog -->|Kitten selected| step_voice
-  step_voice -->|Save selection| step_catalog
+  step_voice -->|Apply and reload| step_catalog
   step_voice -->|Use manual files| step_manual
   step_download -->|Folder granted| step_verify
   step_verify -->|Files verified| step_ready

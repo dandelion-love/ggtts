@@ -14,7 +14,11 @@
         "path": "docs/book.md",
         "anchor": "On Windows, choose **Export audiobook** in the menu (⋮) beside the title"
       },
-      "limit": "Windows file chooser. Integration flows supply paths."
+      "limit": "Windows file chooser. Integration flows supply paths.",
+      "capture": {
+        "kind": "Emulator",
+        "path": "walk-menu.png"
+      }
     },
     {
       "id": "android",

@@ -4,7 +4,7 @@ part of 'preferences_preview.dart';
 const preferencesComponent = 'Preferences';
 
 enum PreferencesScenario {
-  default('Settings and models');
+  opened('Settings and models');
 
   const PreferencesScenario(this.title);
 

@@ -58,7 +58,7 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 
 | Set up the first voice | Settings and models | Choose an audiobook format |
 | --- | --- | --- |
-| <img src="../../docs/images/stories/setup-download.png" width="240" alt="Set up the first voice"> | <img src="../../docs/images/stories/preferences-default.png" width="240" alt="Settings and models"> | <img src="../../docs/images/stories/export-android.png" width="240" alt="Choose an audiobook format"> |
+| <img src="../../docs/images/stories/setup-download.png" width="240" alt="Set up the first voice"> | <img src="../../docs/images/stories/preferences-opened.png" width="240" alt="Settings and models"> | <img src="../../docs/images/stories/export-android.png" width="240" alt="Choose an audiobook format"> |
 
 | Play a saved read | Nothing saved yet |
 | --- | --- |
@@ -72,7 +72,7 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 
 | Play a saved read, Hong Kong Chinese | A queue that waits, Hong Kong Chinese | Settings and models, Hong Kong Chinese |
 | --- | --- | --- |
-| <img src="../../docs/images/stories/library-play-hk.png" width="240" alt="Play a saved read, Hong Kong Chinese"> | <img src="../../docs/images/stories/phone-queue-hk.png" width="240" alt="A queue that waits, Hong Kong Chinese"> | <img src="../../docs/images/stories/preferences-default-hk.png" width="240" alt="Settings and models, Hong Kong Chinese"> |
+| <img src="../../docs/images/stories/library-play-hk.png" width="240" alt="Play a saved read, Hong Kong Chinese"> | <img src="../../docs/images/stories/phone-queue-hk.png" width="240" alt="A queue that waits, Hong Kong Chinese"> | <img src="../../docs/images/stories/preferences-opened-hk.png" width="240" alt="Settings and models, Hong Kong Chinese"> |
 
 | Completed Speak, Hong Kong Chinese | Set up the first voice, Hong Kong Chinese |
 | --- | --- |
@@ -86,7 +86,7 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 
 | Play a saved read, dark | A queue that waits, dark | Settings and models, dark |
 | --- | --- | --- |
-| <img src="../../docs/images/stories/library-play-dark.png" width="240" alt="Play a saved read, dark"> | <img src="../../docs/images/stories/phone-queue-dark.png" width="240" alt="A queue that waits, dark"> | <img src="../../docs/images/stories/preferences-default-dark.png" width="240" alt="Settings and models, dark"> |
+| <img src="../../docs/images/stories/library-play-dark.png" width="240" alt="Play a saved read, dark"> | <img src="../../docs/images/stories/phone-queue-dark.png" width="240" alt="A queue that waits, dark"> | <img src="../../docs/images/stories/preferences-opened-dark.png" width="240" alt="Settings and models, dark"> |
 
 | Completed Speak, dark | Set up the first voice, dark |
 | --- | --- |

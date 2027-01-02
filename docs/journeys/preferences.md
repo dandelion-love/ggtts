@@ -12,20 +12,20 @@ You can switch languages while completed playback is paused, return to Reader an
 
 ```mermaid
 flowchart TD
-  step_default["Open Settings in English"]
+  step_opened["Open Settings in English"]
   step_select["Choose Hong Kong Traditional Chinese"]
   step_fallback["Fall back to English"]
   step_paused["Switch while paused and resume"]
   step_licences["View the version and licences"]
   step_unsaved["Leave Settings with a choice that is not saved"]
-  step_default -->|Change display language| step_select
-  step_default -->|Unknown saved tag| step_fallback
+  step_opened -->|Change display language| step_select
+  step_opened -->|Unknown saved tag| step_fallback
   step_fallback -->|Choose a known language| step_select
   step_select -->|Switch during paused playback| step_paused
   step_paused -->|Switch back in Settings| step_select
-  step_default -->|Choose About ggtts| step_licences
+  step_opened -->|Choose About ggtts| step_licences
   step_select -->|Choose About ggtts| step_licences
-  step_default -->|Choose a model and go back| step_unsaved
+  step_opened -->|Choose a model and go back| step_unsaved
 ```
 
 Open **Journeys → Preferences** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.

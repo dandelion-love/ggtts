@@ -227,7 +227,7 @@ void main() {
     'export-android',
     'library-play',
     'phone-queue',
-    'preferences-default',
+    'preferences-opened',
     'reader-completedSpeak',
     'setup-download',
   };

@@ -21,6 +21,8 @@ that a merge places under a released heading is caught.
 
 **English and other languages with spaces are no longer cut inside words.** Long text is read in pieces of up to 45 characters, which suits Chinese. English, Russian, Korean and similar text was cut at the 45th character, or earlier in a live read, often in the middle of a word, so it came out broken. Such text is now split at the end of a sentence, else at a comma, else at a space, in pieces of up to about 120 letters ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). Chinese text is split as before, except that an English word in it stays whole. If you run an English audiobook again that was started or finished with an older version, its chapters are rendered again where the split has changed.
 
+**Other scripts are judged and split by their own letters** ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). `--redraw` rejects audio that is far too long or too short for its text. It counted only Chinese characters and English letters, so good Korean, Japanese, Russian and accented audio was rejected and made again each time. It now counts the letters of every script. Arabic, Urdu and Hindi marks (، ؛ ؟ ۔ ।) end a sentence or a clause as the Chinese and English ones do. No one has listened to the difference yet. In a live read, a Chinese paragraph that ends in "……" is followed by a pause that is 0.3 seconds longer than before.
+
 **A calmer reader page** ([#1514](https://github.com/dandelion-love/ggtts/issues/1514)):
 
 - **Fewer arrows:** the model row opens when you tap anywhere on it, and **Advanced sound controls** has no arrow. One arrow is left, on the right of the player, and it shows only when there is a read or something is running.

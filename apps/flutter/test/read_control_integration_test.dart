@@ -5674,7 +5674,8 @@ class Harness {
         readDirectoryCalls++;
         if (delayInitial && readDirectoryCalls == 1)
           return await harness.initialDirectory!.future;
-        if (failRecovery && readDirectoryCalls > 2)
+        // The first scan, the render queue, then the read's own.
+        if (failRecovery && readDirectoryCalls > 3)
           throw StateError('recovery unavailable');
         return root;
       },

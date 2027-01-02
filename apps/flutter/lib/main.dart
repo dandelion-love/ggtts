@@ -3966,8 +3966,8 @@ class _ReadPageState extends State<ReadPage>
     _sharedInbox = widget.sharedTextInbox ?? platformSharedTextInbox();
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
-    unawaited(_openLater());
     _refreshPending();
+    unawaited(_openLater());
     unawaited(_readKeptProfile());
     _pendingExport = widget.pendingExportForTesting;
     if (_exportsAsAndroid) unawaited(_loadPendingExport());

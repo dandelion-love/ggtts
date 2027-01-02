@@ -30,7 +30,7 @@ internal sealed interface IncomingText {
             return when (action) {
                 "android.intent.action.SEND" -> when {
                     !plain -> null
-                    shared != null || stream == null -> Text(shared)
+                    !shared.isNullOrBlank() || stream == null -> Text(shared)
                     else -> file(stream, own)
                 }
                 "android.intent.action.PROCESS_TEXT" -> if (plain) Text(selected) else null
@@ -39,10 +39,16 @@ internal sealed interface IncomingText {
             }
         }
 
-        /** Only a document that Android hands over: a path is another app's word, not a permission. */
+        /** A provider's name as apps write it, after the number of a work profile where there is one. */
+        private val document = Regex("content://(?:[0-9]+@)?([A-Za-z0-9._-]+)/.+", RegexOption.DOT_MATCHES_ALL)
+
+        /**
+         * Only a document that Android hands over: a path is another app's word, not a permission. Android decodes
+         * the provider's name before it looks for it, so a name with anything to decode is refused, not compared.
+         */
         private fun file(uri: String, own: String): IncomingText {
-            val authority = uri.removePrefix("content://").substringBefore('/').substringAfterLast('@')
-            return if (!uri.startsWith("content://") || authority == own || authority.startsWith("$own.")) {
+            val authority = document.matchEntire(uri)?.groupValues?.get(1)
+            return if (authority == null || authority == own || authority.startsWith("$own.")) {
                 Refused(TextRefusal.UNAVAILABLE)
             } else File(uri)
         }

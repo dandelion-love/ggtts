@@ -1519,7 +1519,7 @@ jobs:
           flutter pub get
           flutter analyze --no-pub
           # The stories in a browser, then the build for it (#1531).
-          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
+          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/phone_test.dart test/reader_catalog_test.dart
           flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
           # The stories' pictures need Hong Kong glyphs: Noto Sans CJK HK 2.004, pinned, so that they never change by it.
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/hk.otf" \

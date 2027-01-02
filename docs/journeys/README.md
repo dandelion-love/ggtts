@@ -18,6 +18,7 @@
 | [Keep or replay a recording](library.md) | Flutter | 15 | Guide |
 | [Listening assignments](listening.md) | Flutter · Android and desktop | 7 | Guide |
 | [Measure an existing recording](measure.md) | CLI | 6 | Guide |
+| [Queue passages and share reads on Android](phone.md) | Android | 7 | Widgetbook |
 | [Set the display language](preferences.md) | Android · Windows | 6 | Guide |
 | [Reader](reader.md) | Flutter | 15 | Widgetbook |
 | [Install and prepare a voice](setup.md) | Android · Windows | 15 | Guide |

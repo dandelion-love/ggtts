@@ -44,6 +44,16 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 | --- | --- | --- |
 | <img src="../../docs/images/stories/cloning-saved.png" width="240" alt="Select a saved reference"> | <img src="../../docs/images/stories/cloning-missing.png" width="240" alt="Keep a reference after failure"> | <img src="../../docs/images/stories/cloning-reset.png" width="240" alt="Return to a model voice"> |
 
+### Phone
+
+| Text from another app | A queue that waits | A queue that runs |
+| --- | --- | --- |
+| <img src="../../docs/images/stories/phone-shared.png" width="240" alt="Text from another app"> | <img src="../../docs/images/stories/phone-queue.png" width="240" alt="A queue that waits"> | <img src="../../docs/images/stories/phone-running.png" width="240" alt="A queue that runs"> |
+
+| A passage that failed | Read options |
+| --- | --- |
+| <img src="../../docs/images/stories/phone-failed.png" width="240" alt="A passage that failed"> | <img src="../../docs/images/stories/phone-options.png" width="240" alt="Read options"> |
+
 After a change to a story, write its picture again from this folder. `HK_FONT` is the [Noto Sans CJK HK 2.004](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChineseHK/NotoSansCJKhk-Regular.otf) file that CI uses:
 
 ```sh
@@ -71,7 +81,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-Open **Journeys → Reader**, [**Journeys → Books**](../../docs/journeys/books.md) or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
+Open **Journeys → Reader**, [**Journeys → Books**](../../docs/journeys/books.md), [**Journeys → Phone**](../../docs/journeys/phone.md) or [**Journeys → Cloning**](../../docs/journeys/cloning.md). In the Widgetbook **Addons** panel, select English
 or Hong Kong Traditional Chinese under **Locale** (`en` or `zh-Hant-HK`), and Light or Dark
 under **Theme**. On a narrow window, use Widgetbook's bottom navigation to open
 the catalog and addons.
@@ -97,6 +107,16 @@ text and player:
 | **Chapters with audio** | Press **Play**, then go to the next chapter. Its own recording plays. |
 | **Full screen** | Go to a chapter without audio and back. The player and **Speak** take turns. |
 | **Look around while it renders** | Choose another chapter. The render stays at its own. |
+
+The **Phone** stories show what the Android reader does with other apps and while it is away, on the app's own widgets:
+
+| Use case | What to try |
+| --- | --- |
+| **Text from another app** | Choose **Use shared text** or **Discard shared text**. The page keeps its own text until then. |
+| **A queue that waits** | Type a passage and press **Render later**. Tap the queue to remove one, or press **Start**. |
+| **A queue that runs** | Press **Stop**. The passage in hand stays in the queue. |
+| **A passage that failed** | Tap the queue to see why. **Start** tries it again. One passage waits for another model. |
+| **Read options** | Open the menu (⋮) of a read. After **Give feedback** it also has **Share feedback**. |
 
 The reader screen uses a simulated session. It shows delivery states and
 advances a silent 20-second playback clock through the production player's

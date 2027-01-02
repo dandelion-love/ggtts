@@ -88,6 +88,7 @@ import 'live_seek.dart';
 import 'pcm_queue.dart';
 import 'settings_page.dart';
 import 'shared_text.dart';
+import 'shared_text_offer.dart';
 import 'settings_store.dart';
 import 'display_language.dart';
 import 'reader_ui_preferences.dart';
@@ -11115,32 +11116,15 @@ class _ReadPageState extends State<ReadPage>
                             ],
                             // Waiting for a choice, so it comes first.
                             if (_sharedPending != null) ...[
-                              KeyedSubtree(
+                              SharedTextOffer(
                                 key: _sharedOffer,
-                                child: Text(
-                                  strings.readerSharedPreview(
-                                    '${String.fromCharCodes(_sharedPending!.runes.take(120))}${_sharedPending!.runes.length > 120 ? "..." : ""}',
-                                  ),
-                                  key: const Key('shared_text_preview'),
-                                ),
-                              ),
-                              Wrap(
-                                children: [
-                                  TextButton(
-                                    onPressed: _locked
-                                        ? null
-                                        : () => _finishSharedText(use: true),
-                                    child: Text(strings.readerUseSharedText),
-                                  ),
-                                  TextButton(
-                                    onPressed: _locked
-                                        ? null
-                                        : () => _finishSharedText(use: false),
-                                    child: Text(
-                                      strings.readerDiscardSharedText,
-                                    ),
-                                  ),
-                                ],
+                                text: _sharedPending!,
+                                onUse: _locked
+                                    ? null
+                                    : () => _finishSharedText(use: true),
+                                onDiscard: _locked
+                                    ? null
+                                    : () => _finishSharedText(use: false),
                               ),
                               const SizedBox(height: 16),
                             ],

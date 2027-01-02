@@ -3,6 +3,7 @@ import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:widgetbook/widgetbook.dart';
 
 import 'books_preview.dart';
+import 'phone_preview.dart';
 import 'reader_preview.dart';
 import 'cloning_preview.dart';
 import 'preview_files.dart';
@@ -42,6 +43,19 @@ class ReaderCatalog extends StatelessWidget {
                   WidgetbookUseCase(
                     name: scenario.title,
                     builder: (_) => CloningPreview(
+                      key: ValueKey(scenario),
+                      scenario: scenario,
+                    ),
+                  ),
+              ],
+            ),
+            WidgetbookComponent(
+              name: phoneComponent,
+              useCases: [
+                for (final scenario in PhoneScenario.values)
+                  WidgetbookUseCase(
+                    name: scenario.title,
+                    builder: (_) => PhonePreview(
                       key: ValueKey(scenario),
                       scenario: scenario,
                     ),

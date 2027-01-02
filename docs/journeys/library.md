@@ -20,6 +20,10 @@ On Android, **Read options** (⋮) beside a saved read has **Share**, which send
 
 To hear a particular take, open Saved reads and press Play on its card. The card then has the player, where you pause, skip and see the position. One take plays at a time, and it plays on while you scroll. Each card shows how long the take is and names the language it was made in. If the file is missing, empty or damaged, the card says so, and you can still delete it. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
+| Saved reads | A card that plays |
+| --- | --- |
+| <img src="walk-saved-reads.png" width="240" alt="Saved reads with one card, its language, date and length"> | <img src="walk-saved-read-playing.png" width="240" alt="A card with the player, paused at 2 of 44 seconds, above another card"> |
+
 <!-- journey:start -->
 
 ## Journey through Keep or replay a recording
@@ -79,7 +83,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Discard pending audio | — | [Discard pending audio](library.feature#L34) | [Flutter](../../apps/flutter/test/saved_reads_test.dart#L70) | — |
 | Save to the library | — | [Save to the library](library.feature#L40) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3092) | — |
 | Speak after saving | — | [Speak after saving](library.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L2909) | — |
-| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L313) — A test player. The emulator walk plays a saved read with another app open. Nobody listened. | [Emulator](walk-saved-reads.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Play from Saved reads | — | [Play from Saved reads](library.feature#L65) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L313) — A test player. The emulator walk plays a saved read with another app open. Nobody listened. | [Emulator](walk-saved-read-playing.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | See its language | — | [See which language a take was made in](library.feature#L71) | [Flutter](../../apps/flutter/test/read_language_label_test.dart#L298) — The app test uses a stand-in engine and player. | — |
 | Remove a missing entry | — | [Remove a missing entry](library.feature#L78) | [Flutter](../../apps/flutter/test/saved_reads_page_test.dart#L25) | — |
 | Delete a saved recording | — | [Delete a saved recording](library.feature#L84) | [Source](../../apps/flutter/lib/saved_reads_page.dart#L580) — Control visibility only. No deletion observation here. | — |

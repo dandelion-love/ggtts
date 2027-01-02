@@ -43,7 +43,7 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | --- | --- | --- | --- | --- |
 | Optimize for the device | — | [Optimize for the device](diagnostics.feature#L4) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L93) | — |
 | Handle configuration errors | — | [Handle configuration errors](diagnostics.feature#L10) | [Flutter](../../apps/flutter/test/device_profile_ui_test.dart#L119) | — |
-| Open Benchmark current model | — | [Open Benchmark current model](diagnostics.feature#L16) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L97) | [Emulator](walk-menu.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Open Benchmark current model | — | [Open Benchmark current model](diagnostics.feature#L16) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L97) | [Emulator](walk-settings-tools.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Compare fixed runs | — | [Compare fixed runs](diagnostics.feature#L22) | [Flutter](../../apps/flutter/test/benchmark_test.dart#L54) | — |
 | Run the live profile | — | [Run the live profile](diagnostics.feature#L28) | [Flutter](../../apps/flutter/test/live_benchmark_test.dart#L44) — Fixture order only. See the linked device reports for measurements. | — |
 | Check report identity | — | [Check report identity](diagnostics.feature#L34) | [Flutter](../../apps/flutter/test/live_benchmark_test.dart#L85) | — |

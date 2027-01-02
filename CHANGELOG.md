@@ -11,10 +11,12 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
-**More the reader can do on Android** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
+**The last two things that only the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).
 - **Feedback on your own reads.** In **Saved reads**, **Read options** and **Give feedback** open a page where you mark the Chinese characters that sound wrong. It stays on the phone until you share it ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)).
+
+**The Widgetbook site says that it is loading.** The [reader's stories](https://dandelion-love.github.io/ggtts/) need about 5 MB before the first one is drawn, and the page was white until then. It now says so, and names the fault if it cannot start ([#1565](https://github.com/dandelion-love/ggtts/issues/1565)).
 
 ## v1.1.10 (2027-01-02)
 

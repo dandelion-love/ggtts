@@ -124,6 +124,9 @@ audio interface. A temporary, non-audio file satisfies the player's file check.
 The catalog covers text through completed transport. Model setup, audible output,
 save and discard, and the reader's Android integrations are outside its scope.
 
+`tool/check_site.py build/web` opens the built site in Chrome with every other host out of reach, and waits for its
+first frame. CI does so too, since some hosts are blocked for some readers (#1565).
+
 The real player verifies its file with `dart:io`, so use the Windows runner for
 interactive playback. To verify the catalog from this directory:
 

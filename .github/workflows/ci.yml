@@ -1521,6 +1521,8 @@ jobs:
           # The stories in a browser, then the build for it (#1531).
           flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/phone_test.dart test/reader_catalog_test.dart
           flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
+          # It opens also where no other host can be reached, such as Google's fonts in China (#1565).
+          python3 tool/check_site.py build/web
           # The stories' pictures need Hong Kong glyphs: Noto Sans CJK HK 2.004, pinned, so that they never change by it.
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/hk.otf" \
             https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChineseHK/NotoSansCJKhk-Regular.otf

@@ -36,6 +36,8 @@ class SharedTextQueueTest {
         assertEquals(IncomingText.Text("a"), of("SEND", "text/plain", shared = "a"))
         assertEquals(IncomingText.Text("a"), of("SEND", "text/plain; charset=utf-8", shared = "a", stream = "content://x/1"))
         assertEquals(IncomingText.File("content://x/1"), of("SEND", "text/plain", stream = "content://x/1"))
+        assertEquals(IncomingText.File("content://x/1"), of("SEND", "text/plain", shared = "", stream = "content://x/1"))
+        assertEquals("a work profile's file", IncomingText.File("content://10@media/1"), of("VIEW", "text/plain", data = "content://10@media/1"))
         assertEquals("nothing in it: refused as empty", IncomingText.Text(null), of("SEND", "text/plain"))
         assertEquals(IncomingText.Text("b"), of("PROCESS_TEXT", "text/plain", selected = "b"))
         assertEquals(IncomingText.File("content://x/1"), of("VIEW", "text/plain", data = "content://x/1"))
@@ -46,7 +48,9 @@ class SharedTextQueueTest {
 
     @Test fun onlyADocumentOfAnotherAppIsRead() {
         for (uri in listOf("file:///data/data/$own/files/x", "/sdcard/x.txt", "http://x/1", "content://$own.reads/x",
-            "content://$own/x", "content://0@$own.reads/x")) {
+            "content://$own/x", "content://0@$own.reads/x",
+            "content://dev%2Eggtts.ggtts_app.reads/x", "content://0%40$own.reads/x", "content://x@$own.reads/x",
+            "content://$own.reads?/x", "CONTENT://$own.reads/x", "content://x")) {
             assertEquals(uri, IncomingText.Refused(TextRefusal.UNAVAILABLE),
                 IncomingText.of("android.intent.action.VIEW", "text/plain", own, data = uri))
         }

@@ -4,7 +4,7 @@
 
 use crate::numeric::{log10, mean_f64};
 use crate::profile::Profile;
-use crate::text::cjk_len;
+use crate::text::spoken_thirds;
 
 /// Added to every frame's RMS before the ratio, so a silent frame has a finite level.
 const RMS_EPS: f64 = 1e-12;
@@ -150,10 +150,11 @@ impl Verdict {
     }
 }
 
-/// The judge's character count: CJK characters plus a third of the ASCII letters and digits, at least one.
+/// The judge's character count: Chinese characters, kana and Korean syllables, plus a third of the letters and digits
+/// of every other script, at least one. Counted as ASCII alone, a Korean or Russian sentence was one character, and
+/// every good reading of it a runaway (#1390).
 pub fn judge_chars(text: &str) -> usize {
-    let ascii_alnum = text.chars().filter(|c| c.is_ascii_alphanumeric()).count();
-    std::cmp::max(1, cjk_len(text) + ascii_alnum / 3)
+    std::cmp::max(1, spoken_thirds(text) / 3)
 }
 
 /// The judge's reading of one draw: its verdict and its unrounded seconds of speech per character.

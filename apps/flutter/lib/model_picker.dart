@@ -69,9 +69,11 @@ class PickedFile {
 }
 
 /// Compares a picked file with the published file of its name (#1544), and
-/// throws [ModelFileMismatch] where they differ. A file with a name of its own
-/// is not read. Two releases may publish different files under one name: either
-/// will do.
+/// throws [ModelFileMismatch] where they differ. Only for the files of the
+/// 1.7B releases: other models' names are also what ggtts's own conversion
+/// guides call a file that someone makes, which is rightly different. A file
+/// with another name is not read. Two releases may publish different files
+/// under one name: either will do.
 Future<void> checkPickedModelFile(
   String selected,
   List<PublishedModel> models, [
@@ -83,7 +85,12 @@ Future<void> checkPickedModelFile(
       for (final f in model.files ?? const <PublishedModelFile>[])
         if (f.filename == name) f,
   ];
-  if (name == null || published.isEmpty) return;
+  final checked = models.any(
+    (model) =>
+        model.id.startsWith('hk-cantonese-1.7b') &&
+        (model.files?.any((f) => f.filename == name) ?? false),
+  );
+  if (name == null || !checked) return;
   if (size != null && !published.any((f) => f.sizeBytes == size)) {
     throw ModelFileMismatch(name);
   }

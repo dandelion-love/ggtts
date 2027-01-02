@@ -14,10 +14,10 @@ that a merge places under a released heading is caught.
 **What the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Read aloud from other apps.** Select text in any app and choose **Read aloud**, or open or share a `.txt` file. The text waits in the reader until you use it ([#1542](https://github.com/dandelion-love/ggtts/issues/1542)).
-- **Share a saved read, or save it to Music.** In **Saved reads**, **More** sends the audio file to another app or puts a copy in the phone's `Music/ggtts` folder. Saving to Music needs Android 10 or later ([#1543](https://github.com/dandelion-love/ggtts/issues/1543)).
+- **Share a saved read, or save it to Music.** In **Saved reads**, **Read options** (⋮) sends the audio file to another app or puts a copy in the phone's `Music/ggtts` folder. Saving to Music needs Android 10 or later ([#1543](https://github.com/dandelion-love/ggtts/issues/1543)).
 - **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).
-- **Feedback on your own reads.** In **Saved reads**, **More** and **Give feedback** open a page where you mark the Chinese characters that sound wrong. It stays on the phone until you share it ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)).
-- **Damaged model files are refused.** When you choose a model file by hand and it has the name of a published ggtts file, the reader checks that it is the same file ([#1544](https://github.com/dandelion-love/ggtts/issues/1544)).
+- **Feedback on your own reads.** In **Saved reads**, **Read options** and **Give feedback** open a page where you mark the Chinese characters that sound wrong. It stays on the phone until you share it ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)).
+- **Damaged model files are refused.** When you choose a model file by hand and it has the name of a published 1.7B model file, the reader checks that it is the same file ([#1544](https://github.com/dandelion-love/ggtts/issues/1544)).
 
 **Listening to a book, chapter by chapter** ([#1520](https://github.com/dandelion-love/ggtts/issues/1520)):
 
@@ -28,6 +28,8 @@ that a merge places under a released heading is caught.
 **Listen with another app open.** On Android, a read now plays on when you switch to another app or turn the screen off ([#1516](https://github.com/dandelion-love/ggtts/issues/1516)). Pause, resume or stop it from the notification, the lock screen or your headphones. When you unplug the headphones, the read pauses; one that cannot be paused, such as a replay of saved audio, stops. Before, a live read stopped when you left the reader. Speech may be made more slowly while the reader is not on screen, so there can be more pauses; this has not been measured, and it has not been tried on a phone yet. A benchmark and a voice preview still stop when you leave.
 
 **English and other languages with spaces are no longer cut inside words.** Long text is read in pieces of up to 45 characters, which suits Chinese. English, Russian, Korean and similar text was cut at the 45th character, or earlier in a live read, often in the middle of a word, so it came out broken. Such text is now split at the end of a sentence, else at a comma, else at a space, in pieces of up to about 120 letters ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). Chinese text is split as before, except that an English word in it stays whole. If you run an English audiobook again that was started or finished with an older version, its chapters are rendered again where the split has changed.
+
+**Other scripts are judged and split by their own letters** ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). `--redraw` rejects audio that is far too long or too short for its text. It counted only Chinese characters and English letters, so good Korean, Japanese, Russian and accented audio was rejected and made again each time. It now counts the letters of every script. Arabic, Urdu and Hindi marks (، ؛ ؟ ۔ ।) end a sentence or a clause as the Chinese and English ones do. No one has listened to the difference yet. In a live read, a Chinese paragraph that ends in "……" is followed by a pause that is 0.3 seconds longer than before.
 
 **A calmer reader page** ([#1514](https://github.com/dandelion-love/ggtts/issues/1514)):
 

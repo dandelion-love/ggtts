@@ -135,7 +135,7 @@ void main() {
       await until(
         find.byWidgetPredicate((w) => w is PopupMenuButton && w.enabled),
       );
-      await tester.tap(find.byTooltip('More'));
+      await tester.tap(find.byTooltip('Read options'));
       await until(find.text(item));
       await tester.pump(const Duration(seconds: 1));
       await tester.tap(find.text(item));

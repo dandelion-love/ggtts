@@ -42,7 +42,10 @@ void main() {
       ),
     ],
   );
-  final models = [release('one', one), release('other', other)];
+  final models = [
+    release('hk-cantonese-1.7b', one),
+    release('hk-cantonese-0.6b', other),
+  ];
   Matcher refused = throwsA(
     isA<ModelFileMismatch>().having((e) => e.name, 'name', 'talker.gguf'),
   );
@@ -64,6 +67,12 @@ void main() {
     expect(short.read, 0);
   });
 
+  test('a converted file with another model\'s file name is taken', () async {
+    final own = FakeFile('talker.gguf', 9, damaged);
+    await checkPickedModelFile('x', [release('kitten-tts-2', one)], own);
+    expect(own.read, 0);
+  });
+
   test('a file of one\'s own, or without a name, is not read', () async {
     for (final file in [
       FakeFile('mine.gguf', 3, damaged),
@@ -79,7 +88,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}${Platform.pathSeparator}talker.gguf')
       ..writeAsStringSync('GGUF');
-    final good = release('disk', '${sha256.convert('GGUF'.codeUnits)}');
+    final good = release('hk-cantonese-1.7b', '${sha256.convert('GGUF'.codeUnits)}');
     await checkPickedModelFile(file.path, [good]);
     await expectLater(checkPickedModelFile(file.path, models), refused);
   });

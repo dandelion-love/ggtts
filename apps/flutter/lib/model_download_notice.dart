@@ -36,6 +36,23 @@ class ModelDownloadNotice {
   Future<void> start(String title, {String? channel, String? stop}) =>
       _say('start', {'title': title, 'channel': ?channel, 'stop': ?stop});
 
+  /// [start], for work that one screen does at a time: false where another
+  /// screen of the app does it now.
+  Future<bool> begin(String title, {String? channel, String? stop}) async {
+    try {
+      await this.channel.invokeMethod<void>('start', {
+        'title': title,
+        'channel': ?channel,
+        'stop': ?stop,
+      });
+    } on MissingPluginException {
+      // As in [_say].
+    } on PlatformException catch (error) {
+      return error.code != 'busy';
+    }
+    return true;
+  }
+
   /// The bar from [received] of [total], under [text] when given (else the
   /// platform's own figures for the kind of work). [paused] is what the
   /// paused notice says if Android's daily limit ends the work now.

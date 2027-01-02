@@ -3493,7 +3493,7 @@ class _ReadPageState extends State<ReadPage>
       icon: const Icon(Icons.expand_less),
     );
     final completed = _completedRead;
-    final showCompleted = completed != null && !_busy && !_benchmarking;
+    final showCompleted = completed != null && !_locked && !_benchmarking;
     final live = _busy && _control != null;
     final exporting = _offlineExport != null;
     // An unsaved read keeps Save read (badged: not saved yet) and Discard
@@ -3503,7 +3503,7 @@ class _ReadPageState extends State<ReadPage>
         IconButton(
           key: const Key('collapsed_save'),
           tooltip: strings.readerSaveRead,
-          onPressed: _busy ? null : _saveRead,
+          onPressed: _locked ? null : _saveRead,
           icon: Badge(
             key: const Key('collapsed_unsaved'),
             smallSize: 8,
@@ -3516,7 +3516,7 @@ class _ReadPageState extends State<ReadPage>
         IconButton(
           key: const Key('collapsed_discard'),
           tooltip: strings.readerDiscardRead,
-          onPressed: _busy ? null : _discardRead,
+          onPressed: _locked ? null : _discardRead,
           icon: const Icon(Icons.delete_outline),
         ),
       ],
@@ -3871,13 +3871,13 @@ class _ReadPageState extends State<ReadPage>
                     children: [
                       if (_completedRead case final read?)
                         Offstage(
-                          offstage: _busy || _benchmarking,
+                          offstage: _locked || _benchmarking,
                           child: CompletedReadPlayer(
                             key: _completedPlayer,
                             createAudio: widget.completedAudioForTesting,
                             path: read.path,
                             language: read.language,
-                            enabled: !_busy && !_benchmarking,
+                            enabled: !_locked && !_benchmarking,
                           ),
                         ),
                       if (_error != null)
@@ -4290,7 +4290,7 @@ class _ReadPageState extends State<ReadPage>
       if (mounted && text != null) {
         setState(() => _sharedPending = text);
         // Its buttons are off while the reader is busy: leave the page alone.
-        if (!_busy) _bringIntoViewNext(_sharedOffer);
+        if (!_locked) _bringIntoViewNext(_sharedOffer);
       }
     } on SharedTextRefused catch (refused) {
       // Another share may wait behind it.
@@ -4304,7 +4304,7 @@ class _ReadPageState extends State<ReadPage>
             _ => 'Could not receive shared text.',
           },
         );
-        if (!_busy) _bringIntoViewNext(_sharedRefused);
+        if (!_locked) _bringIntoViewNext(_sharedRefused);
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');
@@ -4319,7 +4319,7 @@ class _ReadPageState extends State<ReadPage>
 
   void _finishSharedText({required bool use}) {
     final text = _sharedPending;
-    if (_busy || text == null) return;
+    if (_locked || text == null) return;
     setState(() {
       if (use) {
         _text.value = TextEditingValue(
@@ -5803,7 +5803,7 @@ class _ReadPageState extends State<ReadPage>
       _laterRunning = true;
       _laterStop = _laterByLimit = false;
     });
-    var saved = 0;
+    var saved = 0, failed = 0, began = false;
     try {
       await queue.retry();
       notice.listen(
@@ -5813,11 +5813,16 @@ class _ReadPageState extends State<ReadPage>
         },
         onStop: _stopLater,
       );
-      await notice.start(
+      // Another reader screen, opened by another app's text, may be at it.
+      if (!await notice.begin(
         strings.queueChannel,
         channel: strings.queueChannel,
         stop: strings.readerStop,
-      );
+      )) {
+        _status = strings.queueElsewhere;
+        return;
+      }
+      began = true;
       final library = await _readLibrary();
       while (mounted && !_laterStop && _caps != null) {
         if (_busy) {
@@ -5825,6 +5830,8 @@ class _ReadPageState extends State<ReadPage>
           await Future<void>.delayed(const Duration(milliseconds: 250));
           continue;
         }
+        // Another screen may have added to it.
+        await queue.load();
         final passage = queue.next(_laterModel);
         if (passage == null) break;
         if (await queue.settle(passage, library)) {
@@ -5859,6 +5866,7 @@ class _ReadPageState extends State<ReadPage>
         } else if (_laterStopped) {
           if (takeover == null) break;
         } else if (mounted) {
+          failed++;
           await queue.fail(passage.id, _error ?? 'Read failed.');
           if (mounted) setState(() => _error = _errorDetails = null);
           // Nothing else can be read before a restart.
@@ -5876,9 +5884,16 @@ class _ReadPageState extends State<ReadPage>
       }
     } finally {
       notice.listen();
-      if (!_laterByLimit) await notice.stop();
-      if (saved > 0 && !_laterStop) {
-        await notice.finished(strings.queueChannel, strings.queueDone(saved));
+      if (began && !_laterByLimit) await notice.stop();
+      if (!_laterStop && saved + failed > 0) {
+        await notice.finished(
+          strings.queueChannel,
+          [
+            if (saved > 0) strings.queueDone(saved),
+            if (failed > 0) strings.queueFailed(failed),
+          ].join(' '),
+          failed: saved == 0,
+        );
       }
       if (mounted) {
         setState(() {
@@ -5900,9 +5915,14 @@ class _ReadPageState extends State<ReadPage>
     _stopRead();
   }
 
+  /// Only the queue works: the text, the finished read and Saved reads can be
+  /// used meanwhile. What the model is prepared with cannot be changed.
+  bool get _onlyQueue => _laterNow != null && _laterTakeover == null;
+  bool get _locked => _busy && !_onlyQueue;
+
   /// A read can be started: nothing runs, or only the queue does.
   bool get _mayRead =>
-      (!_busy || (_laterNow != null && _laterTakeover == null && _control != null)) &&
+      (!_busy || (_onlyQueue && _control != null)) &&
       !_savingStreamChoice &&
       _caps != null &&
       _countedReadable;
@@ -6821,7 +6841,7 @@ class _ReadPageState extends State<ReadPage>
     final previousChapter = _chapter;
     bool stillCurrent() =>
         mounted &&
-        !_busy &&
+        !_locked &&
         generation == _epubGeneration &&
         identical(previousBook, _importedBook) &&
         (previousBook == null || previousChapter == _chapter) &&
@@ -7159,7 +7179,8 @@ class _ReadPageState extends State<ReadPage>
       _detailsErrorLabel = null;
       _showErrorDetails = false;
     });
-    if (benchmarkText == null) {
+    // A queued passage starts under the person's hands: they may be typing.
+    if (benchmarkText == null && later == null) {
       FocusScope.of(context).unfocus();
       if (_activityScroll.hasClients) _activityScroll.jumpTo(0);
     }
@@ -7287,8 +7308,6 @@ class _ReadPageState extends State<ReadPage>
     _adaptiveMonitorClosing = false;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
-    // A queued passage leaves the read that waits for Save or Discard alone.
-    final unsaved = later == null ? null : _pendingToken;
     _laterBegan = later != null;
     setState(() {
       _busy = true;
@@ -7298,7 +7317,8 @@ class _ReadPageState extends State<ReadPage>
       _replayed = false;
       _replayedLanguage = _readingLanguage = language.shown;
       // Earlier completed reads remain in the library until explicitly managed.
-      _pendingToken = null;
+      // A queued passage leaves the read on the page alone.
+      if (later == null) _pendingToken = null;
       _error = null;
       _errorDetails = null;
       _detailsErrorLabel = null;
@@ -7397,8 +7417,13 @@ class _ReadPageState extends State<ReadPage>
     // The notification offers Stop from the start, before there is a read to
     // stop: it is kept until then.
     var started = false, stopFirst = false;
+    // The audio this turn made: the page's read, or a queued passage's.
+    String? passageMade;
+    String? made() => later == null ? _pendingToken : passageMade;
+    void keep(String? token) =>
+        later == null ? _pendingToken = token : passageMade = token;
     try {
-      await _completedPlayer.currentState?.interrupt();
+      if (later == null) await _completedPlayer.currentState?.interrupt();
       if (!mounted) return;
       // A benchmark and a voice preview end when the app is left: one
       // measures the phone with the screen on, the other is a few seconds.
@@ -7631,6 +7656,9 @@ class _ReadPageState extends State<ReadPage>
         );
         if (!mounted) return;
       }
+      if (later != null && (_laterStop || _laterTakeover != null)) {
+        stopFirst = true;
+      }
       if (stopFirst) {
         _queue.stopped();
         completedStatus = 'Read stopped.';
@@ -7679,6 +7707,8 @@ class _ReadPageState extends State<ReadPage>
         }
       }
       _control = control;
+      // The queue was stopped while this passage was being prepared.
+      if (later != null && _laterStop) _gate.requestStop();
       if (mounted) setState(() {});
       // Another chapter was chosen while this read was being prepared.
       if (startChapter != null && !silent && _chapter != startChapter) {
@@ -8414,7 +8444,7 @@ class _ReadPageState extends State<ReadPage>
             if (_gate.stopRequested) {
               await library.discardPending(token);
             } else {
-              _pendingToken = token;
+              keep(token);
             }
             break;
           }
@@ -8456,15 +8486,15 @@ class _ReadPageState extends State<ReadPage>
           );
         }
         final closeError = await controlCommand(control, 'close');
-        if (_gate.stopRequested && _pendingToken != null) {
-          final token = _pendingToken!;
-          _pendingToken = null;
+        if (_gate.stopRequested && made() != null) {
+          final token = made()!;
+          keep(null);
           await library.discardPending(token);
         }
         if (closeError != null) {
-          if (silent && _pendingToken != null) {
-            final token = _pendingToken!;
-            _pendingToken = null;
+          if (silent && made() != null) {
+            final token = made()!;
+            keep(null);
             await library.discardPending(token);
           }
           throw StateError(closeError);
@@ -8472,9 +8502,9 @@ class _ReadPageState extends State<ReadPage>
         if (completedStatus != null && !_gate.stopRequested && !workerStopped) {
           _queue.completed();
           _readCompleted = true;
-          final kept = _pendingToken;
+          final kept = made();
           if (kept != null && later != null) {
-            _pendingToken = null;
+            keep(null);
             await library.publish(kept);
             _laterSaved = true;
             // A preview is heard and never kept as a read.
@@ -8564,8 +8594,7 @@ class _ReadPageState extends State<ReadPage>
       _playbackTurn?.end();
       _playbackTurn = null;
       if (later != null) {
-        _laterStopped = started && _gate.stopRequested;
-        _pendingToken = unsaved;
+        _laterStopped = stopFirst || (started && _gate.stopRequested);
       }
       if (benchmarkText == null) await _refreshPending();
       final restartBook = _restartBook;
@@ -9579,8 +9608,12 @@ class _ReadPageState extends State<ReadPage>
     _playbackTurn?.show(_paused ? ReadPhase.paused : ReadPhase.playing);
   }
 
+  /// Save or Discard is at work on the finished read.
+  bool _keeping = false;
+
   Future<void> _saveRead() async {
-    if (_busy || _pendingToken == null) return;
+    if (_locked || _keeping || _pendingToken == null) return;
+    _keeping = true;
     _epubGeneration++;
     _pendingScanGeneration++;
     setState(() {
@@ -9619,12 +9652,15 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) setState(() => _error = error.toString());
     } finally {
       await _refreshPending();
-      if (mounted) setState(() => _busy = false);
+      _keeping = false;
+      // A queued passage may be at work.
+      if (mounted) setState(() => _busy = _laterNow != null);
     }
   }
 
   Future<void> _discardRead() async {
-    if (_busy || _pendingToken == null) return;
+    if (_locked || _keeping || _pendingToken == null) return;
+    _keeping = true;
     _epubGeneration++;
     _pendingScanGeneration++;
     setState(() {
@@ -9645,7 +9681,7 @@ class _ReadPageState extends State<ReadPage>
           _status = 'Model ready.';
         });
         // Nothing of the read is left to show.
-        _queue.completed();
+        if (_laterNow == null) _queue.completed();
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
@@ -9656,7 +9692,9 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) setState(() => _error = error.toString());
     } finally {
       await _refreshPending();
-      if (mounted) setState(() => _busy = false);
+      _keeping = false;
+      // A queued passage may be at work.
+      if (mounted) setState(() => _busy = _laterNow != null);
     }
   }
 
@@ -10102,7 +10140,7 @@ class _ReadPageState extends State<ReadPage>
         _preparing ||
         _replayActive ||
         _offlineExport != null;
-    final player = _completedRead != null && !_busy && !_benchmarking;
+    final player = _completedRead != null && !_locked && !_benchmarking;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -10113,7 +10151,7 @@ class _ReadPageState extends State<ReadPage>
               actions: [
                 IconButton(
                   tooltip: strings.readerSavedReads,
-                  onPressed: _busy ? null : _openReads,
+                  onPressed: _locked ? null : _openReads,
                   icon: const Icon(Icons.library_music),
                 ),
                 IconButton(
@@ -10315,7 +10353,7 @@ class _ReadPageState extends State<ReadPage>
                                                 !_replayActive) ...[
                                               // Play leads, in the player below.
                                               FilledButton.tonal(
-                                                onPressed: _busy
+                                                onPressed: _locked
                                                     ? null
                                                     : _saveRead,
                                                 child: Text(
@@ -10323,7 +10361,7 @@ class _ReadPageState extends State<ReadPage>
                                                 ),
                                               ),
                                               TextButton(
-                                                onPressed: _busy
+                                                onPressed: _locked
                                                     ? null
                                                     : _discardRead,
                                                 child: Text(
@@ -10529,14 +10567,14 @@ class _ReadPageState extends State<ReadPage>
                                       ),
                                       if (_completedRead case final read?)
                                         Offstage(
-                                          offstage: _busy || _benchmarking,
+                                          offstage: _locked || _benchmarking,
                                           child: CompletedReadPlayer(
                                             key: _completedPlayer,
                                             createAudio:
                                                 widget.completedAudioForTesting,
                                             path: read.path,
                                             language: read.language,
-                                            enabled: !_busy && !_benchmarking,
+                                            enabled: !_locked && !_benchmarking,
                                             trailing: [if (!foldHere) fold],
                                           ),
                                         ),
@@ -10855,13 +10893,13 @@ class _ReadPageState extends State<ReadPage>
                               Wrap(
                                 children: [
                                   TextButton(
-                                    onPressed: _busy
+                                    onPressed: _locked
                                         ? null
                                         : () => _finishSharedText(use: true),
                                     child: Text(strings.readerUseSharedText),
                                   ),
                                   TextButton(
-                                    onPressed: _busy
+                                    onPressed: _locked
                                         ? null
                                         : () => _finishSharedText(use: false),
                                     child: Text(
@@ -11411,6 +11449,7 @@ class _ReadPageState extends State<ReadPage>
                                           // chapter; a render stays at its own.
                                           if (_busy &&
                                               _silentRead &&
+                                              _laterNow == null &&
                                               _control != null &&
                                               _cancellable &&
                                               _chapter != _activeStartChapter)
@@ -11472,7 +11511,7 @@ class _ReadPageState extends State<ReadPage>
                                                 TextAlignVertical.top,
                                             keyboardType:
                                                 TextInputType.multiline,
-                                            enabled: !_busy,
+                                            enabled: !_locked,
                                             onChanged: (_) => setState(() {
                                               _importedBook = null;
                                             }),
@@ -11515,7 +11554,7 @@ class _ReadPageState extends State<ReadPage>
                                           if (_importedBook != null)
                                             TextButton(
                                               key: const Key('close_book'),
-                                              onPressed: _busy
+                                              onPressed: _locked
                                                   ? null
                                                   : _clearText,
                                               child: Text(
@@ -11524,7 +11563,7 @@ class _ReadPageState extends State<ReadPage>
                                             )
                                           else ...[
                                             TextButton(
-                                              onPressed: _busy
+                                              onPressed: _locked
                                                   ? null
                                                   : _pasteText,
                                               child: Text(strings.readerPaste),
@@ -11545,7 +11584,7 @@ class _ReadPageState extends State<ReadPage>
                                               ),
                                             TextButton(
                                               onPressed:
-                                                  _busy || _text.text.isEmpty
+                                                  _locked || _text.text.isEmpty
                                                   ? null
                                                   : _clearText,
                                               child: Text(strings.readerClear),
@@ -11758,7 +11797,7 @@ class _ReadPageState extends State<ReadPage>
                             ),
                             if (_pendingCount != null && _pendingCount! > 0)
                               TextButton(
-                                onPressed: _busy ? null : _openReads,
+                                onPressed: _locked ? null : _openReads,
                                 child: Text(
                                   strings.readerPendingCount(_pendingCount!),
                                 ),

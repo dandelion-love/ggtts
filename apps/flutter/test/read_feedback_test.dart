@@ -82,6 +82,27 @@ void main() {
     expect(ReadFeedback.fileOf(read).existsSync(), isFalse);
   });
 
+  test('notes that do not fit are refused, and the draft goes', () async {
+    final read = await saved('今日');
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(host, (call) async {
+      calls.add(call);
+      if (call.method == 'forget') return null;
+      return answer(call).replaceFirst('wrong tone', 'n' * 3900);
+    });
+    await expectLater(
+      const ReadFeedback().open(read),
+      throwsA(isA<FeedbackNotesTooLong>()),
+    );
+    expect(ReadFeedback.fileOf(read).existsSync(), isFalse);
+    await const ReadFeedback().forget(read);
+    expect(calls.map((c) => c.method), ['open', 'forget']);
+    expect(
+      (calls.last.arguments as Map)['digest'],
+      (calls.first.arguments as Map)['digest'],
+    );
+  });
+
   test('a closed page or a result for another read saves nothing', () async {
     final read = await saved('今日');
     messenger.setMockMethodCallHandler(host, (_) async => null);

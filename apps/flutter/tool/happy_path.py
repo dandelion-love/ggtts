@@ -247,9 +247,14 @@ class Walk:
         # The feedback page is a web page over the reader.
         if self.tap(r"^Read options$", 20) and self.tap(r"^Give feedback$", 10) and self.until(r"^Submit feedback$", 60):
             self.screen("feedback-page")
+            self.tap(r", character 1, not marked$", 20)
             self.tap(r"^Submit feedback$", 10)
             self.until(r"Feedback saved on this phone", 30)
             self.screen("feedback-saved")
+            if self.tap(r"^Read options$", 20) and self.tap(r"^Give feedback$", 10):
+                self.until(r", character 1, marked$", 60)
+                self.screen("feedback-page-again")
+                self.back()
             if self.tap(r"^Read options$", 20):
                 self.until(r"^Share feedback$", 10)
                 self.back()

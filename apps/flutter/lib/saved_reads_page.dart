@@ -100,12 +100,23 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
         await _upgraded;
         try {
           if (await feedback.open(read)) _notice = strings.viewFeedbackSaved;
+        } on FeedbackNotesTooLong {
+          throw _Told(strings.viewFeedbackNotesTooLong);
         } on ReadTooLongForFeedback {
           throw _Told(strings.viewFeedbackTooLong);
         } catch (_) {
           throw _Told(strings.viewFeedbackFailed);
         }
       });
+
+  Future<void> _delete(SavedRead read) async {
+    try {
+      await widget.feedback?.forget(read);
+    } catch (_) {
+      // An unreadable entry has no draft that can be found.
+    }
+    await widget.library.delete(read);
+  }
 
   Future<void> _shareFeedback(ReadFiles files, SavedRead read) =>
       _action(() async {
@@ -308,9 +319,7 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                                     : appStrings(context).viewDelete,
                                 onPressed: _busy
                                     ? null
-                                    : () => _action(
-                                        () => widget.library.delete(read),
-                                      ),
+                                    : () => _action(() => _delete(read)),
                                 icon: const Icon(Icons.delete),
                               ),
                             ],

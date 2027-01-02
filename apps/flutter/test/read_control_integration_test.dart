@@ -2939,6 +2939,26 @@ void main() {
 
         await harness.waitFor('worker', count: 3);
         expect(requests(harness).last['text'], 'the first passage');
+        // Meanwhile the finished read can be kept and the next text written.
+        await harness.waitSpeakReady();
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const Key('text')))
+              .enabled,
+          isTrue,
+        );
+        await harness.tap('Save read');
+        await harness.waitText('Read saved.');
+        await tester.enterText(find.byKey(const Key('text')), 'being written');
+        expect(
+          tester
+              .widget<IconButton>(
+                find.widgetWithIcon(IconButton, Icons.settings),
+              )
+              .onPressed,
+          isNull,
+          reason: 'the model must not change under the queue',
+        );
         harness.worker!.send('done');
         await harness.waitFor('worker', count: 4);
         expect(requests(harness).last['text'], 'the second passage');
@@ -2948,14 +2968,20 @@ void main() {
 
         final library = SavedReads(harness.root);
         final saved = await tester.runAsync(library.list);
-        expect(saved!.map((r) => r.text).toSet(), {
+        // Each passage once, and the read of their own, of the second text.
+        expect(saved!.map((r) => r.text).toList()..sort(), [
           'the first passage',
           'the second passage',
-        });
-        expect(saved, hasLength(2));
-        // The read of their own still waits for Save or Discard.
-        expect(await tester.runAsync(library.completedPending), hasLength(1));
-        expect(find.text('Save read'), findsOneWidget);
+          'the second passage',
+        ]);
+        expect(await tester.runAsync(library.completedPending), isEmpty);
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const Key('text')))
+              .controller!
+              .text,
+          'being written',
+        );
       } finally {
         await harness.close();
       }

@@ -93,7 +93,7 @@ class RenderQueue extends ChangeNotifier {
   final File file;
 
   List<RenderLater> _passages = const [];
-  Future<void> _writing = Future.value();
+  Future<void> _turn = Future.value();
 
   List<RenderLater> get passages => _passages;
   Iterable<RenderLater> get waiting => _passages.where((p) => p.error == null);
@@ -106,36 +106,21 @@ class RenderQueue extends ChangeNotifier {
     ].join();
   }
 
-  /// Reads the file. One that cannot be read is put aside, not written over.
-  Future<void> load() async {
-    if (!await file.exists()) return;
-    try {
-      final document = jsonDecode(await file.readAsString());
-      if (document is! Map || document['version'] != 1) {
-        throw const FormatException('not a render queue');
-      }
-      final stored = [
-        for (final row in document['passages'] as List)
-          RenderLater._fromJson((row as Map).cast<String, Object?>()),
-      ];
-      final known = {for (final p in _passages) p.id};
-      _passages = [...stored.where((p) => !known.contains(p.id)), ..._passages];
-    } catch (_) {
-      await file.rename('${file.path}.unreadable');
-    }
-    notifyListeners();
-  }
+  /// Reads the file, which another reader screen may have changed.
+  Future<void> load() => _change(null);
 
-  Future<void> add(RenderLater passage) => _set([..._passages, passage]);
+  Future<void> add(RenderLater passage) => _change((all) => [...all, passage]);
 
   Future<void> remove(String id) =>
-      _set([..._passages.where((p) => p.id != id)]);
+      _change((all) => [...all.where((p) => p.id != id)]);
 
-  Future<void> fail(String id, String error) =>
-      _set([for (final p in _passages) p.id == id ? p._with(error) : p]);
+  Future<void> fail(String id, String error) => _change(
+    (all) => [for (final p in all) p.id == id ? p._with(error) : p],
+  );
 
   /// Lets the passages that failed be tried again.
-  Future<void> retry() => _set([for (final p in _passages) p._with(null)]);
+  Future<void> retry() =>
+      _change((all) => [for (final p in all) p._with(null)]);
 
   /// The next passage for [model].
   RenderLater? next(String model) =>
@@ -158,20 +143,91 @@ class RenderQueue extends ChangeNotifier {
     return true;
   }
 
-  Future<void> _set(List<RenderLater> passages) {
-    _passages = List.unmodifiable(passages);
-    notifyListeners();
-    final content = jsonEncode({
-      'version': 1,
-      'passages': [for (final p in _passages) p._toJson()],
-    });
-    // One write after the other, each a whole file.
-    return _writing = _writing.catchError((Object _) {}).then((_) async {
+  /// Applies [change] to what the file holds now, one change after the other
+  /// here and, by a lock file, in every reader screen: each has a queue of its
+  /// own, and none may write over another's passage.
+  Future<void> _change(
+    List<RenderLater> Function(List<RenderLater> all)? change,
+  ) {
+    final turn = _turn.catchError((Object _) {}).then((_) async {
+      if (change == null) {
+        // The file is only ever replaced as a whole, so reading needs no lock.
+        _passages = List.unmodifiable(await _read());
+        notifyListeners();
+        return;
+      }
       await file.parent.create(recursive: true);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(content, flush: true);
-      await temporary.rename(file.path);
+      final lock = File('${file.path}.lock');
+      await _take(lock);
+      try {
+        final all = change(await _read());
+        final temporary = File('${file.path}.tmp');
+        await temporary.writeAsString(
+          jsonEncode({
+            'version': 1,
+            'passages': [for (final p in all) p._toJson()],
+          }),
+          flush: true,
+        );
+        await temporary.rename(file.path);
+        _passages = List.unmodifiable(all);
+      } finally {
+        try {
+          await lock.delete();
+        } on FileSystemException {
+          // Taken for a killed app's, after a very slow write.
+        }
+      }
+      notifyListeners();
     });
+    _turn = turn;
+    return turn;
+  }
+
+  /// A change takes milliseconds, so a lock this old is from a killed app.
+  static const _stale = Duration(seconds: 10);
+
+  static Future<void> _take(File lock) async {
+    final waited = Stopwatch()..start();
+    while (true) {
+      try {
+        await lock.create(exclusive: true);
+        return;
+      } on FileSystemException {
+        // Longer than any lock is kept: the folder cannot be written to.
+        if (waited.elapsed > _stale * 2) rethrow;
+        final since = await lock.stat();
+        if (since.type != FileSystemEntityType.notFound &&
+            DateTime.now().difference(since.modified) > _stale) {
+          try {
+            await lock.delete();
+          } on FileSystemException {
+            // Another screen was first.
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+  }
+
+  /// One that cannot be read is put aside, not written over.
+  Future<List<RenderLater>> _read() async {
+    if (!await file.exists()) return const [];
+    try {
+      final document = jsonDecode(await file.readAsString());
+      if (document is! Map || document['version'] != 1) {
+        throw const FormatException('not a render queue');
+      }
+      return [
+        for (final row in document['passages'] as List)
+          RenderLater._fromJson((row as Map).cast<String, Object?>()),
+      ];
+    } on FileSystemException {
+      rethrow;
+    } catch (_) {
+      await file.rename('${file.path}.unreadable');
+      return const [];
+    }
   }
 }
 

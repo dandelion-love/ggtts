@@ -242,6 +242,8 @@
   "viewFeedbackSaved": "Feedback saved on this phone. Nothing was sent. To send it, choose Share feedback in the read options.",
   "viewFeedbackTooLong": "This read is too long for the feedback page, which takes up to about four minutes.",
   "viewFeedbackFailed": "The feedback page could not be opened, or its result did not fit this read.",
+  "viewFeedbackNotesTooLong": "Your notes are too long to save. Keep them under about 3,800 characters in all. They are still on the page: choose Give feedback to shorten them.",
+  "queueElsewhere": "The queue is already running in another ggtts window.",
   "viewDelete": "Delete",
   "viewLoadError": "Could not load reads: {reason}",
   "@viewLoadError": {

@@ -57,6 +57,33 @@ void main() {
     expect(again.waiting, hasLength(2));
   });
 
+  test('two reader screens share the queue and lose nothing', () async {
+    final one = RenderQueue(file), two = RenderQueue(file);
+    await Future.wait([one.load(), two.load()]);
+    await Future.wait([
+      for (var i = 0; i < 10; i++) ...[
+        one.add(passage('one $i')),
+        two.add(passage('two $i')),
+      ],
+    ]);
+    await one.load();
+    expect(one.passages, hasLength(20));
+    await one.remove(one.passages.first.id);
+    await two.fail(two.passages.last.id, 'Read failed.');
+    expect(two.passages, hasLength(19));
+    expect((await reopened()).waiting, hasLength(18));
+    expect(File('${file.path}.lock').existsSync(), isFalse);
+  });
+
+  test('the lock of a killed app is taken over', () async {
+    File('${file.path}.lock')
+      ..createSync()
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
+    final queue = RenderQueue(file);
+    await queue.add(passage('after'));
+    expect((await reopened()).passages, hasLength(1));
+  });
+
   test('a passage waits for the model it was added with', () async {
     final queue = RenderQueue(file);
     await queue.add(passage('other', model: 'two'));

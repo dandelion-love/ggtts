@@ -326,6 +326,24 @@ internal object BackgroundWork {
 
     private const val WAKE_CAP_MS = 24L * 60 * 60 * 1000
 
+    /**
+     * Work that one screen does at a time, and that answers presses on [channel]: another screen neither starts it
+     * again nor changes or ends its notice, and its presses go to the screen that does the work.
+     */
+    fun handleOwned(
+        activity: Activity, kind: BackgroundWorkKind, channel: MethodChannel, call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        val state = states.getValue(kind)
+        if (state.running && !state.belongsTo(activity)) {
+            if (call.method == "start") result.error("busy", "another screen does this work", null)
+            else result.success(null)
+            return
+        }
+        if (call.method == "start") channels[kind] = channel
+        handle(activity, kind, call, result)
+    }
+
     fun handle(activity: Activity, kind: BackgroundWorkKind, call: MethodCall, result: MethodChannel.Result) {
         val context = activity.applicationContext
         val state = states.getValue(kind)

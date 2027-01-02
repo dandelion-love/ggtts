@@ -630,14 +630,23 @@ class Walk:
         self.expect("the stopped read left nothing to save", lambda: self.d.absent(r"^Save read$", r"^Speak$"), 10)
         self.screen("read-stopped-in-background")
 
+    def below(self, pattern: str) -> bool:
+        """Scrolls down to a control that is under the visible part of the page."""
+        for _ in range(5):
+            if self.d.find(pattern):
+                return True
+            self.swipe()
+        return self.until(pattern, 5)
+
     def render_queue(self) -> None:
         """Two passages added to the queue are rendered with the reader away, and wait in Saved reads."""
         ui = r"^com\.android\.systemui$"
         passages = ("今晚食乜嘢好。", "聽日去行山。")
         for passage in passages:
             self.share(passage)
-            self.tap(r"^Render later$", 30)
-        if not self.until(r"^2 passages to render", 20):
+            if self.below(r"^Render later$"):
+                self.tap(r"^Render later$", 10)
+        if not self.below(r"^Start$") or not self.until(r"^2 passages to render", 20):
             return
         self.screen("render-queue")
         if not self.tap(r"^Start$", 10):

@@ -3,7 +3,6 @@
   "component": "Library",
   "title": "Keep or replay a recording",
   "surface": "Flutter",
-  "external": true,
   "start": "pending",
   "nodes": [
     {
@@ -87,8 +86,21 @@
       }
     },
     {
+      "id": "empty",
+      "label": "Open Saved reads with nothing in them",
+      "story": "Nothing saved yet",
+      "example": "empty",
+      "evidence": {
+        "kind": "source",
+        "path": "apps/flutter/test/saved_reads_page_test.dart",
+        "anchor": "AC1: with nothing saved the page says how to save, "
+      },
+      "limit": "Widget test with an empty library."
+    },
+    {
       "id": "play",
       "label": "Play from Saved reads",
+      "story": "Play a saved read",
       "example": "play",
       "evidence": {
         "kind": "dart",
@@ -284,6 +296,16 @@
       "stopOpening",
       "Try Speak again",
       "savedReplay"
+    ],
+    [
+      "pending",
+      "Discard it and open library",
+      "empty"
+    ],
+    [
+      "empty",
+      "Finish a read",
+      "pending"
     ]
   ]
 }

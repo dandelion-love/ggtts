@@ -1,6 +1,5 @@
-import 'dart:isolate';
-
-import 'ggtts.dart';
+import 'native_catalog_none.dart'
+    if (dart.library.ffi) 'native_catalog.dart';
 import 'read_language.dart';
 
 /// The engine can identify a release but does not provide verified file pins.
@@ -370,8 +369,7 @@ List<PublishedModel> parseModelCatalog(Map<String, Object?> catalog) {
 
 Future<List<PublishedModel>> loadPublishedModels() async {
   try {
-    final catalog = await Isolate.run(() => Ggtts(openGgtts()).modelCatalog());
-    return parseModelCatalog(catalog);
+    return parseModelCatalog(await nativeModelCatalog());
   } catch (_) {
     return legacyModels;
   }

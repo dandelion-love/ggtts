@@ -3,12 +3,12 @@
   "component": "Preferences",
   "title": "Set the display language",
   "surface": "Android · Windows",
-  "external": true,
-  "start": "default",
+  "start": "opened",
   "nodes": [
     {
-      "id": "default",
+      "id": "opened",
       "label": "Open Settings in English",
+      "story": "Settings and models",
       "example": "default",
       "evidence": {
         "kind": "dart",
@@ -83,12 +83,12 @@
   ],
   "edges": [
     [
-      "default",
+      "opened",
       "Change display language",
       "select"
     ],
     [
-      "default",
+      "opened",
       "Unknown saved tag",
       "fallback"
     ],
@@ -108,7 +108,7 @@
       "select"
     ],
     [
-      "default",
+      "opened",
       "Choose About ggtts",
       "licences"
     ],
@@ -118,7 +118,7 @@
       "licences"
     ],
     [
-      "default",
+      "opened",
       "Choose a model and go back",
       "unsaved"
     ]

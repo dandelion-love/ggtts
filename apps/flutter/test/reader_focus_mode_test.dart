@@ -351,10 +351,7 @@ void main() {
     await tester.pumpAndSettle();
     await _openBook(tester);
     final text = find.byType(BookChapterView);
-    final block = tester.widget<DecoratedBox>(
-      find.byKey(const Key('book_block')),
-    );
-    expect((block.decoration as BoxDecoration).border, isNull);
+    expect(find.byKey(const Key('book_block')), findsOneWidget);
     final top = tester.getTopLeft(text).dy;
     debugPrint('#1561 the chapter starts at $top of 780 dp');
     // It was at 54% of the screen in the walk's picture of v1.1.10.

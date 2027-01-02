@@ -12,27 +12,27 @@ You can switch languages while completed playback is paused, return to Reader an
 
 ```mermaid
 flowchart TD
-  step_default["Open Settings in English"]
+  step_opened["Open Settings in English"]
   step_select["Choose Hong Kong Traditional Chinese"]
   step_fallback["Fall back to English"]
   step_paused["Switch while paused and resume"]
   step_licences["View the version and licences"]
   step_unsaved["Leave Settings with a choice that is not saved"]
-  step_default -->|Change display language| step_select
-  step_default -->|Unknown saved tag| step_fallback
+  step_opened -->|Change display language| step_select
+  step_opened -->|Unknown saved tag| step_fallback
   step_fallback -->|Choose a known language| step_select
   step_select -->|Switch during paused playback| step_paused
   step_paused -->|Switch back in Settings| step_select
-  step_default -->|Choose About ggtts| step_licences
+  step_opened -->|Choose About ggtts| step_licences
   step_select -->|Choose About ggtts| step_licences
-  step_default -->|Choose a model and go back| step_unsaved
+  step_opened -->|Choose a model and go back| step_unsaved
 ```
 
-Evidence links identify sources and checks. A dash means no standalone preview or capture. See the limits in each row.
+Open **Journeys → Preferences** in [Widgetbook](../../apps/widgetbook/README.md). Story links show the generated Dart entries. A dash means no standalone story or capture. Device captures come from instrumented builds. Test links identify checks, not run results.
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Open Settings in English | — | [Open Settings in English](preferences.feature#L4) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget test with a Chinese platform locale. | — |
+| Open Settings in English | [Settings and models](../../apps/widgetbook/lib/preferences.g.dart#L7) | [Open Settings in English](preferences.feature#L4) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget test with a Chinese platform locale. | — |
 | Choose Hong Kong Traditional Chinese | — | [Choose Hong Kong Traditional Chinese](preferences.feature#L10) | [Flutter](../../apps/flutter/test/display_language_test.dart#L30) — Widget remount with the same preference store. | — |
 | Fall back to English | — | [Fall back to English](preferences.feature#L16) | [Flutter](../../apps/flutter/test/display_language_test.dart#L23) — Tag parser check. Corrupt preference file handling has a separate widget case. | — |
 | Switch while paused and resume | — | [Switch while paused and resume](preferences.feature#L22) | [Source](../android/data/language-tabs9-v1.0.12/README.md#L5) — One isolated Tab S9 probe. It checks the recorded voice selection and playback position. | — |

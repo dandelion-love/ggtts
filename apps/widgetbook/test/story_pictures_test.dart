@@ -13,11 +13,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/voice_references.dart';
 import 'package:ggtts_widgetbook/books_preview.dart';
 import 'package:ggtts_widgetbook/cloning_preview.dart';
+import 'package:ggtts_widgetbook/export_preview.dart';
+import 'package:ggtts_widgetbook/library_preview.dart';
 import 'package:ggtts_widgetbook/phone_preview.dart';
+import 'package:ggtts_widgetbook/preferences_preview.dart';
 import 'package:ggtts_widgetbook/reader_preview.dart';
+import 'package:ggtts_widgetbook/setup_preview.dart';
 import 'package:material_ui/material_ui.dart';
+
+const _hk = Locale.fromSubtags(
+  languageCode: 'zh',
+  scriptCode: 'Hant',
+  countryCode: 'HK',
+);
 
 const _update = bool.fromEnvironment('UPDATE_STORIES');
 const _folder = '../../docs/images/stories';
@@ -188,15 +199,63 @@ void main() {
           CloningScenario.guided || CloningScenario.denied => (
             tester,
           ) => _press(tester, find.byTooltip('Start recording')),
+          // The open menu, with the voice that is left and the model's own.
+          CloningScenario.reset => (tester) => _press(
+            tester,
+            find.byType(ReaderVoicePicker),
+          ),
           CloningScenario.saved || CloningScenario.missing => (
             tester,
           ) => _press(tester, find.text('Use')),
           _ => null,
         },
       ),
+    for (final s in SetupScenario.values)
+      ('setup-${s.name}', SetupPreview(scenario: s), null),
+    for (final s in PreferencesScenario.values)
+      ('preferences-${s.name}', PreferencesPreview(scenario: s), null),
+    for (final s in ExportScenario.values)
+      ('export-${s.name}', ExportPreview(scenario: s), null),
+    for (final s in LibraryScenario.values)
+      ('library-${s.name}', LibraryPreview(scenario: s), null),
   ];
 
-  for (final (name, story, act) in stories) {
+  // One story of each journey also in Hong Kong Chinese and in dark colours.
+  const both = {
+    'books-audio',
+    'cloning-picker',
+    'export-android',
+    'library-play',
+    'phone-queue',
+    'preferences-opened',
+    'reader-completedSpeak',
+    'setup-download',
+  };
+  final drawn = [
+    for (final (name, story, act) in stories) ...[
+      (name, story, act, const Locale('en'), Brightness.light),
+      if (both.contains(name)) ...[
+        ('$name-hk', story, act, _hk, Brightness.light),
+        ('$name-dark', story, act, const Locale('en'), Brightness.dark),
+      ],
+    ],
+  ];
+
+  test('no two stories have the same picture', () {
+    final seen = <String, String>{};
+    final same = <String>[];
+    for (final (name, _, _, _, _) in drawn) {
+      final file = File('$_folder/$name.png');
+      if (!file.existsSync()) continue;
+      final picture = base64Encode(file.readAsBytesSync());
+      final other = seen[picture];
+      if (other != null) same.add('$other and $name');
+      seen[picture] = name;
+    }
+    expect(same, isEmpty);
+  });
+
+  for (final (name, story, act, locale, brightness) in drawn) {
     testWidgets('$name looks like its picture', (tester) async {
       tester.view.physicalSize = const Size(600, 1140);
       tester.view.devicePixelRatio = 1.5;
@@ -209,8 +268,10 @@ void main() {
             key: boundary,
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
+              locale: locale,
               theme: ThemeData(
                 colorSchemeSeed: Colors.teal,
+                brightness: brightness,
                 fontFamilyFallback: const ['HK'],
               ),
               localizationsDelegates: [

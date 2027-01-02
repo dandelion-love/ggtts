@@ -26,7 +26,7 @@ Read a Cantonese prompt or choose an existing WAV, M4A, FLAC or MP3 recording
 (up to 32 MB, subject to device playback support). Listen back, correct the
 transcript and name the voice. Only use recordings you have permission to use.
 
-The app stores the pair locally. Select a saved reference to replay or delete
+The app stores the pair locally. Select a saved voice to replay or delete
 the app's copy. The original imported file stays in place. Saving leaves the reader voice unchanged.
 For Qwen3-TTS, tap **Use** to prepare and select a reference. The [Android release recipe](../../scripts/release_android.sh)
 uses [android-icl](tool/icl/README.md) to include the encoder. A plain local `android` build omits that step.

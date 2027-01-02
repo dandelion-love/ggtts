@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
-import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/voice_reference_store.dart';
 import 'package:ggtts_app/voice_references.dart';
+
+import 'preview_frame.dart';
+
 part 'cloning.g.dart';
 
 const _clip = VoiceSample('demo.wav', Duration(milliseconds: 6200));
@@ -81,28 +83,10 @@ class _Preview extends State<CloningPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final hk = Localizations.localeOf(context).languageCode == 'zh';
-    return Material(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(
-                hk ? '模擬示範 · 不會錄音或播放聲音' : 'Simulation · No recording or sound',
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-            ),
-            Expanded(
-              child: ScaffoldMessenger(
-                child: Navigator(
-                  onGenerateRoute: (_) =>
-                      MaterialPageRoute(builder: (_) => _Picker(owner: this)),
-                ),
-              ),
-            ),
-          ],
-        ),
+    return PreviewFrame(
+      child: Navigator(
+        onGenerateRoute: (_) =>
+            MaterialPageRoute(builder: (_) => _Picker(owner: this)),
       ),
     );
   }
@@ -169,10 +153,7 @@ class _PickerState extends State<_Picker> {
     final t = appStrings(context), o = widget.owner;
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: colors.surfaceContainer,
-        title: const AppTitle(),
-      ),
+      appBar: previewAppBar(),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

@@ -2243,65 +2243,87 @@ void main() {
       });
     }
 
-    testWidgets('#1521, #1545: a reading goes on to the next chapter while the '
-        'queue works', (tester) async {
-      final (said, _) = watchNotice(tester);
-      final made = <_PlayerAudio>[];
-      final harness = await Harness.start(
-        tester,
-        book: true,
-        realPending: true,
-        seedSalt: true,
-        playbackNotice: ReadPlaybackNotice(enabled: true),
-        completedAudio: () {
-          final audio = _PlayerAudio();
-          made.add(audio);
-          return audio;
-        },
-      );
-      try {
-        final add = find.byKey(const Key('render_later'));
-        await until(
-          harness,
-          () => add.evaluate().isNotEmpty,
-          'the queue was not read',
+    for (final stopped in [false, true]) {
+      testWidgets('#1521, #1545: a reading goes on to the next chapter while the '
+          'queue ${stopped ? 'is stopped' : 'works'}', (tester) async {
+        final (said, _) = watchNotice(tester);
+        final made = <_PlayerAudio>[];
+        final harness = await Harness.start(
+          tester,
+          book: true,
+          realPending: true,
+          seedSalt: true,
+          playbackNotice: ReadPlaybackNotice(enabled: true),
+          completedAudio: () {
+            final audio = _PlayerAudio();
+            made.add(audio);
+            return audio;
+          },
         );
-        await tester.enterText(find.byKey(const Key('text')), 'for later');
-        await tester.pump();
-        await tester.ensureVisible(add);
-        await tester.tap(add);
-        await harness.waitButton('Start');
-        await openBook(harness);
-        await harness.speak();
-        await finish(harness);
-        await harness.tap('Read to end of book');
-        await tester.ensureVisible(find.byKey(const Key('player_play')));
-        await tester.tap(find.byKey(const Key('player_play')));
-        await until(
-          harness,
-          () => made.isNotEmpty && made.last.calls.contains('resume'),
-          'the first chapter does not play',
-        );
-        await harness.tap('Start');
-        await harness.waitFor('worker', count: 2);
-        said.clear();
-        made.last.completionEvents.add(null);
-        await harness.waitFor('stop');
-        harness.worker!.send('stopped');
-        await harness.waitFor('worker', count: 3);
-        expect(texts(harness), ['First words', 'for later', 'Second words']);
-        expect(find.text('2 / 2 · Two'), findsOneWidget);
-        expect(said, isNot(contains('stop')));
-        harness.worker!.send('done');
-        await harness.waitFor('worker', count: 4);
-        expect(texts(harness).last, 'for later');
-        expect(said.last, 'stop');
-        harness.worker!.send('done');
-        await harness.waitText('1 passage is in Saved reads.');
-      } finally {
-        await harness.close();
-      }
-    });
+        try {
+          final add = find.byKey(const Key('render_later'));
+          await until(
+            harness,
+            () => add.evaluate().isNotEmpty,
+            'the queue was not read',
+          );
+          await tester.enterText(find.byKey(const Key('text')), 'for later');
+          await tester.pump();
+          await tester.ensureVisible(add);
+          await tester.tap(add);
+          await harness.waitButton('Start');
+          await openBook(harness);
+          await harness.speak();
+          await finish(harness);
+          await harness.tap('Read to end of book');
+          await tester.ensureVisible(find.byKey(const Key('player_play')));
+          await tester.tap(find.byKey(const Key('player_play')));
+          await until(
+            harness,
+            () => made.isNotEmpty && made.last.calls.contains('resume'),
+            'the first chapter does not play',
+          );
+          await harness.tap('Start');
+          await harness.waitFor('worker', count: 2);
+          said.clear();
+          made.last.completionEvents.add(null);
+          await harness.waitFor('stop');
+          if (stopped) {
+            final stop = find.descendant(
+              of: find.byKey(const Key('render_queue')),
+              matching: find.text('Stop'),
+            );
+            await tester.ensureVisible(stop);
+            await tester.tap(stop);
+            await tester.pump();
+          }
+          harness.worker!.send('stopped');
+          await harness.waitFor('worker', count: 3);
+          expect(texts(harness), ['First words', 'for later', 'Second words']);
+          expect(find.text('2 / 2 · Two'), findsOneWidget);
+          expect(said, isNot(contains('stop')));
+          if (stopped) {
+            // The chapter is read, the queue is not waiting for it, and its
+            // passage is kept.
+            await harness.waitButton('Start');
+            harness.worker!.send('done');
+            await idle(harness);
+            expect(workers(harness), 3);
+            expect(said.last, 'stop');
+            expect(find.text('1 passage to render'), findsOneWidget);
+            return;
+          }
+          harness.worker!.send('done');
+          await harness.waitFor('worker', count: 4);
+          expect(texts(harness).last, 'for later');
+          expect(said.last, 'stop');
+          harness.worker!.send('done');
+          await harness.waitText('1 passage is in Saved reads.');
+        } finally {
+          await harness.close();
+        }
+      });
+    }
 
     testWidgets('#1521 AC3: Stop ends the whole reading, also as a chapter '
         'ends', (tester) async {

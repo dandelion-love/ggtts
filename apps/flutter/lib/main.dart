@@ -5816,9 +5816,8 @@ class _ReadPageState extends State<ReadPage>
   }
 
   void _stopLater() {
+    // A read that waits for the passage in hand is not the queue's: it starts.
     _laterStop = true;
-    _laterTakeover = null;
-    _laterBetween?.end();
     if (_laterNow != null) _stopRead();
   }
 
@@ -5903,7 +5902,17 @@ class _ReadPageState extends State<ReadPage>
           // Nothing else can be read before a restart.
           if (ResidentWorkerClient.requiresRestart) break;
         }
-        if (takeover != null && mounted) await takeover();
+        if (takeover != null && mounted) {
+          // The reading has its notice itself from here.
+          _laterBetween = null;
+          final reading = takeover();
+          // A stopped queue does not stay for it.
+          if (_laterStop) {
+            unawaited(reading);
+            break;
+          }
+          await reading;
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -5914,7 +5923,7 @@ class _ReadPageState extends State<ReadPage>
         });
       }
     } finally {
-      // Nothing to end where the chapter was read.
+      // A chapter that waited and was not read.
       _laterBetween?.end();
       _laterBetween = null;
       notice.listen();
@@ -5932,7 +5941,7 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) {
         setState(() {
           _laterRunning = false;
-          if (saved > 0) _status = strings.queueDone(saved);
+          if (saved > 0 && !_busy) _status = strings.queueDone(saved);
         });
       }
     }

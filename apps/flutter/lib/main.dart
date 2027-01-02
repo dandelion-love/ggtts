@@ -3252,6 +3252,7 @@ class _ReadPageState extends State<ReadPage>
   /// which preparing the model clears: the refused text may have opened the
   /// app.
   String? _sharedRefusal;
+  final _sharedRefused = GlobalKey();
   bool _sharedPolling = false;
   bool _sharedRepoll = false;
   final _diagnosticBoundary = GlobalKey();
@@ -4302,6 +4303,7 @@ class _ReadPageState extends State<ReadPage>
             _ => 'Could not receive shared text.',
           },
         );
+        if (!_busy) _bringIntoViewNext(_sharedRefused);
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');
@@ -10821,6 +10823,7 @@ class _ReadPageState extends State<ReadPage>
                           children: [
                             if (_sharedRefusal case final refusal?) ...[
                               Semantics(
+                                key: _sharedRefused,
                                 liveRegion: true,
                                 child: Text(
                                   _readerMessage(strings, refusal),

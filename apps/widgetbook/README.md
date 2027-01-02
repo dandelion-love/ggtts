@@ -44,13 +44,16 @@ These pictures are drawn by the tests from the stories themselves. A story that 
 | --- | --- | --- |
 | <img src="../../docs/images/stories/cloning-saved.png" width="240" alt="Select a saved reference"> | <img src="../../docs/images/stories/cloning-missing.png" width="240" alt="Keep a reference after failure"> | <img src="../../docs/images/stories/cloning-reset.png" width="240" alt="Return to a model voice"> |
 
-After a change to a story, write its picture again from this folder. `HK_FONT` is a [Noto Sans HK](https://fonts.google.com/noto/specimen/Noto+Sans+HK) file:
+After a change to a story, write its picture again from this folder. `HK_FONT` is the [Noto Sans CJK HK 2.004](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChineseHK/NotoSansCJKhk-Regular.otf) file that CI uses:
 
 ```sh
 flutter test --dart-define=HK_FONT=/path/to/NotoSansHK-Regular.otf --dart-define=UPDATE_STORIES=true test/story_pictures_test.dart
 ```
 
 ## Run the stories
+
+[Open them in a browser](https://dandelion-love.github.io/ggtts/), on a phone too. The [pages workflow](../../.github/workflows/pages.yml) publishes the stories of `main`.
+Or run them on Windows:
 
 The catalog previews the reader journey on Windows desktop. It depends on the
 Flutter app in [`../flutter`](../flutter/) and uses its real

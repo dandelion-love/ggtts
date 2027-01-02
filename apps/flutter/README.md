@@ -263,8 +263,8 @@ pip install faster-whisper==1.2.1 av==16.1.0
 python3 apps/flutter/tool/storybook_audio.py /tmp/happy-path/recordings
 ```
 
-It prints the text beside the words that it heard, and fails when it hears under 80% of the English words. It does not
-say whether the reading sounds good. That takes a person.
+It prints the text beside the words that it heard, and fails when it hears under 80% of the words of the English
+chapters together, or under 60% of one. It does not say whether the reading sounds good. That takes a person.
 
 ## Offline live read timing replay
 

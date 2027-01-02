@@ -233,14 +233,14 @@ class Walk:
 
     def give_away(self) -> None:
         """The newest saved read, in Music and in Android's share sheet."""
-        if not self.tap(r"^More$", 20):
+        if not self.tap(r"^Read options$", 20):
             return
         self.screen("saved-read-menu")
         if self.tap(r"^Save to Music$", 10) and self.until(r"Saved in Music/ggtts as .+\.flac", 60):
             kept = self.d.shell("ls -s /sdcard/Music/ggtts", check=False)
             self.expect("the read is in Music", lambda: bool(re.search(r"^\s*[1-9]\d* .+\.flac$", kept, re.M)), 5)
         sheet = r"intentresolver|^android$"
-        if self.tap(r"^More$", 20) and self.tap(r"^Share$", 10):
+        if self.tap(r"^Read options$", 20) and self.tap(r"^Share$", 10):
             self.expect("Android's share sheet has the audio", lambda: self.d.find(r"\.flac", sheet) is not None)
             self.screen("share-sheet")
             self.back()
@@ -518,12 +518,16 @@ class Walk:
         self.until(r"Opened from a text file\.", 20)
         self.screen("text-file-offered")
         self.tap(r"^Use shared text$", 10)
+        # The same kind of file, shared instead of opened.
+        self.text_file("walk-shared.txt", "Shared as a text file.".encode(), share=True)
+        self.until(r"Shared as a text file\.", 20)
+        self.tap(r"^Use shared text$", 10)
         self.text_file("walk-big5.txt", "今日天氣".encode("big5"))
         self.until(r"not plain text in UTF-8", 20)
         self.screen("text-file-refused")
 
-    def text_file(self, name: str, content: bytes) -> None:
-        """Puts a file in Download and opens it with the reader."""
+    def text_file(self, name: str, content: bytes, share: bool = False) -> None:
+        """Puts a file in Download, and opens it with the reader or shares it to the reader."""
         path = f"/sdcard/Download/{name}"
         self.d.shell(f"echo {base64.b64encode(content).decode()} | base64 -d > {path}")
         self.d.shell(f"content call --uri content://media --method scan_file --arg {path}", check=False)
@@ -537,7 +541,9 @@ class Walk:
             time.sleep(1)
         if not uri:
             raise Failed(f"Android did not list {path}: {rows[:200]}")
-        self.d.shell(f"am start -W -a android.intent.action.VIEW -t text/plain -d {uri} "
+        # With share the address is also the intent's data, which is what am can give the reader access to.
+        how = f"SEND --eu android.intent.extra.STREAM {uri}" if share else "VIEW"
+        self.d.shell(f"am start -W -a android.intent.action.{how} -t text/plain -d {uri} "
                      f"--grant-read-uri-permission -n {PACKAGE}/.MainActivity")
 
     def share(self, text: str) -> None:

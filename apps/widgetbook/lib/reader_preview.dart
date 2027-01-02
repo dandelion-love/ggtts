@@ -156,10 +156,8 @@ class _ReaderPreviewState extends State<ReaderPreview> {
 
   void _keep() => setState(() => _kept = true);
 
-  Future<void> _discard() async {
-    await _player.currentState?.interrupt();
-    if (mounted) setState(() => _phase = _ReadPhase.input);
-  }
+  /// The player leaves the page with the read, which ends its sound.
+  void _discard() => setState(() => _phase = _ReadPhase.input);
 
   CompletedReadAudio _createAudio() {
     final fail = _failNextPlayback;

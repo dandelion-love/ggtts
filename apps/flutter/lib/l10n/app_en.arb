@@ -1121,6 +1121,7 @@
   "playerSeek": "Seek completed read",
   "playerUnavailable": "Unavailable",
   "playerError": "Completed audio could not play.",
+  "playerLost": "This recording cannot be played. Press Speak or Render to make it again.",
   "progressGenerating": "Generating audio…",
   "readerWarmingUp": "Warming up",
   "readerTimingReused": "model reused",

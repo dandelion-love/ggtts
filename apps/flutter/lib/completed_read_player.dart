@@ -107,10 +107,19 @@ class CompactPlayerRow extends StatelessWidget {
     this.trailing = const [],
     this.sliderKey,
     this.ready,
+    this.message,
+    this.leads = true,
   });
 
   final bool playing;
   final String playTooltip;
+
+  /// What is said where the position would be, while there is none: the row
+  /// keeps its size.
+  final String? message;
+
+  /// Whether Play is the one thing to do here. Where it is not, it steps back.
+  final bool leads;
   final VoidCallback? onPlay;
   final VoidCallback? onBack;
   final VoidCallback? onForward;
@@ -158,7 +167,7 @@ class CompactPlayerRow extends StatelessWidget {
         icon: const Icon(Icons.replay_10),
       ),
       // The one thing to do with a read: it is filled, the rest is not.
-      IconButton.filled(
+      (leads ? IconButton.filled : IconButton.filledTonal)(
         key: const Key('player_play'),
         tooltip: playTooltip,
         onPressed: onPlay,
@@ -171,22 +180,45 @@ class CompactPlayerRow extends StatelessWidget {
         icon: const Icon(Icons.forward_10),
       ),
     ];
+    final style = Theme.of(context).textTheme.bodySmall;
+    final message = this.message;
     final slider = Expanded(
-      child: Semantics(
-        key: sliderKey,
-        label: positionLabel,
-        child: Slider(
-          key: const Key('player_position'),
-          value: position.clamp(0.0, top),
-          max: top,
-          secondaryTrackValue: ready?.clamp(0.0, top),
-          semanticFormatterCallback: positionText,
-          onChanged: onSeeking,
-          onChangeEnd: onSeek,
-        ),
+      child: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          Visibility.maintain(
+            visible: message == null,
+            child: Semantics(
+              key: sliderKey,
+              label: positionLabel,
+              child: Slider(
+                key: const Key('player_position'),
+                value: position.clamp(0.0, top),
+                max: top,
+                secondaryTrackValue: ready?.clamp(0.0, top),
+                semanticFormatterCallback: positionText,
+                onChanged: onSeeking,
+                onChangeEnd: onSeek,
+              ),
+            ),
+          ),
+          if (message != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  message,
+                  key: const Key('player_message'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+            ),
+        ],
       ),
     );
-    final style = Theme.of(context).textTheme.bodySmall;
     return LayoutBuilder(
       builder: (context, constraints) {
         // The shape depends only on the width and the text size, never on the
@@ -277,6 +309,8 @@ class CompletedReadPlayer extends StatefulWidget {
     this.trailing = const [],
     this.language,
     this.onEnded,
+    this.onLost,
+    this.leads = true,
     ReadPlaybackNotice? notice,
   }) : createAudio = createAudio ?? _FileAudio.new,
        notice = notice ?? ReadPlaybackNotice.instance;
@@ -297,6 +331,13 @@ class CompletedReadPlayer extends StatefulWidget {
   /// The recording played to its end. True where the reading goes on with
   /// another chapter, which then takes over the notice it is given (#1521).
   final bool Function(ReadPlaybackTurn? turn)? onEnded;
+
+  /// The recording did not play, and its file is gone, empty or no audio:
+  /// another Play would fail too.
+  final VoidCallback? onLost;
+
+  /// Whether Play is the page's first choice.
+  final bool leads;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -458,7 +499,11 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       await _releaseAudio();
     } catch (_) {
       // Retirement already recorded that it could not safely stop.
+      return;
     }
+    await _durationProbe;
+    final lost = _metadataDuration == null || !await _readableAudio(widget.path);
+    if (lost && mounted && !_closing) widget.onLost?.call();
   }
 
   void _track(Future<void> operation) {
@@ -763,6 +808,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
           timeSemantics: strings.playerTimeSemantics(elapsed, total),
           trailing: widget.trailing,
           sliderKey: _sliderKey,
+          leads: widget.leads,
         ),
         if (_error != null)
           Semantics(

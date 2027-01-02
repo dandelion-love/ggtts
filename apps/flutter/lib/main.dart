@@ -53,6 +53,7 @@ import 'android_model_binding.dart';
 import 'model_catalog.dart';
 import 'model_labels.dart';
 import 'model_onboarding_card.dart';
+import 'reader_sheet.dart';
 import 'model_update.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
@@ -66,6 +67,7 @@ import 'app_title.dart';
 import 'ggtts.dart';
 import 'chunk_evidence_index.dart';
 import 'evidence_text_alignment.dart';
+import 'export_format_picker.dart';
 import 'reading_follower.dart';
 import 'chapter_audio.dart';
 import 'chapter_picker.dart';
@@ -5042,10 +5044,12 @@ class _ReadPageState extends State<ReadPage>
     _boundSharedPins = {
       for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
     };
+    final render = _saved['render'];
     final systemVoice = systemEngineVoice(
       document,
       engine: model.engine,
       files: files,
+      scheduler: render is Map ? render['scheduler'] : null,
     );
     final bound = await bindSharedModelLease(
       model: model,
@@ -5508,20 +5512,47 @@ class _ReadPageState extends State<ReadPage>
   int _missingBytes(PublishedModel model) =>
       _neededBytes ??
       _deviceProfile?.installBytes(model) ??
-      _publishedInstallBytes(model);
+      publishedInstallBytes(model);
 
   /// Asks to download the model just chosen in Settings, whose files are not
-  /// here (#1486). A no goes back to the older release where that is here.
-  Future<void> _offerChosenModel() async {
+  /// here (#1486). A no goes back to the model that was in use, with the
+  /// settings it had ([before], #1563). Without one, it goes back to the older
+  /// release where that is here. [agreed] is the model whose download leaving
+  /// Settings already asked about, with a yes: that one is not asked again.
+  Future<void> _offerChosenModel({
+    ({Map<String, Object?> settings, String? wanted})? before,
+    String? agreed,
+  }) async {
     final model = _selectedPublishedModel;
-    if (model == null || !_missingCachedModel || _firstSharedDownload) return;
-    final yes = await confirmModelDownload(
-      context,
-      model: model,
-      bytes: _missingBytes(model),
-    );
+    if (model == null ||
+        !_missingCachedModel ||
+        (_firstSharedDownload && before == null)) {
+      return;
+    }
+    final yes =
+        agreed == model.id ||
+        await confirmModelDownload(
+          context,
+          model: model,
+          bytes: _missingBytes(model),
+        );
     if (!mounted) return;
     if (yes) return _downloadModel();
+    if (before != null) {
+      // What takes effect without a reload stays as it was just chosen.
+      final render = _saved['render'], output = _saved['output'];
+      final scheduler = render is Map ? render['scheduler'] : null;
+      final settings = withScheduler(
+        {...before.settings}..remove('output'),
+        scheduler is String ? scheduler : null,
+      );
+      if (output != null) settings['output'] = output;
+      final store = await widget.openSettingsStore();
+      await store.save(settings);
+      if (!mounted) return;
+      _wanted = before.wanted;
+      return _prepare(offline: true);
+    }
     // Also where nothing is noted of it: this looks in the folder for it.
     if (_wanted == model.id && olderRelease(model, _catalog) != null) {
       _wanted = null;
@@ -6413,35 +6444,10 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// [book] is the title of the open book, which is the one exported.
-  Future<String?> _chooseExportFormat(String? book) {
-    final strings = appStrings(context);
-    return showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(
-          book == null || book.isEmpty
-              ? strings.readerExportFormat
-              : strings.readerExportBookFormat(book),
-        ),
-        children: [
-          ListTile(
-            key: const Key('export_format_m4b'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            onTap: () => Navigator.pop(context, 'm4b'),
-            title: Text(strings.readerExportM4b),
-            subtitle: Text(strings.readerExportM4bHelp),
-          ),
-          ListTile(
-            key: const Key('export_format_flac'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            onTap: () => Navigator.pop(context, 'flac'),
-            title: Text(strings.readerExportFlac),
-            subtitle: Text(strings.readerExportFlacHelp),
-          ),
-        ],
-      ),
-    );
-  }
+  Future<String?> _chooseExportFormat(String? book) => showReaderSheet<String>(
+    context,
+    builder: (_) => ExportFormatPicker(book: book),
+  );
 
   Directory _androidExportRoot(Directory support) =>
       Directory('${support.path}/audiobook_exports');
@@ -7386,8 +7392,8 @@ class _ReadPageState extends State<ReadPage>
     if (book == null || _chapterPickerOpen) return;
     _chapterPickerOpen = true;
     try {
-      final selected = await showDialog<int>(
-        context: context,
+      final selected = await showReaderSheet<int>(
+        context,
         builder: (_) => RepaintBoundary(
           key: _diagnosticChapterBoundary,
           child: ChapterPicker(
@@ -10330,19 +10336,19 @@ class _ReadPageState extends State<ReadPage>
 
   // A change solely to this reader-owned output option does not affect the
   // native model configuration. Compare everything else conservatively.
-  String _settingsWithoutAdaptiveWait(Map<String, Object?> document) {
-    final copy = Map<String, Object?>.from(document);
-    if (copy['load'] is Map && (copy['load'] as Map).isEmpty) {
-      copy.remove('load');
-    }
-    final output = copy['output'];
-    if (output is Map) {
-      final remaining = Map<String, Object?>.from(output)
-        ..remove('adaptive_buffer_ms');
-      if (remaining.isEmpty) {
-        copy.remove('output');
+  /// The settings that the loaded model depends on. The output's and the
+  /// scheduler are read anew for each read (#1563).
+  String _modelSettings(Map<String, Object?> document) {
+    final copy = Map<String, Object?>.from(document)..remove('output');
+    for (final name in ['load', 'render']) {
+      final part = copy[name];
+      if (part is! Map) continue;
+      final kept = Map<String, Object?>.from(part);
+      if (name == 'render') kept.remove('scheduler');
+      if (kept.isEmpty) {
+        copy.remove(name);
       } else {
-        copy['output'] = remaining;
+        copy[name] = kept;
       }
     }
     return jsonEncode(copy);
@@ -10373,8 +10379,7 @@ class _ReadPageState extends State<ReadPage>
     await _prepare(offline: true);
   }
 
-  /// Drop the saved `render.scheduler` and prepare again: the load document
-  /// carries the render defaults, so the engine must be reloaded without it.
+  /// Drop the saved `render.scheduler` and prepare again.
   Future<void> _useDefaultScheduler() async {
     setState(() => _busy = true);
     Map<String, Object?> saved;
@@ -10410,7 +10415,9 @@ class _ReadPageState extends State<ReadPage>
     // The release the person chose there, and whether to update to it at once.
     ({String id, bool update})? chosen;
     var benchmark = false;
+    String? agreed;
     final before = _namedRelease;
+    final inUse = _caps == null ? null : (settings: _saved, wanted: _wanted);
     try {
       final store = await widget.openSettingsStore();
       if (!mounted) return;
@@ -10433,6 +10440,7 @@ class _ReadPageState extends State<ReadPage>
               appUpdates: _appUpdates,
               onChosen: (id, {required update}) =>
                   chosen = (id: id, update: update),
+              onDownloadAgreed: (id) => agreed = id,
               tools: (
                 diagnostics: _playbackDiagnostics,
                 onDiagnostics: (on) =>
@@ -10450,9 +10458,21 @@ class _ReadPageState extends State<ReadPage>
         if (chosen == null &&
             _caps != null &&
             _schema != null &&
-            _settingsWithoutAdaptiveWait(updated) ==
-                _settingsWithoutAdaptiveWait(_saved)) {
-          setState(() => _saved = updated);
+            _modelSettings(updated) ==
+                _modelSettings(_saved)) {
+          String? scheduler(Map<String, Object?> settings) =>
+              '${(settings['render'] as Map?)?['scheduler']}';
+          final rescheduled = scheduler(_saved) != scheduler(updated);
+          setState(() {
+            _saved = updated;
+            // Another scheduler takes the refusal of the last one away.
+            if (_schedulerRefused && rescheduled) {
+              _schedulerRefused = false;
+              _error = null;
+              _errorDetails = null;
+              _detailsErrorLabel = null;
+            }
+          });
           return;
         }
         setState(() {
@@ -10478,7 +10498,7 @@ class _ReadPageState extends State<ReadPage>
         }
         await _prepare(offline: true);
         if (mounted && (chosen != null || before?.id != _namedRelease?.id)) {
-          await _offerChosenModel();
+          await _offerChosenModel(before: inUse, agreed: agreed);
         }
       }
     } catch (error) {
@@ -12298,15 +12318,6 @@ class _ReadPageState extends State<ReadPage>
         : page;
   }
 }
-
-/// What installing `model` downloads: its required files and, on a build
-/// whose catalog lists them, its optional ones (the codec's LiteRT export),
-/// which a new install fetches too.
-int _publishedInstallBytes(PublishedModel model) =>
-    model.sizeBytes +
-    (model.files ?? const <PublishedModelFile>[])
-        .where((f) => f.optional)
-        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
 
 /// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
 /// runs. An engine that states none runs its own, ggml.

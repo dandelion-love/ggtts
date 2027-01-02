@@ -109,7 +109,7 @@ void main() {
     expect(t.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
     await t.tap(find.byType(Checkbox));
     await t.pumpAndSettle();
-    await tap('Save reference');
+    await tap('Save voice');
     expect(find.text('Morning'), findsOneWidget);
   });
   testWidgets('Select a saved reference', (tester) async {

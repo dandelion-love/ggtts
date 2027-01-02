@@ -835,7 +835,9 @@ Future<void> switchInSettings(Driver d, PublishedModel model) async {
     final id => id,
   };
   final tile = find.byKey(Key('model_source_$key'));
-  await d.waitAny([find.text('Save settings')], const Duration(seconds: 30));
+  await d.waitAny([
+    find.byKey(const Key('advanced_settings')),
+  ], const Duration(seconds: 30));
   if (tile.evaluate().isEmpty) {
     await d.tester.scrollUntilVisible(
       tile,
@@ -846,7 +848,7 @@ Future<void> switchInSettings(Driver d, PublishedModel model) async {
     await d.tester.ensureVisible(tile);
   }
   await d.tap(tile);
-  await d.tap(find.text('Save settings'));
+  await d.tap(find.text('Apply and reload'));
   await d.ready(limit: const Duration(minutes: 40));
   final family = (d.tester.state(
     find.byType(ReadPage),
@@ -1136,8 +1138,8 @@ Future<void> importClip(
 
     await reach(find.byType(CheckboxListTile));
     await d.tap(find.byType(CheckboxListTile));
-    await reach(find.text('Save reference'));
-    await d.tap(find.text('Save reference'));
+    await reach(find.text('Save voice'));
+    await d.tap(find.text('Save voice'));
     final row = find.ancestor(
       of: find.text(name),
       matching: find.byType(ListTile),
@@ -1149,7 +1151,7 @@ Future<void> importClip(
     );
     await d.tap(find.descendant(of: row, matching: find.text('Use')));
     final clock = Stopwatch()..start();
-    while (d.shown(find.text('Saved references'))) {
+    while (d.shown(find.text('Saved voices'))) {
       if (clock.elapsed > const Duration(minutes: 2)) {
         throw StateError('The references page stayed open after Use');
       }
@@ -2437,7 +2439,7 @@ void main() {
       await d.tap(find.byKey(const Key('codec_runtime')));
       await d.pump(500);
       await d.tap(find.text('ggml').last);
-      await d.tap(find.text('Save settings'));
+      await d.tap(find.text('Apply and reload'));
       await d.ready();
       final decoder = await d.decoder();
       if (decoder != 'Decoder: ggml') {

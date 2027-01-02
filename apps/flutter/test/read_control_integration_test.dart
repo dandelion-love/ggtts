@@ -1847,7 +1847,7 @@ void main() {
         await tester.tap(find.byKey(const Key('chapter')));
         await tester.pumpAndSettle();
         expect(find.text('Has audio'), findsNWidgets(2));
-        await tester.tap(find.text('Close'));
+        await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
       } finally {
         await harness.close();

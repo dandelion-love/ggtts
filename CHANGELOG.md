@@ -30,6 +30,13 @@ that a merge places under a released heading is caught.
 - **Less above the text.** The frame around the text is gone, and **Read to end of book** is one small button under the chapter bar.
 - **About, the benchmark, listening tests and playback diagnostics** are at the end of **Settings**. The top bar has **Saved reads** and **Settings**.
 
+**Settings are kept as you choose them** ([#1563](https://github.com/dandelion-love/ggtts/issues/1563)):
+
+- **No Save button** for settings that take effect with the next read. Another model, or an option that the model is loaded with, shows **Apply and reload**. Android's text-to-speech gets another scheduler the next time the reader loads a model. Going back first asks once, also about a download and its size, and **Keep the current model** changes nothing. Saying no to a model's download also keeps the one in use.
+- **A number that is not valid** says so at its field, and the last valid one stays.
+- **The chapter list and the audiobook formats** open from the bottom of the screen.
+- **Voice cloning** says "voice" throughout, and its errors are in plain words.
+
 **Saved reads are cards with a player.** Each read shows how long it is. Press **Play** and its card gets the player: pause, skip 10 seconds, and see or move the position. Starting another read stops the first. On Android it also plays on with another app open. A recording that is empty or damaged says so, and an empty page says how to save a read ([#1562](https://github.com/dandelion-love/ggtts/issues/1562)).
 
 ## v1.1.10 (2027-01-02)

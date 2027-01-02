@@ -1,4 +1,5 @@
 import 'app_strings.dart';
+import 'reader_sheet.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -52,36 +53,39 @@ class _ChapterPickerState extends State<ChapterPicker> {
             '${i + 1}'.contains(terms))
           i,
     ];
-    return AlertDialog(
-      title: Text(appStrings(context).viewChapters),
-      content: SizedBox(
-        width: 520,
-        height: (MediaQuery.sizeOf(context).height * .6).clamp(200.0, 520.0),
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SizedBox(
+        height: readerSheetHeight(context),
         child: Column(
           children: [
-            TextField(
-              key: const Key('chapter_search'),
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
-                hintText: appStrings(context).viewSearch,
+            ReaderSheetTitle(appStrings(context).viewChapters),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: TextField(
+                key: const Key('chapter_search'),
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: appStrings(context).viewSearch,
+                ),
+                onChanged: (value) {
+                  setState(() => _query = value);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted ||
+                        _query != value ||
+                        _scroll?.hasClients != true) {
+                      return;
+                    }
+                    final offset = value.trim().isEmpty
+                        ? widget.selected.clamp(0, widget.titles.length) *
+                              _rowHeight
+                        : 0.0;
+                    _scroll!.jumpTo(
+                      offset.clamp(0.0, _scroll!.position.maxScrollExtent),
+                    );
+                  });
+                },
               ),
-              onChanged: (value) {
-                setState(() => _query = value);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted ||
-                      _query != value ||
-                      _scroll?.hasClients != true) {
-                    return;
-                  }
-                  final offset = value.trim().isEmpty
-                      ? widget.selected.clamp(0, widget.titles.length) *
-                            _rowHeight
-                      : 0.0;
-                  _scroll!.jumpTo(
-                    offset.clamp(0.0, _scroll!.position.maxScrollExtent),
-                  );
-                });
-              },
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -121,12 +125,6 @@ class _ChapterPickerState extends State<ChapterPicker> {
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(appStrings(context).viewClose),
-        ),
-      ],
     );
   }
 }

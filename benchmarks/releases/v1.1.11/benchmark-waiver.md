@@ -2,7 +2,7 @@
 
 This release went out without a complete promotion gate. The maintainer approved each exception below, for v1.1.11 only ([decision](https://github.com/dandelion-love/ggtts/issues/1558#issuecomment-8309077366)). An exception is not a pass.
 
-**Phones and tablets.** No phone or tablet was tested. The Galaxy Z Fold3 functional and speed checks were waived, and there are no readings from the Galaxy Z Fold5 or Tab S9. This checksum-verified record replaces `benchmark-fold5.json`, `benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip`. No earlier measurements were substituted.
+**Phones and tablets.** No phone or tablet was tested. So nobody has tried the new first start, the book page or Settings on one. The Galaxy Z Fold3 functional and speed checks were waived, and there are no readings from the Galaxy Z Fold5 or Tab S9. This checksum-verified record replaces `benchmark-fold5.json`, `benchmark-tabs9.json`, `benchmark-screens.zip` and `timing-replay.zip`. No earlier measurements were substituted.
 
 **GPU checks.** The CUDA and instrument checks were waived. They last passed on [ba6762ae](https://github.com/dandelion-love/ggtts/issues/1444#issuecomment-8092930335), a candidate of v1.1.5. The speech engine's source is the same as in v1.1.10. The [exceptions of v1.1.10](https://github.com/dandelion-love/ggtts/blob/main/benchmarks/releases/v1.1.10/benchmark-waiver.md) and the releases before it say what changed earlier.
 

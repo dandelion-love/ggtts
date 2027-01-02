@@ -3,7 +3,7 @@ Feature: Install and prepare a voice
   @catalog
   Scenario: Choose a published model
     Given the reader needs a voice
-    When I select a compatible release in Settings and save
+    When I select a compatible release in Settings and choose Apply and reload
     Then Reader uses the saved release selection
     And it asks before it downloads files that are missing
 
@@ -17,7 +17,7 @@ Feature: Install and prepare a voice
   @ask
   Scenario: Be asked before a download
     Given the files of the model I chose are not on my device
-    When I save the selection
+    When I choose Apply and reload
     Then the reader says how large the download is and asks before it starts
     And Not now keeps the model that I was using
 
@@ -57,7 +57,7 @@ Feature: Install and prepare a voice
   @manual
   Scenario: Supply matching local files
     Given I have manual files
-    When I save a compatible selection
+    When I choose a compatible selection and Apply and reload
     Then the app retains the chosen files for preparation
 
   @voice

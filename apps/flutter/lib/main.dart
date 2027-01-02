@@ -10292,13 +10292,22 @@ class _ReadPageState extends State<ReadPage>
         : names.isEmpty
         ? ['Default']
         : <String>{if (names.contains(_speaker)) _speaker!, ...names}.toList();
-    final yue =
-        ModelLanguages.parse(_caps)?.spoken
-            .any((r) => r.askedAs.contains('yue')) ??
-        false;
+    // A shared file may identify the row as zh. The catalogue maps its
+    // row ID to Cantonese, just as it does for ordinary reads and exports.
+    final language = readLanguageOf(
+      schema: _schema,
+      capabilities: _caps,
+      published: _selectedPublishedModel?.languages,
+      saved: savedLoadLanguage(_settings),
+      choice: 'yue',
+    );
     final root = await readAppSupportDirectory();
-    final doc = yue && _clone == null && (choices.generated || names.isNotEmpty)
-        ? _offlineExportDocuments(await _cacheDir(), language: 'yue').$1
+    final doc =
+        language.stop == null &&
+            language.shown == 'yue' &&
+            _clone == null &&
+            (choices.generated || names.isNotEmpty)
+        ? _offlineExportDocuments(await _cacheDir(), language: language.send).$1
         : null;
     if (!mounted || _busy || _preparing) return;
     await Navigator.of(context).push(

@@ -1251,11 +1251,7 @@ void main() {
     try {
       await harness.openContinuousBook();
       expect(
-        find.text(
-          'Speak and Render go on chapter by chapter, and each chapter gets '
-          'its own recording. Up to 1 GB of this book’s unsaved recordings '
-          'are kept; the oldest go first.',
-        ),
+        find.text('Goes on by itself. Keeps up to 1 GB of unsaved chapters.'),
         findsOneWidget,
       );
       await harness.speak();

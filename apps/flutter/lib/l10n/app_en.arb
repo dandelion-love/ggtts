@@ -836,7 +836,7 @@
   "readerFollowReading": "Follow reading",
   "readerFromChapter": "Read from this chapter",
   "readerThisChapterHint": "Speak and Render use only this chapter.",
-  "readerAllChaptersHint": "Speak and Render go on chapter by chapter, and each chapter gets its own recording. Up to {gigabytes} GB of this book’s unsaved recordings are kept; the oldest go first.",
+  "readerAllChaptersHint": "Goes on by itself. Keeps up to {gigabytes} GB of unsaved chapters.",
   "@readerAllChaptersHint": {
     "placeholders": {
       "gigabytes": {"type": "int"}

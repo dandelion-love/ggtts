@@ -635,7 +635,7 @@ class Walk:
         for _ in range(5):
             if self.d.find(pattern):
                 return True
-            self.swipe()
+            self.swipe(up=True)
         return self.until(pattern, 5)
 
     def render_queue(self) -> None:

@@ -5433,11 +5433,11 @@ class _ReadPageState extends State<ReadPage>
   /// Asks to download the model just chosen in Settings, whose files are not
   /// here (#1486). A no goes back to the model that was in use, with the
   /// settings it had ([before], #1563). Without one, it goes back to the older
-  /// release where that is here. Where leaving Settings already asked about the
-  /// download, and it was [agreed] to, this does not ask again.
+  /// release where that is here. [agreed] is the model whose download leaving
+  /// Settings already asked about, with a yes: that one is not asked again.
   Future<void> _offerChosenModel({
     ({Map<String, Object?> settings, String? wanted})? before,
-    bool agreed = false,
+    String? agreed,
   }) async {
     final model = _selectedPublishedModel;
     if (model == null ||
@@ -5446,7 +5446,7 @@ class _ReadPageState extends State<ReadPage>
       return;
     }
     final yes =
-        agreed ||
+        agreed == model.id ||
         await confirmModelDownload(
           context,
           model: model,
@@ -10330,7 +10330,8 @@ class _ReadPageState extends State<ReadPage>
     _epubGeneration++;
     // The release the person chose there, and whether to update to it at once.
     ({String id, bool update})? chosen;
-    var benchmark = false, agreed = false;
+    var benchmark = false;
+    String? agreed;
     final before = _namedRelease;
     final inUse = _caps == null ? null : (settings: _saved, wanted: _wanted);
     try {
@@ -10355,7 +10356,7 @@ class _ReadPageState extends State<ReadPage>
               appUpdates: _appUpdates,
               onChosen: (id, {required update}) =>
                   chosen = (id: id, update: update),
-              onDownloadAgreed: () => agreed = true,
+              onDownloadAgreed: (id) => agreed = id,
               tools: (
                 diagnostics: _playbackDiagnostics,
                 onDiagnostics: (on) =>
@@ -10375,10 +10376,13 @@ class _ReadPageState extends State<ReadPage>
             _schema != null &&
             _modelSettings(updated) ==
                 _modelSettings(_saved)) {
+          String? scheduler(Map<String, Object?> settings) =>
+              '${(settings['render'] as Map?)?['scheduler']}';
+          final rescheduled = scheduler(_saved) != scheduler(updated);
           setState(() {
             _saved = updated;
-            // The scheduler that was refused may be the one that changed.
-            if (_schedulerRefused) {
+            // Another scheduler takes the refusal of the last one away.
+            if (_schedulerRefused && rescheduled) {
               _schedulerRefused = false;
               _error = null;
               _errorDetails = null;

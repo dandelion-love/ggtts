@@ -24,20 +24,23 @@ class ReadFilesTest {
 
     @Test fun theNameIsTheStartOfTheText() {
         assertEquals("\u4eca\u65e5\u5929\u6c23.flac", ReadFiles.name("\n  \u4eca\u65e5\u5929\u6c23\n\u7b2c\u4e8c\u884c"))
+        assertEquals("a feedback.json", ReadFiles.name("a", " feedback.json"))
         assertEquals("a b.flac", ReadFiles.name("a/b"))
         assertEquals("ggtts read.flac", ReadFiles.name("..."))
         assertEquals("ggtts read.flac", ReadFiles.name(""))
         assertEquals("a character is never cut in two", "\ud840\udc00".repeat(40) + ".flac", ReadFiles.name("\ud840\udc00".repeat(50)))
     }
 
-    @Test fun onlyTheAudioOfASavedReadLeavesTheApp() {
+    @Test fun onlyASavedReadsAudioAndFeedbackLeaveTheApp() {
         val reads = temporary.newFolder("reads")
         val audio = File(File(reads, "id").apply { mkdir() }, "audio.flac").apply { writeText("x") }
         val metadata = File(reads, "id/read.json").apply { writeText("{}") }
         val outside = File(temporary.newFolder("other", "id"), "audio.flac").apply { writeText("x") }
-        assertEquals(audio.canonicalFile, ReadFiles.audio(reads, audio.path))
+        assertEquals(audio.canonicalFile, ReadFiles.owned(reads, audio.path))
+        val feedback = File(reads, "id/feedback.json").apply { writeText("{}") }
+        assertEquals(feedback.canonicalFile, ReadFiles.owned(reads, feedback.path))
         for (path in listOf(metadata.path, outside.path, "${reads.path}/id/missing.flac", "${reads.path}/../other/id/audio.flac")) {
-            assertThrows(path, IllegalArgumentException::class.java) { ReadFiles.audio(reads, path) }
+            assertThrows(path, IllegalArgumentException::class.java) { ReadFiles.owned(reads, path) }
         }
     }
 

@@ -6,17 +6,26 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
+import 'read_feedback.dart';
 import 'read_files.dart';
 import 'read_language.dart';
 import 'saved_reads.dart';
 
 class SavedReadsPage extends StatefulWidget {
-  SavedReadsPage({super.key, required this.library, ReadFiles? files})
-    : files = files ?? ReadFiles.platform;
+  SavedReadsPage({
+    super.key,
+    required this.library,
+    ReadFiles? files,
+    ReadFeedback? feedback,
+  }) : files = files ?? ReadFiles.platform,
+       feedback = feedback ?? ReadFeedback.platform;
   final SavedReads library;
 
   /// Share and Save to Music, where the system has them.
   final ReadFiles? files;
+
+  /// The offline feedback page, where the system has it.
+  final ReadFeedback? feedback;
   @override
   State<SavedReadsPage> createState() => _SavedReadsPageState();
 }
@@ -84,6 +93,40 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
       throw _Told(strings.viewShareFailed);
     }
   });
+
+  Future<void> _giveFeedback(ReadFeedback feedback, SavedRead read) =>
+      _action(() async {
+        final strings = appStrings(context);
+        await _upgraded;
+        try {
+          if (await feedback.open(read)) _notice = strings.viewFeedbackSaved;
+        } on FeedbackNotesTooLong {
+          throw _Told(strings.viewFeedbackNotesTooLong);
+        } on ReadTooLongForFeedback {
+          throw _Told(strings.viewFeedbackTooLong);
+        } catch (_) {
+          throw _Told(strings.viewFeedbackFailed);
+        }
+      });
+
+  Future<void> _delete(SavedRead read) async {
+    try {
+      await widget.feedback?.forget(read);
+    } catch (_) {
+      // An unreadable entry has no draft that can be found.
+    }
+    await widget.library.delete(read);
+  }
+
+  Future<void> _shareFeedback(ReadFiles files, SavedRead read) =>
+      _action(() async {
+        final strings = appStrings(context);
+        try {
+          await files.shareFeedback(read, ReadFeedback.fileOf(read).path);
+        } catch (_) {
+          throw _Told(strings.viewShareFailed);
+        }
+      });
 
   Future<void> _saveToMusic(ReadFiles files, SavedRead read) =>
       _action(() async {
@@ -250,6 +293,22 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                                           appStrings(context).viewSaveToMusic,
                                         ),
                                       ),
+                                    if (widget.feedback case final feedback?)
+                                      PopupMenuItem(
+                                        onTap: () =>
+                                            _giveFeedback(feedback, read),
+                                        child: Text(
+                                          appStrings(context).viewGiveFeedback,
+                                        ),
+                                      ),
+                                    if (ReadFeedback.fileOf(read).existsSync())
+                                      PopupMenuItem(
+                                        onTap: () =>
+                                            _shareFeedback(files, read),
+                                        child: Text(
+                                          appStrings(context).viewShareFeedback,
+                                        ),
+                                      ),
                                   ],
                                 ),
                               IconButton(
@@ -260,9 +319,7 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                                     : appStrings(context).viewDelete,
                                 onPressed: _busy
                                     ? null
-                                    : () => _action(
-                                        () => widget.library.delete(read),
-                                      ),
+                                    : () => _action(() => _delete(read)),
                                 icon: const Icon(Icons.delete),
                               ),
                             ],

@@ -92,7 +92,7 @@ void main() {
     }
 
     Future<void> choose(String item) async {
-      await tester.tap(find.byTooltip('More'));
+      await tester.tap(find.byTooltip('Read options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(item));
       await tester.pumpAndSettle();
@@ -100,7 +100,7 @@ void main() {
 
     await open();
     expect(
-      find.byTooltip('More'),
+      find.byTooltip('Read options'),
       findsOneWidget,
       reason: 'the unreadable entry has no audio to give',
     );
@@ -127,7 +127,7 @@ void main() {
     // An Android that wants a storage permission: Share alone.
     music = false;
     await open();
-    await tester.tap(find.byTooltip('More'));
+    await tester.tap(find.byTooltip('Read options'));
     await tester.pumpAndSettle();
     expect(find.text('Share'), findsOneWidget);
     expect(find.text('Save to Music'), findsNothing);

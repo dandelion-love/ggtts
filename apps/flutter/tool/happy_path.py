@@ -233,14 +233,14 @@ class Walk:
 
     def give_away(self) -> None:
         """The newest saved read, in Music and in Android's share sheet."""
-        if not self.tap(r"^More$", 20):
+        if not self.tap(r"^Read options$", 20):
             return
         self.screen("saved-read-menu")
         if self.tap(r"^Save to Music$", 10) and self.until(r"Saved in Music/ggtts as .+\.flac", 60):
             kept = self.d.shell("ls -s /sdcard/Music/ggtts", check=False)
             self.expect("the read is in Music", lambda: bool(re.search(r"^\s*[1-9]\d* .+\.flac$", kept, re.M)), 5)
         sheet = r"intentresolver|^android$"
-        if self.tap(r"^More$", 20) and self.tap(r"^Share$", 10):
+        if self.tap(r"^Read options$", 20) and self.tap(r"^Share$", 10):
             self.expect("Android's share sheet has the audio", lambda: self.d.find(r"\.flac", sheet) is not None)
             self.screen("share-sheet")
             self.back()

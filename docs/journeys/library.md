@@ -8,7 +8,7 @@ After [Speak or Render](reader.md), play the finished recording, **Save read** t
 | Eligible saved match | Reuse the file | Generate silently |
 | No eligible match | Generate and play | Generate silently |
 
-On Android, **More** beside a saved read has **Share**, which sends its FLAC audio file to another app, and **Save to Music**, which puts a copy in the phone’s `Music/ggtts` folder, where a music player finds it. The file is named after the start of the text. Android 9 and earlier have only **Share**. The copy is the other app’s, or yours: deleting the read in ggtts does not delete it.
+On Android, **Read options** (⋮) beside a saved read has **Share**, which sends its FLAC audio file to another app, and **Save to Music**, which puts a copy in the phone’s `Music/ggtts` folder, where a music player finds it. The file is named after the start of the text. Android 9 and earlier have only **Share**. The copy is the other app’s, or yours: deleting the read in ggtts does not delete it.
 
 To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 

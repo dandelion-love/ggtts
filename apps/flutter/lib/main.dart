@@ -3627,6 +3627,9 @@ class _ReadPageState extends State<ReadPage>
         );
         return CompactPlayerRow(
           sliderKey: _liveSliderKey,
+          message: idle && _error == null && _status == 'Read stopped.'
+              ? _displayReaderStatus()
+              : null,
           playing: (pausable && !_paused) || _replayActive,
           playTooltip: _replayActive
               ? strings.readerPause
@@ -3695,13 +3698,11 @@ class _ReadPageState extends State<ReadPage>
     final download = _downloadProgress;
     // A preparation, a download or an export shows its progress here; so does
     // what the last one left (stopped, failed to finish). A read shows its
-    // progress in the row, so it adds no line that would move it until it is
-    // stopped.
+    // progress in the row, so it adds no line that would move it.
     final working =
         _error == null &&
         (_preparing ||
             exporting ||
-            (!_busy && !_replayActive && _status == 'Read stopped.') ||
             (_workStatus &&
                 !_busy &&
                 !_replayActive &&

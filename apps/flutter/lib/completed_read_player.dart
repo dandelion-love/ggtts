@@ -107,10 +107,15 @@ class CompactPlayerRow extends StatelessWidget {
     this.trailing = const [],
     this.sliderKey,
     this.ready,
+    this.message,
   });
 
   final bool playing;
   final String playTooltip;
+
+  /// What is said where the position would be, while there is none: the row
+  /// keeps its size.
+  final String? message;
   final VoidCallback? onPlay;
   final VoidCallback? onBack;
   final VoidCallback? onForward;
@@ -171,22 +176,45 @@ class CompactPlayerRow extends StatelessWidget {
         icon: const Icon(Icons.forward_10),
       ),
     ];
+    final style = Theme.of(context).textTheme.bodySmall;
+    final message = this.message;
     final slider = Expanded(
-      child: Semantics(
-        key: sliderKey,
-        label: positionLabel,
-        child: Slider(
-          key: const Key('player_position'),
-          value: position.clamp(0.0, top),
-          max: top,
-          secondaryTrackValue: ready?.clamp(0.0, top),
-          semanticFormatterCallback: positionText,
-          onChanged: onSeeking,
-          onChangeEnd: onSeek,
-        ),
+      child: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          Visibility.maintain(
+            visible: message == null,
+            child: Semantics(
+              key: sliderKey,
+              label: positionLabel,
+              child: Slider(
+                key: const Key('player_position'),
+                value: position.clamp(0.0, top),
+                max: top,
+                secondaryTrackValue: ready?.clamp(0.0, top),
+                semanticFormatterCallback: positionText,
+                onChanged: onSeeking,
+                onChangeEnd: onSeek,
+              ),
+            ),
+          ),
+          if (message != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  message,
+                  key: const Key('player_message'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+            ),
+        ],
       ),
     );
-    final style = Theme.of(context).textTheme.bodySmall;
     return LayoutBuilder(
       builder: (context, constraints) {
         // The shape depends only on the width and the text size, never on the

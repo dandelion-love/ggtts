@@ -4625,13 +4625,17 @@ void main() {
                 await harness.waitFor('stop');
                 harness.worker!.send('stopped');
                 await harness.waitFor('close');
-                // Idle again: no count, and "Read stopped." adds no line that
-                // would move the row.
+                // Idle again: no count, and "Read stopped." takes the place of
+                // the position, so that it does not move the row.
                 await waitUntil(
                   harness,
                   () => rowButton(tester, 'player_play').onPressed != null,
                 );
                 expectNoReadCount(tester);
+                expect(
+                  inRow(find.byKey(const Key('player_message'))),
+                  findsOneWidget,
+                );
                 expect(
                   inRow(find.byKey(const Key('collapsed_status'))),
                   findsNothing,

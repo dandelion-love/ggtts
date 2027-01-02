@@ -277,6 +277,7 @@ class CompletedReadPlayer extends StatefulWidget {
     this.trailing = const [],
     this.language,
     this.onEnded,
+    this.onLost,
     ReadPlaybackNotice? notice,
   }) : createAudio = createAudio ?? _FileAudio.new,
        notice = notice ?? ReadPlaybackNotice.instance;
@@ -297,6 +298,10 @@ class CompletedReadPlayer extends StatefulWidget {
   /// The recording played to its end. True where the reading goes on with
   /// another chapter, which then takes over the notice it is given (#1521).
   final bool Function(ReadPlaybackTurn? turn)? onEnded;
+
+  /// The recording did not play, and its file is gone or damaged: another Play
+  /// would fail too.
+  final VoidCallback? onLost;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -458,7 +463,11 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
       await _releaseAudio();
     } catch (_) {
       // Retirement already recorded that it could not safely stop.
+      return;
     }
+    await _durationProbe;
+    final lost = _metadataDuration == null || !await _readableAudio(widget.path);
+    if (lost && mounted && !_closing) widget.onLost?.call();
   }
 
   void _track(Future<void> operation) {

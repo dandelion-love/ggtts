@@ -3192,6 +3192,28 @@ class _ReadPageState extends State<ReadPage>
   ({String token, String path, String? language})? _completedRead;
   var _completedPlayer = GlobalKey<CompletedReadPlayerState>();
 
+  /// A finished read whose file is gone or damaged, as Play found.
+  ({String token, String path, String? language})? _lostRead;
+
+  /// Play leads where the page has a finished read that can be played: saved or
+  /// not, and heard or not (#1559). Else Speak does.
+  bool get _playLeads => _completedRead != null && !_readLost;
+  bool get _readLost => _completedRead != null && _completedRead == _lostRead;
+
+  /// Takes the place of the player of a read that cannot be played.
+  Widget _lostReadNotice(AppLocalizations strings) => Semantics(
+    liveRegion: true,
+    child: Text(
+      strings.playerLost,
+      key: const Key('player_lost'),
+      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    ),
+  );
+
+  void _loseRead(({String token, String path, String? language}) read) {
+    if (mounted && _completedRead == read) setState(() => _lostRead = read);
+  }
+
   /// Shows the player of a finished read, made in [language]. A read that ends
   /// early leaves the one before it here, so it does not follow the last read's.
   void _selectCompletedRead(String token, String path, String? language) {
@@ -3219,6 +3241,7 @@ class _ReadPageState extends State<ReadPage>
   bool get _chapterPlayed {
     final read = _completedRead;
     return read != null &&
+        !_readLost &&
         identical(_importedBook, _audioBook) &&
         _chapterAudio[_chapter]?.token == read.token;
   }
@@ -3439,8 +3462,7 @@ class _ReadPageState extends State<ReadPage>
     final speak = Tooltip(
       message: strings.readerSpeakHint,
       child: FilledButton.icon(
-        // With a finished read, Play leads.
-        style: _pendingToken == null
+        style: !_playLeads
             ? FilledButton.styleFrom(padding: _playPadding, minimumSize: size)
             : FilledButton.styleFrom(
                 padding: _playPadding,
@@ -3521,7 +3543,7 @@ class _ReadPageState extends State<ReadPage>
       icon: const Icon(Icons.expand_less),
     );
     final completed = _completedRead;
-    final showCompleted = completed != null && !_locked && !_benchmarking;
+    final showCompleted = _playLeads && !_locked && !_benchmarking;
     final live = _busy && _control != null;
     final exporting = _offlineExport != null;
     // An unsaved read keeps Save read (badged: not saved yet) and Discard
@@ -3673,11 +3695,13 @@ class _ReadPageState extends State<ReadPage>
     final download = _downloadProgress;
     // A preparation, a download or an export shows its progress here; so does
     // what the last one left (stopped, failed to finish). A read shows its
-    // progress in the row, so it adds no line that would move it.
+    // progress in the row, so it adds no line that would move it until it is
+    // stopped.
     final working =
         _error == null &&
         (_preparing ||
             exporting ||
+            (!_busy && !_replayActive && _status == 'Read stopped.') ||
             (_workStatus &&
                 !_busy &&
                 !_replayActive &&
@@ -3701,6 +3725,7 @@ class _ReadPageState extends State<ReadPage>
                     key: _completedPlayer,
                     onEnded: _recordingEnded,
                     notice: widget.readPlaybackNotice,
+                    onLost: () => _loseRead(completed),
                     createAudio: widget.completedAudioForTesting,
                     path: completed.path,
                     language: completed.language,
@@ -3720,6 +3745,11 @@ class _ReadPageState extends State<ReadPage>
                   key: const Key('collapsed_unsaved_line'),
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: unsaved,
+                ),
+              if (_readLost && !_locked && !_benchmarking)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: _lostReadNotice(strings),
                 ),
               if (working)
                 Padding(
@@ -3793,6 +3823,12 @@ class _ReadPageState extends State<ReadPage>
         if (idle) ...[
           FilledButton.icon(
             key: const Key('focus_speak'),
+            style: _playLeads
+                ? FilledButton.styleFrom(
+                    backgroundColor: colors.secondaryContainer,
+                    foregroundColor: colors.onSecondaryContainer,
+                  )
+                : null,
             onPressed: canSpeak ? _speak : null,
             icon: const Icon(Icons.volume_up_outlined),
             label: Text(strings.readerSpeak),
@@ -3897,9 +3933,10 @@ class _ReadPageState extends State<ReadPage>
                     children: [
                       if (_completedRead case final read?)
                         Offstage(
-                          offstage: _locked || _benchmarking,
+                          offstage: _locked || _benchmarking || _readLost,
                           child: CompletedReadPlayer(
                             key: _completedPlayer,
+                            onLost: () => _loseRead(read),
                             onEnded: _recordingEnded,
                             notice: widget.readPlaybackNotice,
                             createAudio: widget.completedAudioForTesting,
@@ -3908,6 +3945,8 @@ class _ReadPageState extends State<ReadPage>
                             enabled: !_locked && !_benchmarking,
                           ),
                         ),
+                      if (_readLost && !_locked && !_benchmarking)
+                        _lostReadNotice(strings),
                       if (_error != null)
                         Text(
                           _shownLanguageRefusal?.text(strings) ?? _error!,
@@ -10379,7 +10418,7 @@ class _ReadPageState extends State<ReadPage>
         _preparing ||
         _replayActive ||
         _offlineExport != null;
-    final player = _completedRead != null && !_locked && !_benchmarking;
+    final player = _playLeads && !_locked && !_benchmarking;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -10804,9 +10843,13 @@ class _ReadPageState extends State<ReadPage>
                                       ),
                                       if (_completedRead case final read?)
                                         Offstage(
-                                          offstage: _locked || _benchmarking,
+                                          offstage:
+                                              _locked ||
+                                              _benchmarking ||
+                                              _readLost,
                                           child: CompletedReadPlayer(
                                             key: _completedPlayer,
+                                            onLost: () => _loseRead(read),
                                             onEnded: _recordingEnded,
                                             notice: widget.readPlaybackNotice,
                                             createAudio:
@@ -10816,6 +10859,15 @@ class _ReadPageState extends State<ReadPage>
                                             enabled: !_locked && !_benchmarking,
                                             trailing: [if (!foldHere) fold],
                                           ),
+                                        ),
+                                      if (_readLost &&
+                                          !_locked &&
+                                          !_benchmarking)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: _lostReadNotice(strings),
                                         ),
                                       if (_error == null &&
                                           (_status != 'Model ready.' ||

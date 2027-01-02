@@ -5423,6 +5423,236 @@ void main() {
         }
       },
     );
+
+    /// The buttons that are filled with the theme's own colour: what leads.
+    Finder leading(WidgetTester tester) {
+      final primary = Theme.of(
+        tester.element(find.byType(Scaffold).first),
+      ).colorScheme.primary;
+      return find.byWidgetPredicate(
+        (w) =>
+            w is Material &&
+            w.type == MaterialType.button &&
+            w.color == primary,
+        description: 'a filled primary button',
+      );
+    }
+
+    /// Only [button] leads, and it can be pressed.
+    void expectLeads(WidgetTester tester, Finder button, String where) {
+      expect(leading(tester), findsOneWidget, reason: where);
+      expect(
+        find.ancestor(of: leading(tester), matching: button),
+        findsOneWidget,
+        reason: where,
+      );
+    }
+
+    /// Each button in [area] has a name and room for a finger.
+    void expectReachable(WidgetTester tester, Finder area, String where) {
+      final buttons = find.descendant(
+        of: area,
+        matching: find.byWidgetPredicate(
+          (w) => w is ButtonStyleButton || w is IconButton,
+        ),
+      );
+      expect(buttons, findsWidgets, reason: where);
+      for (final element in buttons.evaluate()) {
+        final widget = element.widget;
+        // An IconButton draws a button of its own inside the 48 dp.
+        if (widget is! IconButton &&
+            element.findAncestorWidgetOfExactType<IconButton>() != null) {
+          continue;
+        }
+        final size = element.size!;
+        expect(size.height, greaterThanOrEqualTo(48), reason: '$where $widget');
+        expect(size.width, greaterThanOrEqualTo(48), reason: '$where $widget');
+        final named = widget is IconButton
+            ? widget.tooltip?.isNotEmpty ?? false
+            : find
+                  .descendant(
+                    of: find.byElementPredicate((e) => e == element),
+                    matching: find.byType(Text),
+                  )
+                  .evaluate()
+                  .isNotEmpty;
+        expect(named, isTrue, reason: '$where: no name on $widget');
+      }
+    }
+
+    final play = find.byKey(const Key('player_play'));
+    final area = find.byKey(const Key('activity_controls'));
+
+    for (final locale in DisplayLanguage.values.map((l) => l.locale)) {
+      for (final scale in [1.0, 1.6]) {
+        testWidgets('#1559: one button leads, ${locale.toLanguageTag()}, text '
+            '$scale', (tester) async {
+          final harness = await Harness.start(
+            tester,
+            realPending: true,
+            replayTesting: true,
+            replayPlay: (_) async {},
+            viewSize: const Size(360, 780),
+            textScale: scale,
+            locale: locale,
+            completedAudio: _PlayerAudio.new,
+          );
+          try {
+            final s = AppLocalizations.of(
+              tester.element(find.byType(Scaffold).first),
+            )!;
+            final speak = find.widgetWithText(FilledButton, s.readerSpeak);
+            Future<void> ready() => waitUntil(
+              harness,
+              () =>
+                  speak.evaluate().isNotEmpty &&
+                  tester.widget<FilledButton>(speak).onPressed != null,
+            );
+
+            /// Unfolded, folded and in full screen.
+            Future<void> everywhere(String when) async {
+              expectLeads(tester, play, when);
+              expect(
+                find.widgetWithText(OutlinedButton, s.readerRender),
+                findsOneWidget,
+              );
+              expectReachable(tester, area, when);
+              await tapKey(harness, 'player_collapse');
+              await tester.pumpAndSettle();
+              expectLeads(tester, play, '$when, folded');
+              expectReachable(tester, collapsed, '$when, folded');
+              await tapKey(harness, 'player_expand');
+              await tester.pumpAndSettle();
+              await tapKey(harness, 'enter_focus');
+              await tester.pumpAndSettle();
+              expectLeads(tester, play, '$when, full screen');
+              expectReachable(
+                tester,
+                find.byKey(const Key('focus_mode')),
+                '$when, full screen',
+              );
+              await tapKey(harness, 'leave_focus');
+              await tester.pumpAndSettle();
+            }
+
+            await ready();
+            await tester.pumpAndSettle();
+            expectLeads(tester, speak, 'nothing read yet');
+            expectReachable(tester, area, 'nothing read yet');
+
+            await harness.tap(s.readerSpeak);
+            await finishRead(harness);
+            await ready();
+            await tester.pumpAndSettle();
+            await everywhere('unsaved');
+
+            await harness.tap(s.readerSaveRead);
+            await waitUntil(
+              harness,
+              () => find.text(s.readerSaveRead).evaluate().isEmpty,
+            );
+            await ready();
+            await tester.pumpAndSettle();
+            await everywhere('saved');
+
+            await harness.tap(s.readerSpeak);
+            await harness.waitText(s.readerPlayingSaved);
+            await harness.tap(s.readerStop);
+            await ready();
+            await tester.pumpAndSettle();
+            await everywhere('replayed');
+          } finally {
+            await harness.close();
+          }
+        });
+      }
+    }
+
+    testWidgets('#1559: a recording that is gone gives the lead to Speak', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        completedAudio: _PlayerAudio.new,
+      );
+      try {
+        await harness.speak();
+        await finishRead(harness);
+        await harness.waitSpeakReady();
+        final library = SavedReads(harness.root);
+        final read = (await tester.runAsync(library.completedPending))!.single;
+        await tester.runAsync(() => File(read.audioPath).delete());
+        await tester.ensureVisible(play);
+        await tester.tap(play);
+        final lost = find.byKey(const Key('player_lost'));
+        await waitFound(harness, lost);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Text>(lost).data, contains('cannot be played'));
+        expect(play, findsNothing);
+        final speak = find.widgetWithText(FilledButton, 'Speak');
+        expectLeads(tester, speak, 'lost');
+
+        await tapKey(harness, 'player_collapse');
+        await tester.pumpAndSettle();
+        expect(inRow(lost), findsOneWidget);
+        expectLeads(tester, inRow(play), 'lost, folded');
+        expect(rowButton(tester, 'player_play').tooltip, 'Speak');
+        await tapKey(harness, 'player_expand');
+        await tapKey(harness, 'enter_focus');
+        await tester.pumpAndSettle();
+        expect(lost, findsOneWidget);
+        expectLeads(
+          tester,
+          find.byKey(const Key('focus_speak')),
+          'lost, full screen',
+        );
+        await tapKey(harness, 'leave_focus');
+
+        // It is made again, and plays.
+        await harness.speak();
+        await finishRead(harness, count: 2);
+        await tester.pumpAndSettle();
+        expect(lost, findsNothing);
+        expectLeads(tester, play, 'made again');
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('#1559: a read stopped part way says so, and Speak leads', (
+      tester,
+    ) async {
+      final harness = await Harness.start(tester, realPending: true);
+      try {
+        for (final folded in [false, true]) {
+          if (folded) await tapKey(harness, 'player_collapse');
+          await (folded
+              ? tester.tap(inRow(find.byTooltip('Speak')))
+              : harness.speak());
+          await harness.waitFor('worker', count: folded ? 2 : 1);
+          await harness.tick();
+          await (folded
+              ? tester.tap(inRow(find.byKey(const Key('player_stop'))))
+              : harness.tap('Stop'));
+          await harness.waitFor('stop', count: folded ? 2 : 1);
+          harness.worker!.send('stopped');
+          await waitUntil(
+            harness,
+            () => leading(tester).evaluate().length == 1,
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Read stopped.'), findsOneWidget);
+          expectLeads(
+            tester,
+            folded ? inRow(play) : find.widgetWithText(FilledButton, 'Speak'),
+            'stopped, folded: $folded',
+          );
+        }
+      } finally {
+        await harness.close();
+      }
+    });
   });
 }
 

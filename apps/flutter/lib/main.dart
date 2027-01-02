@@ -2285,6 +2285,9 @@ class _ReadPageState extends State<ReadPage>
   /// From a first launch without any model until one has loaded.
   bool _settingUp = false;
 
+  /// A model has loaded since the app opened.
+  bool _modelLoaded = false;
+
   /// The folder picker was left without a folder, which the setup card says.
   bool _noFolder = false;
 
@@ -2293,6 +2296,22 @@ class _ReadPageState extends State<ReadPage>
 
   /// No model folder has been chosen yet, and the model has to be downloaded.
   bool get _firstSharedDownload => _missingSharedModel && !_sharedFolderChosen;
+
+  /// The same without a folder: nothing is in the cache. An older release that
+  /// can be read with, or the person's own files, are no first launch.
+  bool get _firstCachedDownload {
+    if (!_missingCachedModel ||
+        _missingSharedModel ||
+        _olderHere ||
+        _modelLoaded) {
+      return false;
+    }
+    final load = (_saved['load'] as Map?) ?? const {};
+    return !const ['codec', 'codec_litert', 'voice'].any(
+      (key) => '${load[key] ?? ''}'.trim().isNotEmpty,
+    );
+  }
+
   SharedModelUnavailable? _unavailableSharedModel;
 
   /// What the missing model's download fetches, where that is known, and
@@ -3849,9 +3868,9 @@ class _ReadPageState extends State<ReadPage>
     final download = _downloadProgress;
     final (action, onAction) = _missingCachedModel
         ? (
-            _firstSharedDownload
-                ? strings.readerDownloadModel
-                : strings.readerDownloadMissing,
+            _sharedFolderChosen
+                ? strings.readerDownloadMissing
+                : strings.readerDownloadModel,
             _downloadModel,
           )
         : _interruptedDownload
@@ -3887,9 +3906,14 @@ class _ReadPageState extends State<ReadPage>
                     ? strings.readerSetupNoFolder
                     : _prepareStopped && _mayDownload
                     ? strings.readerSetupStopped
-                    : _firstSharedDownload
+                    : _missingCachedModel && !_sharedFolderChosen
                     ? null
                     : _displayReaderStatus(),
+                refusedText: _sharedRefusal == null
+                    ? null
+                    : _readerMessage(strings, _sharedRefusal!),
+                onDismissRefusal: () => setState(() => _sharedRefusal = null),
+                inFolder: _sharedInstall,
                 failed: _error != null,
                 details: _error != null && _error == _detailsErrorLabel
                     ? _errorDetails
@@ -5578,6 +5602,7 @@ class _ReadPageState extends State<ReadPage>
       setState(() {
         _caps = caps;
         _settingUp = false;
+        _modelLoaded = true;
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
@@ -5702,7 +5727,7 @@ class _ReadPageState extends State<ReadPage>
             _olderHere = older;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
-            if (_firstSharedDownload) _settingUp = true;
+            if (_firstSharedDownload || _firstCachedDownload) _settingUp = true;
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -10625,14 +10650,15 @@ class _ReadPageState extends State<ReadPage>
       ],
     );
     // A failure that has its own way out keeps the whole page, and so does a
-    // read that is still here.
+    // read or an export that is still here.
     final onboarding =
         settingUp &&
         _unavailableSharedModel == null &&
         !_schedulerRefused &&
         !_codecRuntimeRefused &&
         _completedRead == null &&
-        _pendingToken == null;
+        _pendingToken == null &&
+        _pendingExport == null;
     final page = _focusMode
         ? _focusPage(context, strings)
         : onboarding

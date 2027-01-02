@@ -5969,6 +5969,12 @@ class Harness {
               ? {
                   'render': {'stream_unit': 'frame'},
                 }
+              // With a file of the person's own this is no first launch, which
+              // has a page of its own (#1560).
+              : downloadFirst
+              ? {
+                  'load': {'codec': '/mine/codec.gguf'},
+                }
               : {}),
     );
     if (viewSize != null) {

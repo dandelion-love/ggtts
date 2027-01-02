@@ -87,9 +87,10 @@ class SettingsPage extends StatefulWidget {
   /// With `update`, they pressed the offer's button.
   final void Function(String id, {required bool update})? onChosen;
 
-  /// Hears that the question on leaving named the chosen model's download, and
-  /// that the person agreed: it is not asked about again.
-  final VoidCallback? onDownloadAgreed;
+  /// Hears, once the choice is stored, which model the question on leaving
+  /// named with its download and the person agreed to: that one is not asked
+  /// about again.
+  final void Function(String id)? onDownloadAgreed;
 
   /// Updates of the app itself, held by the reader. Null where it has none.
   final AppUpdateController? appUpdates;
@@ -223,6 +224,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// The last choice could not be stored, which the page says.
   bool _keepFailed = false;
 
+  /// Back stopped for that once, so the next one leaves.
+  bool _stoppedForFailure = false;
+
   /// Something was stored while the page was open, so the reader looks again.
   bool _kept = false;
 
@@ -260,7 +264,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await widget.store.save(document);
       _document = document;
       _kept = true;
-      _keepFailed = false;
+      _keepFailed = _stoppedForFailure = false;
       if (mounted) setState(() => _error = null);
     } catch (error) {
       _keepFailed = true;
@@ -329,11 +333,15 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// Leaving asks only about choices that the model is loaded again for.
   Future<void> _leaveOnce() async {
-    final told = _keepFailed;
     await _keep();
     if (!mounted) return;
     // The page says that the last choice was not stored. The next Back leaves.
-    if (_keepFailed && !told) return;
+    // Whether it failed before Back was pressed does not count: on a desktop a
+    // field stores its value when the pointer goes down on the arrow.
+    if (_keepFailed && !_stoppedForFailure) {
+      _stoppedForFailure = true;
+      return;
+    }
     if (_saving || !_reloads) {
       // A file chosen again is the one in use: it is not thrown away.
       _uncommittedImports.removeAll([_model.text, _codec.text, _voice.text]);
@@ -374,8 +382,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!mounted || save == null) return;
     if (save) {
-      if (model != null) widget.onDownloadAgreed?.call();
-      await _save();
+      await _save(agreed: model?.id);
     } else {
       Navigator.of(context).pop(_kept);
     }
@@ -1102,7 +1109,8 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   );
 
-  Future<void> _save({bool update = false}) async {
+  /// [agreed] is the model whose download the person said yes to just now.
+  Future<void> _save({bool update = false, String? agreed}) async {
     if (_saving || _picking) return;
     setState(() => _saving = true);
     try {
@@ -1245,11 +1253,12 @@ class _SettingsPageState extends State<SettingsPage> {
       _retainedDocuments = {
         ...committedPaths.where((value) => value.startsWith('content://')),
         // The published model may still have to be downloaded, and a no to that
-        // goes back to these. The next visit here lets go of them.
+        // goes back to these.
         if (_publishedSource) ..._retainedDocuments,
       };
       await _settleDocumentGrants();
       if (chosen != null) widget.onChosen?.call(chosen.id, update: update);
+      if (agreed != null) widget.onDownloadAgreed?.call(agreed);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) {

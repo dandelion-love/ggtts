@@ -1386,6 +1386,46 @@ void main() {
       await desktop.close();
     });
 
+    testWidgets('a yes that could not be stored is not kept for later (#1563)', (tester) async {
+      final desktop = Desktop()
+        ..cache.addAll([talkerSmall, codec])
+        ..settings = {
+          'load': {'model': 'hk-cantonese-0.6b'},
+        };
+      final harness = await desktop.start(tester);
+      await _openSettings(harness);
+      await press(tester, find.byKey(const Key('model_source_published')));
+      await tester.pumpAndSettle();
+      // What keeps the yes from being stored.
+      await openAdvancedSettings(tester);
+      final threads = find.widgetWithText(TextField, 'Threads');
+      await tester.ensureVisible(threads);
+      await tester.enterText(threads, 'many');
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('unsaved_settings')),
+          matching: find.text('Apply and reload'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(desktop.fetched, isEmpty);
+      // The page's own button asks about the download, as if nothing was said.
+      await tester.ensureVisible(threads);
+      await tester.enterText(threads, '');
+      await tester.pumpAndSettle();
+      await applySettings(tester);
+      await _settingsClosed(harness);
+      await _asked(harness);
+      expect(desktop.fetched, isEmpty);
+      await press(tester, find.text('Not now'));
+      await _ready(harness, talkerSmall, desktop.loaded);
+      await desktop.close();
+    });
+
     testWidgets('a no to the download keeps the model and its settings where '
         'no older release is here (#1563)', (tester) async {
       final desktop = Desktop()

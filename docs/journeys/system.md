@@ -1,6 +1,6 @@
 # Android system speech
 
-Install the Flutter APK and [prepare a voice](../../android/README.md#androids-text-to-speech-engine) from the shared model folder. The system service reopens the last successfully loaded voice for each language. It cannot download a missing model for you.
+Install the Flutter APK and [prepare a voice](../../android/README.md#androids-text-to-speech-engine) from the shared model folder. The system service reopens the last successfully loaded voice for each language. It cannot download a missing model for you. A scheduler that you choose in Settings reaches it the next time the Reader loads a model.
 
 | Choose the preferred engine | Choose Cantonese (Hong Kong) |
 | --- | --- |

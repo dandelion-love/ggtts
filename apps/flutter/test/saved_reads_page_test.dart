@@ -393,8 +393,8 @@ void main() {
       ];
       // The newest is on top.
       final top = reads.last;
-      late _Audio audio;
-      await show(tester, library, audio: () => audio = _Audio());
+      final audio = _Audio();
+      await show(tester, library, audio: () => audio);
       await until(tester, () => shown(within(top, find.byTooltip('Play'))));
       await tester.tap(within(top, find.byTooltip('Play')));
       await until(tester, () => shown(find.byType(CompletedReadPlayer)));

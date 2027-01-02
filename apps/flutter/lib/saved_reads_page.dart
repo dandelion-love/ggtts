@@ -89,13 +89,19 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
 
   /// The list is shown first: the lengths come as the files are looked at.
   Future<void> _measure(Map<String, String> paths) async {
-    final found = <String, Duration?>{};
-    for (final MapEntry(key: id, value: path) in paths.entries) {
-      if (_lengths.containsKey(id)) continue;
-      found[id] = await readFlacDuration(File(path));
+    final ids = [
+      for (final id in paths.keys)
+        if (!_lengths.containsKey(id)) id,
+    ];
+    // A few files at a time: a library may hold hundreds.
+    for (var i = 0; i < ids.length; i += 16) {
+      final some = ids.skip(i).take(16).toList();
+      final found = await Future.wait([
+        for (final id in some) readFlacDuration(File(paths[id]!)),
+      ]);
       if (!mounted) return;
+      setState(() => _lengths.addAll(Map.fromIterables(some, found)));
     }
-    if (found.isNotEmpty) setState(() => _lengths.addAll(found));
   }
 
   /// Ends the sound of the read that plays, before its file goes or another
@@ -427,6 +433,7 @@ class SavedReadsList extends StatelessWidget {
     BuildContext context, {
     required String id,
     required Widget tile,
+    Key? key,
     Widget? player,
     bool broken = false,
   }) {
@@ -435,7 +442,7 @@ class SavedReadsList extends StatelessWidget {
     final length = lengths[id];
     final damaged = !broken && lengths.containsKey(id) && length == null;
     return Card.filled(
-      key: ValueKey('card-$id'),
+      key: key ?? ValueKey('card-$id'),
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
       color: player == null
@@ -474,6 +481,8 @@ class SavedReadsList extends StatelessWidget {
     return _card(
       context,
       id: read.token,
+      // Another one than the saved read's: recovered, it is another card.
+      key: ValueKey('pending-card-${read.token}'),
       broken: read.invalid,
       tile: ListTile(
         key: ValueKey('pending-${read.token}'),

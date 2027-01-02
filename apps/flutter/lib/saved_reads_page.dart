@@ -135,8 +135,15 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
     if (_busy || _starting) return;
     _starting = true;
     try {
-      await _upgraded;
-      await _quiet();
+      // An old file is rewritten first, which can take a while: until then no
+      // other button can be pressed.
+      setState(() => _busy = true);
+      try {
+        await _upgraded;
+        await _quiet();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
       if (!mounted) return;
       setState(() {
         _error = _notice = null;

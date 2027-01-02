@@ -309,8 +309,9 @@ void main() {
       });
     }
 
-    testWidgets('AC2: a read plays in its card, pauses, shows where it is, and '
-        'stops for another', (tester) async {
+    testWidgets(
+      'AC2: a read plays in its card, pauses, shows where it is, and stops for another',
+      (tester) async {
       final first = await save(tester, 'the first read', 65);
       final second = await save(tester, 'the second read', 3);
       final made = <_Audio>[];
@@ -383,7 +384,8 @@ void main() {
       expect(Directory(second.audioPath).parent.existsSync(), isFalse);
       expect(card(first), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
-    });
+    },
+    );
 
     testWidgets('AC2: a read plays on while its card is out of sight', (
       tester,
@@ -408,6 +410,47 @@ void main() {
       expect(within(top, find.byTooltip('Pause completed read')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
+
+    for (final language in DisplayLanguage.values) {
+      testWidgets('AC2: a card and its player fit at text size 1.5, '
+          '${language.tag}', (tester) async {
+        final plain = await save(tester, '我哋今日去咗海邊行，' * 12, 65);
+        final read = await save(tester, 'A long line to read. ' * 12, 65);
+        await show(
+          tester,
+          library,
+          language: language,
+          scale: 1.5,
+          audio: _Audio.new,
+        );
+        await until(
+          tester,
+          () => shown(find.byKey(ValueKey('length-${plain.id}'))),
+        );
+        final strings = AppLocalizations.of(
+          tester.element(find.byType(Scaffold)),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(within(read, find.byTooltip(strings.viewPlay)));
+        await until(
+          tester,
+          () => shown(within(read, find.byTooltip(strings.playerPause))),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final button in find.byType(IconButton).evaluate()) {
+          expect((button.widget as IconButton).tooltip, isNotEmpty);
+          expect(button.size!.width, greaterThanOrEqualTo(48));
+          expect(button.size!.height, greaterThanOrEqualTo(48));
+        }
+        final screen = tester.getRect(find.byType(Scaffold));
+        for (final part in [card(plain), card(read)]) {
+          expect(tester.getRect(part).left, greaterThanOrEqualTo(screen.left));
+          expect(tester.getRect(part).right, lessThanOrEqualTo(screen.right));
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
 
     for (final language in DisplayLanguage.values) {
       testWidgets('AC4: a missing, empty or damaged file is said on its card, '

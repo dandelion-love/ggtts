@@ -131,19 +131,37 @@ Future<ReplayMatch?> findReplay(SavedReads library, String key) async {
 /// How many completed, unsaved reads the device keeps for replay.
 const replayKeep = 20;
 
+/// How much unsaved audio the open book may keep, in bytes: about ten hours.
+/// The reader shows it beside **Read to end of book** (#1521).
+const bookKeepBytes = 1000000000;
+
 /// Keep only the newest [keep] completed, unsaved reads (and never [protect]),
-/// so the audio kept for replay is bounded. Saved reads are never touched.
-/// Returns the tokens removed.
+/// so the audio kept for replay is bounded. The recordings of the open [book]
+/// do not count there: they have [bookLimit] bytes, and the oldest go first.
+/// Saved reads are never touched. Returns the tokens removed.
 Future<List<String>> pruneCompleted(
   SavedReads library, {
   int keep = replayKeep,
   String? protect,
+  Set<String> book = const {},
+  int bookLimit = bookKeepBytes,
 }) async {
   final reads = (await library.completedPending()).toList()
     ..sort((a, b) => b.completedAt.compareTo(a.completedAt));
   final removed = <String>[];
-  var kept = 0;
+  var kept = 0, bookBytes = 0;
   for (final read in reads) {
+    if (book.contains(read.token)) {
+      try {
+        bookBytes += await File(read.audioPath).length();
+      } catch (_) {
+        // A recording that cannot be read takes no room to speak of.
+      }
+      if (read.token == protect || bookBytes <= bookLimit) continue;
+      await library.discardPending(read.token);
+      removed.add(read.token);
+      continue;
+    }
     if (read.token == protect || kept < keep) {
       if (read.token != protect) kept++;
       continue;

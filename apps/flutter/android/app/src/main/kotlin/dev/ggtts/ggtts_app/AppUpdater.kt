@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import ggtts.system.ReadGate
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -192,7 +193,7 @@ object AppUpdater {
         val session = prepared ?: return result.success("failed")
         prepared = null
         val installer = context.packageManager.packageInstaller
-        if (ReadGate.PROCESS.busy) {
+        if (held("commit")) {
             runCatching { installer.abandonSession(session) }
             return result.success("busy")
         }
@@ -204,6 +205,13 @@ object AppUpdater {
             runCatching { installer.abandonSession(session) }
             finish(mine, "failed")
         }
+    }
+
+    /** Whether a read holds the update back, which the device log then names (#1479). */
+    private fun held(step: String): Boolean {
+        val reading = ReadGate.PROCESS.reading
+        if (ReadGate.PROCESS.busy) Log.i("ggtts-update", "gate at $step: ${ReadGate.PROCESS.holders} held=$reading")
+        return reading
     }
 
     private fun abandonAll(installer: PackageInstaller) {
@@ -228,7 +236,7 @@ object AppUpdater {
             return
         }
         // A read that started since commit goes on; the reader offers Install again.
-        if (ReadGate.PROCESS.busy) {
+        if (held("answered")) {
             mine.session?.let { runCatching { context.packageManager.packageInstaller.abandonSession(it) } }
             finish(mine, "busy")
             return

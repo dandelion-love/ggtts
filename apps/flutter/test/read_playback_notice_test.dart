@@ -108,11 +108,49 @@ void main() {
       'second stop',
       'second pause',
     ]);
-    expect(
-      calls.map((c) => c.method),
-      ['start', 'start', 'stop'],
-      reason: 'the first read must not end the second one\'s service',
-    );
+    expect(calls.map((c) => c.method), [
+      'start',
+      'start',
+      'stop',
+    ], reason: 'the first read must not end the second one\'s service');
+  });
+
+  test('#1521: a reading that goes on keeps its service, and Stop between '
+      'two chapters ends it', () async {
+    final calls = record();
+    final presses = <String>[];
+    final notice = ReadPlaybackNotice(enabled: true);
+    final first = begin(notice, presses, name: 'first ');
+    first.show(ReadPhase.playing);
+    first.handOver(onStop: () => presses.add('between'));
+    await press('pause');
+    await press('stop');
+    final second = begin(notice, presses, name: 'second ');
+    first.end();
+    await press('stop');
+    second.end();
+    await pumpEventQueue();
+    expect(presses, ['between', 'second stop']);
+    expect(calls.map((c) => c.method), [
+      'start',
+      'phase',
+      'phase',
+      'start',
+      'stop',
+    ]);
+    expect((calls[2].arguments as Map)['phase'], 'preparing');
+  });
+
+  test('#1528: a screen says when its sound has no service', () async {
+    final calls = record();
+    ReadPlaybackNotice(enabled: true)
+      ..alone(true)
+      ..alone(false);
+    await pumpEventQueue();
+    expect(calls.map((c) => (c.method, (c.arguments as Map)['on'])), [
+      ('alone', true),
+      ('alone', false),
+    ]);
   });
 
   test('a refused service does not stop the read', () async {

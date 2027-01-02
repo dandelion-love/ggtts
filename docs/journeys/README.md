@@ -10,7 +10,7 @@
 | Journey | Surface | Steps | Preview |
 | --- | --- | ---: | --- |
 | [Integrate ggtts in your code](bindings.md) | C · Python · Kotlin | 14 | Guide |
-| [Open and follow an EPUB](books.md) | Android · Windows | 13 | Widgetbook |
+| [Open and follow an EPUB](books.md) | Android · Windows | 14 | Widgetbook |
 | [Cloning](cloning.md) | Flutter | 9 | Widgetbook |
 | [Inspect a benchmark read](diagnostics.md) | Flutter | 10 | Guide |
 | [Export an audiobook](export.md) | Android · Windows | 12 | Guide |

@@ -872,7 +872,12 @@
   "readerFollowReading": "Follow reading",
   "readerFromChapter": "Read from this chapter",
   "readerThisChapterHint": "Speak and Render use only this chapter.",
-  "readerAllChaptersHint": "Speak and Render include this chapter and all later chapters.",
+  "readerAllChaptersHint": "Goes on by itself. Keeps up to {gigabytes} GB of unsaved chapters.",
+  "@readerAllChaptersHint": {
+    "placeholders": {
+      "gigabytes": {"type": "int"}
+    }
+  },
   "readerStartFailed": "Could not start the read. Try again.",
   "readerText": "Text",
   "readerPaste": "Paste",

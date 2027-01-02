@@ -24,12 +24,23 @@ that a merge places under a released heading is caught.
 - **Choosing a chapter moves the reading.** While you listen, pick a chapter from the list or use previous and next, and the reading goes on there. Before, only the text on the screen changed.
 - **Full screen** has the chapter list, previous and next. A finished chapter shows its player in place of **Speak** and **Render**.
 - **Each chapter has its own audio.** The player shows the recording of the chapter on the screen. The list marks the chapters that have audio, also after you open the book again.
+- **Read to end of book goes on chapter by chapter** ([#1521](https://github.com/dandelion-love/ggtts/issues/1521)). When a chapter ends, the next one starts, also while another app is open. A chapter that has audio plays it. Before, the rest of the book became one long recording. **Stop** ends the whole reading. The app keeps up to 1 GB of the open book's unsaved recordings, about ten hours, and removes the oldest first.
+- **A book opens where its text starts**, if the book says where that is, and no longer at its cover or contents.
 
 **Listen with another app open.** On Android, a read now plays on when you switch to another app or turn the screen off ([#1516](https://github.com/dandelion-love/ggtts/issues/1516)). Pause, resume or stop it from the notification, the lock screen or your headphones. When you unplug the headphones, the read pauses; one that cannot be paused, such as a replay of saved audio, stops. Before, a live read stopped when you left the reader. Speech may be made more slowly while the reader is not on screen, so there can be more pauses; this has not been measured, and it has not been tried on a phone yet. A benchmark and a voice preview still stop when you leave.
 
 **English and other languages with spaces are no longer cut inside words.** Long text is read in pieces of up to 45 characters, which suits Chinese. English, Russian, Korean and similar text was cut at the 45th character, or earlier in a live read, often in the middle of a word, so it came out broken. Such text is now split at the end of a sentence, else at a comma, else at a space, in pieces of up to about 120 letters ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). Chinese text is split as before, except that an English word in it stays whole. If you run an English audiobook again that was started or finished with an older version, its chapters are rendered again where the split has changed.
 
+**Small fixes in the reader:**
+
+- **Stop** in the notification was ignored while the reading moved to another chapter ([#1535](https://github.com/dandelion-love/ggtts/issues/1535)).
+- After a voice preview, **Save read** is offered again for the text you read before it.
+- An app update is no longer refused because a model is loading ([#1479](https://github.com/dandelion-love/ggtts/issues/1479)).
+- On Android, a benchmark or a voice preview stops when you leave its screen, also when a second ggtts screen is reading ([#1528](https://github.com/dandelion-love/ggtts/issues/1528)).
+
 **Other scripts are judged and split by their own letters** ([#1390](https://github.com/dandelion-love/ggtts/issues/1390)). `--redraw` rejects audio that is far too long or too short for its text. It counted only Chinese characters and English letters, so good Korean, Japanese, Russian and accented audio was rejected and made again each time. It now counts the letters of every script. Arabic, Urdu and Hindi marks (، ؛ ؟ ۔ ।) end a sentence or a clause as the Chinese and English ones do. No one has listened to the difference yet. In a live read, a Chinese paragraph that ends in "……" is followed by a pause that is 0.3 seconds longer than before.
+
+**豬豬TTS in Hong Kong Chinese.** With the reader in Hong Kong Chinese, its title is now 豬豬TTS, with a pig's snout beside it ([#1536](https://github.com/dandelion-love/ggtts/pull/1536)). In English, and under the app's icon, it is still ggtts.
 
 **A calmer reader page** ([#1514](https://github.com/dandelion-love/ggtts/issues/1514)):
 

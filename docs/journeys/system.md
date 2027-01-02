@@ -63,8 +63,8 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Assign Chinese in ReadEra | — | [Assign Chinese in ReadEra](system.feature#L34) | [Source](../../android/README.md#L113) — Documented behavior only. No ReadEra capture. | — |
 | Stream to Android | — | [Stream to Android](system.feature#L40) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt#L171) — Fake engine and callback. No device audio measurement. | — |
 | Stop the request | — | [Stop the request](system.feature#L46) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt#L180) — Fake engine and callback. No device audio measurement. | — |
-| Restore folder access | — | [Restore folder access](system.feature#L52) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/HostAppTest.kt#L91) — Regrant is a manual recovery step. | — |
-| Wait for the app | — | [Wait for the app](system.feature#L58) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/HostAppTest.kt#L64) | — |
+| Restore folder access | — | [Restore folder access](system.feature#L52) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/HostAppTest.kt#L107) — Regrant is a manual recovery step. | — |
+| Wait for the app | — | [Wait for the app](system.feature#L58) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/HostAppTest.kt#L80) | — |
 | Change unsupported locale | — | [Change unsupported locale](system.feature#L64) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt#L153) | — |
 | Release the failed engine | — | [Release the failed engine](system.feature#L70) | [Kotlin](../../android/system/src/test/kotlin/ggtts/system/SystemEngineTest.kt#L214) — Checks eviction and an idle cache. A second request is unobserved. | — |
 

@@ -15,13 +15,13 @@ class _DelayedEngine extends SystemEngine {
   int releases = 0;
 
   @override
-  Future<bool> readStarted() async {
+  Future<bool> readStarted({bool load = false}) async {
     requests++;
     return gate?.future ?? true;
   }
 
   @override
-  Future<void> readEnded() async {
+  Future<void> readEnded({bool load = false}) async {
     releases++;
   }
 }

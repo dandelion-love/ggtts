@@ -174,6 +174,28 @@ fn a_nav_landmark_alone_marks_a_chapter_skippable() {
     assert_eq!(chapter.skip_reason.as_deref(), Some("landmark index"));
 }
 
+/// #1521 AC5: a book with a cover and contents says where its body starts, in either EPUB version. One that says nothing
+/// has no start.
+#[test]
+fn a_book_says_where_its_body_starts() {
+    let book = read(&nested());
+    let start = book.start.expect("the bodymatter landmark names a chapter");
+    assert!(start > 0, "the title page comes first");
+    assert_eq!(book.chapters[start].id, "part1");
+    assert_eq!(book.to_json()["start"], start);
+
+    let epub = ncx_only();
+    assert_eq!(read(&epub).start, None);
+    let path = "book/package.opf";
+    let named = epub.text(path).replace(
+        "</guide>",
+        r#"<reference type="text" title="Begin" href="one.html#s2"/></guide>"#,
+    );
+    let book = read(&epub.with(path, &named));
+    let start = book.start.expect("the guide names a section");
+    assert_eq!(book.chapters[start].id, "one#s2");
+}
+
 /// AC2 and AC4 for EPUB 2: the NCX, a nested entry at a fragment, a percent-escaped href, the guide's title page.
 #[test]
 fn ncx_is_the_fallback_table_of_contents() {

@@ -276,6 +276,7 @@ class CompletedReadPlayer extends StatefulWidget {
     CompletedReadAudio Function()? createAudio,
     this.trailing = const [],
     this.language,
+    this.onEnded,
     ReadPlaybackNotice? notice,
   }) : createAudio = createAudio ?? _FileAudio.new,
        notice = notice ?? ReadPlaybackNotice.instance;
@@ -292,6 +293,10 @@ class CompletedReadPlayer extends StatefulWidget {
 
   /// The language the read was made in (#1391), or null when it names none.
   final String? language;
+
+  /// The recording played to its end. True where the reading goes on with
+  /// another chapter, which then takes over the notice it is given (#1521).
+  final bool Function(ReadPlaybackTurn? turn)? onEnded;
 
   @override
   State<CompletedReadPlayer> createState() => CompletedReadPlayerState();
@@ -400,6 +405,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
           _ended = true;
           _position = _totalDuration;
         });
+        if (widget.onEnded?.call(_turn) ?? false) _turn = null;
         _syncNotice();
       }
     }, onError: (Object error) => _outputFailed(audio));
@@ -497,8 +503,9 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
   /// Whether the recording sounds, or is about to after [play].
   bool get sounding => _playing || _starting;
 
-  /// Starts the recording, unless it is sounding already.
-  void play() {
+  /// Starts the recording, unless it is sounding already. Ends once it sounds,
+  /// or could not.
+  Future<void> play() async {
     if (sounding || _closing || _cleanupFailed || _operation != null) return;
     _starting = true;
     _run(() async {
@@ -508,6 +515,7 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         _starting = false;
       }
     });
+    await _operation;
   }
 
   Future<void> _togglePlay() async {
@@ -725,7 +733,11 @@ class CompletedReadPlayerState extends State<CompletedReadPlayer> {
         CompactPlayerRow(
           playing: _playing,
           playTooltip: playLabel,
-          onPlay: enabled ? () => _run(_togglePlay) : null,
+          onPlay: !enabled
+              ? null
+              : _playing
+              ? () => _run(_togglePlay)
+              : play,
           onBack: canSkipNow ? () => _queueSkip(-playerSkip) : null,
           onForward: canSkipNow ? () => _queueSkip(playerSkip) : null,
           position: shownMs,

@@ -348,5 +348,35 @@ void main() {
       expect(Directory('${root.path}/.${token(9)}.tmp').existsSync(), isTrue);
       expect(Directory('${root.path}/${token(8)}').existsSync(), isTrue);
     });
+
+    test('#1521 AC4: the open book keeps its chapters within its own limit, '
+        'and the oldest go first', () async {
+      for (var i = 1; i <= 6; i++) {
+        await stage(root, token(i), {}, at: DateTime.utc(2026, 1, i));
+      }
+      final sizes = [
+        for (final read in await library.completedPending())
+          File(read.audioPath).lengthSync(),
+      ];
+      final one = sizes.reduce((a, b) => a > b ? a : b);
+      expect(one, greaterThan(0));
+      final book = {for (var i = 1; i <= 5; i++) token(i)};
+      // Within the limit none of them goes, however few other reads are kept.
+      expect(await pruneCompleted(library, keep: 1, book: book), isEmpty);
+      // Room for three: the two oldest go.
+      final removed = await pruneCompleted(
+        library,
+        keep: 1,
+        book: book,
+        bookLimit: one * 3,
+      );
+      expect(removed.toSet(), {token(1), token(2)});
+      expect((await library.completedPending()).map((r) => r.token).toSet(), {
+        token(3),
+        token(4),
+        token(5),
+        token(6),
+      });
+    });
   });
 }

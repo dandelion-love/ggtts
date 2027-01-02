@@ -368,7 +368,7 @@
   "readerFollowReading": "跟隨朗讀",
   "readerFromChapter": "從此章開始朗讀",
   "readerThisChapterHint": "「朗讀」和「生成錄音」只會處理本章。",
-  "readerAllChaptersHint": "「朗讀」和「生成錄音」會從本章開始，直至全書結束。",
+  "readerAllChaptersHint": "自動接續下一章。未儲存的章節最多保留 {gigabytes} GB。",
   "readerStartFailed": "無法開始朗讀，請重試。",
   "readerText": "文字",
   "readerPaste": "貼上",

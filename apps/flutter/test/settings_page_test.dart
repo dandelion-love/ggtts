@@ -99,6 +99,13 @@ Future<List<PublishedModel>> testModels() async => [
   ),
 ];
 
+/// Settings on a disk that is full.
+class FullStore extends FakeStore {
+  @override
+  Future<void> save(Map<String, Object?> value) async =>
+      throw const FileSystemException('full');
+}
+
 void main() {
   group(
     'compare model versions and languages before downloading',
@@ -286,6 +293,40 @@ void main() {
       expect(find.textContaining('whole number from 0 to 20000'), findsNothing);
       expect(stored(store), 300);
     });
+  });
+
+  testWidgets('a choice that cannot be stored is said before the page closes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    SettingsPage(store: FullStore(), loadModels: testModels),
+              ),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await openAdvancedSettings(tester);
+    final wait = find.byKey(const Key('adaptive_buffer_ms'));
+    await tester.ensureVisible(wait);
+    await tester.enterText(wait, '5000');
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(find.textContaining('could not be saved'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsNothing);
   });
 
   testWidgets('a model choice is asked about while browsing models', (tester) async {

@@ -44,6 +44,7 @@ class SettingsPage extends StatefulWidget {
     this.settleDocumentGrants = settleModelDocumentGrants,
     this.standIn,
     this.onChosen,
+    this.onDownloadAgreed,
     this.appUpdates,
     this.tools,
   });
@@ -85,6 +86,10 @@ class SettingsPage extends StatefulWidget {
   /// the page closes: that one is then meant, and not the older in its place.
   /// With `update`, they pressed the offer's button.
   final void Function(String id, {required bool update})? onChosen;
+
+  /// Hears that the question on leaving named the chosen model's download, and
+  /// that the person agreed: it is not asked about again.
+  final VoidCallback? onDownloadAgreed;
 
   /// Updates of the app itself, held by the reader. Null where it has none.
   final AppUpdateController? appUpdates;
@@ -215,6 +220,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _keeping = Future.value();
 
+  /// The last choice could not be stored, which the page says.
+  bool _keepFailed = false;
+
   /// Something was stored while the page was open, so the reader looks again.
   bool _kept = false;
 
@@ -252,8 +260,10 @@ class _SettingsPageState extends State<SettingsPage> {
       await widget.store.save(document);
       _document = document;
       _kept = true;
+      _keepFailed = false;
       if (mounted) setState(() => _error = null);
     } catch (error) {
+      _keepFailed = true;
       if (mounted) {
         setState(
           () => _error = error is FormatException
@@ -319,8 +329,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// Leaving asks only about choices that the model is loaded again for.
   Future<void> _leaveOnce() async {
+    final told = _keepFailed;
     await _keep();
     if (!mounted) return;
+    // The page says that the last choice was not stored. The next Back leaves.
+    if (_keepFailed && !told) return;
     if (_saving || !_reloads) {
       // A file chosen again is the one in use: it is not thrown away.
       _uncommittedImports.removeAll([_model.text, _codec.text, _voice.text]);
@@ -328,12 +341,24 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     final strings = appStrings(context);
+    // One question for the reload and the download (#1563).
+    final model = _publishedSource && _modelSource != _openedWith
+        ? _models.where((m) => m.id == _modelSource).firstOrNull
+        : null;
     final save = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('unsaved_settings'),
         title: Text(strings.settingsUnsaved),
-        content: Text(strings.settingsUnsavedHelp),
+        content: Text(
+          model == null
+              ? strings.settingsUnsavedHelp
+              : strings.settingsUnsavedDownload(
+                  model.displayTitle(strings),
+                  (publishedInstallBytes(model) / 1000000000)
+                      .toStringAsFixed(2),
+                ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -349,6 +374,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!mounted || save == null) return;
     if (save) {
+      if (model != null) widget.onDownloadAgreed?.call();
       await _save();
     } else {
       Navigator.of(context).pop(_kept);

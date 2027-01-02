@@ -1138,8 +1138,8 @@ Future<void> importClip(
 
     await reach(find.byType(CheckboxListTile));
     await d.tap(find.byType(CheckboxListTile));
-    await reach(find.text('Save reference'));
-    await d.tap(find.text('Save reference'));
+    await reach(find.text('Save voice'));
+    await d.tap(find.text('Save voice'));
     final row = find.ancestor(
       of: find.text(name),
       matching: find.byType(ListTile),
@@ -1151,7 +1151,7 @@ Future<void> importClip(
     );
     await d.tap(find.descendant(of: row, matching: find.text('Use')));
     final clock = Stopwatch()..start();
-    while (d.shown(find.text('Saved references'))) {
+    while (d.shown(find.text('Saved voices'))) {
       if (clock.elapsed > const Duration(minutes: 2)) {
         throw StateError('The references page stayed open after Use');
       }

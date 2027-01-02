@@ -1513,7 +1513,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               problem: appStrings(context)
                                   .settingsAdaptiveNumber,
                             ),
-                            ),
                             _keptField(
                               const Key('playback_prebuffer_ms'),
                               _prebuffer,
@@ -1521,7 +1520,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               help: appStrings(context).settingsPrebufferHelp,
                               problem: appStrings(context)
                                   .settingsPrebufferNumber,
-                            ),
                             ),
                             ExpansionTile(
                               key: const Key('cache_override'),

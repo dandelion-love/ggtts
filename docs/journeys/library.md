@@ -18,7 +18,7 @@ On Android, **Read options** (⋮) beside a saved read has **Share**, which send
 
 [Every step, with previews to try](phone.md)
 
-To hear a particular take, open Saved reads and press Play there. Each take names the language it was made in. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
+To hear a particular take, open Saved reads and press Play on its card. The card then has the player, where you pause, skip and see the position. One take plays at a time, and it plays on while you scroll. Each card shows how long the take is and names the language it was made in. If the file is missing, empty or damaged, the card says so, and you can still delete it. A take from a model that takes no language, or one made before the app recorded it, names none. Automatic replay requires the same text, model files, voice and render settings, including the seed. Missing files and invalid records are skipped. If playback fails, the reader generates a new take and keeps the saved copy. Active book following and evidence collection can bypass automatic replay. These checks use staged audio and a test player. They establish the file and worker chosen, without measuring the sound from a speaker.
 
 <!-- journey:start -->
 

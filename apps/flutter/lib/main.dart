@@ -5815,11 +5815,6 @@ class _ReadPageState extends State<ReadPage>
       // An unopenable replacement was already rolled back where the lease
       // failed; any other failure keeps the verified replacement installed.
       await _settleDecoder(DecoderPrepareEnd.failed);
-      // Whether a model has loaded here before decides what a missing one means.
-      if (!_modelLoaded &&
-          (error is SharedModelMissing || isMissingCachedModel(error))) {
-        await _readerUiLoad;
-      }
       if (mounted) {
         setState(() {
           if (_optimizing &&
@@ -5871,10 +5866,7 @@ class _ReadPageState extends State<ReadPage>
             _olderHere = older;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
-            if (!_modelLoaded &&
-                (_firstSharedDownload || _firstCachedDownload)) {
-              _settingUp = true;
-            }
+            if (_firstSharedDownload || _firstCachedDownload) _settingUp = true;
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -10715,7 +10707,8 @@ class _ReadPageState extends State<ReadPage>
           ),
       ],
     );
-    final settingUp = _settingUp && _caps == null;
+    // The reader's own preferences may come after the first failure.
+    final settingUp = _settingUp && !_modelLoaded && _caps == null;
     // One arrow folds the controls, on the right like the one that unfolds
     // them: in the finished read's player, or beside what is running. With
     // neither, the controls are one row and there is nothing to fold.

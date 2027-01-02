@@ -1821,6 +1821,12 @@ class ReadPage extends StatefulWidget {
   State<ReadPage> createState() => _ReadPageState();
 }
 
+const _preparationFailed =
+    'The model could not be prepared. Check your settings and try again.';
+
+/// The reader's own preference that a model has loaded here (#1560).
+const modelLoadedPreference = 'model_loaded';
+
 /// Recognize the resolver's current missing-cache diagnostic, not arbitrary
 /// offline failures. A changed native diagnostic fails closed and remains visible.
 /// It may first name the older release that is in the cache (#1428).
@@ -1970,7 +1976,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerDecoderCannotOpen,
   "The selected device is unavailable. Choose another device in settings." =>
     text.readerDeviceUnavailable,
-  "The model could not be prepared. Check your settings and try again." =>
+  _preparationFailed =>
     text.readerPrepareFailedCheck,
   "Checking existing model files…" => text.readerCheckingFiles,
   "Choose a folder with model files or download a model." =>
@@ -2285,7 +2291,8 @@ class _ReadPageState extends State<ReadPage>
   /// From a first launch without any model until one has loaded.
   bool _settingUp = false;
 
-  /// A model has loaded since the app opened.
+  /// A model has loaded here once, now or before the app last closed. What is
+  /// missing after that is no first launch.
   bool _modelLoaded = false;
 
   /// The folder picker was left without a folder, which the setup card says.
@@ -2300,13 +2307,10 @@ class _ReadPageState extends State<ReadPage>
   /// The same without a folder: nothing is in the cache. An older release that
   /// can be read with, or the person's own files, are no first launch.
   bool get _firstCachedDownload {
-    if (!_missingCachedModel ||
-        _missingSharedModel ||
-        _olderHere ||
-        _modelLoaded) {
-      return false;
-    }
+    if (!_missingCachedModel || _missingSharedModel || _olderHere) return false;
     final load = (_saved['load'] as Map?) ?? const {};
+    final model = '${load['model'] ?? ''}'.trim();
+    if (model.isNotEmpty && !readsAsModelName(model)) return false;
     return !const ['codec', 'codec_litert', 'voice'].any(
       (key) => '${load[key] ?? ''}'.trim().isNotEmpty,
     );
@@ -2455,6 +2459,7 @@ class _ReadPageState extends State<ReadPage>
       _languageChoice = storedReadLanguage(ui[readLanguagePreference]);
       _languageKnown = true;
       _kept = storedReleases(ui[keptReleasesPreference]);
+      if (ui[modelLoadedPreference] == true) _modelLoaded = true;
     });
   }
 
@@ -3900,15 +3905,18 @@ class _ReadPageState extends State<ReadPage>
                     : strings.readerModelSize(
                         (_missingBytes(model) / 1000000000).toStringAsFixed(2),
                       ),
-                notice: _error != null
+                notice: _error == _preparationFailed && _mayDownload
+                    ? strings.readerSetupFailed
+                    : _error != null
                     ? _shownError(strings)
-                    : _noFolder
+                    : _noFolder && !_sharedFolderChosen
                     ? strings.readerSetupNoFolder
                     : _prepareStopped && _mayDownload
                     ? strings.readerSetupStopped
                     : _missingCachedModel && !_sharedFolderChosen
                     ? null
                     : _displayReaderStatus(),
+                textWaits: _sharedPending != null,
                 refusedText: _sharedRefusal == null
                     ? null
                     : _readerMessage(strings, _sharedRefusal!),
@@ -5602,7 +5610,12 @@ class _ReadPageState extends State<ReadPage>
       setState(() {
         _caps = caps;
         _settingUp = false;
-        _modelLoaded = true;
+        if (!_modelLoaded) {
+          _modelLoaded = true;
+          // A failed save shows the card once more where the files have gone.
+          _readerUi?.update({modelLoadedPreference: true})
+              .catchError((Object _) {});
+        }
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
@@ -5676,6 +5689,11 @@ class _ReadPageState extends State<ReadPage>
       // An unopenable replacement was already rolled back where the lease
       // failed; any other failure keeps the verified replacement installed.
       await _settleDecoder(DecoderPrepareEnd.failed);
+      // Whether a model has loaded here before decides what a missing one means.
+      if (!_modelLoaded &&
+          (error is SharedModelMissing || isMissingCachedModel(error))) {
+        await _readerUiLoad;
+      }
       if (mounted) {
         setState(() {
           if (_optimizing &&
@@ -5727,7 +5745,10 @@ class _ReadPageState extends State<ReadPage>
             _olderHere = older;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
-            if (_firstSharedDownload || _firstCachedDownload) _settingUp = true;
+            if (!_modelLoaded &&
+                (_firstSharedDownload || _firstCachedDownload)) {
+              _settingUp = true;
+            }
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -5752,7 +5773,7 @@ class _ReadPageState extends State<ReadPage>
                     'render.scheduler' => schedulerRefusalMessage(
                       error as GgttsException,
                     ),
-                    _ => 'The model could not be prepared. Check your settings and try again.',
+                    _ => _preparationFailed,
                   };
             _detailsErrorLabel = _error;
             _status = _missingCachedModel

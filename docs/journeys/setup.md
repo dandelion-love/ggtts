@@ -95,9 +95,9 @@ Evidence links identify sources and checks. A dash means no standalone preview o
 | Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L64) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L427) — Widget checks selection, not reference recording or inference. | — |
 | Reuse verified files | — | [Reuse verified files](setup.feature#L70) | [Flutter](../../apps/flutter/test/shared_model_install_test.dart#L146) — Injected document lookup and persisted inventory. No physical provider run. | — |
 | Prepare the selected release | — | [Prepare the selected release](setup.feature#L77) | [Source](../flutter-reader-design.md#L23) — Recorded Windows inference for one model and short passage. | — |
-| Allow the model folder again | — | [Allow the model folder again](setup.feature#L83) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L174) — Injected storage. The emulator walk repeats it with a reinstalled app and restored files. | — |
-| Recover the previous selection | — | [Recover the previous selection](setup.feature#L89) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L129) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
-| Explicitly redownload | — | [Explicitly redownload](setup.feature#L95) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L304) — UI recovery with injected storage. | — |
+| Allow the model folder again | — | [Allow the model folder again](setup.feature#L83) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L186) — Injected storage. The emulator walk repeats it with a reinstalled app and restored files. | — |
+| Recover the previous selection | — | [Recover the previous selection](setup.feature#L89) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L141) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
+| Explicitly redownload | — | [Explicitly redownload](setup.feature#L95) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L316) — UI recovery with injected storage. | — |
 
 [Journey source](setup.json) · [How to update](README.md)
 

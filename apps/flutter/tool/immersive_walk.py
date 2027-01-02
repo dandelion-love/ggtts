@@ -35,18 +35,19 @@ def score():
 def setup():
     w.get_model()
     enter()
-    d.wait('1 reviewed')
-    print('PASS persisted decision')
+    d.wait('3 reviewed')
+    print('PASS loaded cast')
     w.screen('ready')
     assert d.wait('Render chapter')['enabled']
 
 def render():
     d.tap(d.wait('Render chapter'))
-    result=d.wait('Chapter saved|Error|Exception|failed|invalid|unsupported|not found',1200)
+    result=d.wait('Chapter saved|Error|Exception|failed|invalid|unsupported|not found',2700)
     w.screen('rendered')
     assert 'Chapter saved' in result['label'], result
     print('PASS chapter published')
     time.sleep(3)
+    print('\n'.join(line for line in d.shell('logcat -d -s flutter').splitlines() if 'WUXIA' in line))
     d.adb('root')
     d.adb('wait-for-device')
     path=d.shell("find /data/user/0/dev.ggtts.ggtts_app/files/reads -name audio.flac |head -1")

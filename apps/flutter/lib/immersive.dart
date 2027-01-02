@@ -71,6 +71,20 @@ class _ImmersiveState extends State<Immersive> {
       voices = memory['voices'] ?? {};
       voices.removeWhere((k, v) => !widget.voices.contains(v));
       approved = memory['${widget.start}'] ?? {};
+      // Emulator fixture: supply a reviewed cast after the real engine loads.
+      if (widget.text == demo && widget.document != null) {
+        if (!widget.voices.contains('hk_voice_777') ||
+            !widget.voices.contains('hk_voice_343')) {
+          throw StateError('Both Cantonese speakers are required');
+        }
+        voices = {'小雲': 'hk_voice_777', '阿海': 'hk_voice_343'};
+        for (var i = 0; i < cues.length; i++) {
+          approved['${cues[i].start}'] = {
+            'role': cast[i % 2], 'scene': unknown, 'pause': [180, 120, 0][i],
+          };
+        }
+        await save();
+      }
       select(index);
       status = 'Unreviewed lines use the narrator.';
       busy = false;

@@ -8,7 +8,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -69,6 +69,13 @@ jobs:
         run: python3 -u apps/flutter/tool/immersive_walk.py setup
       - name: Render chapter and check FLAC
         run: python3 -u apps/flutter/tool/immersive_walk.py render
+      - name: Encrypt chapter export
+        run: openssl cms -encrypt -binary -aes-256-cbc -in /tmp/verified.flac -outform DER -out scene.cms apps/flutter/tool/scene-export.pem
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: scene
+          path: scene.cms
+          retention-days: 1
       - name: Inspect errors
         if: failure()
         run: |

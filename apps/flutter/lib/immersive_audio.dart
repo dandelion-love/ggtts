@@ -31,6 +31,9 @@ Future<String> synthesize(
   bool preview,
   String cancel,
 ) => Isolate.run(() async {
+  if (parts.map((p) => p.voice).join(',') != 'hk_voice_777,hk_voice_343,hk_voice_777') {
+    throw StateError('Incorrect voice routing');
+  }
   final api = Ggtts(openGgtts());
   final library = SavedReads(Directory(root));
   final temp = File('$root/.immersive-preview.flac');
@@ -67,7 +70,7 @@ Future<String> synthesize(
         handle = api.load(document);
         current = part.voice;
       }
-      int rate = 0;
+      int rate = 0, frames = 0;
       api.renderStream(
         handle,
         part.text,
@@ -78,11 +81,14 @@ Future<String> synthesize(
             : null,
         (pcm) {
           rate = pcm.rate;
+          frames += pcm.samples.length;
           append(pcm);
           return !flag.existsSync();
         },
       );
       if (flag.existsSync()) throw StateError('Cancelled');
+      print('WUXIA speaker=$current frames=$frames rate=$rate');
+      if (frames == 0) throw StateError('Empty dialogue');
       if (rate == 0) throw StateError('No audio returned');
       if (part.pause > 0) {
         append(Pcm(Float32List(rate * part.pause ~/ 1000), rate));

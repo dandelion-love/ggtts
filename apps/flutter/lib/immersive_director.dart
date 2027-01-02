@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 const narrator = 'Narrator';
 const unknown = 'Unknown';
 const scenes = [unknown, 'Tavern', 'Outdoors', 'Hall', 'Chamber'];
-const demo = '原來過客就係小雲。過客行入茶樓問：「有冇位？」佢又話：「要兩個位。」阿海笑道：「上樓啦！」';
+const demo = '「快啲拔劍！」「我同你無仇無怨，點解要打？」「邊個叫你打我呀？睇你後面！」';
 const digest =
     '27e187634f07fe636f8bb9795f266bc89f40919d4e615bb3bdf5e3def57d1618';
 

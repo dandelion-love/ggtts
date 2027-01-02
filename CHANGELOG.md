@@ -11,14 +11,17 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**More the reader can do on Android** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
+
+- **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).
+- **Feedback on your own reads.** In **Saved reads**, **Read options** and **Give feedback** open a page where you mark the Chinese characters that sound wrong. It stays on the phone until you share it ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)).
+
 ## v1.1.10 (2027-01-02)
 
 **More the reader can do on Android** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Read aloud from other apps.** Select text in any app and choose **Read aloud**, or open or share a `.txt` file. The text waits in the reader until you use it ([#1542](https://github.com/dandelion-love/ggtts/issues/1542)).
 - **Share a saved read, or save it to Music.** In **Saved reads**, **Read options** (⋮) sends the audio file to another app or puts a copy in the phone's `Music/ggtts` folder. Saving to Music needs Android 10 or later ([#1543](https://github.com/dandelion-love/ggtts/issues/1543)).
-- **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).
-- **Feedback on your own reads.** In **Saved reads**, **Read options** and **Give feedback** open a page where you mark the Chinese characters that sound wrong. It stays on the phone until you share it ([#1546](https://github.com/dandelion-love/ggtts/issues/1546)).
 - **Damaged model files are refused.** When you choose a model file by hand and it has the name of a published 1.7B model file, the reader checks that it is the same file ([#1544](https://github.com/dandelion-love/ggtts/issues/1544)).
 
 **Listening to a book, chapter by chapter** ([#1520](https://github.com/dandelion-love/ggtts/issues/1520)):

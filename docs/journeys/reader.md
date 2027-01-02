@@ -88,7 +88,7 @@ Open **Journeys → Reader** in [Widgetbook](../../apps/widgetbook/README.md). S
 | Choose the reading language | — | [Read in another language the model has](reader.feature#L89) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L259) — The app test uses a stand-in engine. | — |
 | Told that the model cannot read it | — | [The model cannot read the chosen language](reader.feature#L97) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L663) | — |
 | Asked before reading | — | [The model cannot be told a language](reader.feature#L105) | [Flutter](../../apps/flutter/test/read_language_reader_test.dart#L488) | — |
-| Listen with another app open | — | [Listen with another app open](reader.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3613) | — |
+| Listen with another app open | — | [Listen with another app open](reader.feature#L46) | [Flutter](../../apps/flutter/test/read_control_integration_test.dart#L3671) | — |
 
 [Journey source](reader.json) · [How to update](README.md)
 

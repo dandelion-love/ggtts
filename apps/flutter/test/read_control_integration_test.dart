@@ -3569,6 +3569,64 @@ void main() {
       }
     });
 
+    testWidgets('a passage that fails waits while the queue goes on, and '
+        'Start tries it again', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        seedSalt: true,
+      );
+      try {
+        await later(harness, 'the first passage');
+        await later(harness, 'the second passage');
+        await harness.waitButton('Start');
+        await harness.tap('Start');
+        await harness.waitFor('worker');
+        harness.worker!.send('unsupported');
+        await harness.waitFor('worker', count: 2);
+        expect(requests(harness).last['text'], 'the second passage');
+        harness.worker!.send('done');
+        await harness.waitButton('Start');
+        expect(find.text('1 passage to render'), findsOneWidget);
+        expect(find.text('1 could not be rendered.'), findsOneWidget);
+
+        await harness.tap('1 passage to render');
+        await tester.pump(const Duration(seconds: 1));
+        final failed = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(ListTile),
+        );
+        expect(
+          find.descendant(
+            of: failed,
+            matching: find.text('the first passage'),
+          ),
+          findsOneWidget,
+        );
+        final why = tester.widget<ListTile>(failed).subtitle as Text?;
+        expect(why?.data, isNotEmpty);
+        await harness.tap('Close');
+        await tester.pump(const Duration(seconds: 1));
+
+        await harness.tap('Start');
+        await harness.waitFor('worker', count: 3);
+        expect(requests(harness).last['text'], 'the first passage');
+        harness.worker!.send('done');
+        await until(
+          harness,
+          () => find.byKey(const Key('render_queue')).evaluate().isEmpty,
+          'the queue is not empty',
+        );
+        final saved = await tester.runAsync(SavedReads(harness.root).list);
+        expect(saved!.map((r) => r.text).toList()..sort(), [
+          'the first passage',
+          'the second passage',
+        ]);
+      } finally {
+        await harness.close();
+      }
+    });
+
     testWidgets('Stop keeps the passage in hand', (tester) async {
       final harness = await Harness.start(
         tester,

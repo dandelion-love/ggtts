@@ -46,6 +46,7 @@ import 'device_room.dart';
 import 'download_progress.dart';
 import 'model_download_notice.dart';
 import 'read_playback_notice.dart';
+import 'render_queue.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
@@ -1673,6 +1674,7 @@ class ReadPage extends StatefulWidget {
     this.offlineBookInspector,
     this.bookExportNotice,
     this.readPlaybackNotice,
+    this.renderQueueNotice,
     this.pendingExportForTesting,
     this.androidExportForTesting = false,
     this.systemEngine,
@@ -1781,6 +1783,10 @@ class ReadPage extends StatefulWidget {
   /// Keeps a read playing after the listener leaves the app (#1516); tests
   /// pass their own.
   final ReadPlaybackNotice? readPlaybackNotice;
+
+  /// Keeps the render queue going after the listener leaves the app (#1545);
+  /// tests pass their own.
+  final ModelDownloadNotice? renderQueueNotice;
 
   /// An Android export left to continue, as if found at start; it offers
   /// Continue export on any platform, so a test can run the Android path.
@@ -3041,8 +3047,10 @@ class _ReadPageState extends State<ReadPage>
   PreparedVoice? _parkedClone;
 
   void _applyClone(Map<String, Object?> document) {
-    final clone = _clone;
-    if (clone == null) return;
+    if (_clone case final clone?) _applyCloneAt(document, clone.path);
+  }
+
+  void _applyCloneAt(Map<String, Object?> document, String clone) {
     final load = document['load'] as Map;
     if (!{null, 'auto', _cloneEngine}.contains(load['engine'])) {
       throw StateError(
@@ -3051,7 +3059,7 @@ class _ReadPageState extends State<ReadPage>
     }
     load.remove('speaker');
     load['engine'] = _cloneEngine;
-    load['voice'] = clone.path;
+    load['voice'] = clone;
   }
 
   // Recreate the form field after choosing its action row. This restores the
@@ -3392,8 +3400,7 @@ class _ReadPageState extends State<ReadPage>
   /// same height beside them, or wrapped where the words need more room.
   Widget _readButtons(AppLocalizations strings, ReadLanguage language) {
     final colors = Theme.of(context).colorScheme;
-    final ready =
-        !_busy && !_savingStreamChoice && _caps != null && _countedReadable;
+    final ready = _mayRead;
     const size = Size(64, 48);
     final speak = Tooltip(
       message: strings.readerSpeakHint,
@@ -3407,7 +3414,7 @@ class _ReadPageState extends State<ReadPage>
                 backgroundColor: colors.secondaryContainer,
                 foregroundColor: colors.onSecondaryContainer,
               ),
-        onPressed: ready ? _speak : null,
+        onPressed: ready ? _readFirst : null,
         icon: const Icon(Icons.volume_up_outlined),
         label: Text(strings.readerSpeak),
       ),
@@ -3419,7 +3426,7 @@ class _ReadPageState extends State<ReadPage>
           padding: _playPadding,
           minimumSize: size,
         ),
-        onPressed: ready ? () => _speak(silent: true) : null,
+        onPressed: ready ? () => _readFirst(silent: true) : null,
         icon: const Icon(Icons.multitrack_audio),
         label: Text(strings.readerRender),
       ),
@@ -3926,6 +3933,7 @@ class _ReadPageState extends State<ReadPage>
     _sharedInbox = widget.sharedTextInbox ?? platformSharedTextInbox();
     _sharedInbox?.onAvailable(_pollSharedText);
     _pollSharedText();
+    unawaited(_openLater());
     _refreshPending();
     unawaited(_readKeptProfile());
     _pendingExport = widget.pendingExportForTesting;
@@ -5649,19 +5657,29 @@ class _ReadPageState extends State<ReadPage>
     required String? speaker,
     required String? readLanguage,
     PublishedModel? release,
+    RenderLater? later,
   }) {
     final settings = _settingsFor(release);
     final load = composeLoadDocument(
       settings,
       cache,
       speaker: speaker,
-      offline: _steeringPreset == null,
+      offline: later == null
+          ? _steeringPreset == null
+          : _fetchedSteering(later.render) == null,
     );
     final shared = _sharedModelLoad;
     if (shared != null) {
       applySharedModelForRead(load, shared, speaker: speaker);
     } else if (speaker == null) {
       (load['load'] as Map).remove('speaker');
+    }
+    if (later != null) {
+      if (later.clone case final clone?) _applyCloneAt(load, clone);
+      final render = (jsonDecode(jsonEncode(later.render)) as Map)
+          .cast<String, Object?>();
+      matchPreparedOffline(load, render, _preparedOffline);
+      return (load, render);
     }
     _applyClone(load);
     final render = renderOptions(
@@ -5678,6 +5696,209 @@ class _ReadPageState extends State<ReadPage>
     matchPreparedOffline(load, render, _preparedOffline);
     return (load, render);
   }
+
+  /// The sound preset a render document names by address, or null.
+  static String? _fetchedSteering(Map<String, Object?> document) {
+    final steer = (document['render'] as Map?)?['steer'];
+    return steer is String && steer.startsWith('https://') ? steer : null;
+  }
+
+  /// The passages to render later (#1545). Null until their file is read.
+  RenderQueue? _later;
+  bool _laterRunning = false, _laterStop = false, _laterByLimit = false;
+
+  /// The passage being rendered, what the person asked for instead, and how
+  /// its turn ended.
+  RenderLater? _laterNow;
+  Future<void> Function()? _laterTakeover;
+  bool _laterBegan = false, _laterSaved = false, _laterStopped = false;
+
+  Future<void> _openLater() async {
+    try {
+      final queue = RenderQueue(
+        File('${(await _readRoot()).path}/render-queue.json'),
+      );
+      await queue.load();
+      if (!mounted) return;
+      queue.addListener(_laterChanged);
+      setState(() => _later = queue);
+    } catch (_) {
+      // Without its folder the reader has no queue.
+    }
+  }
+
+  void _laterChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// The model files a passage is queued for, without where they are open.
+  String get _laterModel {
+    final load = (_settings['load'] as Map?) ?? const {};
+    return jsonEncode(
+      _selectedPublishedModel?.id ??
+          [for (final role in const ['model', 'codec', 'voice']) load[role]],
+    );
+  }
+
+  Future<void> _addLater() async {
+    final queue = _later;
+    final text = _text.text;
+    if (queue == null || _caps == null || text.trim().isEmpty) return;
+    final strings = appStrings(context);
+    final language = _language;
+    try {
+      final (_, render) = _readDocuments(
+        null,
+        steering: _steering.text,
+        speaker: _speaker,
+        readLanguage: language.send,
+      );
+      await queue.add(
+        RenderLater(
+          id: RenderQueue.newId(),
+          text: text,
+          model: _laterModel,
+          render: (jsonDecode(jsonEncode(render)) as Map)
+              .cast<String, Object?>(),
+          speaker: _speaker,
+          clone: _clone?.path,
+          anchor: _pinned?.anchorPath,
+          send: language.send,
+          shown: language.shown,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = strings.queueSaveFailed;
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+    }
+  }
+
+  void _stopLater() {
+    _laterStop = true;
+    _laterTakeover = null;
+    if (_laterNow != null) _stopRead();
+  }
+
+  /// Renders the waiting passages one by one into Saved reads. A read that the
+  /// person starts takes its turn first: the passage in hand goes back into
+  /// the queue, and the queue goes on after that read.
+  Future<void> _runLater() async {
+    final queue = _later;
+    if (queue == null || _laterRunning || _caps == null) return;
+    final strings = appStrings(context);
+    final notice = widget.renderQueueNotice ?? ModelDownloadNotice.renderQueue;
+    setState(() {
+      _laterRunning = true;
+      _laterStop = _laterByLimit = false;
+    });
+    var saved = 0;
+    try {
+      await queue.retry();
+      notice.listen(
+        onTimeout: () {
+          _laterByLimit = true;
+          _stopLater();
+        },
+        onStop: _stopLater,
+      );
+      await notice.start(
+        strings.queueChannel,
+        channel: strings.queueChannel,
+        stop: strings.readerStop,
+      );
+      final library = await _readLibrary();
+      while (mounted && !_laterStop && _caps != null) {
+        if (_busy) {
+          // The person's own read.
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          continue;
+        }
+        final passage = queue.next(_laterModel);
+        if (passage == null) break;
+        if (await queue.settle(passage, library)) {
+          saved++;
+          continue;
+        }
+        if (!mounted || _busy || _laterStop) continue;
+        final total = saved + queue.waiting.length;
+        unawaited(
+          notice.progress(
+            saved,
+            total,
+            text: strings.queuePassage(saved + 1, total),
+            paused: strings.queuePaused,
+          ),
+        );
+        _laterBegan = _laterSaved = _laterStopped = false;
+        _laterNow = passage;
+        try {
+          await _speak(silent: true, later: passage);
+        } finally {
+          _laterNow = null;
+        }
+        final takeover = _laterTakeover;
+        _laterTakeover = null;
+        if (_laterSaved) {
+          saved++;
+          await queue.remove(passage.id);
+        } else if (!_laterBegan) {
+          // The reader refused to begin and said why, as it would for a read.
+          if (_error != null) break;
+        } else if (_laterStopped) {
+          if (takeover == null) break;
+        } else if (mounted) {
+          await queue.fail(passage.id, _error ?? 'Read failed.');
+          if (mounted) setState(() => _error = _errorDetails = null);
+          // Nothing else can be read before a restart.
+          if (ResidentWorkerClient.requiresRestart) break;
+        }
+        if (takeover != null && mounted) await takeover();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = strings.queueSaveFailed;
+          _errorDetails = error.toString();
+          _detailsErrorLabel = _error;
+        });
+      }
+    } finally {
+      notice.listen();
+      if (!_laterByLimit) await notice.stop();
+      if (saved > 0 && !_laterStop) {
+        await notice.finished(strings.queueChannel, strings.queueDone(saved));
+      }
+      if (mounted) {
+        setState(() {
+          _laterRunning = false;
+          if (saved > 0) _status = strings.queueDone(saved);
+        });
+      }
+    }
+  }
+
+  /// Speak and Render while the queue works: the passage in hand waits.
+  void _readFirst({bool silent = false}) {
+    if (_laterNow == null) {
+      unawaited(_speak(silent: silent));
+      return;
+    }
+    if (_laterTakeover != null) return;
+    setState(() => _laterTakeover = () => _speak(silent: silent));
+    _stopRead();
+  }
+
+  /// A read can be started: nothing runs, or only the queue does.
+  bool get _mayRead =>
+      (!_busy || (_laterNow != null && _laterTakeover == null && _control != null)) &&
+      !_savingStreamChoice &&
+      _caps != null &&
+      _countedReadable;
 
   /// The library a read is saved in.
   Future<SavedReads> _readLibrary() async => SavedReads(
@@ -6918,6 +7139,7 @@ class _ReadPageState extends State<ReadPage>
     bool silent = false,
     String? benchmarkText,
     String? previewText,
+    RenderLater? later,
   }) async {
     // Reserve the UI before the platform round trip. Two taps can arrive
     // before Flutter paints the disabled buttons.
@@ -6966,6 +7188,7 @@ class _ReadPageState extends State<ReadPage>
         silent: silent,
         benchmarkText: benchmarkText,
         previewText: previewText,
+        later: later,
       );
     } finally {
       await _systemEngine.readEnded();
@@ -6978,17 +7201,22 @@ class _ReadPageState extends State<ReadPage>
     bool silent = false,
     String? benchmarkText,
     String? previewText,
+    RenderLater? later,
   }) async {
     final adaptive = !silent && _adaptiveTrial;
     _epubGeneration++;
-    if (_steeringPreset != null && !_presetsAvailable) {
+    if (later == null && _steeringPreset != null && !_presetsAvailable) {
       setState(
         () => _error = 'These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.',
       );
       return;
     }
     // A benchmark reads its own fixed text, in the language of the load.
-    final language = benchmarkText == null ? _language : const ReadLanguage();
+    final language = later != null
+        ? ReadLanguage(send: later.send, shown: later.shown)
+        : benchmarkText == null
+        ? _language
+        : const ReadLanguage();
     final languageStop = _standing(language.stop);
     if (languageStop != null) {
       _refuseLanguage(
@@ -7052,6 +7280,9 @@ class _ReadPageState extends State<ReadPage>
     _adaptiveMonitorClosing = false;
     final queueReadId = ++_queueReadId;
     _queue.begin(queueReadId);
+    // A queued passage leaves the read that waits for Save or Discard alone.
+    final unsaved = later == null ? null : _pendingToken;
+    _laterBegan = later != null;
     setState(() {
       _busy = true;
       _silentRead = silent;
@@ -7068,10 +7299,11 @@ class _ReadPageState extends State<ReadPage>
       _status = silent ? 'Preparing render…' : 'Preparing read…';
       _startReadClock();
     });
-    final book = benchmarkText == null && previewText == null
+    final book = benchmarkText == null && previewText == null && later == null
         ? _importedBook
         : null;
     final text =
+        later?.text ??
         benchmarkText ??
         previewText ??
         (book != null && book.chapterOffsets.length == book.chapterTitles.length
@@ -7211,8 +7443,9 @@ class _ReadPageState extends State<ReadPage>
       final (load, render) = _readDocuments(
         cache,
         steering: steering,
-        speaker: speaker,
+        speaker: later == null ? speaker : later.speaker,
         readLanguage: language.send,
+        later: later,
       );
       // A preview of a rolled voice (#1325) reads at most a few seconds.
       if (previewText != null) {
@@ -7229,6 +7462,7 @@ class _ReadPageState extends State<ReadPage>
         'render_document': render,
         'playback_prebuffer_ms': prebufferMs,
         readLanguageOption: ?language.shown,
+        renderLaterOption: ?later?.id,
         if (!silent && adaptiveWait != null)
           'output_policy': {'adaptive_buffer_ms': adaptiveWait},
         if (adaptive && _adaptiveOpening != null)
@@ -7386,7 +7620,7 @@ class _ReadPageState extends State<ReadPage>
               ? null
               : await anchorBeside(again.audioPath),
           book: bookAnchor,
-          pin: _pinned?.anchorPath,
+          pin: later == null ? _pinned?.anchorPath : later.anchor,
         );
         if (!mounted) return;
       }
@@ -7466,7 +7700,9 @@ class _ReadPageState extends State<ReadPage>
       }
 
       try {
-        if (_steeringPreset != null &&
+        if ((later == null
+                ? _steeringPreset != null
+                : _fetchedSteering(render) != null) &&
             (widget.prefetchSteeringOverride != null ||
                 (widget.prepare == null &&
                     widget.prepareWithProgress == null))) {
@@ -8230,8 +8466,12 @@ class _ReadPageState extends State<ReadPage>
           _queue.completed();
           _readCompleted = true;
           final kept = _pendingToken;
-          // A preview is heard and never kept as a read.
-          if (kept != null && previewText != null) {
+          if (kept != null && later != null) {
+            _pendingToken = null;
+            await library.publish(kept);
+            _laterSaved = true;
+            // A preview is heard and never kept as a read.
+          } else if (kept != null && previewText != null) {
             _pendingToken = null;
             completedStatus = mounted
                 ? appStrings(context).readerPreviewPlayed
@@ -8316,6 +8556,10 @@ class _ReadPageState extends State<ReadPage>
       _stopReadTicker();
       _playbackTurn?.end();
       _playbackTurn = null;
+      if (later != null) {
+        _laterStopped = started && _gate.stopRequested;
+        _pendingToken = unsaved;
+      }
       if (benchmarkText == null) await _refreshPending();
       final restartBook = _restartBook;
       final restartChapter = _restartChapter;
@@ -9644,6 +9888,8 @@ class _ReadPageState extends State<ReadPage>
     _sharedInbox?.close();
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
+    _laterStop = true;
+    _later?.removeListener(_laterChanged);
     _stopRead(updateUi: false);
     _playbackTurn?.end();
     _playbackTurn = null;
@@ -10235,9 +10481,15 @@ class _ReadPageState extends State<ReadPage>
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
+                                              // The render queue gives way
+                                              // to a read.
                                               if (!_preparing &&
                                                   !_replayActive &&
-                                                  !(_busy && _control != null))
+                                                  (!(_busy &&
+                                                          _control != null) ||
+                                                      (_laterNow != null &&
+                                                          _laterTakeover ==
+                                                              null)))
                                                 _readButtons(strings, language),
                                               if (others.isNotEmpty ||
                                                   foldHere ||
@@ -11251,6 +11503,20 @@ class _ReadPageState extends State<ReadPage>
                                                   : _pasteText,
                                               child: Text(strings.readerPaste),
                                             ),
+                                            if (_later != null)
+                                              IconButton(
+                                                key: const Key('render_later'),
+                                                tooltip: strings.queueAdd,
+                                                onPressed:
+                                                    _caps != null &&
+                                                        _countedReadable &&
+                                                        _language.stop == null
+                                                    ? _addLater
+                                                    : null,
+                                                icon: const Icon(
+                                                  Icons.playlist_add,
+                                                ),
+                                              ),
                                             TextButton(
                                               onPressed:
                                                   _busy || _text.text.isEmpty
@@ -11285,6 +11551,20 @@ class _ReadPageState extends State<ReadPage>
                                 ),
                               ),
                             ),
+                            if (_later case final later?
+                                when later.passages.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              RenderQueueCard(
+                                queue: later,
+                                model: _laterModel,
+                                current: _laterNow?.id,
+                                running: _laterRunning,
+                                message: (error) =>
+                                    _readerMessage(strings, error),
+                                onStart: _caps == null ? null : _runLater,
+                                onStop: _laterStop ? null : _stopLater,
+                              ),
+                            ],
                             const SizedBox(height: 8),
                             Card.outlined(
                               key: const Key('advanced_panel'),

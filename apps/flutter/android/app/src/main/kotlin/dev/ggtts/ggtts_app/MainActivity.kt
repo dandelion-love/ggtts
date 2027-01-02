@@ -208,6 +208,11 @@ class MainActivity : FlutterActivity() {
         val exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudiobookExportService.NAME)
         exportChannel.setMethodCallHandler { call, result -> AudiobookExportService.handle(this, call, result) }
         BackgroundWork.channels[BackgroundWorkKind.EXPORT] = exportChannel
+        val queueChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BackgroundWorkKind.QUEUE.channel)
+        queueChannel.setMethodCallHandler { call, result ->
+            BackgroundWork.handle(this, BackgroundWorkKind.QUEUE, call, result)
+        }
+        BackgroundWork.channels[BackgroundWorkKind.QUEUE] = queueChannel
         val readChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ReadPlaybackService.NAME)
         readChannel.setMethodCallHandler { call, result -> ReadPlayback.handle(this, readChannel, call, result) }
         val messengerForExport = flutterEngine.dartExecutor.binaryMessenger

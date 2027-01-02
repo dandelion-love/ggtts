@@ -2882,6 +2882,125 @@ void main() {
     await harness.close();
   });
 
+  group('the render queue (#1545)', () {
+    List<Map> requests(Harness harness) => harness.events
+        .whereType<Map>()
+        .where((e) => e['kind'] == 'render_request')
+        .toList();
+
+    Future<void> until(Harness harness, bool Function() met, String why) async {
+      for (var i = 0; i < 1500 && !met(); i++) {
+        await harness.tick();
+      }
+      expect(met(), isTrue, reason: why);
+    }
+
+    Future<void> later(Harness harness, String text) async {
+      final add = find.byKey(const Key('render_later'));
+      await until(
+        harness,
+        () => add.evaluate().isNotEmpty,
+        'the queue was not read',
+      );
+      await harness.tester.enterText(find.byKey(const Key('text')), text);
+      await harness.tester.pump();
+      await harness.tester.ensureVisible(add);
+      await harness.tester.tap(add);
+      await harness.tick();
+    }
+
+    testWidgets('gives way to a read, and saves each passage once', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        seedSalt: true,
+      );
+      try {
+        await later(harness, 'the first passage');
+        await later(harness, 'the second passage');
+        await harness.waitText('2 passages to render');
+        expect(harness.events, isNot(contains('worker')));
+        await harness.tap('Start');
+        await harness.waitFor('worker');
+        expect(requests(harness).last['text'], 'the first passage');
+        expect(requests(harness).last['silent'], isTrue);
+
+        // The person's own read, with the page's text, comes first.
+        await harness.waitSpeakReady();
+        await harness.speak();
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitFor('worker', count: 2);
+        expect(requests(harness).last['text'], 'the second passage');
+        expect(requests(harness).last['silent'], isNot(isTrue));
+        harness.worker!.send('done');
+
+        await harness.waitFor('worker', count: 3);
+        expect(requests(harness).last['text'], 'the first passage');
+        harness.worker!.send('done');
+        await harness.waitFor('worker', count: 4);
+        expect(requests(harness).last['text'], 'the second passage');
+        harness.worker!.send('done');
+        await harness.waitText('2 passages are in Saved reads.');
+        expect(find.byKey(const Key('render_queue')), findsNothing);
+
+        final library = SavedReads(harness.root);
+        final saved = await tester.runAsync(library.list);
+        expect(saved!.map((r) => r.text).toSet(), {
+          'the first passage',
+          'the second passage',
+        });
+        expect(saved, hasLength(2));
+        // The read of their own still waits for Save or Discard.
+        expect(await tester.runAsync(library.completedPending), hasLength(1));
+        expect(find.text('Save read'), findsOneWidget);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('Stop keeps the passage in hand', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        realPending: true,
+        seedSalt: true,
+      );
+      try {
+        await later(harness, 'a passage');
+        await harness.tap('Start');
+        await harness.waitFor('worker');
+        await harness.waitSpeakReady();
+        final stop = find.descendant(
+          of: find.byKey(const Key('render_queue')),
+          matching: find.text('Stop'),
+        );
+        await tester.ensureVisible(stop);
+        await tester.tap(stop);
+        await harness.waitFor('stop');
+        harness.worker!.send('stopped');
+        await harness.waitButton('Start');
+        expect(find.text('1 passage to render'), findsOneWidget);
+        final library = SavedReads(harness.root);
+        expect(await tester.runAsync(library.list), isEmpty);
+        expect(await tester.runAsync(library.completedPending), isEmpty);
+        await harness.tap('1 passage to render');
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.byTooltip('Remove from the queue'));
+        await harness.tick();
+        await harness.tap('Close');
+        await until(
+          harness,
+          () => find.byKey(const Key('render_queue')).evaluate().isEmpty,
+          'the queue is not empty',
+        );
+      } finally {
+        await harness.close();
+      }
+    });
+  });
+
   testWidgets('a live read is paused, resumed and stopped outside the app', (
     tester,
   ) async {
@@ -5397,6 +5516,7 @@ void Function(Map<String, Object?>) makePendingRender(
         'kind': 'render_request',
         'render': request['render'],
         'text': request['text'],
+        'silent': request['silent'],
       });
     }
     eventPort.send({'kind': 'worker', 'port': commands.sendPort});

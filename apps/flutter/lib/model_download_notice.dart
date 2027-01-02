@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 /// channel and Android service (`BackgroundWorkService`):
 /// - a model download, on `ggtts/model_download` (the default);
 /// - an audiobook export, on `ggtts/book_export` ([bookExport]);
-/// - an update of the app itself, on `ggtts/update_download` ([appUpdate]).
+/// - an update of the app itself, on `ggtts/update_download` ([appUpdate]);
+/// - the render queue, on `ggtts/render_queue` ([renderQueue]).
 /// Elsewhere, and if the platform refuses, the work runs as before, without it.
 class ModelDownloadNotice {
   const ModelDownloadNotice({
@@ -24,10 +25,16 @@ class ModelDownloadNotice {
     channel: MethodChannel('ggtts/update_download'),
   );
 
+  /// The notice for passages rendered for later (#1545), which has Stop.
+  static const renderQueue = ModelDownloadNotice(
+    channel: MethodChannel('ggtts/render_queue'),
+  );
+
   /// [title] names the model and [channel] the notification category, both
   /// in the reader's display language.
-  Future<void> start(String title, {String? channel}) =>
-      _say('start', {'title': title, 'channel': ?channel});
+  /// [stop] is the word on the button of a notice that has one.
+  Future<void> start(String title, {String? channel, String? stop}) =>
+      _say('start', {'title': title, 'channel': ?channel, 'stop': ?stop});
 
   /// The bar from [received] of [total], under [text] when given (else the
   /// platform's own figures for the kind of work). [paused] is what the
@@ -45,13 +52,15 @@ class ModelDownloadNotice {
   });
 
   /// Hear the platform end the work at its daily limit for background work
-  /// ([onTimeout]); null stops listening.
-  void listen({void Function()? onTimeout}) {
+  /// ([onTimeout]), or the person press the notice's button ([onStop]). With
+  /// neither, stops listening.
+  void listen({void Function()? onTimeout, void Function()? onStop}) {
     channel.setMethodCallHandler(
-      onTimeout == null
+      onTimeout == null && onStop == null
           ? null
           : (call) async {
-              if (call.method == 'timeout') onTimeout();
+              if (call.method == 'timeout') onTimeout?.call();
+              if (call.method == 'stop') onStop?.call();
               return null;
             },
     );

@@ -1,11 +1,13 @@
 // Long work as user-visible background work: a foreground service with a progress notification, so Android does not
-// stop the work once the reader leaves the screen. One implementation serves four kinds of work, each on its own
+// stop the work once the reader leaves the screen. One implementation serves five kinds of work, each on its own
 // channel and service, so their notifications and lifetimes stay apart:
 // - a model download, on ggtts/model_download (ModelDownloadService, type dataSync). Without it, a 1.5 GB download
 //   switched away from came back as "Connection closed while receiving data";
 // - an update of the app itself, on ggtts/update_download (AppUpdateDownloadService, type dataSync);
 // - an audiobook export, on ggtts/book_export (AudiobookExportService), which renders for minutes to hours: type
 //   mediaProcessing on Android 15 and later, dataSync before, where mediaProcessing does not exist;
+// - passages rendered for later (RenderQueueService, #1545), types as for an export, with a Stop button that the
+//   reader answers ("stop" on its channel);
 // - a read that plays on (ReadPlaybackService.kt), type mediaPlayback, with a media notification of its own.
 // Each channel takes:
 // - start {title, channel}: the service, with a notification naming the work. Both strings come from the reader, in
@@ -68,16 +70,17 @@ internal enum class BackgroundWorkKind(
     DOWNLOAD("ggtts/model_download", "model_downloads", "Model downloads", "Model download", 0x6d64),
     UPDATE("ggtts/update_download", "app_updates", "App updates", "App update", 0x7570),
     EXPORT("ggtts/book_export", "book_exports", "Audiobook exports", "Audiobook export", 0x6265),
-    READ("ggtts/read_playback", "read_playback", "Reading aloud", "Reading aloud", 0x7264);
+    READ("ggtts/read_playback", "read_playback", "Reading aloud", "Reading aloud", 0x7264),
+    QUEUE("ggtts/render_queue", "render_queue", "Render queue", "Render queue", 0x7271);
 
     /** CPU-bound work holds a partial wake lock while it runs; a download waits on the network and does not. */
-    val keepsCpuAwake: Boolean get() = this == EXPORT || this == READ
+    val keepsCpuAwake: Boolean get() = this == EXPORT || this == READ || this == QUEUE
 
     /** Android shows the controls of playing media without the permission to notify, so a read does not ask for it. */
     val asksToNotify: Boolean get() = this != READ
 
     /** Work Android's daily limit ends is paused for the reader to continue, rather than ended without a word. */
-    val pausesOnTimeout: Boolean get() = this == EXPORT
+    val pausesOnTimeout: Boolean get() = this == EXPORT || this == QUEUE
 
     /** Bytes from the network: the figures are megabytes and the icon is Android's download. */
     val downloads: Boolean get() = this == DOWNLOAD || this == UPDATE
@@ -92,7 +95,7 @@ internal enum class BackgroundWorkKind(
     /** The foreground service type for this work on Android [sdk]. */
     fun serviceType(sdk: Int): Int = when {
         this == READ -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        this == EXPORT && sdk >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        (this == EXPORT || this == QUEUE) && sdk >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
         else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
     }
 
@@ -241,6 +244,10 @@ internal class BackgroundWorkState(val kind: BackgroundWorkKind = BackgroundWork
 internal object BackgroundWork {
     private const val EXTRA_TITLE = "title"
     private const val EXTRA_CHANNEL = "channel"
+
+    /** The notice's button, for work that has one. */
+    const val ACTION_STOP = "dev.ggtts.ggtts_app.work.stop"
+    private val stopLabels = mutableMapOf<BackgroundWorkKind, String>()
     private const val PERMISSION_REQUEST = 0x6d65
 
     val states = BackgroundWorkKind.entries.associateWith { BackgroundWorkState(it) }
@@ -256,6 +263,7 @@ internal object BackgroundWork {
         BackgroundWorkKind.UPDATE -> AppUpdateDownloadService::class.java
         BackgroundWorkKind.EXPORT -> AudiobookExportService::class.java
         BackgroundWorkKind.READ -> ReadPlaybackService::class.java
+        BackgroundWorkKind.QUEUE -> RenderQueueService::class.java
     }
 
     fun startForeground(service: Service, kind: BackgroundWorkKind, intent: Intent?) {
@@ -326,6 +334,7 @@ internal object BackgroundWork {
                 "start" -> {
                     val title = call.argument<String>("title") ?: ""
                     call.argument<String>("channel")?.takeIf { it.isNotBlank() }?.let { channelNames[kind] = it }
+                    call.argument<String>("stop")?.let { stopLabels[kind] = it }
                     if (kind.asksToNotify) askPermission(activity)
                     if (state.start(title, activity)) {
                         val intent = Intent(context, serviceClass(kind))
@@ -415,7 +424,16 @@ internal object BackgroundWork {
     ): Notification {
         if (kind == BackgroundWorkKind.READ) return ReadPlayback.notification(context)
         val percent = ModelDownloadNotice.percent(received, total)
-        return builder(context, kind)
+        val builder = builder(context, kind)
+        stopLabels[kind]?.let { label ->
+            val press = Intent(context, serviceClass(kind)).setAction(ACTION_STOP)
+            builder.addAction(
+                Notification.Action.Builder(
+                    null, label, PendingIntent.getService(context, 0, press, PendingIntent.FLAG_IMMUTABLE),
+                ).build()
+            )
+        }
+        return builder
             .setSmallIcon(
                 if (kind.downloads) android.R.drawable.stat_sys_download
                 else android.R.drawable.ic_media_play
@@ -434,6 +452,12 @@ abstract class BackgroundWorkService internal constructor(private val kind: Back
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == BackgroundWork.ACTION_STOP) {
+            // The reader ends the work and then this service. With no work there is nothing to press.
+            if (BackgroundWork.states.getValue(kind).running) BackgroundWork.channels[kind]?.invokeMethod("stop", null)
+            else stopSelf()
+            return START_NOT_STICKY
+        }
         BackgroundWork.startForeground(this, kind, intent)
         // A killed process takes the work with it; the reader starts it again, so nothing restarts this.
         return START_NOT_STICKY
@@ -466,6 +490,9 @@ class ModelDownloadService : BackgroundWorkService(BackgroundWorkKind.DOWNLOAD) 
             BackgroundWork.handle(activity, BackgroundWorkKind.DOWNLOAD, call, result)
     }
 }
+
+/** Passages being rendered for later (#1545). */
+class RenderQueueService : BackgroundWorkService(BackgroundWorkKind.QUEUE)
 
 /** An update of the app itself being downloaded (#1499). */
 class AppUpdateDownloadService : BackgroundWorkService(BackgroundWorkKind.UPDATE) {

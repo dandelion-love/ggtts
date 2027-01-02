@@ -11709,7 +11709,7 @@ class _ReadPageState extends State<ReadPage>
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 16),
+                            SizedBox(height: _importedBook != null ? 8 : 16),
                             DecoratedBox(
                               key: const Key('book_block'),
                               // A book's text has the page to itself.
@@ -11828,7 +11828,9 @@ class _ReadPageState extends State<ReadPage>
                                           ),
                                         ),
                                       ),
-                                    const SizedBox(height: 12),
+                                    SizedBox(
+                                      height: _importedBook != null ? 4 : 12,
+                                    ),
                                     if (_importedBook != null &&
                                         _importedBook!.chapterOffsets.length ==
                                             _importedBook!

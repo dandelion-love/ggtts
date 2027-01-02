@@ -188,7 +188,8 @@ void main() {
   testWidgets('AC2: title, chapter selection and text are one block', (
     tester,
   ) async {
-    _display(tester, _unfolded);
+    // Low enough that the page scrolls: unfolded, a book now fits (#1561).
+    _display(tester, const Size(1768, 1600));
     await tester.pumpWidget(_reader());
     await tester.pumpAndSettle();
     await _openBook(tester);
@@ -391,8 +392,15 @@ void main() {
     await tester.tap(chip);
     await tester.pumpAndSettle();
     expect(limit, findsOneWidget);
-    await tester.tap(find.byTooltip('Next chapter'));
+    final next = find.byTooltip('Next chapter');
+    final before = tester.widget<BookChapterView>(find.byType(BookChapterView));
+    await tester.ensureVisible(next);
+    await tester.tap(next);
     await tester.pumpAndSettle();
+    expect(
+      tester.widget<BookChapterView>(find.byType(BookChapterView)).text,
+      isNot(before.text),
+    );
     expect(tester.widget<FilterChip>(chip).selected, isTrue);
     expect(limit, findsOneWidget);
   });

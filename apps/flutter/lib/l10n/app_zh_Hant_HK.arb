@@ -545,6 +545,7 @@
   "playerSeek": "調整已完成朗讀的播放位置",
   "playerUnavailable": "無法取得",
   "playerError": "無法播放已完成的音訊。",
+  "playerLost": "這段錄音無法播放。請按「朗讀」或「生成錄音」重新製作。",
   "progressGenerating": "正在生成音訊…",
   "readerWarmingUp": "正在暖機",
   "readerTimingReused": "沿用已載入模型",

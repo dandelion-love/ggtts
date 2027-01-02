@@ -18,6 +18,8 @@ that a merge places under a released heading is caught.
 
 **The Widgetbook site says that it is loading.** The [reader's stories](https://dandelion-love.github.io/ggtts/) need about 5 MB before the first one is drawn, and the page was white until then. It now says so, and names the fault if it cannot start ([#1565](https://github.com/dandelion-love/ggtts/issues/1565)).
 
+**One button leads in the reader.** With a finished read of the text on the page, **Play** is the one filled button, also after you save or replay the read. Before, **Speak** was filled beside it again. For any other text it is **Speak**. A recording whose file is gone now says so and offers **Speak** instead of a player that does nothing, and a stopped read says so with the controls folded too ([#1559](https://github.com/dandelion-love/ggtts/issues/1559)).
+
 **Saved reads are cards with a player.** Each read shows how long it is. Press **Play** and its card gets the player: pause, skip 10 seconds, and see or move the position. Starting another read stops the first. On Android it also plays on with another app open. A recording that is empty or damaged says so, and an empty page says how to save a read ([#1562](https://github.com/dandelion-love/ggtts/issues/1562)).
 
 ## v1.1.10 (2027-01-02)

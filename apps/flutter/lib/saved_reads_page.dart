@@ -282,6 +282,14 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                         path: read.audioPath,
                         enabled: !_busy,
                         createAudio: widget.createAudio,
+                        // The file went, or was damaged, after the list came.
+                        onLost: () {
+                          if (!mounted || _playing != read.id) return;
+                          setState(() {
+                            _lengths[read.id] = null;
+                            _playing = null;
+                          });
+                        },
                       ),
                       onPlay: _play,
                       onDelete: (read) => _action(() => _delete(read)),

@@ -492,7 +492,26 @@ void main() {
           await until(tester, () => !shown(card(read)));
         }
         await tester.tap(within(good, find.byTooltip(strings.viewPlay)));
-        await until(tester, () => shown(within(good, find.byType(CompletedReadPlayer))));
+        await until(
+          tester,
+          () => shown(within(good, find.byTooltip(strings.playerPause))),
+        );
+
+        // One that is damaged after the list came says so once it is played.
+        final later = await save(tester, 'late', 2);
+        await tester.pumpWidget(const SizedBox());
+        await show(tester, library, language: language, audio: _Audio.new);
+        await until(
+          tester,
+          () => shown(find.byKey(ValueKey('length-${later.id}'))),
+        );
+        File(later.audioPath).writeAsBytesSync(const []);
+        await tester.tap(within(later, find.byTooltip(strings.viewPlay)));
+        await until(
+          tester,
+          () => shown(within(later, find.text(strings.viewDamagedAudio))),
+        );
+        expect(within(later, find.byType(CompletedReadPlayer)), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       });

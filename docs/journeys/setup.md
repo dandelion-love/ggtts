@@ -83,21 +83,21 @@ Open **Journeys → Setup** in [Widgetbook](../../apps/widgetbook/README.md). St
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Choose a published model | — | [Choose a published model](setup.feature#L4) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L595) — Injected catalog and settings. | [Emulator](walk-model-choices.png) [origin](../../apps/flutter/tool/happy_path.py) |
-| Choose another version or size | — | [Choose another version or size](setup.feature#L11) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1498) — English and Traditional Chinese widget tests with stand-in files. | — |
+| Choose a published model | — | [Choose a published model](setup.feature#L4) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L636) — Injected catalog and settings. | [Emulator](walk-model-choices.png) [origin](../../apps/flutter/tool/happy_path.py) |
+| Choose another version or size | — | [Choose another version or size](setup.feature#L11) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1539) — English and Traditional Chinese widget tests with stand-in files. | — |
 | Be asked before a download | — | [Be asked before a download](setup.feature#L18) | [Source](../../apps/flutter/test/model_update_test.dart#L488) — App test with stand-in Android channels and small files. No real download or phone. | — |
-| See that a newer version is available | — | [See that a newer version is available](setup.feature#L25) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1382) — Widget test with two releases and injected sizes. | — |
+| See that a newer version is available | — | [See that a newer version is available](setup.feature#L25) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1423) — Widget test with two releases and injected sizes. | — |
 | Update the model | — | [Update the model](setup.feature#L32) | [Flutter](../../apps/flutter/test/model_update_test.dart#L274) — App test with stand-in Android channels and small files. No real download or phone. | — |
 | Go on after an update that did not finish | — | [Go on after an update that did not finish](setup.feature#L39) | [Source](../../apps/flutter/test/model_update_test.dart#L349) — One app test for each cause: failed, out of space, unreadable, stopped. Stand-in Android channels. | — |
 | Grant a folder and download | [Set up the first voice](../../apps/widgetbook/lib/setup.g.dart#L7) | [Grant a folder and download](setup.feature#L45) | [Source](../../apps/flutter/integration_test/app_flows_test.dart#L1207) — Fresh-install integration fixture. A declaration does not establish a run on this revision. | [Emulator](walk-first-launch.png) [origin](../../apps/flutter/tool/happy_path.py) |
 | Verify published files | — | [Verify published files](setup.feature#L52) | [Flutter](../../apps/flutter/test/android_shared_model_storage_test.dart#L151) — Mock channel. Real-provider revocation and recovery were not observed here. | — |
-| Supply matching local files | — | [Supply matching local files](setup.feature#L58) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1026) — Injected Android picker. Desktop path selection is documented separately. | — |
-| Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L64) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L509) — Widget checks selection, not reference recording or inference. | — |
+| Supply matching local files | — | [Supply matching local files](setup.feature#L58) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L1067) — Injected Android picker. Desktop path selection is documented separately. | — |
+| Supply a prepared Kitten voice | — | [Supply a prepared Kitten voice](setup.feature#L64) | [Flutter](../../apps/flutter/test/settings_page_test.dart#L550) — Widget checks selection, not reference recording or inference. | — |
 | Reuse verified files | — | [Reuse verified files](setup.feature#L70) | [Flutter](../../apps/flutter/test/shared_model_install_test.dart#L146) — Injected document lookup and persisted inventory. No physical provider run. | — |
 | Prepare the selected release | — | [Prepare the selected release](setup.feature#L77) | [Source](../flutter-reader-design.md#L23) — Recorded Windows inference for one model and short passage. | — |
-| Allow the model folder again | — | [Allow the model folder again](setup.feature#L83) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L174) — Injected storage. The emulator walk repeats it with a reinstalled app and restored files. | — |
-| Recover the previous selection | — | [Recover the previous selection](setup.feature#L89) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L129) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
-| Explicitly redownload | — | [Explicitly redownload](setup.feature#L95) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L304) — UI recovery with injected storage. | — |
+| Allow the model folder again | — | [Allow the model folder again](setup.feature#L83) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L186) — Injected storage. The emulator walk repeats it with a reinstalled app and restored files. | — |
+| Recover the previous selection | — | [Recover the previous selection](setup.feature#L89) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L141) — Simulated folder access. Revoking a real grant and recovering an incomplete voice together remain unobserved. | — |
+| Explicitly redownload | — | [Explicitly redownload](setup.feature#L95) | [Flutter](../../apps/flutter/test/shared_model_recovery_ui_test.dart#L316) — UI recovery with injected storage. | — |
 
 [Journey source](setup.json) · [How to update](README.md)
 

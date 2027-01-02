@@ -1824,6 +1824,12 @@ class ReadPage extends StatefulWidget {
   State<ReadPage> createState() => _ReadPageState();
 }
 
+const _preparationFailed =
+    'The model could not be prepared. Check your settings and try again.';
+
+/// The reader's own preference that a model has loaded here (#1560).
+const modelLoadedPreference = 'model_loaded';
+
 /// Recognize the resolver's current missing-cache diagnostic, not arbitrary
 /// offline failures. A changed native diagnostic fails closed and remains visible.
 /// It may first name the older release that is in the cache (#1428).
@@ -1973,7 +1979,7 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
     text.readerDecoderCannotOpen,
   "The selected device is unavailable. Choose another device in settings." =>
     text.readerDeviceUnavailable,
-  "The model could not be prepared. Check your settings and try again." =>
+  _preparationFailed =>
     text.readerPrepareFailedCheck,
   "Checking existing model files…" => text.readerCheckingFiles,
   "Choose a folder with model files or download a model." =>
@@ -2288,7 +2294,8 @@ class _ReadPageState extends State<ReadPage>
   /// From a first launch without any model until one has loaded.
   bool _settingUp = false;
 
-  /// A model has loaded since the app opened.
+  /// A model has loaded here once, now or before the app last closed. What is
+  /// missing after that is no first launch.
   bool _modelLoaded = false;
 
   /// The folder picker was left without a folder, which the setup card says.
@@ -2303,13 +2310,10 @@ class _ReadPageState extends State<ReadPage>
   /// The same without a folder: nothing is in the cache. An older release that
   /// can be read with, or the person's own files, are no first launch.
   bool get _firstCachedDownload {
-    if (!_missingCachedModel ||
-        _missingSharedModel ||
-        _olderHere ||
-        _modelLoaded) {
-      return false;
-    }
+    if (!_missingCachedModel || _missingSharedModel || _olderHere) return false;
     final load = (_saved['load'] as Map?) ?? const {};
+    final model = '${load['model'] ?? ''}'.trim();
+    if (model.isNotEmpty && !readsAsModelName(model)) return false;
     return !const ['codec', 'codec_litert', 'voice'].any(
       (key) => '${load[key] ?? ''}'.trim().isNotEmpty,
     );
@@ -2458,6 +2462,7 @@ class _ReadPageState extends State<ReadPage>
       _languageChoice = storedReadLanguage(ui[readLanguagePreference]);
       _languageKnown = true;
       _kept = storedReleases(ui[keptReleasesPreference]);
+      if (ui[modelLoadedPreference] == true) _modelLoaded = true;
     });
   }
 
@@ -3498,11 +3503,14 @@ class _ReadPageState extends State<ReadPage>
     return PageMenu(
       book: book,
       exports: _exportOffered,
-      onExport: why == null ? _exportOfflineBook : null,
+      // A read may have started since the menu opened: each looks again.
+      onExport: why == null
+          ? () => _busy ? null : _exportOfflineBook()
+          : null,
       exportWhy: why,
       changes: _opensBooks,
-      onChange: _busy ? null : _openEpub,
-      onClose: _locked ? null : _clearText,
+      onChange: _busy ? null : () => _busy ? null : _openEpub(),
+      onClose: _locked ? null : () => _locked ? null : _clearText(),
     );
   }
 
@@ -4001,15 +4009,18 @@ class _ReadPageState extends State<ReadPage>
                     : strings.readerModelSize(
                         (_missingBytes(model) / 1000000000).toStringAsFixed(2),
                       ),
-                notice: _error != null
+                notice: _error == _preparationFailed && _mayDownload
+                    ? strings.readerSetupFailed
+                    : _error != null
                     ? _shownError(strings)
-                    : _noFolder
+                    : _noFolder && !_sharedFolderChosen
                     ? strings.readerSetupNoFolder
                     : _prepareStopped && _mayDownload
                     ? strings.readerSetupStopped
                     : _missingCachedModel && !_sharedFolderChosen
                     ? null
                     : _displayReaderStatus(),
+                textWaits: _sharedPending != null,
                 refusedText: _sharedRefusal == null
                     ? null
                     : _readerMessage(strings, _sharedRefusal!),
@@ -4949,10 +4960,12 @@ class _ReadPageState extends State<ReadPage>
     _boundSharedPins = {
       for (final pin in lease.pins.entries) pin.key: pin.value.sha256,
     };
+    final render = _saved['render'];
     final systemVoice = systemEngineVoice(
       document,
       engine: model.engine,
       files: files,
+      scheduler: render is Map ? render['scheduler'] : null,
     );
     final bound = await bindSharedModelLease(
       model: model,
@@ -5415,14 +5428,16 @@ class _ReadPageState extends State<ReadPage>
   int _missingBytes(PublishedModel model) =>
       _neededBytes ??
       _deviceProfile?.installBytes(model) ??
-      _publishedInstallBytes(model);
+      publishedInstallBytes(model);
 
   /// Asks to download the model just chosen in Settings, whose files are not
   /// here (#1486). A no goes back to the model that was in use, with the
   /// settings it had ([before], #1563). Without one, it goes back to the older
-  /// release where that is here.
+  /// release where that is here. Where leaving Settings already asked about the
+  /// download, and it was [agreed] to, this does not ask again.
   Future<void> _offerChosenModel({
     ({Map<String, Object?> settings, String? wanted})? before,
+    bool agreed = false,
   }) async {
     final model = _selectedPublishedModel;
     if (model == null ||
@@ -5430,11 +5445,13 @@ class _ReadPageState extends State<ReadPage>
         (_firstSharedDownload && before == null)) {
       return;
     }
-    final yes = await confirmModelDownload(
-      context,
-      model: model,
-      bytes: _missingBytes(model),
-    );
+    final yes =
+        agreed ||
+        await confirmModelDownload(
+          context,
+          model: model,
+          bytes: _missingBytes(model),
+        );
     if (!mounted) return;
     if (yes) return _downloadModel();
     if (before != null) {
@@ -5635,7 +5652,12 @@ class _ReadPageState extends State<ReadPage>
       setState(() {
         _caps = caps;
         _settingUp = false;
-        _modelLoaded = true;
+        if (!_modelLoaded) {
+          _modelLoaded = true;
+          // A failed save shows the card once more where the files have gone.
+          _readerUi?.update({modelLoadedPreference: true})
+              .catchError((Object _) {});
+        }
         _schema = schema;
         _codecRuntimes = codecRuntimesOf(caps);
         _referenceRate = referenceRateOf(caps);
@@ -5709,6 +5731,11 @@ class _ReadPageState extends State<ReadPage>
       // An unopenable replacement was already rolled back where the lease
       // failed; any other failure keeps the verified replacement installed.
       await _settleDecoder(DecoderPrepareEnd.failed);
+      // Whether a model has loaded here before decides what a missing one means.
+      if (!_modelLoaded &&
+          (error is SharedModelMissing || isMissingCachedModel(error))) {
+        await _readerUiLoad;
+      }
       if (mounted) {
         setState(() {
           if (_optimizing &&
@@ -5760,7 +5787,10 @@ class _ReadPageState extends State<ReadPage>
             _olderHere = older;
             _sharedFolderChosen =
                 error is SharedModelMissing && error.hasFolder;
-            if (_firstSharedDownload || _firstCachedDownload) _settingUp = true;
+            if (!_modelLoaded &&
+                (_firstSharedDownload || _firstCachedDownload)) {
+              _settingUp = true;
+            }
             _errorDetails = _missingCachedModel ? null : error.toString();
             _showErrorDetails = false;
             _codecRuntimeRefused = isCodecRuntimeRefusal(error);
@@ -5785,7 +5815,7 @@ class _ReadPageState extends State<ReadPage>
                     'render.scheduler' => schedulerRefusalMessage(
                       error as GgttsException,
                     ),
-                    _ => 'The model could not be prepared. Check your settings and try again.',
+                    _ => _preparationFailed,
                   };
             _detailsErrorLabel = _error;
             _status = _missingCachedModel
@@ -10308,7 +10338,7 @@ class _ReadPageState extends State<ReadPage>
     _epubGeneration++;
     // The release the person chose there, and whether to update to it at once.
     ({String id, bool update})? chosen;
-    var benchmark = false;
+    var benchmark = false, agreed = false;
     final before = _namedRelease;
     final inUse = _caps == null ? null : (settings: _saved, wanted: _wanted);
     try {
@@ -10333,6 +10363,7 @@ class _ReadPageState extends State<ReadPage>
               appUpdates: _appUpdates,
               onChosen: (id, {required update}) =>
                   chosen = (id: id, update: update),
+              onDownloadAgreed: () => agreed = true,
               tools: (
                 diagnostics: _playbackDiagnostics,
                 onDiagnostics: (on) =>
@@ -10352,7 +10383,16 @@ class _ReadPageState extends State<ReadPage>
             _schema != null &&
             _modelSettings(updated) ==
                 _modelSettings(_saved)) {
-          setState(() => _saved = updated);
+          setState(() {
+            _saved = updated;
+            // The scheduler that was refused may be the one that changed.
+            if (_schedulerRefused) {
+              _schedulerRefused = false;
+              _error = null;
+              _errorDetails = null;
+              _detailsErrorLabel = null;
+            }
+          });
           return;
         }
         setState(() {
@@ -10378,7 +10418,7 @@ class _ReadPageState extends State<ReadPage>
         }
         await _prepare(offline: true);
         if (mounted && (chosen != null || before?.id != _namedRelease?.id)) {
-          await _offerChosenModel(before: inUse);
+          await _offerChosenModel(before: inUse, agreed: agreed);
         }
       }
     } catch (error) {
@@ -11958,15 +11998,6 @@ class _ReadPageState extends State<ReadPage>
         : page;
   }
 }
-
-/// What installing `model` downloads: its required files and, on a build
-/// whose catalog lists them, its optional ones (the codec's LiteRT export),
-/// which a new install fetches too.
-int _publishedInstallBytes(PublishedModel model) =>
-    model.sizeBytes +
-    (model.files ?? const <PublishedModelFile>[])
-        .where((f) => f.optional)
-        .fold<int>(0, (sum, f) => sum + f.sizeBytes);
 
 /// A loaded engine's `capabilities.codec_runtimes`: the decoder runtimes it
 /// runs. An engine that states none runs its own, ggml.

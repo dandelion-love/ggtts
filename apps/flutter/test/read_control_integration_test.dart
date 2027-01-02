@@ -4132,6 +4132,7 @@ void main() {
         expect(await savedUi(harness, store), {
           'display_language': 'en',
           'player_collapsed': false,
+          'model_loaded': true,
         });
       } finally {
         await harness.close();

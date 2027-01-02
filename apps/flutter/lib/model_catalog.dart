@@ -374,3 +374,12 @@ Future<List<PublishedModel>> loadPublishedModels() async {
     return legacyModels;
   }
 }
+
+/// What installing `model` downloads: its required files and, on a build
+/// whose catalog lists them, its optional ones (the codec's LiteRT export),
+/// which a new install fetches too.
+int publishedInstallBytes(PublishedModel model) =>
+    model.sizeBytes +
+    (model.files ?? const <PublishedModelFile>[])
+        .where((f) => f.optional)
+        .fold<int>(0, (sum, f) => sum + f.sizeBytes);

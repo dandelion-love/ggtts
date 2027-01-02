@@ -2096,6 +2096,8 @@
   },
   "readerDownloadWhy": "Download a voice to begin. Android then asks for a folder: the files stay there if you reinstall ggtts.",
   "readerSetupWhy": "Download a voice to begin. After that, reading works without an internet connection.",
+  "readerSetupTextWaits": "The text you shared is here as soon as the voice is ready.",
+  "readerSetupFailed": "The voice could not be set up. Check your connection and the free space, then try again.",
   "readerSetupTitle": "Set up your first voice",
   "readerSetupNoFolder": "No folder was chosen. The voice needs a folder on this device for its files.",
   "readerSetupStopped": "The download was stopped. Files that have finished are kept.",
@@ -2119,7 +2121,18 @@
   "readerMore": "More",
   "viewSessionsHelp": "Sign in to a listening test that someone has invited you to. You need the address and account they gave you.",
   "settingsUnsaved": "Load the model again?",
-  "settingsUnsavedHelp": "Your changes need the model to be loaded again. If its files are not on this device, ggtts asks before it downloads them.",
+  "settingsUnsavedHelp": "Your changes need the model to be loaded again.",
+  "settingsUnsavedDownload": "Files of {model} that are not on this device are downloaded first, up to {size} GB.",
+  "@settingsUnsavedDownload": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
   "settingsDiscard": "Keep the current model",
   "modelOwnRecording": "Recording optional",
   "modelRecordingText": "Your recording and its text",

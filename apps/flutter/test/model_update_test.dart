@@ -1358,6 +1358,34 @@ void main() {
       await desktop.close();
     });
 
+    testWidgets('leaving Settings asks once for the reload and the download '
+        '(#1563)', (tester) async {
+      final desktop = Desktop()
+        ..cache.addAll([talkerSmall, codec])
+        ..settings = {
+          'load': {'model': 'hk-cantonese-0.6b'},
+        };
+      final harness = await desktop.start(tester);
+      await _openSettings(harness);
+      await press(tester, find.byKey(const Key('model_source_published')));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final asked = find.byKey(const Key('unsaved_settings'));
+      expect(
+        find.descendant(of: asked, matching: find.textContaining('GB')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(of: asked, matching: find.text('Apply and reload')),
+      );
+      await _settingsClosed(harness);
+      await _ready(harness, talker6, desktop.loaded);
+      expect(find.byKey(const Key('confirm_model_download')), findsNothing);
+      expect(desktop.fetched, contains(talker6));
+      await desktop.close();
+    });
+
     testWidgets('a no to the download keeps the model and its settings where '
         'no older release is here (#1563)', (tester) async {
       final desktop = Desktop()
@@ -1450,9 +1478,13 @@ void main() {
       expect(desktop.loaded.last, talker5);
       await desktop.close();
       desktop.cache.clear();
-      harness = await desktop.start(tester, until: 'Download model');
+      // A model has loaded here before, so this is no first launch (#1560).
+      harness = await desktop.start(
+        tester,
+        until: 'Download missing model files',
+      );
       expect(find.textContaining('v0.0.5'), findsNothing);
-      await press(tester, find.text('Download model'));
+      await press(tester, find.text('Download missing model files'));
       await _ready(harness, talker6, desktop.loaded);
       expect(desktop.fetched, [talker6, codec]);
       await desktop.close();

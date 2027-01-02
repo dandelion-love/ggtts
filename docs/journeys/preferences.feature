@@ -36,5 +36,5 @@ Feature: Set the display language
   Scenario: Leave Settings with a choice that is not saved
     Given I chose another model in Settings
     When I go back without saving
-    Then the app asks whether to save or discard the change
+    Then the app asks once whether to load it, with the size of what it may download, or to keep the current model
     And closing the question keeps me in Settings

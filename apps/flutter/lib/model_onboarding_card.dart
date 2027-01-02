@@ -27,6 +27,7 @@ class ModelOnboardingCard extends StatelessWidget {
     this.stopLabel,
     this.onStop,
     this.inFolder = true,
+    this.textWaits = false,
     this.refusedText,
     this.onDismissRefusal,
     required this.actionLabel,
@@ -53,6 +54,9 @@ class ModelOnboardingCard extends StatelessWidget {
   /// The files go into a folder that the person chooses, which may have them
   /// already. Without one, the card does not speak of folders.
   final bool inFolder;
+
+  /// Another app shared text, which is offered once a voice is ready.
+  final bool textWaits;
 
   /// Why something that another app shared was refused, and what hides it.
   final String? refusedText;
@@ -131,6 +135,13 @@ class ModelOnboardingCard extends StatelessWidget {
                   title: Text(strings.readerTechnicalDetails),
                   children: [SelectableText(details)],
                 ),
+              if (textWaits) ...[
+                const SizedBox(height: 12),
+                Text(
+                  strings.readerSetupTextWaits,
+                  key: const Key('setup_text_waits'),
+                ),
+              ],
               const SizedBox(height: 20),
               FilledButton(
                 key: const Key('setup_action'),

@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**The Widgetbook site says that it is loading.** The [reader's stories](https://dandelion-love.github.io/ggtts/) need about 5 MB before the first one is drawn, and the page was white until then. It now says so, and names the fault if it cannot start ([#1565](https://github.com/dandelion-love/ggtts/issues/1565)).
+
 **What the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Read aloud from other apps.** Select text in any app and choose **Read aloud**, or open or share a `.txt` file. The text waits in the reader until you use it ([#1542](https://github.com/dandelion-love/ggtts/issues/1542)).

@@ -6,8 +6,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="The ggtts reader's screens, one story at a time. Reading and sound are simulated.">
   <title>ggtts reader stories</title>
+  <style>
+    :root { color-scheme: light dark; }
+    #loading { font: 1rem system-ui, sans-serif; margin: 40vh 1.5rem 0; text-align: center; }
+  </style>
 </head>
 <body>
+  <p id="loading" role="status">Loading the ggtts reader stories (about 5 MB)…</p>
+  <script>
+    // Nothing is drawn until everything has arrived, which can take a minute on a slow connection (#1565).
+    (() => {
+      const loading = document.getElementById('loading');
+      const say = (words) => { if (loading.isConnected) loading.textContent = words; };
+      const slow = setTimeout(() => say('Still loading. A slow connection can take a minute or more…'), 15000);
+      const failed = (what) => {
+        clearTimeout(slow);
+        say(`The stories could not start. Reload the page to try again. (${what})`);
+      };
+      addEventListener('flutter-first-frame', () => { clearTimeout(slow); loading.remove(); });
+      addEventListener('error', (e) => failed(e.message || (e.target && e.target.src) || 'error'), true);
+      addEventListener('unhandledrejection', (e) => failed(e.reason));
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

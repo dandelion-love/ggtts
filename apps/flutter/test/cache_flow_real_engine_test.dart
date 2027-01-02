@@ -24,7 +24,7 @@ void main() {
         MaterialApp(home: ReadPage(loadSettings: () async => {})),
       );
       final expected = find.text(
-        expectMissing ? 'Download missing model files' : 'Model ready.',
+        expectMissing ? 'Download model' : 'Model ready.',
       );
       for (var n = 0; n < 900 && expected.evaluate().isEmpty; n++) {
         await tester.runAsync(
@@ -33,9 +33,9 @@ void main() {
         await tester.pump();
       }
       expect(expected, findsOneWidget);
-      expect(find.textContaining(env['GGTTS_CACHE_DIR']!), findsWidgets);
       if (!expectMissing) {
-        expect(find.text('Download missing model files'), findsNothing);
+        expect(find.textContaining(env['GGTTS_CACHE_DIR']!), findsWidgets);
+        expect(find.text('Download model'), findsNothing);
       }
       await tester.pumpWidget(const SizedBox());
     },

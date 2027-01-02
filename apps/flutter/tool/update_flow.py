@@ -240,12 +240,15 @@ class Run:
                 break
             d.shell("input swipe 540 1500 540 700 500")
             time.sleep(1)
-        d.press(r"^About ggtts$", r"^ggtts 1\.1\.4$")
+        # Settings shows the version and build too: wait for a line that only the information page has.
+        d.press(r"^About ggtts$", r"^ggtts · MIT")
+        d.wait(r"^ggtts 1\.1\.4$")
         d.wait(r"^Build 100100499$")
         d.shot("information-page")
         self.check("the information page shows the version and build", True)
         d.shell("input keyevent BACK")
-        d.wait(r"^About ggtts$", 15)
+        # The line above About in Settings; "About ggtts" is the information page's own title as well.
+        d.wait(r"^Listening tests$", 15)
         self.check("Back returns to the end of Settings", True)
         for _ in range(20):
             if d.find(r"^App version$") and d.find(r"^Check once a day"):

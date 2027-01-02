@@ -3,7 +3,7 @@
 [Download the reader](https://github.com/dandelion-love/ggtts/releases/latest) · [Prepare a model](../../docs/journeys/setup.md) · [Open an EPUB](../../docs/journeys/books.md) · [Export an audiobook](../../docs/journeys/export.md)
 
 Install the Flutter APK on Android or extract the Flutter x64 ZIP on Windows. Model files are separate.
-In **Settings**, choose a model and save. Download its files or, on Android, select a folder that already contains them.
+In **Settings**, choose a model and press **Apply and reload**. Download its files or, on Android, select a folder that already contains them.
 Once the model is ready, expand the model row to see the voice controls and the reading language.
 
 | Read a passage | Focus on a chapter |

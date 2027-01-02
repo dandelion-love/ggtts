@@ -16,6 +16,11 @@ def review():
     d.press('^More$', 'Immersive audiobook')
     d.press('Immersive audiobook', 'Apply direction')
     w.screen('review')
+    assert d.wait('Ask director')['enabled']
+    d.tap(d.wait('Ask director'))
+    d.wait('Draft only|d1 .*ms',240)
+    w.screen('scored')
+    print('PASS native public 600M inference')
     d.tap(d.wait('Apply direction'))
     d.wait('1 reviewed|Saved.*throughout')
     print('PASS reviewed a line')

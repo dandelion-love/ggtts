@@ -13,6 +13,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Build the x86_64 director and verify public Q8 base
+        working-directory: apps/flutter
+        run: |
+          set -eu
+          export LLAMA_DIR=/tmp/llama LLAMA_ARM_BUILD=/tmp/llama-build OUTPUT=/tmp/libggtts_director.so
+          git init -q "$LLAMA_DIR"
+          git -C "$LLAMA_DIR" fetch -q --depth 1 https://github.com/ggml-org/llama.cpp.git 6515fc4bd96fbd8631027319b1a6be75eb0bf7d9
+          git -C "$LLAMA_DIR" checkout -q FETCH_HEAD
+          sed -i 's/arm64-v8a/x86_64/g;s/aarch64-linux-android/x86_64-linux-android/g;s/-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16/-DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF/' tool/director/build.sh
+          bash tool/director/build.sh
+          curl -fsSL --retry 3 https://huggingface.co/LiquidAI/d1-omni-600M-GGUF/resolve/8eb2d2a1c5404bba8a34a88bd8e159c242197d51/d1-omni-600M-Q8_0.gguf -o /tmp/base.gguf
+          echo 'cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3  /tmp/base.gguf' | sha256sum -c -
+          sed -i 's/27e187634f07fe636f8bb9795f266bc89f40919d4e615bb3bdf5e3def57d1618/cd94463f4cac9c700ec6750df8df005bb6846de410e159d1f5e985e1171693d3/' lib/immersive_director.dart
+          sed -i "s/今日天氣幾好，我哋出去行下啦。//" lib/main.dart
       - name: Compile the immersive reader for x86_64
         working-directory: apps/flutter
         run: |
@@ -35,7 +49,10 @@ jobs:
                   if i.filename.startswith(('lib/arm','assets/icl/','META-INF/1.','META-INF/MANIFEST.MF')): continue
                   if i.filename in ['lib/x86_64/libapp.so','lib/x86_64/libflutter.so']: continue
                   dst.writestr(i.filename,src.read(i),compress_type=i.compress_type)
-              for lib in ['libapp.so','libflutter.so']: dst.write('/tmp/'+lib,'lib/x86_64/'+lib)
+              for lib in ['libapp.so','libflutter.so','libggtts_director.so']: dst.write('/tmp/'+lib,'lib/x86_64/'+lib)
+              with open('/tmp/base.gguf','rb') as f:
+                  for i in range(25):
+                      dst.writestr('assets/flutter_assets/assets/immersive/d1-'+str(i),f.read(16*1024*1024))
           PY
           export PATH="$(ls -d "$ANDROID_HOME"/build-tools/* |sort -V|tail -1):$PATH"
           keytool -genkeypair -keystore /tmp/ci.p12 -storepass android -alias ci -keyalg RSA -dname CN=emulator

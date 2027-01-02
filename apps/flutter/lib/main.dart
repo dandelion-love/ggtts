@@ -5881,10 +5881,12 @@ class _ReadPageState extends State<ReadPage>
         );
         _laterBegan = _laterSaved = _laterStopped = false;
         _laterNow = passage;
+        queue.current = passage.id;
         try {
           await _speak(silent: true, later: passage);
         } finally {
           _laterNow = null;
+          queue.current = null;
         }
         final takeover = _laterTakeover;
         _laterTakeover = null;
@@ -11842,7 +11844,6 @@ class _ReadPageState extends State<ReadPage>
                               RenderQueueCard(
                                 queue: later,
                                 model: _laterModel,
-                                current: _laterNow?.id,
                                 running: _laterRunning,
                                 message: (error) =>
                                     _readerMessage(strings, error),

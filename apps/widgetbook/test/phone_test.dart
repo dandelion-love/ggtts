@@ -105,7 +105,16 @@ void main() {
     tester,
   ) async {
     await _open(tester, PhoneScenario.running);
+    // The open list follows the queue.
+    await _tap(tester, _queue);
+    Finder now(String id) => find.descendant(
+      of: find.byKey(ValueKey('queued-$id')),
+      matching: find.text('Rendering now'),
+    );
+    expect(now('0'), findsOneWidget);
     await tester.pump(_piece);
+    expect(now('1'), findsOneWidget);
+    await _tap(tester, find.text('Close'));
     expect(find.text('2 passages to render'), findsOneWidget);
     await _tap(tester, find.text('Stop'));
     await tester.pump(_piece);

@@ -129,7 +129,6 @@ class _ReaderStoryState extends State<_ReaderStory> {
     ],
   });
   Timer? _timer;
-  String? _now;
   int _added = 0, _saved = 0;
 
   @override
@@ -144,21 +143,20 @@ class _ReaderStoryState extends State<_ReaderStory> {
   void _start() {
     _saved = 0;
     unawaited(_queue.retry());
-    _now = _queue.next(_model)?.id;
-    if (_now == null) return;
+    _queue.current = _queue.next(_model)?.id;
+    if (_queue.current == null) return;
     _timer = Timer.periodic(_piece, (_) {
       _saved++;
-      unawaited(_queue.remove(_now!));
-      final next = _queue.next(_model)?.id;
-      if (next == null) _timer!.cancel();
-      setState(() => _now = next);
+      unawaited(_queue.remove(_queue.current!));
+      _queue.current = _queue.next(_model)?.id;
+      if (_queue.current == null) _timer!.cancel();
     });
   }
 
   /// As in the app, the passage in hand goes back into the queue.
   void _stop() {
     _timer?.cancel();
-    setState(() => _now = null);
+    _queue.current = null;
   }
 
   void _answer({required bool use}) => setState(() {
@@ -220,13 +218,12 @@ class _ReaderStoryState extends State<_ReaderStory> {
             RenderQueueCard(
               queue: _queue,
               model: _model,
-              current: _now,
-              running: _now != null,
+              running: _queue.current != null,
               message: (_) => strings.readerReadCouldNotComplete,
               onStart: _start,
               onStop: _stop,
             ),
-          if (_now == null && _saved > 0) ...[
+          if (_queue.current == null && _saved > 0) ...[
             const SizedBox(height: 16),
             Text(strings.queueDone(_saved)),
           ],

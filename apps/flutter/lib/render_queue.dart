@@ -95,6 +95,14 @@ class RenderQueue extends ChangeNotifier {
   List<RenderLater> _passages = const [];
   Future<void> _turn = Future.value();
 
+  /// The passage being rendered now. The list that is open follows it.
+  String? get current => _current;
+  String? _current;
+  set current(String? id) {
+    _current = id;
+    notifyListeners();
+  }
+
   List<RenderLater> get passages => _passages;
   Iterable<RenderLater> get waiting => _passages.where((p) => p.error == null);
 
@@ -237,7 +245,6 @@ class RenderQueueCard extends StatelessWidget {
     super.key,
     required this.queue,
     required this.model,
-    required this.current,
     required this.running,
     required this.message,
     this.onStart,
@@ -248,8 +255,6 @@ class RenderQueueCard extends StatelessWidget {
   /// The reader's model: a passage queued for another waits for it.
   final String model;
 
-  /// The passage being rendered now.
-  final String? current;
   final bool running;
 
   /// A failure in the reader's words.
@@ -312,7 +317,7 @@ class RenderQueueCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: switch (passage) {
-                      _ when passage.id == current => Text(
+                      _ when passage.id == queue.current => Text(
                         strings.queueRendering,
                       ),
                       RenderLater(:final error?) => Text(message(error)),
@@ -323,7 +328,7 @@ class RenderQueueCard extends StatelessWidget {
                     },
                     trailing: IconButton(
                       tooltip: strings.queueRemove,
-                      onPressed: passage.id == current
+                      onPressed: passage.id == queue.current
                           ? null
                           : () => queue.remove(passage.id),
                       icon: const Icon(Icons.close),

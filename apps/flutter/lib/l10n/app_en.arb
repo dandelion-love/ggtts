@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appTitle": "ggtts",
+  "appTitle": "豬豬TTS",
   "settingsTitle": "Settings",
   "settingsDisplayLanguage": "Display language",
   "settingsLanguageEnglish": "English",
@@ -202,6 +202,10 @@
   "settingsCachePath": "Cache folder (blank for default)",
   "viewSaved": "Saved reads",
   "viewEmpty": "No saved reads yet.",
+  "viewEmptyHint": "When a read has finished, press Save read to keep it here.",
+  "viewDamagedAudio": "This recording is empty or damaged and cannot be played.",
+  "viewReadLength": "Length {time}",
+  "@viewReadLength": {"placeholders": {"time": {"type": "String"}}},
   "viewRecoverable": "Completed reads to recover",
   "viewInvalidPending": "Unreadable pending read",
   "viewRecover": "Recover",

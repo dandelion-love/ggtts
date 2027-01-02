@@ -11,6 +11,8 @@ that a merge places under a released heading is caught.
 
 ## Unreleased
 
+**豬豬TTS in English too.** The reader's title is 豬豬TTS with a pig's snout in both display languages. Until now it showed only in Hong Kong Chinese ([#1570](https://github.com/dandelion-love/ggtts/issues/1570)).
+
 **The last two things that only the old Android demo could do** ([#1534](https://github.com/dandelion-love/ggtts/issues/1534)):
 
 - **Render later.** Add passages to a queue and press **Start**. They are rendered one by one into **Saved reads**, also with another app open or the screen off ([#1545](https://github.com/dandelion-love/ggtts/issues/1545)).
@@ -21,6 +23,8 @@ that a merge places under a released heading is caught.
 **One button leads in the reader.** With a finished read of the text on the page, **Play** is the one filled button, also after you save or replay the read. Before, **Speak** was filled beside it again. For any other text it is **Speak**. A recording whose file is gone now says so and offers **Speak** instead of a player that does nothing, and a stopped read says so with the controls folded too ([#1559](https://github.com/dandelion-love/ggtts/issues/1559)).
 
 **One card before the first voice.** When ggtts has no model yet, the reader shows one card with the voice, its download size and **Download model**. The text box, the sound controls and the play area come when the voice is ready. If you choose no folder or stop the download, the card says so and offers it again. Windows shows the same card without a folder ([#1560](https://github.com/dandelion-love/ggtts/issues/1560)).
+
+**Saved reads are cards with a player.** Each read shows how long it is. Press **Play** and its card gets the player: pause, skip 10 seconds, and see or move the position. Starting another read stops the first. On Android it also plays on with another app open. A recording that is empty or damaged says so, and an empty page says how to save a read ([#1562](https://github.com/dandelion-love/ggtts/issues/1562)).
 
 ## v1.1.10 (2027-01-02)
 

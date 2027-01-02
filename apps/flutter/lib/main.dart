@@ -2029,6 +2029,9 @@ String _readerMessage(AppLocalizations text, String value) => switch (value) {
   "All-chunk frame streaming requires raw output. Change output settings to continue." =>
     text.readerRawRequired,
   "Could not receive shared text." => text.readerSharedTextFailed,
+  "That text is too long." => text.readerSharedTooLong,
+  "That file is not plain text." => text.readerSharedNotText,
+  "There is no text in that." => text.readerSharedEmpty,
   "Could not paste text. Try again." => text.readerPasteFailed,
   "Could not finish cleaning up the book import. Try again." =>
     text.readerBookCleanupFailed,
@@ -3238,6 +3241,11 @@ class _ReadPageState extends State<ReadPage>
   int _pendingScanGeneration = 0;
   SharedTextInbox? _sharedInbox;
   String? _sharedPending;
+  /// Why the last text from another app was not taken. Apart from [_error],
+  /// which preparing the model clears: the refused text may have opened the
+  /// app.
+  String? _sharedRefusal;
+  final _sharedRefused = GlobalKey();
   bool _sharedPolling = false;
   bool _sharedRepoll = false;
   final _diagnosticBoundary = GlobalKey();
@@ -4276,6 +4284,20 @@ class _ReadPageState extends State<ReadPage>
         // Its buttons are off while the reader is busy: leave the page alone.
         if (!_busy) _bringIntoViewNext(_sharedOffer);
       }
+    } on SharedTextRefused catch (refused) {
+      // Another share may wait behind it.
+      _sharedRepoll = true;
+      if (mounted) {
+        setState(
+          () => _sharedRefusal = switch (refused.reason) {
+            'too_long' => 'That text is too long.',
+            'not_text' => 'That file is not plain text.',
+            'empty' => 'There is no text in that.',
+            _ => 'Could not receive shared text.',
+          },
+        );
+        if (!_busy) _bringIntoViewNext(_sharedRefused);
+      }
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not receive shared text.');
     } finally {
@@ -4298,7 +4320,7 @@ class _ReadPageState extends State<ReadPage>
         );
         _importedBook = null;
       }
-      _sharedPending = null;
+      _sharedPending = _sharedRefusal = null;
     });
     if (use) _bringIntoViewNext(_textInput);
     _pollSharedText();
@@ -10548,6 +10570,25 @@ class _ReadPageState extends State<ReadPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (_sharedRefusal case final refusal?) ...[
+                              Semantics(
+                                key: _sharedRefused,
+                                liveRegion: true,
+                                child: Text(
+                                  _readerMessage(strings, refusal),
+                                  key: const Key('shared_text_refused'),
+                                  style: TextStyle(color: colors.error),
+                                ),
+                              ),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton(
+                                  onPressed: () =>
+                                      setState(() => _sharedRefusal = null),
+                                  child: Text(strings.readerSharedDismiss),
+                                ),
+                              ),
+                            ],
                             // Waiting for a choice, so it comes first.
                             if (_sharedPending != null) ...[
                               KeyedSubtree(

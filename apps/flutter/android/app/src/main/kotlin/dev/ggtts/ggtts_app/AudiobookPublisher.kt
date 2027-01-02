@@ -42,12 +42,12 @@ internal object AudiobookPublisher {
 
     /**
      * The file name's stem from the book's title: characters a provider refuses become spaces, and leading dots and
-     * spaces go, so the name is never hidden (#1339). An empty result is "Audiobook".
+     * spaces go, so the name is never hidden (#1339). An empty result is [otherwise].
      */
-    fun stem(title: String): String {
+    fun stem(title: String, otherwise: String = "Audiobook"): String {
         val cleaned = unsafe.replace(title, " ").replace(Regex("\\s+"), " ").trim().trimStart('.', ' ').trimEnd('.', ' ')
         val short = if (cleaned.length > MAX_STEM) cleaned.take(MAX_STEM).trimEnd('.', ' ') else cleaned
-        return short.ifEmpty { "Audiobook" }
+        return short.ifEmpty { otherwise }
     }
 
     /** "<stem>.<format>", or "<stem> (2).<format>" and so on when the folder already lists that name. */

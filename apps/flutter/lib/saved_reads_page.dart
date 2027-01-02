@@ -6,12 +6,17 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
+import 'read_files.dart';
 import 'read_language.dart';
 import 'saved_reads.dart';
 
 class SavedReadsPage extends StatefulWidget {
-  const SavedReadsPage({super.key, required this.library});
+  SavedReadsPage({super.key, required this.library, ReadFiles? files})
+    : files = files ?? ReadFiles.platform;
   final SavedReads library;
+
+  /// Share and Save to Music, where the system has them.
+  final ReadFiles? files;
   @override
   State<SavedReadsPage> createState() => _SavedReadsPageState();
 }
@@ -19,8 +24,8 @@ class SavedReadsPage extends StatefulWidget {
 class _SavedReadsPageState extends State<SavedReadsPage> {
   AudioPlayer? _player;
   late Future<(List<SavedRead>, List<PendingReadInfo>)> _contents;
-  String? _error;
-  bool _busy = false;
+  String? _error, _notice;
+  bool _busy = false, _music = false;
 
   /// Reads saved before the FLAC layout fix are rewritten when the page
   /// opens, so they play (#895). Play waits for it; the list refreshes when a
@@ -31,6 +36,9 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
   void initState() {
     super.initState();
     _refresh();
+    widget.files?.canSaveToMusic().then((can) {
+      if (mounted) setState(() => _music = can);
+    }, onError: (_) {});
     _upgraded = widget.library.upgradeAudioLayout().then((count) {
       if (count > 0 && mounted) setState(_refresh);
     }, onError: (_) {});
@@ -47,7 +55,7 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
     if (_busy) return;
     setState(() {
       _busy = true;
-      _error = null;
+      _error = _notice = null;
     });
     try {
       await action();
@@ -66,6 +74,28 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
       await (_player ??= AudioPlayer()).play(DeviceFileSource(read.audioPath));
     });
   }
+
+  Future<void> _share(ReadFiles files, SavedRead read) => _action(() async {
+    final strings = appStrings(context);
+    await _upgraded;
+    try {
+      await files.share(read);
+    } catch (_) {
+      throw _Told(strings.viewShareFailed);
+    }
+  });
+
+  Future<void> _saveToMusic(ReadFiles files, SavedRead read) =>
+      _action(() async {
+        final strings = appStrings(context);
+        await _upgraded;
+        try {
+          final name = await files.saveToMusic(read);
+          _notice = strings.viewSavedToMusic(name);
+        } catch (_) {
+          throw _Told(strings.viewMusicFailed);
+        }
+      });
 
   /// The language [read] was made in, where it says so, and when it was saved.
   String _made(AppLocalizations strings, SavedRead read) {
@@ -112,6 +142,8 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                 _error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            if (_notice case final notice?)
+              Semantics(liveRegion: true, child: Text(notice)),
             if (reads.isEmpty && pending.isEmpty)
               Text(appStrings(context).viewEmpty)
             else
@@ -196,18 +228,44 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
                                 : () => _play(read),
                             icon: const Icon(Icons.play_arrow),
                           ),
-                          trailing: IconButton(
-                            tooltip: read.invalid
-                                ? appStrings(context).viewRemoveInvalid
-                                : read.missing
-                                ? appStrings(context).viewRemoveMissing
-                                : appStrings(context).viewDelete,
-                            onPressed: _busy
-                                ? null
-                                : () => _action(
-                                    () => widget.library.delete(read),
-                                  ),
-                            icon: const Icon(Icons.delete),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.files case final files?
+                                  when !read.missing && !read.invalid)
+                                PopupMenuButton<void>(
+                                  tooltip: appStrings(context).viewMore,
+                                  enabled: !_busy,
+                                  itemBuilder: (context) => [
+                                    PopupMenuItem(
+                                      onTap: () => _share(files, read),
+                                      child: Text(
+                                        appStrings(context).viewShare,
+                                      ),
+                                    ),
+                                    if (_music)
+                                      PopupMenuItem(
+                                        onTap: () => _saveToMusic(files, read),
+                                        child: Text(
+                                          appStrings(context).viewSaveToMusic,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              IconButton(
+                                tooltip: read.invalid
+                                    ? appStrings(context).viewRemoveInvalid
+                                    : read.missing
+                                    ? appStrings(context).viewRemoveMissing
+                                    : appStrings(context).viewDelete,
+                                onPressed: _busy
+                                    ? null
+                                    : () => _action(
+                                        () => widget.library.delete(read),
+                                      ),
+                                icon: const Icon(Icons.delete),
+                              ),
+                            ],
                           ),
                         ),
                     ],
@@ -219,4 +277,12 @@ class _SavedReadsPageState extends State<SavedReadsPage> {
       },
     ),
   );
+}
+
+/// A failure in the reader's own words.
+class _Told implements Exception {
+  _Told(this.message);
+  final String message;
+  @override
+  String toString() => message;
 }

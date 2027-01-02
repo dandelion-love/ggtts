@@ -9,6 +9,7 @@ import 'package:ggtts_app/display_language.dart';
 import 'package:ggtts_app/main.dart' show ReadApp;
 import 'package:ggtts_app/settings_page.dart';
 import 'package:ggtts_app/model_catalog.dart';
+import 'package:ggtts_app/model_picker.dart';
 import 'package:ggtts_app/settings_store.dart';
 import 'package:ggtts_app/read_options.dart';
 
@@ -844,6 +845,45 @@ void main() {
       'load': {'model': '/safe/model.gguf'},
     });
   });
+  testWidgets('a damaged copy of a published file is refused', (tester) async {
+    final store = FakeStore()
+      ..document = {
+        'load': {'model': '/existing.gguf'},
+      };
+    final checked = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(
+          loadModels: testModels,
+          store: store,
+          pickFile: (_) async => '/picked/talker.gguf',
+          checkFile: (selected, models) {
+            expect(selected, '/picked/talker.gguf');
+            expect(models, isNotEmpty);
+            return checked.future;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Choose model file'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking the file…'), findsOneWidget);
+    checked.completeError(const ModelFileMismatch('talker.gguf'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking the file…'), findsNothing);
+    expect(
+      find.textContaining('talker.gguf is damaged or changed'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('model_path')))
+          .controller!
+          .text,
+      '/existing.gguf',
+    );
+  });
   testWidgets(
     'picker cancel preserves path; selection persists and error is visible',
     (tester) async {
@@ -922,6 +962,7 @@ void main() {
           store: store,
           pickedFilesAreOwned: true,
           pickFile: (_) async => 'content://provider/document/model',
+          checkFile: (_, _) async {},
           settleDocumentGrants: (keep) async => retained.add(keep),
         ),
       ),
@@ -962,6 +1003,7 @@ void main() {
           store: store,
           pickedFilesAreOwned: true,
           pickFile: (_) async => 'content://provider/document/new',
+          checkFile: (_, _) async {},
           settleDocumentGrants: (keep) async => retained.add(keep),
         ),
       ),

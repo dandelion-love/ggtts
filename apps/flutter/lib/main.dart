@@ -15,6 +15,8 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'immersive.dart';
+import 'immersive_director.dart' show demo;
 import 'adaptive_buffer_status.dart';
 import 'adaptive_trial.dart';
 import 'adaptive_trial_logic.dart';
@@ -10278,6 +10280,43 @@ class _ReadPageState extends State<ReadPage>
     super.dispose();
   }
 
+  Future<void> _openImmersive() async {
+    if (_busy || _preparing) return;
+    final book = _hasBookView ? _importedBook : null;
+    final chapter = book == null ? _text.text : _currentChapterText(book);
+    final sample = chapter.trim().isEmpty;
+    final choices = voiceChoicesOf(_caps, seedAvailable: _seedAvailable);
+    final names = choices.speakers;
+    final voices = choices.generated
+        ? [for (var i = 1; i <= 6; i++) 'Seed ${1000 + i}']
+        : names.isEmpty
+        ? ['Default']
+        : <String>{if (names.contains(_speaker)) _speaker!, ...names}.toList();
+    final yue =
+        ModelLanguages.parse(_caps)?.spoken
+            .any((r) => r.askedAs.contains('yue')) ??
+        false;
+    final root = await readAppSupportDirectory();
+    final doc = yue && _clone == null && (choices.generated || names.isNotEmpty)
+        ? _offlineExportDocuments(await _cacheDir(), language: 'yue').$1
+        : null;
+    if (!mounted || _busy || _preparing) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Immersive(
+          root: root,
+          source: sample ? demo : book?.text ?? chapter,
+          start: sample || book == null ? 0 : book.chapterOffsets[_chapter],
+          text: sample ? demo : chapter,
+          voices: voices,
+          generated: choices.generated,
+          document: doc,
+          engine: _systemEngine,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = appStrings(context);
@@ -10493,6 +10532,13 @@ class _ReadPageState extends State<ReadPage>
                   tooltip: strings.readerMore,
                   onSelected: (open) => open(),
                   itemBuilder: (_) => [
+                    if (Platform.isAndroid &&
+                        const bool.fromEnvironment('IMMERSIVE'))
+                      PopupMenuItem(
+                        enabled: !_busy && !_preparing,
+                        value: () => unawaited(_openImmersive()),
+                        child: const Text('Immersive audiobook'),
+                      ),
                     if (_exportOffered && _importedBook == null)
                       PopupMenuItem(
                         key: const Key('export_book'),

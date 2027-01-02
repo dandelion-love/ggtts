@@ -98,6 +98,21 @@ Future<void> openAdvancedSettings(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Leaves Settings with the choices made: what loads the model again is applied,
+/// and the rest is kept already.
+Future<void> applySettings(WidgetTester tester) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+  final apply = find.byKey(const Key('apply_settings'));
+  if (apply.evaluate().isEmpty) {
+    await tester.binding.handlePopRoute();
+  } else {
+    await tester.ensureVisible(apply);
+    await tester.tap(apply);
+  }
+  await tester.pump();
+}
+
 /// Folds the reader's controls. With no read the page has no control for it,
 /// but it may start folded, so a test can still ask for that state.
 Future<void> foldControls(WidgetTester tester) async {

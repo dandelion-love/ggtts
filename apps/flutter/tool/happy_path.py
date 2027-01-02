@@ -541,7 +541,7 @@ class Walk:
         return self.tap(PAGE_MENU, 20) and self.tap(label, 20)
 
     def unsaved_settings(self) -> None:
-        """A choice that is not saved is asked about on the way out, and can be thrown away."""
+        """Another model is asked about on the way out, and can be left."""
         self.tap(r"^Settings$")
         time.sleep(2)
         self.screen("model-choices")
@@ -554,7 +554,7 @@ class Walk:
         if self.tap(r"^Qwen3-TTS 0\.6B", 10):
             self.back()
             self.screen("unsaved-settings")
-            self.tap(r"^Discard changes$", 10)
+            self.tap(r"^Keep the current model$", 10)
 
     def shared_text(self) -> None:
         self.d.shell(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "

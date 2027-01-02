@@ -159,7 +159,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('batched').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document['render'], {
       'stream_unit': 'frame',
@@ -178,7 +178,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Fastest available (default)').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save settings'));
+    await applySettings(tester);
     await tester.pumpAndSettle();
     expect(store.document.containsKey('render'), isFalse);
   });

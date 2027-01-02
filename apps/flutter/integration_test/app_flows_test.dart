@@ -835,7 +835,9 @@ Future<void> switchInSettings(Driver d, PublishedModel model) async {
     final id => id,
   };
   final tile = find.byKey(Key('model_source_$key'));
-  await d.waitAny([find.text('Save settings')], const Duration(seconds: 30));
+  await d.waitAny([
+    find.byKey(const Key('advanced_settings')),
+  ], const Duration(seconds: 30));
   if (tile.evaluate().isEmpty) {
     await d.tester.scrollUntilVisible(
       tile,
@@ -846,7 +848,7 @@ Future<void> switchInSettings(Driver d, PublishedModel model) async {
     await d.tester.ensureVisible(tile);
   }
   await d.tap(tile);
-  await d.tap(find.text('Save settings'));
+  await d.tap(find.text('Apply and reload'));
   await d.ready(limit: const Duration(minutes: 40));
   final family = (d.tester.state(
     find.byType(ReadPage),
@@ -2437,7 +2439,7 @@ void main() {
       await d.tap(find.byKey(const Key('codec_runtime')));
       await d.pump(500);
       await d.tap(find.text('ggml').last);
-      await d.tap(find.text('Save settings'));
+      await d.tap(find.text('Apply and reload'));
       await d.ready();
       final decoder = await d.decoder();
       if (decoder != 'Decoder: ggml') {

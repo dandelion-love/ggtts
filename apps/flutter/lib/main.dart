@@ -53,6 +53,7 @@ import 'android_model_binding.dart';
 import 'model_catalog.dart';
 import 'model_labels.dart';
 import 'model_onboarding_card.dart';
+import 'reader_sheet.dart';
 import 'model_update.dart';
 import 'shared_model_binding.dart';
 import 'shared_model_install.dart';
@@ -66,6 +67,7 @@ import 'app_title.dart';
 import 'ggtts.dart';
 import 'chunk_evidence_index.dart';
 import 'evidence_text_alignment.dart';
+import 'export_format_picker.dart';
 import 'reading_follower.dart';
 import 'chapter_audio.dart';
 import 'chapter_picker.dart';
@@ -6374,35 +6376,10 @@ class _ReadPageState extends State<ReadPage>
   }
 
   /// [book] is the title of the open book, which is the one exported.
-  Future<String?> _chooseExportFormat(String? book) {
-    final strings = appStrings(context);
-    return showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(
-          book == null || book.isEmpty
-              ? strings.readerExportFormat
-              : strings.readerExportBookFormat(book),
-        ),
-        children: [
-          ListTile(
-            key: const Key('export_format_m4b'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            onTap: () => Navigator.pop(context, 'm4b'),
-            title: Text(strings.readerExportM4b),
-            subtitle: Text(strings.readerExportM4bHelp),
-          ),
-          ListTile(
-            key: const Key('export_format_flac'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            onTap: () => Navigator.pop(context, 'flac'),
-            title: Text(strings.readerExportFlac),
-            subtitle: Text(strings.readerExportFlacHelp),
-          ),
-        ],
-      ),
-    );
-  }
+  Future<String?> _chooseExportFormat(String? book) => showReaderSheet<String>(
+    context,
+    builder: (_) => ExportFormatPicker(book: book),
+  );
 
   Directory _androidExportRoot(Directory support) =>
       Directory('${support.path}/audiobook_exports');
@@ -7347,8 +7324,8 @@ class _ReadPageState extends State<ReadPage>
     if (book == null || _chapterPickerOpen) return;
     _chapterPickerOpen = true;
     try {
-      final selected = await showDialog<int>(
-        context: context,
+      final selected = await showReaderSheet<int>(
+        context,
         builder: (_) => RepaintBoundary(
           key: _diagnosticChapterBoundary,
           child: ChapterPicker(
@@ -10291,19 +10268,19 @@ class _ReadPageState extends State<ReadPage>
 
   // A change solely to this reader-owned output option does not affect the
   // native model configuration. Compare everything else conservatively.
-  String _settingsWithoutAdaptiveWait(Map<String, Object?> document) {
-    final copy = Map<String, Object?>.from(document);
-    if (copy['load'] is Map && (copy['load'] as Map).isEmpty) {
-      copy.remove('load');
-    }
-    final output = copy['output'];
-    if (output is Map) {
-      final remaining = Map<String, Object?>.from(output)
-        ..remove('adaptive_buffer_ms');
-      if (remaining.isEmpty) {
-        copy.remove('output');
+  /// The settings that the loaded model depends on. The output's and the
+  /// scheduler are read anew for each read (#1563).
+  String _modelSettings(Map<String, Object?> document) {
+    final copy = Map<String, Object?>.from(document)..remove('output');
+    for (final name in ['load', 'render']) {
+      final part = copy[name];
+      if (part is! Map) continue;
+      final kept = Map<String, Object?>.from(part);
+      if (name == 'render') kept.remove('scheduler');
+      if (kept.isEmpty) {
+        copy.remove(name);
       } else {
-        copy['output'] = remaining;
+        copy[name] = kept;
       }
     }
     return jsonEncode(copy);
@@ -10411,8 +10388,8 @@ class _ReadPageState extends State<ReadPage>
         if (chosen == null &&
             _caps != null &&
             _schema != null &&
-            _settingsWithoutAdaptiveWait(updated) ==
-                _settingsWithoutAdaptiveWait(_saved)) {
+            _modelSettings(updated) ==
+                _modelSettings(_saved)) {
           setState(() => _saved = updated);
           return;
         }

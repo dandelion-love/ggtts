@@ -65,7 +65,7 @@ Future<void> _choose(Harness harness, String card) async {
     await press(tester, find.byKey(Key('model_version_$version')));
     await tester.pumpAndSettle();
   }
-  await press(harness.tester, find.text('Save settings'));
+  await applySettings(harness.tester);
   await _settingsClosed(harness);
 }
 
@@ -262,7 +262,7 @@ void main() {
       expect(find.text('v0.0.6 adds Mandarin. 0.00 GB.'), findsOneWidget);
       expect(_selected(tester), older);
       // Saving without a choice changes nothing.
-      await press(tester, find.text('Save settings'));
+      await applySettings(tester);
       await tester.pumpAndSettle();
       await settle(harness);
       expect(phone.loaded, [talker5]);
@@ -1251,7 +1251,7 @@ void main() {
         expect(_selected(tester), 'manual');
         expect(_offer, findsOneWidget);
         // Saving without a choice changes nothing.
-        await press(tester, find.text('Save settings'));
+        await applySettings(tester);
         await _settingsClosed(harness);
         await settle(harness);
         expect(desktop.fetched, isEmpty);

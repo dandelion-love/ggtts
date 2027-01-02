@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/main.dart';
 
+import 'support/reader_menu.dart';
+
 class MemoryAdaptiveSettings extends SettingsStore {
   MemoryAdaptiveSettings() : super(File('unused'));
   Map<String, Object?> value = {};
@@ -86,8 +88,7 @@ void main() {
         final wait = find.byKey(const Key('adaptive_buffer_ms'));
         await tester.ensureVisible(wait);
         await tester.enterText(wait, '5000');
-        await tester.ensureVisible(find.text('Save settings'));
-        await tester.tap(find.text('Save settings'));
+        await applySettings(tester);
         await tester.pumpAndSettle();
         expect(prepares, 1);
         expect(tester.widget<SwitchListTile>(frame).value, isTrue);
@@ -102,8 +103,7 @@ void main() {
         );
         await tester.ensureVisible(threads);
         await tester.enterText(threads, '4');
-        await tester.ensureVisible(find.text('Save settings'));
-        await tester.tap(find.text('Save settings'));
+        await applySettings(tester);
         await tester.pumpAndSettle();
         expect(prepares, 2);
       } finally {}

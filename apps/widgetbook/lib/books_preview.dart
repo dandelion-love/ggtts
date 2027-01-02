@@ -6,6 +6,7 @@ import 'package:ggtts_app/app_strings.dart';
 import 'package:ggtts_app/book_chapter_view.dart';
 import 'package:ggtts_app/chapter_picker.dart';
 import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/reader_sheet.dart';
 
 import 'preview_audio.dart';
 
@@ -140,8 +141,8 @@ class _BooksPreviewState extends State<BooksPreview> {
   }
 
   Future<void> _list(List<String> titles) async {
-    final index = await showDialog<int>(
-      context: context,
+    final index = await showReaderSheet<int>(
+      context,
       builder: (_) => ChapterPicker(
         titles: titles,
         selected: _chapter,

@@ -236,7 +236,7 @@ void main() {
     FocusManager.instance.primaryFocus?.unfocus();
     await t.tap(find.byType(Checkbox));
     await t.pumpAndSettle();
-    await tap(t, 'Save reference');
+    await tap(t, 'Save voice');
     expect(store.entries.single.transcript, referencePrompts[1]);
     await t.pump(const Duration(seconds: 5));
     await t.pumpAndSettle();
@@ -246,7 +246,7 @@ void main() {
     expect(sound.plays, 2);
     await t.tap(find.byTooltip('Stop playback'));
     await t.pumpAndSettle();
-    await tap(t, 'Delete reference');
+    await tap(t, 'Delete voice');
     await tap(t, 'Delete');
     expect(store.entries, isEmpty);
   });
@@ -267,7 +267,7 @@ void main() {
     expect(t.widget<Checkbox>(find.byType(Checkbox)).value, false);
     await t.tap(find.byType(Checkbox));
     await t.pumpAndSettle();
-    await tap(t, 'Save reference');
+    await tap(t, 'Save voice');
     expect(store.entries.single.sample.path, 'file2.flac');
     expect(store.entries.single.transcript, 'Corrected');
   });
@@ -300,7 +300,7 @@ void main() {
     await t.enterText(find.byType(TextField).first, 'Morning');
     await t.tap(find.byType(Checkbox));
     await t.pumpAndSettle();
-    await tap(t, 'Save reference');
+    await tap(t, 'Save voice');
     expect(store.entries.single.sample.path, 'file1.flac');
   });
   testWidgets('An empty transcript cannot advance after importing a clip', (

@@ -1,6 +1,6 @@
 # Clone a voice
 
-Choose **Voice → Add or manage voices…**. Record a prompt or import a clip with the exact words spoken. Listen back before confirming permission and saving. **Save reference** keeps the pair on the device. **Use** prepares it and changes the reader voice. Tap **Speak** or **Render** with new text. On Android the Reader keeps the model files open when changing voices. Choosing **Model default** keeps the reference available. A model that makes up its own voice also offers **Try another voice** and **Keep this voice**. A kept voice appears in the Voice list. Continue to [Reader](reader.md) to explore Speak and Render.
+Choose **Voice → Add or manage voices…**. Record a prompt or import a clip with the exact words spoken. Listen back before confirming permission and saving. **Save voice** keeps the pair on the device. **Use** prepares it and changes the reader voice. Tap **Speak** or **Render** with new text. On Android the Reader keeps the model files open when changing voices. Choosing **Model default** keeps the reference available. A model that makes up its own voice also offers **Try another voice** and **Keep this voice**. A kept voice appears in the Voice list. Continue to [Reader](reader.md) to explore Speak and Render.
 
 The [Reader regression test](../../apps/flutter/test/voice_references_test.dart) follows **Use → Speak → Model default** with simulated Android files and a test worker. It checks the voice path, model files and their lifetime.
 

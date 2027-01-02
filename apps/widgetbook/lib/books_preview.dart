@@ -78,7 +78,7 @@ class _BooksPreviewState extends State<BooksPreview> {
   Timer? _timer;
   int _chapter = 0;
   int? _reading;
-  bool _silent = false, _full = false, _toEnd = false;
+  bool _silent = false, _full = false, _toEnd = false, _paused = false;
   int _done = 0;
 
   @override
@@ -109,7 +109,9 @@ class _BooksPreviewState extends State<BooksPreview> {
     _reading = _chapter;
     _silent = silent;
     _done = 0;
+    _paused = false;
     _timer = Timer.periodic(_piece, (timer) {
+      if (_paused) return;
       setState(() {
         if (++_done < _pieces) return;
         timer.cancel();
@@ -118,6 +120,8 @@ class _BooksPreviewState extends State<BooksPreview> {
       });
     });
   }
+
+  void _pause() => setState(() => _paused = !_paused);
 
   void _stop() {
     _timer?.cancel();
@@ -208,6 +212,9 @@ class _BooksPreviewState extends State<BooksPreview> {
                   idle: !reading,
                   onSpeak: speak,
                   onRender: render,
+                  pauses: reading && !_silent,
+                  paused: _paused,
+                  onPause: _pause,
                   stops: reading,
                   onStop: _stop,
                 ),
@@ -240,10 +247,17 @@ class _BooksPreviewState extends State<BooksPreview> {
               fold: fold,
               children: [
                 if (reading) ...[
-                  ReadControls(onStop: _stop),
+                  ReadControls(
+                    onStop: _stop,
+                    heard: !_silent,
+                    paused: _paused,
+                    onPause: _pause,
+                  ),
                   ReaderStatus(
                     _silent
                         ? strings.readerRenderPiece(_done + 1, _pieces)
+                        : _paused
+                        ? strings.readerPaused
                         : strings.readerReadingStatus,
                     busy: true,
                   ),

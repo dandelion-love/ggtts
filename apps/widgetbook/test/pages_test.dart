@@ -107,6 +107,13 @@ void main() {
     await tester.pump();
     expect(find.text('Save read'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+    await _open(tester, _stories[ReaderScenario.completedRender.title]!);
+    await tester.tap(find.text('Discard read'));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Discard read'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('the setup card downloads, stops and says so', (tester) async {

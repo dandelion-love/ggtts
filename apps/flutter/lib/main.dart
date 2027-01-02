@@ -5923,6 +5923,7 @@ class _ReadPageState extends State<ReadPage>
   /// A read can be started: nothing runs, or only the queue does.
   bool get _mayRead =>
       (!_busy || (_onlyQueue && _control != null)) &&
+      !_keeping &&
       !_savingStreamChoice &&
       _caps != null &&
       _countedReadable;
@@ -6918,7 +6919,7 @@ class _ReadPageState extends State<ReadPage>
             label: appStrings(context).readerUndo,
             onPressed: () {
               if (!mounted ||
-                  _busy ||
+                  _locked ||
                   generation != _epubGeneration ||
                   _importedBook != null ||
                   _text.text.isNotEmpty) {
@@ -7232,7 +7233,8 @@ class _ReadPageState extends State<ReadPage>
     RenderLater? later,
   }) async {
     final adaptive = !silent && _adaptiveTrial;
-    _epubGeneration++;
+    // A queued passage changes nothing on the page, such as what Undo brings back.
+    if (later == null) _epubGeneration++;
     if (later == null && _steeringPreset != null && !_presetsAvailable) {
       setState(
         () => _error = 'These presets require the published Hong Kong Cantonese model. Select the model again or clear the preset.',
@@ -7363,7 +7365,10 @@ class _ReadPageState extends State<ReadPage>
     final startChapter = book == null ? null : _chapter;
     final toEnd = _readToEnd;
     _activeStartChapter = startChapter;
-    final turnChapter = _turnChapter = _chapter;
+    final turnChapter = _chapter;
+    // A queued passage is no chapter's read: the page's player stays with the
+    // chapter on screen.
+    if (later == null) _turnChapter = turnChapter;
     final followAudio =
         !silent &&
         book != null &&
@@ -8629,6 +8634,7 @@ class _ReadPageState extends State<ReadPage>
             _chapter = restartChapter;
           } else if (_importedBook != null &&
               benchmarkText == null &&
+              later == null &&
               !(book != null && toEnd) &&
               (_chapter != turnChapter ||
                   _chapterAudio.containsKey(_chapter))) {

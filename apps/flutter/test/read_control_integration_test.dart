@@ -2959,8 +2959,13 @@ void main() {
           isNull,
           reason: 'the model must not change under the queue',
         );
+        // Undo still works after the next passage has begun.
+        await harness.tap('Clear');
+        await tester.pump(const Duration(seconds: 1));
         harness.worker!.send('done');
         await harness.waitFor('worker', count: 4);
+        await tester.tap(find.text('Undo'));
+        await tester.pump();
         expect(requests(harness).last['text'], 'the second passage');
         harness.worker!.send('done');
         await harness.waitText('2 passages are in Saved reads.');

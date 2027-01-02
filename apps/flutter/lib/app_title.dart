@@ -2,26 +2,23 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_strings.dart';
 
-/// The reader's AppBar title: plain `ggtts` in English, and the rounded
-/// Hong Kong `豬豬TTS` lockup with a monochrome pig-snout mark in `zh_Hant_HK`.
+/// The reader's AppBar title in every display language: the rounded `豬豬TTS`
+/// lockup with a monochrome pig-snout mark (#1536).
 class AppTitle extends StatelessWidget {
   const AppTitle({super.key});
 
-  static const String hongKongFontFamily = 'ChironGoRoundTC';
+  static const String fontFamily = 'ChironGoRoundTC';
 
   @override
   Widget build(BuildContext context) {
     final strings = appStrings(context);
     final title = strings.appTitle;
-    if (title == 'ggtts') {
-      return Text(title);
-    }
     final colors = Theme.of(context).colorScheme;
     final split = title.indexOf('TTS');
     final lead = split > 0 ? title.substring(0, split) : title;
     final suffix = split > 0 ? title.substring(split) : '';
     return Row(
-      key: const Key('app_title_hk'),
+      key: const Key('app_title'),
       mainAxisSize: MainAxisSize.min,
       children: [
         ExcludeSemantics(child: PigSnoutMark(color: colors.primary)),
@@ -30,8 +27,8 @@ class AppTitle extends StatelessWidget {
           child: Text.rich(
             TextSpan(
               style: const TextStyle(
-                fontFamily: hongKongFontFamily,
-                fontFamilyFallback: ['packages/ggtts_app/$hongKongFontFamily'],
+                fontFamily: fontFamily,
+                fontFamilyFallback: ['packages/ggtts_app/$fontFamily'],
                 fontWeight: FontWeight.w700,
                 height: 1.1,
               ),

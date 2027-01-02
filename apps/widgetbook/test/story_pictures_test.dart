@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ggtts_app/app_title.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
 import 'package:ggtts_widgetbook/books_preview.dart';
@@ -41,6 +42,19 @@ Future<void> _loadFonts() async {
   await (FontLoader(
     'HK',
   )..addFont(File(_hkFont).readAsBytes().then(ByteData.sublistView))).load();
+  // The title asks for its font by both names, and a test draws boxes for a
+  // name that is not loaded.
+  for (final family in [
+    AppTitle.fontFamily,
+    'packages/ggtts_app/${AppTitle.fontFamily}',
+  ]) {
+    final font = File(
+      '../flutter/assets/fonts/ChironGoRoundTC-700B-subset.ttf',
+    );
+    await (FontLoader(
+      family,
+    )..addFont(font.readAsBytes().then(ByteData.sublistView))).load();
+  }
   await (FontLoader(
     'MaterialIcons',
   )..addFont(read('materialicons-regular.otf'))).load();

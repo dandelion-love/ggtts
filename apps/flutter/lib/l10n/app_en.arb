@@ -236,6 +236,11 @@
   "queueDone": "{count, plural, one{{count} passage is in Saved reads.} other{{count} passages are in Saved reads.}}",
   "@queueDone": {"placeholders": {"count": {"type": "int"}}},
   "queueSaveFailed": "The queue could not be saved.",
+  "viewGiveFeedback": "Give feedback",
+  "viewShareFeedback": "Share feedback",
+  "viewFeedbackSaved": "Feedback saved on this phone. Nothing was sent. To send it, choose More, then Share feedback.",
+  "viewFeedbackTooLong": "This read is too long for the feedback page, which takes up to about four minutes.",
+  "viewFeedbackFailed": "The feedback page could not be opened, or its result did not fit this read.",
   "viewDelete": "Delete",
   "viewLoadError": "Could not load reads: {reason}",
   "@viewLoadError": {

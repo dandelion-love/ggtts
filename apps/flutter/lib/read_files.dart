@@ -20,6 +20,10 @@ class ReadFiles {
   Future<void> share(SavedRead read) =>
       channel.invokeMethod<void>('share', _arguments(read));
 
+  /// [feedback] is the file beside the read's audio (#1546).
+  Future<void> shareFeedback(SavedRead read, String feedback) => channel
+      .invokeMethod<void>('share', {'path': feedback, 'text': read.text});
+
   /// The name of the copy in Music/ggtts.
   Future<String> saveToMusic(SavedRead read) async =>
       (await channel.invokeMethod<String>('saveToMusic', _arguments(read)))!;

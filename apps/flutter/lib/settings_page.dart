@@ -304,8 +304,21 @@ class _SettingsPageState extends State<SettingsPage> {
         : null;
   }
 
-  /// Leaving asks only about choices that the model is loaded again for.
+  bool _leaving = false;
+
+  /// A second Back while the first is at work would close the reader as well.
   Future<void> _leave() async {
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      await _leaveOnce();
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  /// Leaving asks only about choices that the model is loaded again for.
+  Future<void> _leaveOnce() async {
     await _keep();
     if (!mounted) return;
     if (_saving || !_reloads) {
@@ -1203,9 +1216,12 @@ class _SettingsPageState extends State<SettingsPage> {
       ].whereType<String>().toSet();
       await widget.store.save(doc);
       _uncommittedImports.removeAll(committedPaths);
-      _retainedDocuments = committedPaths
-          .where((value) => value.startsWith('content://'))
-          .toSet();
+      _retainedDocuments = {
+        ...committedPaths.where((value) => value.startsWith('content://')),
+        // The published model may still have to be downloaded, and a no to that
+        // goes back to these. The next visit here lets go of them.
+        if (_publishedSource) ..._retainedDocuments,
+      };
       await _settleDocumentGrants();
       if (chosen != null) widget.onChosen?.call(chosen.id, update: update);
       if (mounted) Navigator.of(context).pop(true);

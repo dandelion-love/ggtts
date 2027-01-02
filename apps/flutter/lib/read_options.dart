@@ -105,6 +105,9 @@ Map<String, Object?> composeLoadDocument(
     // The language is each read's own (#1391): in a load it would load the model
     // again at a change, and reach the voice handed to Android's text-to-speech.
     loadRender.remove('read_language');
+    // So is the scheduler (#1563): every read sends its own, and the engine
+    // refuses one that it does not run at the read.
+    loadRender.remove('scheduler');
     if (loadRender.isEmpty) {
       doc.remove('render');
     } else {

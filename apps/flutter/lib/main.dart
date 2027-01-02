@@ -5508,10 +5508,18 @@ class _ReadPageState extends State<ReadPage>
       _publishedInstallBytes(model);
 
   /// Asks to download the model just chosen in Settings, whose files are not
-  /// here (#1486). A no goes back to the older release where that is here.
-  Future<void> _offerChosenModel() async {
+  /// here (#1486). A no goes back to the model that was in use, with the
+  /// settings it had ([before], #1563). Without one, it goes back to the older
+  /// release where that is here.
+  Future<void> _offerChosenModel({
+    ({Map<String, Object?> settings, String? wanted})? before,
+  }) async {
     final model = _selectedPublishedModel;
-    if (model == null || !_missingCachedModel || _firstSharedDownload) return;
+    if (model == null ||
+        !_missingCachedModel ||
+        (_firstSharedDownload && before == null)) {
+      return;
+    }
     final yes = await confirmModelDownload(
       context,
       model: model,
@@ -5519,6 +5527,21 @@ class _ReadPageState extends State<ReadPage>
     );
     if (!mounted) return;
     if (yes) return _downloadModel();
+    if (before != null) {
+      // What takes effect without a reload stays as it was just chosen.
+      final render = _saved['render'], output = _saved['output'];
+      final scheduler = render is Map ? render['scheduler'] : null;
+      final settings = withScheduler(
+        {...before.settings}..remove('output'),
+        scheduler is String ? scheduler : null,
+      );
+      if (output != null) settings['output'] = output;
+      final store = await widget.openSettingsStore();
+      await store.save(settings);
+      if (!mounted) return;
+      _wanted = before.wanted;
+      return _prepare(offline: true);
+    }
     // Also where nothing is noted of it: this looks in the folder for it.
     if (_wanted == model.id && olderRelease(model, _catalog) != null) {
       _wanted = null;
@@ -10340,8 +10363,7 @@ class _ReadPageState extends State<ReadPage>
     await _prepare(offline: true);
   }
 
-  /// Drop the saved `render.scheduler` and prepare again: the load document
-  /// carries the render defaults, so the engine must be reloaded without it.
+  /// Drop the saved `render.scheduler` and prepare again.
   Future<void> _useDefaultScheduler() async {
     setState(() => _busy = true);
     Map<String, Object?> saved;
@@ -10378,6 +10400,7 @@ class _ReadPageState extends State<ReadPage>
     ({String id, bool update})? chosen;
     var benchmark = false;
     final before = _namedRelease;
+    final inUse = _caps == null ? null : (settings: _saved, wanted: _wanted);
     try {
       final store = await widget.openSettingsStore();
       if (!mounted) return;
@@ -10445,7 +10468,7 @@ class _ReadPageState extends State<ReadPage>
         }
         await _prepare(offline: true);
         if (mounted && (chosen != null || before?.id != _namedRelease?.id)) {
-          await _offerChosenModel();
+          await _offerChosenModel(before: inUse);
         }
       }
     } catch (error) {

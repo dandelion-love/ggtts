@@ -325,9 +325,20 @@ class Run:
         self.check("nothing is requested before the person asks", server.requests == [], server.requests)
         self.ask(NEW)
         self.check("a check downloads nothing", server.requests == ["/latest"], server.requests)
+        # The offer that is there now has pushed it down, on some displays off the page.
+        for _ in range(6):
+            if d.find("Check once a day"):
+                break
+            d.shell("input swipe 540 1300 540 1000 500")
+            time.sleep(1)
         daily = d.wait("Check once a day")
         d.tap(daily)
         time.sleep(2)
+        for _ in range(6):
+            if d.find(r"^Update$"):
+                break
+            d.shell("input swipe 540 1000 540 1300 500")
+            time.sleep(1)
 
         server.altered = True
         d.tap(d.wait(r"^Update$"))

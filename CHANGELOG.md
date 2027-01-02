@@ -32,7 +32,7 @@ that a merge places under a released heading is caught.
 
 **Settings are kept as you choose them** ([#1563](https://github.com/dandelion-love/ggtts/issues/1563)):
 
-- **No Save button** for settings that take effect with the next read. Another model, or an option that the model is loaded with, shows **Apply and reload**. Going back first asks once, and **Keep the current model** changes nothing.
+- **No Save button** for settings that take effect with the next read. Another model, or an option that the model is loaded with, shows **Apply and reload**. Going back first asks once, and **Keep the current model** changes nothing. Saying no to a model's download also keeps the one in use.
 - **A number that is not valid** says so at its field, and the last valid one stays.
 - **The chapter list and the audiobook formats** open from the bottom of the screen.
 - **Voice cloning** says "voice" throughout, and its errors are in plain words.

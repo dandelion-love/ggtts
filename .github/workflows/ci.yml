@@ -1453,13 +1453,10 @@ jobs:
           flutter test --no-pub test/voice_references_test.dart test/resident_model_test.dart test/resident_worker_client_test.dart test/shared_model_binding_test.dart test/replay_test.dart
           # Android output waits: a pause never counts as a stall, at a push or at the end of a read.
           flutter test --no-pub test/android_push_test.dart test/presentation_tracker_test.dart test/audio_drain_test.dart
-          flutter test --no-pub test/read_control_integration_test.dart --plain-name EPUB
-          flutter test --no-pub test/read_control_integration_test.dart --plain-name "compact player"
           # Moves inside a live read: the feeder, the queue's refusal, and the worker, feeder isolate and output together.
           flutter test --no-pub test/live_read_feeder_test.dart test/pcm_queue_test.dart test/live_read_worker_e2e_test.dart
           # How a live read ends on the page, and its move controls (#1397).
           flutter test --no-pub test/live_read_status_test.dart test/live_seek_test.dart
-          flutter test --no-pub test/read_control_integration_test.dart --plain-name "#1397"
           # The reading language: the list, what is sent and refused, exports, saved reads and their labels (#1391).
           flutter test --no-pub test/read_language_test.dart test/read_language_reader_test.dart test/read_language_export_test.dart test/read_language_label_test.dart test/android_book_export_test.dart test/saved_reads_page_test.dart test/read_options_test.dart test/model_catalog_test.dart test/system_engine_test.dart test/android_epub_import_test.dart test/queue_controller_test.dart
           # An app update keeps the model that is there, and a newer one is fetched only when asked for (#1428).
@@ -1470,6 +1467,29 @@ jobs:
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart test/device_room_test.dart test/playback_timeline_test.dart test/buffered_reader_test.dart test/shared_book_label_test.dart test/shared_text_test.dart test/delivery_estimate_test.dart test/scheduler_setting_test.dart test/reading_flow_test.dart
           # The page's rows, and folding its controls (#1388, #1514).
           flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart test/chapter_picker_test.dart test/chapter_audio_test.dart
+
+  flutter-reader-controls:
+    name: Reader controls (the whole test file)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Reading, stopping, chapters and the notice of a read
+        working-directory: apps/flutter
+        run: |
+          flutter precache --universal
+          flutter pub get
+          flutter gen-l10n
+          flutter test --no-pub test/read_control_integration_test.dart
+          flutter test --no-pub test/read_playback_notice_test.dart test/system_engine_gate_ui_test.dart test/epub_import_test.dart test/reading_follower_test.dart test/book_chapter_view_test.dart test/model_picker_test.dart test/app_title_test.dart
 
   flutter-widgetbook:
     name: Widgetbook stories (browser, pictures)

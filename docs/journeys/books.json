@@ -45,6 +45,17 @@
       "limit": "Worker payload test with a 200,000-character later chapter. No device latency measurement."
     },
     {
+      "id": "onward",
+      "label": "Go on to the next chapter",
+      "example": "onward",
+      "evidence": {
+        "kind": "dart",
+        "path": "apps/flutter/test/read_control_integration_test.dart",
+        "anchor": "#1521 AC1: the next chapter starts by itself"
+      },
+      "limit": "Widget flow with a fake engine. The emulator walk reads a small book to its end with the app off screen. No phone was used."
+    },
+    {
       "id": "follow",
       "label": "Follow the playback position",
       "example": "follow",
@@ -176,6 +187,16 @@
       "search",
       "Check reading scope",
       "scope"
+    ],
+    [
+      "scope",
+      "The chapter ends",
+      "onward"
+    ],
+    [
+      "onward",
+      "A chapter has audio",
+      "audio"
     ],
     [
       "scope",

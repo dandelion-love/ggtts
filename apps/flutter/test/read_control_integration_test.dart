@@ -1251,9 +1251,7 @@ void main() {
     try {
       await harness.openContinuousBook();
       expect(
-        find.text(
-          'Speak and Render include this chapter and all later chapters.',
-        ),
+        find.text('Goes on by itself. Keeps up to 1 GB of unsaved chapters.'),
         findsOneWidget,
       );
       await harness.speak();
@@ -1261,7 +1259,7 @@ void main() {
       final request = harness.events.whereType<Map>().firstWhere(
         (event) => event['kind'] == 'render_request',
       );
-      expect(request['text'], 'First words\nSecond words');
+      expect(request['text'], 'First words');
       final scope = find.byKey(const Key('read_to_end'));
       expect(tester.widget<SwitchListTile>(scope).onChanged, isNull);
       harness.worker!.send('stopped');
@@ -1334,6 +1332,7 @@ void main() {
     final harness = await Harness.start(
       tester,
       book: true,
+      twoLines: true,
       follow: true,
       recovery: true,
       // A read that cannot be stopped stays where it is, so the reader can
@@ -1341,7 +1340,7 @@ void main() {
       cancellable: false,
     );
     try {
-      await harness.openContinuousBook();
+      await harness.openTwoLineChapter();
       expect(find.text('Test book'), findsOneWidget);
       final chapterText = tester
           .widget<BookChapterView>(find.byType(BookChapterView))
@@ -1397,9 +1396,8 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
-      await harness.waitText('2 / 2 · Two');
+      await harness.waitSpoken('Second words');
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
-      expect(find.text('12 characters from this chapter'), findsOneWidget);
       expect(find.text('Following unavailable'), findsNothing);
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
@@ -1414,11 +1412,12 @@ void main() {
     final harness = await Harness.start(
       tester,
       book: true,
+      twoLines: true,
       follow: true,
       cancellable: false,
     );
     try {
-      await harness.openContinuousBook();
+      await harness.openTwoLineChapter();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -1437,15 +1436,15 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(find.byKey(const Key('active_spoken_text')), findsNothing);
       harness.followMonitor!.send(6);
-      await harness.waitText('2 / 2 · Two');
+      await harness.waitSpoken('Second words');
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
-      await tester.ensureVisible(find.byTooltip('Previous chapter'));
-      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.ensureVisible(find.byTooltip('Next chapter'));
+      await tester.tap(find.byTooltip('Next chapter'));
       await tester.pump();
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
       harness.followMonitor!.send(7);
       await harness.tick();
-      expect(find.text('1 / 2 · One'), findsOneWidget);
+      expect(find.text('2 / 2 · Two'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('resume_following')));
       expect(
         find.byKey(const Key('resume_following')).hitTestable(),
@@ -1453,7 +1452,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
-      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      expect(find.text('1 / 2 · One'), findsOneWidget);
       harness.followMonitor!.send('invalid');
       for (var i = 0; i < 20; i++) {
         await harness.tick();
@@ -1467,10 +1466,15 @@ void main() {
   });
   testWidgets('#1397 AC3: after a move back in a live read, the highlight '
       'follows the new position', (tester) async {
-    final harness = await Harness.start(tester, book: true, follow: true);
+    final harness = await Harness.start(
+      tester,
+      book: true,
+      twoLines: true,
+      follow: true,
+    );
     final feeder = _FakeLiveFeeder(10)..limit = 10;
     try {
-      await harness.openContinuousBook();
+      await harness.openTwoLineChapter();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -1478,20 +1482,20 @@ void main() {
       await harness.waitFor('followMonitor');
       // Playing the second chunk (stream samples 5 to 8).
       harness.followMonitor!.send(7);
-      await harness.waitText('2 / 2 · Two');
+      await harness.waitSpoken('Second words');
       // Back to stream sample 1, which the output plays from its frame 7.
       feeder.outputFrames = 7;
       final page = tester.state(find.byType(ReadPage)) as LiveReadMoves;
       final moved = (await tester.runAsync(() => page.moveLiveRead(1)))!;
       expect(moved.sample, 1);
-      await harness.waitText('1 / 2 · One');
+      await harness.waitSpoken('First words');
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
       // Playing on from there, still in the first chunk.
       harness.followMonitor!.send(9);
       for (var i = 0; i < 10; i++) {
         await harness.tick();
       }
-      expect(find.text('1 / 2 · One'), findsOneWidget);
+      expect(harness.spoken, 'First words');
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
       harness.worker!.send('stopped');
       await harness.waitText('Read stopped.');
@@ -1506,11 +1510,12 @@ void main() {
     final harness = await Harness.start(
       tester,
       book: true,
+      twoLines: true,
       follow: true,
       adaptive: true,
     );
     try {
-      await harness.openContinuousBook();
+      await harness.openTwoLineChapter();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -1537,11 +1542,11 @@ void main() {
       expect(find.byKey(const Key('active_spoken_text')), findsNothing);
       expect(find.text('1 / 2 · One'), findsOneWidget);
       harness.worker!.send('adaptive-second');
-      await harness.waitText('2 / 2 · Two');
+      await harness.waitSpoken('Second words');
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
       await harness.tap('Pause');
       await harness.waitText('Resume');
-      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      expect(harness.spoken, 'Second words');
       await harness.tap('Resume');
       await harness.waitText('Pause');
       harness.worker!.send('stopped');
@@ -1562,15 +1567,16 @@ void main() {
     final harness = await Harness.start(
       tester,
       book: true,
+      twoLines: true,
       followGeneration: true,
       cancellable: false,
     );
     try {
-      await harness.openContinuousBook();
+      await harness.openTwoLineChapter();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
-      await harness.waitText('2 / 2 · Two');
+      await harness.waitSpoken('Second words');
       expect(find.byKey(const Key('generation_follow_label')), findsOneWidget);
       expect(
         find.text('Following generated text · audio may be behind'),
@@ -1585,7 +1591,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
-      await tester.tap(find.byTooltip('Previous chapter'));
+      await tester.tap(find.byTooltip('Next chapter'));
       await tester.pump();
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
       expect(find.byKey(const Key('generation_follow_label')), findsNothing);
@@ -1601,11 +1607,12 @@ void main() {
     final harness = await Harness.start(
       tester,
       book: true,
+      twoLines: true,
       followHandoff: true,
       cancellable: false,
     );
     try {
-      await harness.openContinuousBook();
+      await harness.openTwoLineChapter();
       await harness.speak();
       await harness.waitFor('worker');
       harness.worker!.send('start_follow');
@@ -1623,8 +1630,8 @@ void main() {
       }
       expect(find.byKey(const Key('active_spoken_text')), findsOneWidget);
       harness.followMonitor!.send(6);
-      await harness.waitText('2 / 2 · Two');
-      await tester.tap(find.byTooltip('Previous chapter'));
+      await harness.waitSpoken('Second words');
+      await tester.tap(find.byTooltip('Next chapter'));
       await tester.pump();
       expect(find.byKey(const Key('resume_following')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('resume_following')));
@@ -1634,7 +1641,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('resume_following')));
       await tester.pump();
-      expect(find.text('2 / 2 · Two'), findsOneWidget);
+      expect(find.text('1 / 2 · One'), findsOneWidget);
       harness.followMonitor!.send('invalid');
       await harness.waitText('Following unavailable');
       expect(find.byKey(const Key('active_spoken_text')), findsNothing);
@@ -2078,6 +2085,495 @@ void main() {
         await harness.close();
       }
     });
+
+    /// What Android is told of the read, and a press of its Stop.
+    (List<String>, Future<void> Function()) watchNotice(WidgetTester tester) {
+      const channel = MethodChannel('ggtts/read_playback');
+      final said = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        said.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return (
+        said,
+        () => messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('stop')),
+          (_) {},
+        ),
+      );
+    }
+
+    int workers(Harness harness) =>
+        harness.events.where((e) => e == 'worker').length;
+
+    Future<void> idle(Harness harness) async {
+      await harness.waitSpeakReady();
+      for (var i = 0; i < 20; i++) {
+        await harness.tick();
+      }
+    }
+
+    testWidgets('#1521 AC1: the next chapter starts by itself', (tester) async {
+      final (said, _) = watchNotice(tester);
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        playbackNotice: ReadPlaybackNotice(enabled: true),
+      );
+      try {
+        await openBook(harness);
+        await harness.tap('Read to end of book');
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness), ['First words', 'Second words']);
+        expect(find.text('2 / 2 · Two'), findsOneWidget);
+        expect(
+          said,
+          isNot(contains('stop')),
+          reason: 'off screen, no new service could start',
+        );
+        await finish(harness, count: 2);
+        await idle(harness);
+        expect(find.text('2 of 2 chapters have audio'), findsOneWidget);
+        expect(workers(harness), 2);
+        expect(said.last, 'stop');
+        final kept = await tester.runAsync(
+          SavedReads(harness.root).completedPending,
+        );
+        expect(kept!.map((read) => read.text).toSet(), {
+          'First words',
+          'Second words',
+        });
+      } finally {
+        await harness.close();
+      }
+    });
+
+    for (final offScreen in [false, true]) {
+      testWidgets('#1521 AC2: a next chapter with audio plays it, app '
+          '${offScreen ? 'off' : 'on'} screen', (tester) async {
+        final (said, _) = watchNotice(tester);
+        final made = <_PlayerAudio>[];
+        final harness = await Harness.start(
+          tester,
+          book: true,
+          realPending: true,
+          playbackNotice: ReadPlaybackNotice(enabled: true),
+          completedAudio: () {
+            final audio = _PlayerAudio();
+            made.add(audio);
+            return audio;
+          },
+        );
+        try {
+          await openBook(harness);
+          await step(harness, 'Next chapter');
+          await harness.speak();
+          await finish(harness);
+          await step(harness, 'Previous chapter');
+          await harness.tap('Read to end of book');
+          await harness.speak();
+          await harness.waitFor('worker', count: 2);
+          said.clear();
+          if (offScreen) {
+            for (final state in [
+              AppLifecycleState.inactive,
+              AppLifecycleState.hidden,
+              AppLifecycleState.paused,
+            ]) {
+              tester.binding.handleAppLifecycleStateChanged(state);
+            }
+          }
+          harness.worker!.send('done');
+          await until(
+            harness,
+            () => made.isNotEmpty && made.last.calls.contains('resume'),
+            'the next chapter does not play',
+          );
+          expect(workers(harness), 2);
+          expect(said, isNot(contains('stop')));
+          if (offScreen) return;
+          expect(find.text('2 / 2 · Two'), findsOneWidget);
+
+          // Nothing follows the last chapter.
+          final before = made.length;
+          made.last.completionEvents.add(null);
+          await idle(harness);
+          expect(made, hasLength(before));
+          expect(said.last, 'stop');
+
+          // A recording that plays to its end goes on as a read does.
+          await step(harness, 'Previous chapter');
+          await tester.ensureVisible(find.byKey(const Key('player_play')));
+          await tester.tap(find.byKey(const Key('player_play')));
+          await until(
+            harness,
+            () => made.length > before && made.last.calls.contains('resume'),
+            'the first chapter does not play',
+          );
+          said.clear();
+          made.last.completionEvents.add(null);
+          await until(
+            harness,
+            () =>
+                made.length > before + 1 && made.last.calls.contains('resume'),
+            'the second chapter does not follow',
+          );
+          expect(find.text('2 / 2 · Two'), findsOneWidget);
+          expect(said, isNot(contains('stop')));
+          expect(workers(harness), 2);
+        } finally {
+          if (offScreen) {
+            for (final state in [
+              AppLifecycleState.hidden,
+              AppLifecycleState.inactive,
+              AppLifecycleState.resumed,
+            ]) {
+              tester.binding.handleAppLifecycleStateChanged(state);
+            }
+          }
+          await harness.close();
+        }
+      });
+    }
+
+    testWidgets('#1521 AC3: Stop ends the whole reading, also as a chapter '
+        'ends', (tester) async {
+      final (_, pressStop) = watchNotice(tester);
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        holdClose: true,
+        playbackNotice: ReadPlaybackNotice(enabled: true),
+      );
+      try {
+        await openBook(harness);
+        await harness.tap('Read to end of book');
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        // The chapter is made, and its output closes.
+        await harness.waitFor('close');
+        await pressStop();
+        harness.control!.send({'releaseClose': true});
+        await idle(harness);
+        expect(workers(harness), 1);
+        expect(find.text('1 / 2 · One'), findsOneWidget);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('#1521 AC3: Stop as a replayed chapter ends starts nothing', (
+      tester,
+    ) async {
+      final (_, pressStop) = watchNotice(tester);
+      final ends = StreamController<void>.broadcast();
+      final closing = Completer<void>();
+      var disposing = false;
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        replayTesting: true,
+        replayEnds: ends.stream,
+        replayDispose: () {
+          disposing = true;
+          return closing.future;
+        },
+        playbackNotice: ReadPlaybackNotice(enabled: true),
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await harness.waitSpeakReady();
+        await harness.tap('Read to end of book');
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        ends.add(null);
+        await until(harness, () => disposing, 'the replay does not end');
+        await pressStop();
+        closing.complete();
+        await idle(harness);
+        expect(workers(harness), 1);
+        expect(find.text('1 / 2 · One'), findsOneWidget);
+      } finally {
+        if (!closing.isCompleted) closing.complete();
+        await harness.close();
+        await ends.close();
+      }
+    });
+
+    testWidgets('#1521: a chapter with nothing to say is passed over', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        starsBetween: true,
+        realPending: true,
+      );
+      try {
+        await openBook(harness);
+        await harness.tap('Read to end of book');
+        await harness.speak();
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness), ['First words', 'Last words']);
+        expect(find.text('3 / 3 · Three'), findsOneWidget);
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('#1521: Render goes on past chapters that have audio, and '
+        'leaves the chapter on screen', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+      );
+      try {
+        await openBook(harness);
+        await harness.tap('Read to end of book');
+        await harness.tap('Render');
+        await harness.waitFor('worker');
+        harness.worker!.send('done');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness).last, 'Second words');
+        await step(harness, 'Previous chapter');
+        harness.worker!.send('done');
+        await idle(harness);
+        expect(find.text('1 / 2 · One'), findsOneWidget);
+        expect(find.text('2 of 2 chapters have audio'), findsOneWidget);
+        expect(player, findsOneWidget);
+        expect(workers(harness), 2);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    for (final way in ['notification', 'button']) {
+      testWidgets('#1535: Stop from the $way while a live read changes '
+          'chapter starts nothing', (tester) async {
+        final (_, pressStop) = watchNotice(tester);
+        final harness = await Harness.start(
+          tester,
+          book: true,
+          playbackNotice: ReadPlaybackNotice(enabled: true),
+        );
+        try {
+          await openBook(harness);
+          await harness.speak();
+          await harness.waitFor('worker');
+          await step(harness, 'Next chapter');
+          await harness.waitFor('stop');
+          if (way == 'button') {
+            await harness.tap('Stop');
+          } else {
+            await pressStop();
+          }
+          harness.worker!.send('stopped');
+          await idle(harness);
+          expect(workers(harness), 1);
+        } finally {
+          await harness.close();
+        }
+      });
+    }
+
+    testWidgets('#1535: Stop from the notification while a replay changes '
+        'chapter starts nothing', (tester) async {
+      final (_, pressStop) = watchNotice(tester);
+      final closing = Completer<void>();
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        replayTesting: true,
+        replayDispose: () => closing.future,
+        playbackNotice: ReadPlaybackNotice(enabled: true),
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await harness.waitSpeakReady();
+        await harness.speak();
+        await harness.waitText('Playing the saved read…');
+        await step(harness, 'Next chapter');
+        await harness.tick();
+        await pressStop();
+        closing.complete();
+        await idle(harness);
+        expect(workers(harness), 1);
+      } finally {
+        if (!closing.isCompleted) closing.complete();
+        await harness.close();
+      }
+    });
+
+    testWidgets('Play, then another chapter at once, reads that chapter', (
+      tester,
+    ) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        completedAudio: _PlayerAudio.new,
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await tester.ensureVisible(find.byKey(const Key('player_play')));
+        await tester.tap(find.byKey(const Key('player_play')));
+        await step(harness, 'Next chapter');
+        await harness.waitFor('worker', count: 2);
+        expect(texts(harness).last, 'Second words');
+        harness.worker!.send('stopped');
+        await harness.waitSpeakReady();
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('a recording that could not stop has nothing started on top '
+        'of it', (tester) async {
+      final made = <_PlayerAudio>[];
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+        completedAudio: () {
+          final audio = _PlayerAudio()..failDispose = true;
+          made.add(audio);
+          return audio;
+        },
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await tester.ensureVisible(find.byKey(const Key('player_play')));
+        await tester.tap(find.byKey(const Key('player_play')));
+        await until(
+          harness,
+          () => made.isNotEmpty && made.last.calls.contains('resume'),
+          'the recording does not play',
+        );
+        await step(harness, 'Next chapter');
+        await until(
+          harness,
+          () => find
+              .textContaining('could not stop. Restart the app')
+              .evaluate()
+              .isNotEmpty,
+          'nothing says why the chapter does not start',
+        );
+        expect(workers(harness), 1);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('a chapter chosen during a save leaves the save to its own '
+        'chapter', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        realPending: true,
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await harness.waitSpeakReady();
+        await harness.tap('Save read');
+        await step(harness, 'Next chapter');
+        await idle(harness);
+        expect(player, findsNothing);
+        final library = SavedReads(harness.root);
+        expect(
+          (await tester.runAsync(library.list))!.single.text,
+          'First words',
+        );
+        await step(harness, 'Previous chapter');
+        expect(player, findsOneWidget);
+        expect(find.text('Save read'), findsNothing);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    testWidgets('another book does not show the unsaved chapter of the one '
+        'before it', (tester) async {
+      final harness = await Harness.start(
+        tester,
+        book: true,
+        otherBook: true,
+        realPending: true,
+      );
+      try {
+        await openBook(harness);
+        await harness.speak();
+        await finish(harness);
+        await harness.waitSpeakReady();
+        await harness.tap('Change book');
+        await tester.pumpAndSettle();
+        await idle(harness);
+        expect(player, findsNothing);
+        expect(find.text('Save read'), findsNothing);
+        // It opens where the book says its text starts.
+        expect(find.text('2 / 2 · Begin'), findsOneWidget);
+        final kept = await tester.runAsync(
+          SavedReads(harness.root).completedPending,
+        );
+        expect(kept!.single.text, 'First words');
+      } finally {
+        await harness.close();
+      }
+    });
+  });
+  testWidgets('a voice preview leaves the text read before it to be saved', (
+    tester,
+  ) async {
+    final harness = await Harness.start(
+      tester,
+      realPending: true,
+      seedSalt: true,
+      preview: true,
+    );
+    try {
+      await harness.speak();
+      await harness.waitFor('worker');
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(find.text('Save read'), findsOneWidget);
+      final roll = find.byKey(const Key('roll_seed'));
+      if (roll.evaluate().isEmpty) {
+        await press(tester, 'model_line');
+        await tester.pumpAndSettle();
+      }
+      await press(tester, 'roll_seed');
+      await harness.waitFor('worker', count: 2);
+      harness.worker!.send('done');
+      await harness.waitSpeakReady();
+      expect(find.text('Save read'), findsOneWidget);
+    } finally {
+      await harness.close();
+    }
   });
   testWidgets('trial override matches saved-read metadata and sink request', (
     tester,
@@ -2869,10 +3365,9 @@ void main() {
     await harness.waitFor('stop');
     harness.worker!.send('stopped');
     await harness.waitText('Read stopped.');
-    // The output queue is for the details.
+    // The output queue is for the details, and a read that made no sound has
+    // none to show.
     expect(find.text('Buffer stopped'), findsNothing);
-    await harness.tap('Details');
-    expect(find.text('Buffer stopped'), findsOneWidget);
     await harness.waitSpeakReady();
     expect(harness.events.where((e) => e == 'stop'), hasLength(1));
     await harness.speak();
@@ -4737,6 +5232,13 @@ class Harness {
     PinnedVoiceStore? pinnedVoices,
     bool? describing,
     CompletedReadAudio Function()? completedAudio,
+    bool twoLines = false,
+
+    /// A second book opened is another one.
+    bool otherBook = false,
+
+    /// Its second of three chapters is only stars.
+    bool starsBetween = false,
     ReadPlaybackNotice? playbackNotice,
     Future<SettingsStore> Function()? readerUi,
     bool throughReadApp = false,
@@ -4762,6 +5264,7 @@ class Harness {
   }) async {
     var readDirectoryCalls = 0;
     var pendingScanCalls = 0;
+    var booksOpened = 0;
     final root = Directory.systemTemp.createTempSync('ggtts-read-test-');
     final inbox = ReceivePort();
     final events = <Object?>[];
@@ -4996,8 +5499,13 @@ class Harness {
                 () => 1,
                 (_) {},
                 (_) {},
-                (_, _) async =>
-                    '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
+                (_, _) async => otherBook && booksOpened++ > 0
+                    ? '{"format":"ggtts-book-chapters/1","title":"Other","start":2,"chapters":[{"title":"Contents","skippable":false,"blocks":[{"text":"Begin"}],"chunks":[{"paragraph":0}]},{"title":"Cover","skippable":true,"blocks":[],"chunks":[]},{"title":"Begin","skippable":false,"blocks":[{"text":"Other words"}],"chunks":[{"paragraph":0}]}]}'
+                    : starsBetween
+                    ? '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"* * *"}],"chunks":[{"paragraph":0}]},{"title":"Three","skippable":false,"blocks":[{"text":"Last words"}],"chunks":[{"paragraph":0}]}]}'
+                    : twoLines
+                    ? '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"},{"text":"Second words"}],"chunks":[{"paragraph":0},{"paragraph":1}]},{"title":"Two","skippable":false,"blocks":[{"text":"Last words"}],"chunks":[{"paragraph":0}]}]}'
+                    : '{"format":"ggtts-book-chapters/1","title":"Test book","chapters":[{"title":"One","skippable":false,"blocks":[{"text":"First words"}],"chunks":[{"paragraph":0}]},{"title":"Two","skippable":false,"blocks":[{"text":"${largeBook ? "後" * 200000 : "Second words"}"}],"chunks":[{"paragraph":0}]}]}',
               ),
             )
           : null,
@@ -5110,6 +5618,30 @@ class Harness {
       await tick();
     }
     fail('Speak did not become available');
+  }
+
+  /// The line marked as spoken now, or null.
+  String? get spoken {
+    final marked = find.byKey(const Key('active_spoken_text'));
+    if (marked.evaluate().isEmpty) return null;
+    final span = tester.widget<SelectableText>(marked).textSpan!;
+    return (span.children![1] as TextSpan).text!.trim();
+  }
+
+  Future<void> waitSpoken(String line) async {
+    for (var i = 0; i < _waitTicks && spoken != line; i++) {
+      await tick();
+    }
+    expect(spoken, line);
+  }
+
+  /// A book whose first chapter has two lines, which one read speaks.
+  Future<void> openTwoLineChapter() async {
+    await tester.tap(find.byTooltip('Open EPUB'));
+    await tester.pumpAndSettle();
+    expect(find.text('24 characters in this chapter'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('chapter')));
+    await tester.pumpAndSettle();
   }
 
   Future<void> openContinuousBook() async {
@@ -5464,6 +5996,7 @@ class _PlayerAudio implements CompletedReadAudio {
   final positionEvents = StreamController<Duration>.broadcast(sync: true);
   final completionEvents = StreamController<void>.broadcast(sync: true);
   final calls = <Object>[];
+  bool failDispose = false;
 
   @override
   Stream<Duration> get positions => positionEvents.stream;
@@ -5484,7 +6017,10 @@ class _PlayerAudio implements CompletedReadAudio {
   @override
   Future<void> seek(Duration position) async => calls.add(position);
   @override
-  Future<void> dispose() async => calls.add('dispose');
+  Future<void> dispose() async {
+    calls.add('dispose');
+    if (failDispose) throw StateError('planted');
+  }
 }
 
 /// The feeder isolate's side of a live read (#1397): answers where playback

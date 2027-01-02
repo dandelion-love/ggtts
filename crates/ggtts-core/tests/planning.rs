@@ -49,8 +49,9 @@ fn ceiling_can_change_between_paragraphs_without_changing_existing_chunks() {
     assert!(first.iter().all(|chunk| chunk.para == 0));
     assert!(second.iter().all(|chunk| chunk.para == 1));
     assert!(second.last().unwrap().last_in_para);
-    assert!(first.iter().all(|chunk| chunk.text.chars().count() <= 13));
-    assert!(second.iter().any(|chunk| chunk.text.chars().count() > 13));
+    // 32 English characters take about as long to say as 12 Chinese ones.
+    assert!(first.iter().all(|chunk| chunk.text.chars().count() <= 32));
+    assert!(second.iter().any(|chunk| chunk.text.chars().count() > 32));
 }
 
 #[test]

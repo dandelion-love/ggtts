@@ -207,6 +207,7 @@ mod tests {
         assert_eq!(PROFILE.pause_s("！"), 0.48);
         assert_eq!(PROFILE.pause_s("？"), 0.50);
         assert_eq!(PROFILE.pause_s(""), 0.18);
-        assert_eq!(PROFILE.pause_s("."), 0.18);
+        // An ASCII mark, which ends a chunk in English text, pauses like the full-width one (#1390).
+        assert_eq!(PROFILE.pause_s("."), 0.48);
     }
 }

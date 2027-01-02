@@ -27,7 +27,7 @@ Feature: Open and follow an EPUB
 
   @browse
   Scenario: Browse and return to following
-    Given the active read is following text
+    Given the active read is following text and cannot be stopped
     When I browse elsewhere and then return to following
     Then Reader returns to the current followed position
 
@@ -39,15 +39,42 @@ Feature: Open and follow an EPUB
 
   @restart
   Scenario: Read from the selected chapter
-    Given an active read is running and I browse to another chapter
-    When I choose Read from this chapter
-    Then the app stops and closes the current read before restarting
+    Given a chapter is being read aloud
+    When I choose another chapter
+    Then the app stops and closes the current read before reading that chapter
+
+  @audio
+  Scenario: Play the audio a chapter has
+    Given two chapters have audio and one of them is playing
+    When I choose the other chapter
+    Then its own recording plays and no new audio is made
 
   @cleanup
   Scenario: Keep a failed restart stopped
     Given audio cleanup fails
     When I attempt to restart at the selected chapter
     Then a new read does not begin
+
+  @fullscreen
+  Scenario: Move between chapters in full screen
+    Given one chapter has audio and full screen is open
+    When I go to a chapter without audio and back
+    Then Speak and Render are offered only where there is no audio
+    And the player of the chapter that has audio takes their place
+
+  @rendering
+  Scenario: Look at another chapter during a render
+    Given a chapter is being rendered
+    When I choose another chapter
+    Then the render goes on for its own chapter
+    And nothing starts to play
+
+  @storybook
+  Scenario: Listen to a book from start to end
+    Given a storybook with a contents page, a word list and short chapters
+    When I skip to the story, go on to the next chapter and open the book again later
+    Then each chapter was read in its own words
+    And the chapters that I heard are marked
 
   @linux
   Scenario: Check Linux control availability

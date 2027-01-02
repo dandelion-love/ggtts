@@ -86,10 +86,10 @@ fn duration_report_is_trace_free_and_preserves_audio() {
     let d = story_report(&dir);
     let decoded = samples_of(LEAD_S + SPEECH_S + TAIL_S);
     let trimmed = samples_of(SPEECH_S + 2.0 * PROFILE.edge_s);
-    // Each paragraph is one chunk ending in an ASCII full stop, so each join is the default pause plus the
+    // Each paragraph is one chunk ending in an ASCII full stop, so each join is a sentence's pause plus the
     // paragraph pause; there is none after the last chunk.
     let join = gap_samples(&PROFILE, ".", true, SAMPLE_RATE) as u64;
-    assert_eq!((decoded, trimmed, join), (25_200, 11_760, 15_120));
+    assert_eq!((decoded, trimmed, join), (25_200, 11_760, 22_320));
     let chunks = d["chunks"].as_array().unwrap();
     assert_eq!(chunks.len(), 3);
     for (i, c) in chunks.iter().enumerate() {

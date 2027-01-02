@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/flac.dart';
 import 'package:ggtts_app/ggtts.dart';
 import 'package:ggtts_app/l10n/app_localizations.dart';
+import 'package:ggtts_app/read_playback_notice.dart';
 import 'package:ggtts_app/saved_reads.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,6 +26,8 @@ class TestAudio implements CompletedReadAudio {
   Stream<Duration> get positions => positionEvents.stream;
   @override
   Stream<void> get completions => completionEvents.stream;
+  @override
+  Future<Duration?> position() async => null;
 
   @override
   Future<Duration?> open(String path) async {
@@ -133,6 +137,59 @@ void main() {
       await tester.pumpWidget(show(savedKey, saved.path, savedAudio));
       expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNotNull);
       expect(savedAudio.calls, isEmpty);
+    });
+  });
+
+  testWidgets('a finished read plays on and is controlled outside the app', (
+    tester,
+  ) async {
+    const channel = MethodChannel('ggtts/read_playback');
+    final said = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final phase = (call.arguments as Map?)?['phase'];
+      said.add(phase == null ? call.method : '${call.method} $phase');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> press(String method) => messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall(method)),
+      (_) {},
+    );
+    final audio = TestAudio();
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CompletedReadPlayer(
+              path: file.path,
+              enabled: true,
+              createAudio: () => audio,
+              notice: ReadPlaybackNotice(enabled: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(said, isEmpty, reason: 'a recording nobody plays has no notice');
+      await tester.tap(find.byTooltip('Play completed read'));
+      await pumpUntil(tester, () => audio.calls.contains('resume'));
+      expect(said, ['start playing']);
+      await press('pause');
+      await pumpUntil(tester, () => audio.calls.contains('pause'));
+      expect(said.last, 'phase paused');
+      await press('play');
+      await pumpUntil(
+        tester,
+        () => audio.calls.where((c) => c == 'resume').length == 2,
+      );
+      expect(said.last, 'phase playing');
+      audio.completionEvents.add(null);
+      await pumpUntil(tester, () => said.last == 'stop');
+      expect(said.where((s) => s.startsWith('start')), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      expect(said.where((s) => s == 'stop'), hasLength(1));
     });
   });
 
@@ -1199,6 +1256,8 @@ class _SlowSeekAudio implements CompletedReadAudio {
   Stream<Duration> get positions => inner.positions;
   @override
   Stream<void> get completions => inner.completions;
+  @override
+  Future<Duration?> position() => inner.position();
   @override
   Future<Duration?> open(String path) => inner.open(path);
   @override

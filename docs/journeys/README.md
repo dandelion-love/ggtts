@@ -10,9 +10,8 @@
 | Journey | Surface | Steps | Preview |
 | --- | --- | ---: | --- |
 | [Integrate ggtts in your code](bindings.md) | C · Python · Kotlin | 14 | Guide |
-| [Open and follow an EPUB](books.md) | Android · Windows | 9 | Guide |
+| [Open and follow an EPUB](books.md) | Android · Windows | 13 | Widgetbook |
 | [Cloning](cloning.md) | Flutter | 9 | Widgetbook |
-| [Native Android demo](demo.md) | Android · Kotlin demo APK | 7 | Guide |
 | [Inspect a benchmark read](diagnostics.md) | Flutter | 10 | Guide |
 | [Export an audiobook](export.md) | Android · Windows | 12 | Guide |
 | [Offline desktop feedback](feedback.md) | Desktop · CLI and browser | 5 | Guide |
@@ -20,8 +19,7 @@
 | [Listening assignments](listening.md) | Flutter · Android and desktop | 7 | Guide |
 | [Measure an existing recording](measure.md) | CLI | 6 | Guide |
 | [Set the display language](preferences.md) | Android · Windows | 6 | Guide |
-| [Saved reads and queue](queue.md) | Android · Kotlin demo APK | 7 | Guide |
-| [Reader](reader.md) | Flutter | 14 | Widgetbook |
+| [Reader](reader.md) | Flutter | 15 | Widgetbook |
 | [Install and prepare a voice](setup.md) | Android · Windows | 15 | Guide |
 | [Android system speech](system.md) | Android · Flutter APK | 12 | Guide |
 | [Terminal rendering](terminal.md) | CLI | 9 | Guide |

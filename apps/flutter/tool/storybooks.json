@@ -1,0 +1,27 @@
+{
+  "about": "Small books written for this repository, for the emulator walk (#1523). A phone emulator speaks about 70 times slower than real time, so each chapter that is heard is one short sentence. In the English book that sentence is longer than 45 characters, where the reader once cut words in half (#1390).",
+  "books": [
+    {
+      "file": "ggtts-storybook-en.epub",
+      "language": "en",
+      "title": "The Lantern Cat",
+      "chapters": [
+        ["Contents", ["The words in this book.", "The harbour at night.", "The cat comes home."]],
+        ["Words to know", ["A harbour is a safe place for boats.", "A lantern is a lamp that you can carry."]],
+        ["The harbour", ["Every evening a small grey cat carried a lantern along the harbour wall."]],
+        ["Home", ["The last little boat followed her light all the way home."]]
+      ]
+    },
+    {
+      "file": "ggtts-storybook-hk.epub",
+      "language": "yue",
+      "title": "燈籠貓",
+      "chapters": [
+        ["目錄", ["海邊嘅夜晚。", "返屋企。"]],
+        ["生字", ["燈籠係可以拎住行嘅燈。"]],
+        ["海邊", ["隻貓仔拎住燈籠行去海邊。"]],
+        ["返屋企", ["啲船跟住燈光返屋企。"]]
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 # threads_rev.sh: Qwen3-TTS at 8 threads, then 4, on the same story: the sweep's order reversed, to separate the
 # thread count from the phone warming up over a sweep.
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 QA="--model $M/qwen-talker-hk-cantonese-cc0-v0.0.5-q8_0.gguf --codec $M/qwen-tokenizer-12hz-q8_0.gguf --speaker hk_voice_343"
 for n in 8 4; do
     rm -f rev-qwen-$n.*

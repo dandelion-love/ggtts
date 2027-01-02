@@ -2,7 +2,7 @@
 # run-budget.sh: the resource budget's run (its name must not match budget.*, which it clears). Kitten-TTS 2 (Q4_0) reads a six-paragraph story at the binding's default four
 # threads, streaming as a listener would hear it, while thermal.sh samples the thermal status and temperatures.
 cd /data/local/tmp/ggtts
-M=/sdcard/Android/data/ggtts.demo/files/models
+M=${GGTTS_MODELS:-/data/local/tmp/ggtts/models}
 cat > budget-story.txt <<'EOF'
 Budget
 The morning bus was late again, so we walked along the river instead.

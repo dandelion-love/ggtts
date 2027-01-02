@@ -52,7 +52,7 @@ A **front end** is anything a person or a program renders through:
 | C ABI (`libggtts_ffi`, `ggtts.h`) | `crates/ggtts-ffi` | `render_story`, `render_story_streamed` |
 | Kotlin (`ggtts.Ggtts`, over JNI) | `android/ggtts`, `crates/ggtts-ffi/src/jni.rs` | the C ABI |
 | Python (`import ggtts`) | `crates/ggtts-py` | `render_story`, `render_story_streamed`, through the engine glue it shares with the C ABI (`ggtts_load::binding`, [#281](https://github.com/dandelion-love/ggtts/issues/281)) |
-| Android demo | `android/demo` | Kotlin library |
+| Android sample | [`android/sample`](../android/sample/README.md) | Kotlin library, from the AAR file |
 | Android system TTS | [Flutter APK](journeys/system.md) | [AppTtsService](../apps/flutter/android/app/src/main/kotlin/dev/ggtts/ggtts_app/AppTtsService.kt) |
 | `ggtts-kitten render` | `crates/ggtts-kitten`, shipped in the release archive | its own loop: one seed per line (`--seed` plus the line index), its own `--max-tokens`, Kitten only |
 

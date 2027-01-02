@@ -144,7 +144,7 @@ class ModelDownloadServiceTest {
         assertEquals("the two notices never replace each other",
             2 * BackgroundWorkKind.entries.size,
             BackgroundWorkKind.entries.flatMap { listOf(it.notificationId, it.pausedNotificationId) }.toSet().size)
-        assertEquals(3, BackgroundWorkKind.entries.map { it.channelId }.toSet().size)
+        assertEquals(4, BackgroundWorkKind.entries.map { it.channelId }.toSet().size)
         assertEquals(ModelDownloadService.NAME, BackgroundWorkKind.DOWNLOAD.channel)
         assertEquals(AudiobookExportService.NAME, BackgroundWorkKind.EXPORT.channel)
         // An update of the app is a download like a model's, on its own channel.

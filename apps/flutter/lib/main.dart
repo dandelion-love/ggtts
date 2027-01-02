@@ -45,6 +45,7 @@ import 'device_profile.dart';
 import 'device_room.dart';
 import 'download_progress.dart';
 import 'model_download_notice.dart';
+import 'read_playback_notice.dart';
 import 'android_shared_model_storage.dart';
 import 'android_manual_model_storage.dart';
 import 'android_model_binding.dart';
@@ -65,6 +66,7 @@ import 'ggtts.dart';
 import 'chunk_evidence_index.dart';
 import 'evidence_text_alignment.dart';
 import 'reading_follower.dart';
+import 'chapter_audio.dart';
 import 'chapter_picker.dart';
 import 'book_chapter_view.dart';
 import 'resident_model.dart';
@@ -1671,6 +1673,7 @@ class ReadPage extends StatefulWidget {
     this.offlineExportFactory,
     this.offlineBookInspector,
     this.bookExportNotice,
+    this.readPlaybackNotice,
     this.pendingExportForTesting,
     this.androidExportForTesting = false,
     this.systemEngine,
@@ -1775,6 +1778,10 @@ class ReadPage extends StatefulWidget {
 
   /// The Android export's background notice (#1351); tests pass their own.
   final ModelDownloadNotice? bookExportNotice;
+
+  /// Keeps a read playing after the listener leaves the app (#1516); tests
+  /// pass their own.
+  final ReadPlaybackNotice? readPlaybackNotice;
 
   /// An Android export left to continue, as if found at start; it offers
   /// Continue export on any platform, so a test can run the Android path.
@@ -2216,6 +2223,10 @@ class _ReadPageState extends State<ReadPage>
   bool _cancellable = false;
   bool _paused = false;
   bool _controlPending = false;
+
+  /// The running read's notification, which keeps it playing after the
+  /// listener leaves the app (#1516).
+  ReadPlaybackTurn? _playbackTurn;
   bool _busy = false;
   late final SystemEngine _systemEngine = widget.systemEngine ?? SystemEngine();
   // The voice a load in progress will hand to Android's text-to-speech once
@@ -2513,6 +2524,9 @@ class _ReadPageState extends State<ReadPage>
           },
           onCancel: () => setState(() => _error = null),
         );
+
+  @visibleForTesting
+  void foldControls() => _setPlayerCollapsed(true);
 
   void _setPlayerCollapsed(bool collapsed) {
     // Expanding removes the row, and with it the slider a finger may hold.
@@ -3155,6 +3169,70 @@ class _ReadPageState extends State<ReadPage>
     _completedRead = next;
   }
 
+  /// The recordings of the open book's chapters (#1520).
+  ImportedBook? _audioBook;
+  String _audioBookId = '';
+  Map<int, ChapterAudio> _chapterAudio = {};
+
+  String _idOfBook(ImportedBook book) {
+    if (!identical(book, _audioBook)) {
+      _audioBook = book;
+      _audioBookId = bookIdOf(book.text);
+      _chapterAudio = {};
+    }
+    return _audioBookId;
+  }
+
+  /// Whether the player on screen is the open chapter's own.
+  bool get _chapterPlayed {
+    final read = _completedRead;
+    return read != null &&
+        identical(_importedBook, _audioBook) &&
+        _chapterAudio[_chapter]?.token == read.token;
+  }
+
+  /// Looks for the recordings that [book] has. [again] after the library may
+  /// have changed: what it holds then replaces what was known.
+  Future<void> _findBookAudio(ImportedBook book, {bool again = false}) async {
+    try {
+      final id = _idOfBook(book);
+      final found = await findChapterAudio(SavedReads(await _readRoot()), id);
+      if (!mounted || !identical(book, _audioBook)) return;
+      setState(() {
+        final known = _chapterAudio;
+        // A chapter read since then has the newer recording.
+        _chapterAudio = again ? {...found} : {...found, ...known};
+        if (!identical(book, _importedBook) || _busy) return;
+        // An unsaved read from before the book keeps its player and its Save
+        // until a chapter is chosen.
+        final own =
+            _pendingToken == null ||
+            known.values.any((audio) => audio.token == _pendingToken);
+        if (own) _showChapterAudio();
+      });
+    } catch (_) {
+      // Without the library no chapter is marked; reading works as before.
+    }
+  }
+
+  /// The player belongs to its chapter: shows the recording of the chapter on
+  /// screen, or none.
+  void _showChapterAudio() {
+    final audio = identical(_importedBook, _audioBook)
+        ? _chapterAudio[_chapter]
+        : null;
+    if (audio == null) {
+      _completedRead = null;
+      _pendingToken = null;
+    } else {
+      _selectCompletedRead(audio.token, audio.path, audio.language);
+      _pendingToken = audio.pending ? audio.token : null;
+    }
+  }
+
+  void _forgetChapterAudio(Iterable<String> tokens) =>
+      _chapterAudio.removeWhere((_, audio) => tokens.contains(audio.token));
+
   int? _pendingCount;
   String? _pendingError;
   int _pendingScanGeneration = 0;
@@ -3207,6 +3285,10 @@ class _ReadPageState extends State<ReadPage>
   ImportedBook? _restartBook;
   int? _restartChapter;
   int? _activeStartChapter;
+
+  /// The chapter on screen when the read, preview or benchmark now running
+  /// began, or null. Until it ends, [_pendingToken] is its own.
+  int? _turnChapter;
   Stopwatch? _readClock;
   int? _readStartMonoUs;
   Duration? _loadedAfter;
@@ -3297,6 +3379,86 @@ class _ReadPageState extends State<ReadPage>
     // padding, and never less than a few lines of text.
     final page = _pageHeight ?? size.height * .62 + 80;
     return max(160.0, page - 48 - 32);
+  }
+
+  /// The most a typed text takes while the controls are folded: what the page
+  /// shows together with the card's title and the character count (#1514).
+  /// A shorter text takes only the lines it has.
+  double get _typedTextRoom => max(160.0, (_pageHeight ?? 400) - 176);
+
+  /// Speak, Render and the reading language: equal halves and a button of the
+  /// same height beside them, or wrapped where the words need more room.
+  Widget _readButtons(AppLocalizations strings, ReadLanguage language) {
+    final colors = Theme.of(context).colorScheme;
+    final ready =
+        !_busy && !_savingStreamChoice && _caps != null && _countedReadable;
+    const size = Size(64, 48);
+    final speak = Tooltip(
+      message: strings.readerSpeakHint,
+      child: FilledButton.icon(
+        // With a finished read, Play leads.
+        style: _pendingToken == null
+            ? FilledButton.styleFrom(padding: _playPadding, minimumSize: size)
+            : FilledButton.styleFrom(
+                padding: _playPadding,
+                minimumSize: size,
+                backgroundColor: colors.secondaryContainer,
+                foregroundColor: colors.onSecondaryContainer,
+              ),
+        onPressed: ready ? _speak : null,
+        icon: const Icon(Icons.volume_up_outlined),
+        label: Text(strings.readerSpeak),
+      ),
+    );
+    final render = Tooltip(
+      message: strings.readerRenderHint,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          padding: _playPadding,
+          minimumSize: size,
+        ),
+        onPressed: ready ? () => _speak(silent: true) : null,
+        icon: const Icon(Icons.multitrack_audio),
+        label: Text(strings.readerRender),
+      ),
+    );
+    // The whole control is in the voice panel, which is folded as a rule.
+    final code = language.selectable && language.shown != null
+        ? ReaderLanguageCode(
+            language: language,
+            enabled: _languageKnown && !_busy && !_benchmarking,
+            onChoose: _chooseLanguage,
+          )
+        : null;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Two labels and the code fit one row from 300 dp, in larger text from
+        // as much more.
+        if (constraints.maxWidth / MediaQuery.textScalerOf(context).scale(1) <
+            300) {
+          return Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [speak, render, ?code],
+          );
+        }
+        return Align(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Row(
+              children: [
+                Expanded(child: speak),
+                const SizedBox(width: 12),
+                Expanded(child: render),
+                if (code != null) ...[const SizedBox(width: 12), code],
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   /// The reader page's height at its last layout, for [_textBlockHeight].
@@ -3630,6 +3792,15 @@ class _ReadPageState extends State<ReadPage>
           ),
       ],
     );
+    // A chapter that has audio is played, not made again: its player takes the
+    // place of Speak and Render (#1520).
+    final played = book != null && _chapterPlayed && !_busy && !_benchmarking;
+    final exit = IconButton(
+      key: const Key('leave_focus'),
+      tooltip: strings.readerLeaveFocus,
+      onPressed: () => setState(() => _focusMode = false),
+      icon: const Icon(Icons.fullscreen_exit),
+    );
     final position = AnimatedBuilder(
       animation: _readTick,
       builder: (context, _) => Text(
@@ -3645,12 +3816,6 @@ class _ReadPageState extends State<ReadPage>
                     ? null
                     : (Timeline.now - _planStreamStartUs!) ~/ 1000,
                 strings: strings,
-              )
-            : book != null
-            ? strings.readerChapterNumber(
-                _chapter + 1,
-                book.chapterTitles.length,
-                book.chapterTitles[_chapter],
               )
             : strings.readerCharacters(_countedCharacters),
         key: const Key('focus_position'),
@@ -3711,19 +3876,22 @@ class _ReadPageState extends State<ReadPage>
                           style: type.bodySmall?.copyWith(color: colors.error),
                         ),
                       ?_languageRefusalActions,
-                      Row(
-                        children: [
-                          bar,
-                          const SizedBox(width: 8),
-                          Expanded(child: position),
-                          IconButton(
-                            key: const Key('leave_focus'),
-                            tooltip: strings.readerLeaveFocus,
-                            onPressed: () => setState(() => _focusMode = false),
-                            icon: const Icon(Icons.fullscreen_exit),
-                          ),
-                        ],
-                      ),
+                      if (!played)
+                        Row(
+                          children: [
+                            bar,
+                            const SizedBox(width: 8),
+                            Expanded(child: position),
+                            if (book == null) exit,
+                          ],
+                        ),
+                      if (book != null)
+                        Row(
+                          children: [
+                            Expanded(child: _chapterBar(book, quiet: true)),
+                            exit,
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -6171,7 +6339,9 @@ class _ReadPageState extends State<ReadPage>
           }
           _readToEnd = false;
           _followingRange = null;
+          if (_pendingToken == null) _showChapterAudio();
         });
+        unawaited(_findBookAudio(book));
       }
     } catch (error) {
       if (mounted &&
@@ -6579,20 +6749,110 @@ class _ReadPageState extends State<ReadPage>
         context: context,
         builder: (_) => RepaintBoundary(
           key: _diagnosticChapterBoundary,
-          child: ChapterPicker(titles: book.chapterTitles, selected: _chapter),
+          child: ChapterPicker(
+            titles: book.chapterTitles,
+            selected: _chapter,
+            withAudio: identical(book, _audioBook)
+                ? _chapterAudio.keys.toSet()
+                : const {},
+          ),
         ),
       );
       if (mounted && identical(_importedBook, book) && selected != null) {
-        _viewChapter(selected);
+        _chooseChapter(selected);
       }
     } finally {
       _chapterPickerOpen = false;
     }
   }
 
+  Widget _chapterBar(ImportedBook book, {bool quiet = false}) => ChapterBar(
+    titles: book.chapterTitles,
+    chapter: _chapter,
+    hasAudio:
+        identical(book, _audioBook) && _chapterAudio.containsKey(_chapter),
+    quiet: quiet,
+    onChoose: _chooseChapter,
+    onList: _showChapterPicker,
+  );
+
+  /// Goes to a chapter, and takes what is sounding along (#1520): a read aloud
+  /// stops and starts there, and where a recording plays, that chapter's plays
+  /// or is read. While Render runs, or nothing sounds, it only shows it.
+  void _chooseChapter(int index) {
+    if (index == _chapter) return;
+    final player = _completedPlayer.currentState;
+    final sounding = !_busy && player?.sounding == true;
+    _viewChapter(index);
+    if (_handingOver) return;
+    if (sounding) {
+      _handingOver = true;
+      unawaited(
+        player!.interrupt().catchError((Object _) {}).whenComplete(() {
+          _handingOver = false;
+          // The chapter on screen now: a later choice counts.
+          if (mounted && !_busy) _startChapter(silent: false);
+        }),
+      );
+    } else if (_restartChapter != null) {
+      // Already on the way to another chapter: this one instead.
+      _restartChapter = index;
+    } else if (_replayActive) {
+      _restartBook = _importedBook;
+      _restartChapter = index;
+      _stopReplay(forChapter: true);
+    } else if (_activeStartChapter != null && !_silentRead && _paused) {
+      // Nothing sounds: the paused read ends, and the chapter waits for Speak.
+      _stopRead();
+    } else if (_activeStartChapter != null && !_silentRead) {
+      // Before the read has its controls, it is moved once it has them.
+      _restartAtChapter();
+    }
+  }
+
+  /// A recording is stopping for the chapter just chosen.
+  bool _handingOver = false;
+
+  /// Plays the chapter on screen where it has audio, else makes it.
+  void _startChapter({required bool silent}) {
+    if (silent || !identical(_importedBook, _audioBook)) {
+      unawaited(_speak(silent: silent));
+      return;
+    }
+    if (_chapterAudio[_chapter] == null) {
+      if (_caps != null) unawaited(_speak());
+      return;
+    }
+    setState(_showChapterAudio);
+    _handingOver = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handingOver = false;
+      if (!mounted || _busy) return;
+      if (_chapterPlayed) {
+        _completedPlayer.currentState?.play();
+      } else if (_caps != null) {
+        // Another chapter, with no audio, was chosen in between.
+        unawaited(_speak());
+      }
+    });
+  }
+
   void _viewChapter(int index) {
     setState(() {
       _chapter = index;
+      // A read shows its chapter's audio when it ends.
+      if (_turnChapter == null && !_benchmarking) {
+        _showChapterAudio();
+        if (!_busy &&
+            _completedRead == null &&
+            _caps != null &&
+            _error == null) {
+          // Nothing of the other chapter's read is left to show.
+          _status = 'Model ready.';
+          _workStatus = false;
+          _queue.completed();
+        }
+      }
       if (_follower != null) {
         _followReading = false;
       } else {
@@ -6826,7 +7086,10 @@ class _ReadPageState extends State<ReadPage>
         ? _selectedPublishedModel?.id ??
               (((_settings['load'] as Map?)?['model'] as String?) ?? 'Unknown')
         : _activeBenchmarkModel ?? 'Unknown';
-    _activeStartChapter = book == null ? null : _chapter;
+    final startChapter = book == null ? null : _chapter;
+    final toEnd = _readToEnd;
+    _activeStartChapter = startChapter;
+    final turnChapter = _turnChapter = _chapter;
     final followAudio =
         !silent &&
         book != null &&
@@ -6877,9 +7140,36 @@ class _ReadPageState extends State<ReadPage>
     String? completedStatus;
     String? endNotice;
     Map<String, Object?>? evidenceSummary;
+    // The notification offers Stop from the start, before there is a read to
+    // stop: it is kept until then.
+    var started = false, stopFirst = false;
     try {
       await _completedPlayer.currentState?.interrupt();
       if (!mounted) return;
+      // A benchmark and a voice preview end when the app is left: one
+      // measures the phone with the screen on, the other is a few seconds.
+      if (!silent && benchmarkText == null && previewText == null) {
+        final notice = widget.readPlaybackNotice ?? ReadPlaybackNotice.instance;
+        _playbackTurn = notice.begin(
+          appStrings(context),
+          title: book?.title ?? '',
+          onPlay: () {
+            if (_paused) unawaited(_togglePause());
+          },
+          onPause: () {
+            if (_audioReady && !_paused) unawaited(_togglePause());
+          },
+          onStop: () {
+            if (_replayActive) {
+              _stopReplay();
+            } else if (started) {
+              _stopRead();
+            } else {
+              stopFirst = true;
+            }
+          },
+        );
+      }
       final cache = await _cacheDir();
       if (!mounted) return;
       final readRoot = widget.readDirectory == null
@@ -7010,6 +7300,13 @@ class _ReadPageState extends State<ReadPage>
         key = null;
       }
       if (key != null) options[replayKeyOption] = key;
+      if (book != null) {
+        options[bookChapterKey] = bookChapterOption(
+          book: _idOfBook(book),
+          chapter: startChapter!,
+          language: language.shown,
+        );
+      }
       if (!silent &&
           previewText == null &&
           key != null &&
@@ -7021,7 +7318,7 @@ class _ReadPageState extends State<ReadPage>
           )) {
         final saved = await findReplay(library, key);
         if (!mounted) return;
-        if (saved != null) {
+        if (saved != null && !stopFirst) {
           final replayed = await _playReplay(saved, queueReadId);
           if (replayed != null) {
             completedStatus = replayed;
@@ -7034,6 +7331,14 @@ class _ReadPageState extends State<ReadPage>
                 saved.audioPath,
                 language.shown,
               );
+              if (startChapter != null && identical(book, _audioBook)) {
+                _chapterAudio[startChapter] = (
+                  token: saved.token,
+                  path: saved.audioPath,
+                  language: language.shown,
+                  pending: saved.pending,
+                );
+              }
             }
             return;
           }
@@ -7070,7 +7375,13 @@ class _ReadPageState extends State<ReadPage>
         );
         if (!mounted) return;
       }
+      if (stopFirst) {
+        _queue.stopped();
+        completedStatus = 'Read stopped.';
+        return;
+      }
       _gate = ReadControlGate();
+      started = true;
       _cancellable = _caps?['cancellable'] == true;
       _audioReady = false;
       _paused = false;
@@ -7113,6 +7424,10 @@ class _ReadPageState extends State<ReadPage>
       }
       _control = control;
       if (mounted) setState(() {});
+      // Another chapter was chosen while this read was being prepared.
+      if (startChapter != null && !silent && _chapter != startChapter) {
+        _restartAtChapter();
+      }
       final port = ReceivePort();
       Isolate? queueMonitor;
       ReceivePort? queueMonitorExit;
@@ -7779,6 +8094,7 @@ class _ReadPageState extends State<ReadPage>
                   _status = 'Reading...';
                 }
               });
+              _playbackTurn?.show(ReadPhase.playing);
             }
             continue;
           }
@@ -7924,6 +8240,14 @@ class _ReadPageState extends State<ReadPage>
               );
               if (path != null && isCurrent()) {
                 _selectCompletedRead(kept, path, language.shown);
+                if (startChapter != null && identical(book, _audioBook)) {
+                  _chapterAudio[startChapter] = (
+                    token: kept,
+                    path: path,
+                    language: language.shown,
+                    pending: true,
+                  );
+                }
               }
               // A book keeps the first narrator one of its chapters set, for
               // every other chapter (#1328).
@@ -7935,7 +8259,7 @@ class _ReadPageState extends State<ReadPage>
               // An unreadable stage cannot replace the previous player source.
             }
             try {
-              await pruneCompleted(library, protect: kept);
+              _forgetChapterAudio(await pruneCompleted(library, protect: kept));
             } catch (_) {
               // A stage that cannot be removed now is tried again next read.
             }
@@ -7975,12 +8299,15 @@ class _ReadPageState extends State<ReadPage>
         _diagnosticEvidence = null;
       }
       _stopReadTicker();
+      _playbackTurn?.end();
+      _playbackTurn = null;
       if (benchmarkText == null) await _refreshPending();
       final restartBook = _restartBook;
       final restartChapter = _restartChapter;
       _restartBook = null;
       _restartChapter = null;
       _activeStartChapter = null;
+      _turnChapter = null;
       followExpiry?.cancel();
       _follower = null;
       _followingGeneration = false;
@@ -7992,7 +8319,10 @@ class _ReadPageState extends State<ReadPage>
           restartBook != null &&
           restartChapter != null &&
           identical(_importedBook, restartBook) &&
-          completedStatus == 'Read stopped.' &&
+          const {
+            'Read stopped.',
+            'Replay stopped.',
+          }.contains(completedStatus) &&
           _error == null &&
           _caps != null &&
           !ResidentWorkerClient.requiresRestart;
@@ -8000,14 +8330,24 @@ class _ReadPageState extends State<ReadPage>
         setState(() {
           _busy = false;
           _readingLanguage = null;
-          if (restart) _chapter = restartChapter;
+          if (restart) {
+            _chapter = restartChapter;
+          } else if (_importedBook != null &&
+              benchmarkText == null &&
+              !(book != null && toEnd) &&
+              (_chapter != turnChapter ||
+                  _chapterAudio.containsKey(_chapter))) {
+            // The chapter on screen has its own audio: not this read's where
+            // it is another one, and the earlier one's where this one stopped.
+            _showChapterAudio();
+          }
           if (completedStatus != null) _status = completedStatus;
           _audioReady = false;
           _paused = false;
           _controlPending = false;
         });
       }
-      if (restart) unawaited(_speak(silent: silent));
+      if (restart) _startChapter(silent: silent);
     }
   }
 
@@ -8778,6 +9118,10 @@ class _ReadPageState extends State<ReadPage>
     _replayActive = true;
     _workStatus = false;
     _replayDone = done;
+    final stall = PlaybackStallWatch(
+      position: player.getCurrentPosition,
+      onStalled: _stopReplay,
+    );
     try {
       setState(() {
         _pendingToken = saved.pending ? saved.token : null;
@@ -8797,6 +9141,10 @@ class _ReadPageState extends State<ReadPage>
         playError ??= error;
       }
       if (playError == null && !done.isCompleted) {
+        // A replay has no Pause, here as in the reader.
+        _playbackTurn?.show(ReadPhase.playing, pausable: false);
+        final notice = widget.readPlaybackNotice ?? ReadPlaybackNotice.instance;
+        if (notice.enabled) stall.start();
         _firstAudioAfter = _readClock?.elapsed;
         _stopReadTicker();
         if (mounted) setState(() {});
@@ -8814,6 +9162,7 @@ class _ReadPageState extends State<ReadPage>
             _status = 'The saved audio did not play; rendering the read.';
           });
         }
+        _playbackTurn?.show(ReadPhase.preparing);
         return null;
       }
       if (_queueReadId == queueReadId) {
@@ -8823,6 +9172,7 @@ class _ReadPageState extends State<ReadPage>
       if (stopped) return 'Replay stopped.';
       return saved.pending ? 'Ready to save' : 'Replay complete.';
     } finally {
+      stall.stop();
       _replayActive = false;
       _replayDone = null;
       // A failed native creation can throw again on release. Cleanup must
@@ -8840,7 +9190,11 @@ class _ReadPageState extends State<ReadPage>
     }
   }
 
-  void _stopReplay() {
+  void _stopReplay({bool forChapter = false}) {
+    if (!forChapter) {
+      _restartBook = null;
+      _restartChapter = null;
+    }
     final done = _replayDone;
     if (done == null || done.isCompleted) return;
     done.complete(true);
@@ -8956,6 +9310,7 @@ class _ReadPageState extends State<ReadPage>
         _status = _paused ? 'Paused.' : 'Reading...';
       }
     });
+    _playbackTurn?.show(_paused ? ReadPhase.paused : ReadPhase.playing);
   }
 
   Future<void> _saveRead() async {
@@ -8978,7 +9333,19 @@ class _ReadPageState extends State<ReadPage>
           if (_completedRead case final read? when read.token == token) {
             _selectCompletedRead(token, published.audioPath, read.language);
           }
-          _pendingToken = null;
+          _chapterAudio = {
+            for (final MapEntry(:key, :value) in _chapterAudio.entries)
+              key: value.token == token
+                  ? (
+                      token: token,
+                      path: published.audioPath,
+                      language: value.language,
+                      pending: false,
+                    )
+                  : value,
+          };
+          // Another chapter's read may be on screen by now.
+          if (_pendingToken == token) _pendingToken = null;
           _status = 'Read saved.';
         });
       }
@@ -9007,7 +9374,8 @@ class _ReadPageState extends State<ReadPage>
       if (mounted) {
         setState(() {
           if (_completedRead?.token == token) _completedRead = null;
-          _pendingToken = null;
+          _forgetChapterAudio([token]);
+          if (_pendingToken == token) _pendingToken = null;
           _status = 'Model ready.';
         });
         // Nothing of the read is left to show.
@@ -9071,6 +9439,10 @@ class _ReadPageState extends State<ReadPage>
         );
         await _refreshPending(reconcileCurrent: true);
         await _reconcileCompletedRead(library);
+        // A chapter's recording may have been saved or deleted there.
+        if (_importedBook case final book?) {
+          await _findBookAudio(book, again: true);
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -9258,6 +9630,8 @@ class _ReadPageState extends State<ReadPage>
     _cancelEpubImport(updateUi: false);
     _stopPreparation(updateUi: false);
     _stopRead(updateUi: false);
+    _playbackTurn?.end();
+    _playbackTurn = null;
     try {
       _offlineExport?.cancel();
     } catch (error) {
@@ -9377,7 +9751,7 @@ class _ReadPageState extends State<ReadPage>
           key: const Key('model_expand'),
           tooltip: strings.readerShowModel,
           onPressed: () => setState(() => _modelExpanded = true),
-          icon: const Icon(Icons.expand_more),
+          icon: const Icon(Icons.record_voice_over_outlined),
         ),
       ],
     );
@@ -9440,11 +9814,27 @@ class _ReadPageState extends State<ReadPage>
             key: const Key('model_collapse'),
             tooltip: strings.readerHideModel,
             onPressed: () => setState(() => _modelExpanded = false),
-            icon: const Icon(Icons.expand_less),
+            icon: const Icon(Icons.close),
           ),
       ],
     );
     final settingUp = _settingUp && _caps == null;
+    // One arrow folds the controls, on the right like the one that unfolds
+    // them: in the finished read's player, or beside what is running. With
+    // neither, the controls are one row and there is nothing to fold.
+    final fold = IconButton(
+      key: const Key('player_collapse'),
+      tooltip: strings.playerCollapse,
+      onPressed: () => _setPlayerCollapsed(true),
+      icon: const Icon(Icons.expand_more),
+    );
+    final foldHere =
+        _busy ||
+        _benchmarking ||
+        _preparing ||
+        _replayActive ||
+        _offlineExport != null;
+    final player = _completedRead != null && !_busy && !_benchmarking;
     final page = _focusMode
         ? _focusPage(context, strings)
         : Scaffold(
@@ -9559,101 +9949,8 @@ class _ReadPageState extends State<ReadPage>
                                       const SizedBox(height: 16),
                                       AnimatedBuilder(
                                         animation: _queue,
-                                        builder: (context, _) => Wrap(
-                                          key: const Key('activity_controls'),
-                                          spacing: 8,
-                                          runSpacing: 8,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          children: [
-                                            IconButton(
-                                              key: const Key('player_collapse'),
-                                              tooltip: strings.playerCollapse,
-                                              onPressed: () =>
-                                                  _setPlayerCollapsed(true),
-                                              icon: const Icon(
-                                                Icons.expand_more,
-                                              ),
-                                            ),
-                                            if (!_preparing &&
-                                                !_replayActive &&
-                                                !(_busy && _control != null))
-                                              Tooltip(
-                                                message:
-                                                    strings.readerSpeakHint,
-                                                child: FilledButton.icon(
-                                                  style: _pendingToken == null
-                                                      ? FilledButton.styleFrom(
-                                                          padding: _playPadding,
-                                                        )
-                                                      : FilledButton.styleFrom(
-                                                          padding: _playPadding,
-                                                          backgroundColor:
-                                                              Theme.of(context)
-                                                                  .colorScheme
-                                                                  .secondaryContainer,
-                                                          foregroundColor:
-                                                              Theme.of(context)
-                                                                  .colorScheme
-                                                                  .onSecondaryContainer,
-                                                        ),
-                                                  onPressed:
-                                                      !_busy &&
-                                                          !_savingStreamChoice &&
-                                                          _caps != null &&
-                                                          _countedReadable
-                                                      ? _speak
-                                                      : null,
-                                                  icon: const Icon(
-                                                    Icons.volume_up_outlined,
-                                                  ),
-                                                  label: Text(
-                                                    strings.readerSpeak,
-                                                  ),
-                                                ),
-                                              ),
-                                            if (!_preparing &&
-                                                !_replayActive &&
-                                                !(_busy && _control != null))
-                                              Tooltip(
-                                                message:
-                                                    strings.readerRenderHint,
-                                                child: OutlinedButton.icon(
-                                                  style:
-                                                      OutlinedButton.styleFrom(
-                                                        padding: _playPadding,
-                                                      ),
-                                                  onPressed:
-                                                      !_busy &&
-                                                          !_savingStreamChoice &&
-                                                          _caps != null &&
-                                                          _countedReadable
-                                                      ? () =>
-                                                            _speak(silent: true)
-                                                      : null,
-                                                  icon: const Icon(
-                                                    Icons.multitrack_audio,
-                                                  ),
-                                                  label: Text(
-                                                    strings.readerRender,
-                                                  ),
-                                                ),
-                                              ),
-                                            // The whole control is in the voice
-                                            // panel, which is folded as a rule.
-                                            if (language.selectable &&
-                                                language.shown != null &&
-                                                !_preparing &&
-                                                !_replayActive &&
-                                                !(_busy && _control != null))
-                                              ReaderLanguageCode(
-                                                language: language,
-                                                enabled:
-                                                    _languageKnown &&
-                                                    !_busy &&
-                                                    !_benchmarking,
-                                                onChoose: _chooseLanguage,
-                                              ),
+                                        builder: (context, _) {
+                                          final others = <Widget>[
                                             if (_offlineExport != null)
                                               TextButton(
                                                 onPressed:
@@ -9875,10 +10172,8 @@ class _ReadPageState extends State<ReadPage>
                                                     () => _showEngineDetails =
                                                         !_showEngineDetails,
                                                   ),
-                                                  icon: Icon(
-                                                    _showEngineDetails
-                                                        ? Icons.expand_less
-                                                        : Icons.insights,
+                                                  icon: const Icon(
+                                                    Icons.insights,
                                                   ),
                                                   label: Text(
                                                     _showEngineDetails
@@ -9919,8 +10214,44 @@ class _ReadPageState extends State<ReadPage>
                                                           !_busy,
                                                     ),
                                               ),
-                                          ],
-                                        ),
+                                          ];
+                                          return Column(
+                                            key: const Key('activity_controls'),
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              if (!_preparing &&
+                                                  !_replayActive &&
+                                                  !(_busy && _control != null))
+                                                _readButtons(strings, language),
+                                              if (others.isNotEmpty ||
+                                                  foldHere ||
+                                                  _error != null)
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Padding(
+                                                        padding:
+                                                            const EdgeInsets.only(
+                                                              top: 8,
+                                                            ),
+                                                        child: Wrap(
+                                                          spacing: 8,
+                                                          runSpacing: 8,
+                                                          crossAxisAlignment:
+                                                              WrapCrossAlignment
+                                                                  .center,
+                                                          children: others,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    if (foldHere || !player)
+                                                      fold,
+                                                  ],
+                                                ),
+                                            ],
+                                          );
+                                        },
                                       ),
                                       if (_completedRead case final read?)
                                         Offstage(
@@ -9932,6 +10263,7 @@ class _ReadPageState extends State<ReadPage>
                                             path: read.path,
                                             language: read.language,
                                             enabled: !_busy && !_benchmarking,
+                                            trailing: [if (!foldHere) fold],
                                           ),
                                         ),
                                       if (_error == null &&
@@ -10133,12 +10465,8 @@ class _ReadPageState extends State<ReadPage>
                                                             () => _showErrorDetails =
                                                                 !_showErrorDetails,
                                                           ),
-                                                          icon: Icon(
-                                                            _showErrorDetails
-                                                                ? Icons
-                                                                      .expand_less
-                                                                : Icons
-                                                                      .expand_more,
+                                                          icon: const Icon(
+                                                            Icons.info_outline,
                                                           ),
                                                           label: Text(
                                                             _showErrorDetails
@@ -10262,7 +10590,17 @@ class _ReadPageState extends State<ReadPage>
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     if (modelCollapsed)
-                                      modelLine
+                                      // The button is for screen readers and
+                                      // the keyboard; a finger may tap anywhere.
+                                      InkWell(
+                                        excludeFromSemantics: true,
+                                        canRequestFocus: false,
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => setState(
+                                          () => _modelExpanded = true,
+                                        ),
+                                        child: modelLine,
+                                      )
                                     else ...[
                                       // Before the first model there is nothing
                                       // to set: only the download matters.
@@ -10685,56 +11023,29 @@ class _ReadPageState extends State<ReadPage>
                                             _importedBook!
                                                 .chapterTitles
                                                 .length) ...[
-                                      Row(
-                                        children: [
-                                          IconButton(
-                                            tooltip:
-                                                strings.readerPreviousChapter,
-                                            onPressed: _chapter > 0
-                                                ? () =>
-                                                      _viewChapter(_chapter - 1)
-                                                : null,
-                                            icon: const Icon(
-                                              Icons.chevron_left,
-                                            ),
+                                      _chapterBar(_importedBook!),
+                                      if (identical(
+                                            _importedBook,
+                                            _audioBook,
+                                          ) &&
+                                          _chapterAudio.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 4,
                                           ),
-                                          Expanded(
-                                            child: OutlinedButton.icon(
-                                              key: const Key('chapter'),
-                                              onPressed: _showChapterPicker,
-                                              icon: const Icon(
-                                                Icons.menu_book_outlined,
-                                              ),
-                                              label: Text(
-                                                strings.readerChapterNumber(
-                                                  _chapter + 1,
-                                                  _importedBook!
-                                                      .chapterTitles
-                                                      .length,
-                                                  _importedBook!
-                                                      .chapterTitles[_chapter],
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                          child: Text(
+                                            strings.readerChaptersWithAudio(
+                                              _chapterAudio.length,
+                                              _importedBook!
+                                                  .chapterTitles
+                                                  .length,
                                             ),
+                                            key: const Key('chapters_audio'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
                                           ),
-                                          IconButton(
-                                            tooltip: strings.readerNextChapter,
-                                            onPressed:
-                                                _chapter + 1 <
-                                                    _importedBook!
-                                                        .chapterTitles
-                                                        .length
-                                                ? () =>
-                                                      _viewChapter(_chapter + 1)
-                                                : null,
-                                            icon: const Icon(
-                                              Icons.chevron_right,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                        ),
                                       if (_importedBook!.chapterTitles.length >
                                           1)
                                         SwitchListTile(
@@ -10803,9 +11114,13 @@ class _ReadPageState extends State<ReadPage>
                                                 strings.readerFollowReading,
                                               ),
                                             ),
+                                          // A read aloud goes along with the
+                                          // chapter; a render stays at its own.
                                           if (_busy &&
+                                              _silentRead &&
                                               _control != null &&
-                                              _cancellable)
+                                              _cancellable &&
+                                              _chapter != _activeStartChapter)
                                             TextButton.icon(
                                               key: const Key(
                                                 'read_selected_chapter',
@@ -10840,13 +11155,13 @@ class _ReadPageState extends State<ReadPage>
                                         child: _chapterView(_importedBook!),
                                       ),
                                     ] else
-                                      SizedBox(
+                                      ConstrainedBox(
                                         key: const Key('text_block'),
-                                        // Collapsed, the field fills the room the
-                                        // play area gave back (#1388).
-                                        height: _playerCollapsed
-                                            ? _textBlockHeight(context)
-                                            : null,
+                                        constraints: BoxConstraints(
+                                          maxHeight: _playerCollapsed
+                                              ? _typedTextRoom
+                                              : double.infinity,
+                                        ),
                                         child: KeyedSubtree(
                                           key: _textInput,
                                           child: TextField(
@@ -10856,13 +11171,10 @@ class _ReadPageState extends State<ReadPage>
                                             style: TextStyle(
                                               color: colors.onSurface,
                                             ),
-                                            minLines: _playerCollapsed
-                                                ? null
-                                                : 4,
+                                            minLines: 4,
                                             maxLines: _playerCollapsed
                                                 ? null
                                                 : 12,
-                                            expands: _playerCollapsed,
                                             textAlignVertical:
                                                 TextAlignVertical.top,
                                             keyboardType:
@@ -10966,6 +11278,7 @@ class _ReadPageState extends State<ReadPage>
                               clipBehavior: Clip.antiAlias,
                               child: ExpansionTile(
                                 key: const Key('advanced_controls'),
+                                showTrailingIcon: false,
                                 leading: const Icon(Icons.tune),
                                 shape: const Border(),
                                 collapsedShape: const Border(),

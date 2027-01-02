@@ -280,7 +280,7 @@ class SystemEngineTest {
         s.synthesize("yue", "HKG", "x", Ggtts.DEFAULT_SEED, again)
         assertEquals(listOf("error ${TtsCodes.ERROR_INVALID_REQUEST}"), again.events)
         assertTrue(logs.last(), logs.last() == "system_engine outcome=voice_unusable")
-        // A new Speak in the demo saves the voice again and clears the mark.
+        // A new read in the app saves the voice again and clears the mark.
         voices.save(qwen)
         assertNull(voices.unusable("qwen3-tts"))
         assertTrue(SystemVoices.usable("yue-hk-ggtts-qwen3", voices))

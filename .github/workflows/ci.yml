@@ -1468,13 +1468,49 @@ jobs:
           flutter test --no-pub test/main_path_labels_test.dart test/optimize_offer_test.dart test/device_profile_ui_test.dart test/codec_runtime_test.dart test/voice_selector_test.dart
           # Updating the app from its release: what is accepted, the download's checks, and Settings.
           flutter test --no-pub test/app_update_test.dart test/app_localization_resources_test.dart test/device_room_test.dart test/playback_timeline_test.dart test/buffered_reader_test.dart test/shared_book_label_test.dart test/shared_text_test.dart test/delivery_estimate_test.dart test/scheduler_setting_test.dart test/reading_flow_test.dart
+          # The page's rows, and folding its controls (#1388, #1514).
+          flutter test --no-pub test/reader_focus_mode_test.dart test/material_reader_test.dart test/chapter_picker_test.dart test/chapter_audio_test.dart
 
+  flutter-widgetbook:
+    name: Widgetbook stories (browser, pictures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Flutter, pinned
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git -C "$RUNNER_TEMP/flutter" checkout ab2912035e160d9cad6306df307576da6128ebdb
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: The app the stories use
+        working-directory: apps/flutter
+        run: |
+          flutter precache --universal --web
+          flutter pub get
+          flutter gen-l10n
       - name: Exercise the reader catalog
         working-directory: apps/widgetbook
         run: |
           flutter pub get
           flutter analyze --no-pub
-          flutter test --no-pub
+          # The stories in a browser, then the build for it (#1531).
+          flutter test --no-pub --platform chrome test/books_test.dart test/cloning_test.dart test/reader_catalog_test.dart
+          flutter build web --no-pub --release --no-web-resources-cdn --base-href /ggtts/
+          # The stories' pictures need Hong Kong glyphs: that face, out of the distribution's collection.
+          sudo apt-get update -q
+          sudo apt-get install -yq fonts-noto-cjk
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install -q --only-binary :all: fonttools==4.60.1
+          "$RUNNER_TEMP/fonts/bin/python" - "$RUNNER_TEMP/hk.otf" <<'PY'
+          import sys
+          from fontTools.ttLib import TTCollection
+          faces = TTCollection("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").fonts
+          next(f for f in faces if f["name"].getDebugName(1) == "Noto Sans CJK HK").save(sys.argv[1])
+          PY
+          flutter test --no-pub --dart-define=HK_FONT="$RUNNER_TEMP/hk.otf"
 
   flutter-packaging:
     name: Flutter packaging (${{ matrix.platform }}), the release's app recipe
@@ -1700,6 +1736,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/walk"
           "$RUNNER_TEMP/walk/bin/pip" install -q pillow==12.0.0
           "$RUNNER_TEMP/walk/bin/python" apps/flutter/tool/happy_path.py --apk apks/real.apk --out happy-path --print-images
+      - name: Read back what the storybooks sound like
+        if: success() || failure()
+        run: |
+          "$RUNNER_TEMP/walk/bin/pip" install -q --only-binary :all: faster-whisper==1.2.1 av==16.1.0
+          "$RUNNER_TEMP/walk/bin/python" apps/flutter/tool/storybook_audio.py happy-path/recordings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

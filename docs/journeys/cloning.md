@@ -39,15 +39,15 @@ Open **Journeys → Cloning** in [Widgetbook](../../apps/widgetbook/README.md). 
 
 | Step | Widgetbook | Acceptance example | Evidence | Capture |
 | --- | --- | --- | --- | --- |
-| Choose a voice | [Open the Voice menu](../../apps/widgetbook/lib/cloning.g.dart#L7) | [Open the Voice menu](cloning.feature#L4) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L63) | — |
-| Add a voice | [Choose a recording method](../../apps/widgetbook/lib/cloning.g.dart#L8) | [Choose a recording method](cloning.feature#L10) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L69) | — |
-| Record a voice | [Read a guided prompt](../../apps/widgetbook/lib/cloning.g.dart#L9) | [Read a guided prompt](cloning.feature#L16) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L74) | — |
-| Import a recording | [Pair audio with text](../../apps/widgetbook/lib/cloning.g.dart#L10) | [Pair audio with text](cloning.feature#L22) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L81) | — |
-| Microphone denied | [Recover from denied access](../../apps/widgetbook/lib/cloning.g.dart#L11) | [Recover from denied access](cloning.feature#L28) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L90) | — |
-| Check and save | [Review the words and consent](../../apps/widgetbook/lib/cloning.g.dart#L12) | [Review the words and consent](cloning.feature#L34) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L99) | — |
-| Use a saved voice | [Select a saved reference](../../apps/widgetbook/lib/cloning.g.dart#L13) | [Select a saved reference](cloning.feature#L40) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L113) | — |
-| Encoder unavailable | [Keep a reference after failure](../../apps/widgetbook/lib/cloning.g.dart#L14) | [Keep a reference after failure](cloning.feature#L47) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L119) | — |
-| Restore model default | [Return to a model voice](../../apps/widgetbook/lib/cloning.g.dart#L15) | [Return to a model voice](cloning.feature#L53) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L128) | — |
+| Choose a voice | [Open the Voice menu](../../apps/widgetbook/lib/cloning.g.dart#L7) | [Open the Voice menu](cloning.feature#L4) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L65) | — |
+| Add a voice | [Choose a recording method](../../apps/widgetbook/lib/cloning.g.dart#L8) | [Choose a recording method](cloning.feature#L10) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L71) | — |
+| Record a voice | [Read a guided prompt](../../apps/widgetbook/lib/cloning.g.dart#L9) | [Read a guided prompt](cloning.feature#L16) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L76) | — |
+| Import a recording | [Pair audio with text](../../apps/widgetbook/lib/cloning.g.dart#L10) | [Pair audio with text](cloning.feature#L22) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L83) | — |
+| Microphone denied | [Recover from denied access](../../apps/widgetbook/lib/cloning.g.dart#L11) | [Recover from denied access](cloning.feature#L28) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L92) | — |
+| Check and save | [Review the words and consent](../../apps/widgetbook/lib/cloning.g.dart#L12) | [Review the words and consent](cloning.feature#L34) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L101) | — |
+| Use a saved voice | [Select a saved reference](../../apps/widgetbook/lib/cloning.g.dart#L13) | [Select a saved reference](cloning.feature#L40) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L115) | — |
+| Encoder unavailable | [Keep a reference after failure](../../apps/widgetbook/lib/cloning.g.dart#L14) | [Keep a reference after failure](cloning.feature#L47) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L121) | — |
+| Restore model default | [Return to a model voice](../../apps/widgetbook/lib/cloning.g.dart#L15) | [Return to a model voice](cloning.feature#L53) | [Flutter](../../apps/widgetbook/test/cloning_test.dart#L130) | — |
 
 [Journey source](cloning.json) · [How to update](README.md)
 

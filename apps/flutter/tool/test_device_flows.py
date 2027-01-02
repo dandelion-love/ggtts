@@ -344,6 +344,11 @@ class FunctionalFlowTest(unittest.TestCase):
         self.assertGreaterEqual(audio.share(text, whole), audio.LEAST)
         self.assertLess(audio.share(text, cut), audio.LEAST)
 
+    def test_a_short_chapter_is_judged_with_the_others(self):
+        self.assertEqual(audio.problems([("en-3", 14, 1.0), ("en-4", 11, 0.73)]), [])
+        self.assertEqual(len(audio.problems([("en-3", 14, 1.0), ("en-4", 7, 0.5)])), 1)
+        self.assertEqual(len(audio.problems([("en-3", 14, 0.7), ("en-4", 11, 0.7)])), 1)
+
     def test_the_kitten_voice_is_named_only_when_pushed(self):
         with patch.object(flows, "git_head", return_value=""):
             self.assertNotIn("FLOW_KITTEN_VOICE", flows.flow_defines("r", ["every-engine"]))

@@ -81,6 +81,23 @@ Future<void> _pumps(
   }
 }
 
+/// The player reads its file outside the fake clock, and each step of that needs
+/// a turn of its own.
+Future<void> _files(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+}
+
+/// Presses what the story is about, where it opens a step before that.
+Future<void> _press(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await _pumps(tester, 100, 10);
+}
+
 void main() {
   if (_hkFont.isEmpty) {
     test(
@@ -120,6 +137,11 @@ void main() {
         'reader-${s.name}',
         ReaderPreview(scenario: s),
         switch (s) {
+          ReaderScenario.playbackError => (tester) async {
+            await _files(tester);
+            await _pumps(tester, 100, 5);
+            await _press(tester, find.byTooltip('Play completed read'));
+          },
           ReaderScenario.speak || ReaderScenario.render => (tester) async {
             await _pumps(tester, 900);
             await _pumps(tester, 1500);
@@ -128,7 +150,19 @@ void main() {
         },
       ),
     for (final s in CloningScenario.values)
-      ('cloning-${s.name}', CloningPreview(scenario: s), null),
+      (
+        'cloning-${s.name}',
+        CloningPreview(scenario: s),
+        switch (s) {
+          CloningScenario.guided || CloningScenario.denied => (
+            tester,
+          ) => _press(tester, find.byTooltip('Start recording')),
+          CloningScenario.saved || CloningScenario.missing => (
+            tester,
+          ) => _press(tester, find.text('Use')),
+          _ => null,
+        },
+      ),
   ];
 
   for (final (name, story, act) in stories) {
@@ -159,14 +193,7 @@ void main() {
         );
         await _pumps(tester, 100, 10);
         if (act != null) await act(tester);
-        // The player reads the length of its file outside the fake clock.
-        // Each step of that needs a turn of its own.
-        for (var i = 0; i < 10; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump();
-        }
+        await _files(tester);
         // Its buttons fade in once it knows the length.
         if (find.byType(CompletedReadPlayer).evaluate().isNotEmpty) {
           await _pumps(tester, 100, 5);

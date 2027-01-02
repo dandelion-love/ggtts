@@ -48,3 +48,18 @@ class PreviewFrame extends StatelessWidget {
 /// The app's top bar. Its buttons lead to other stories, so they do nothing.
 ReaderAppBar previewAppBar() =>
     ReaderAppBar(onSavedReads: () {}, onSettings: () {});
+
+/// A page that the app opens over the reader, so it has its Back button. Back
+/// leads to a top bar with nothing under it.
+class PreviewPage extends StatelessWidget {
+  const PreviewPage({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Navigator(
+    onGenerateInitialRoutes: (_, _) => [
+      MaterialPageRoute<void>(builder: (_) => Scaffold(appBar: previewAppBar())),
+      MaterialPageRoute<void>(builder: (_) => child),
+    ],
+  );
+}

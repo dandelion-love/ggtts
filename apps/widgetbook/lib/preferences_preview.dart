@@ -10,6 +10,28 @@ import 'preview_frame.dart';
 
 part 'preferences.g.dart';
 
+/// Two of the published models, with the sizes that Settings shows for them.
+const _models = [
+  PublishedModel(
+    id: 'hk-cantonese-1.7b',
+    title: 'Qwen3-TTS 1.7B',
+    description: 'Recommended',
+    engine: 'qwen3-tts',
+    sizeBytes: 1590000000,
+    voices: 2,
+    isDefault: true,
+  ),
+  PublishedModel(
+    id: 'hk-cantonese-0.6b',
+    title: 'Qwen3-TTS 0.6B',
+    description: 'Pre-release',
+    engine: 'qwen3-tts',
+    sizeBytes: 1260000000,
+    voices: 1,
+    isDefault: false,
+  ),
+];
+
 /// Settings that are kept until the story is left.
 class _Settings extends SettingsStore {
   _Settings() : super(File('/preview/options.json'), allowDocumentUris: false);
@@ -36,7 +58,7 @@ class _PreferencesPreviewState extends State<PreferencesPreview> {
 
   Widget _settings(BuildContext context) => SettingsPage(
     store: _store,
-    loadModels: () async => legacyModels,
+    loadModels: () async => _models,
     pickFile: (_) async => null,
     pickedFilesAreOwned: false,
     settleDocumentGrants: (_) async {},

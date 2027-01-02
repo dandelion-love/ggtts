@@ -71,10 +71,12 @@ class _LibraryState extends State<_Library> {
   }
 
   @override
-  Widget build(BuildContext context) => SavedReadsPage(
-    library: _library,
-    files: const PreviewShare(),
-    feedback: const PreviewFeedback(),
-    createAudio: () => PreviewAudio(failOpen: false),
+  Widget build(BuildContext context) => PreviewPage(
+    child: SavedReadsPage(
+      library: _library,
+      files: const PreviewShare(),
+      feedback: const PreviewFeedback(),
+      createAudio: () => PreviewAudio(failOpen: false),
+    ),
   );
 }

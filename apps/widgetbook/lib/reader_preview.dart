@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:ggtts_app/app_strings.dart';
 import 'package:ggtts_app/completed_read_player.dart';
+import 'package:ggtts_app/read_progress.dart';
 import 'package:ggtts_app/reader_dock.dart';
 
 import 'preview_audio.dart';
@@ -41,6 +42,9 @@ class _ReaderPreviewState extends State<ReaderPreview> {
   bool _paused = false;
   bool _failNextPlayback = false;
   bool _retiringPlayer = false;
+
+  /// The finished read is in Saved reads.
+  bool _kept = false;
   Locale? _locale;
 
   bool get _busy => switch (_phase) {
@@ -95,6 +99,7 @@ class _ReaderPreviewState extends State<ReaderPreview> {
       '${dir.path}/preview.fixture',
     )..writeAsBytesSync(previewClip)).path;
     _phase = _ReadPhase.completed;
+    _kept = false;
   }
 
   Future<void> _start(_ReadMode mode) async {
@@ -149,6 +154,13 @@ class _ReaderPreviewState extends State<ReaderPreview> {
     });
   }
 
+  void _keep() => setState(() => _kept = true);
+
+  Future<void> _discard() async {
+    await _player.currentState?.interrupt();
+    if (mounted) setState(() => _phase = _ReadPhase.input);
+  }
+
   CompletedReadAudio _createAudio() {
     final fail = _failNextPlayback;
     _failNextPlayback = false;
@@ -180,9 +192,13 @@ class _ReaderPreviewState extends State<ReaderPreview> {
       _ReadPhase.active => strings.readerReadingStatus,
       _ReadPhase.stopping => strings.readerStopping,
       _ReadPhase.stopped => strings.readerReadStopped,
+      _ReadPhase.completed when _kept => strings.readerReadSaved,
       _ReadPhase.completed =>
         _silent ? strings.readerRenderComplete : strings.readerReadyToSave,
     };
+    final done = _phase == _ReadPhase.completed;
+    // It folds the app's play area to one row, which has no story.
+    final fold = FoldPlayerButton(onPressed: () {});
     final canStart = !_busy && _text.text.trim().isNotEmpty;
     final hk = _locale?.languageCode == 'zh';
     return PreviewFrame(
@@ -256,72 +272,54 @@ class _ReaderPreviewState extends State<ReaderPreview> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!_busy || _retiringPlayer) ...[
-                ReaderPlayButtons(
-                  playLeads: _phase == _ReadPhase.completed,
-                  onSpeak: canStart ? () => _start(_ReadMode.speak) : null,
-                  onRender: canStart ? () => _start(_ReadMode.render) : null,
-                ),
-                const SizedBox(height: 8),
-              ],
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (_busy && !_retiringPlayer) ...[
-                    FilledButton.tonalIcon(
-                      onPressed: _phase == _ReadPhase.stopping
-                          ? null
-                          : _stop,
-                      icon: const Icon(Icons.stop),
-                      label: Text(strings.readerStop),
-                    ),
-                    if (!_silent)
-                      TextButton(
-                        onPressed: _phase == _ReadPhase.active
-                            ? _togglePause
+              ReaderActivity(
+                buttons: _busy && !_retiringPlayer
+                    ? null
+                    : ReaderPlayButtons(
+                        playLeads: done,
+                        onSpeak: canStart
+                            ? () => _start(_ReadMode.speak)
                             : null,
-                        child: Text(
-                          _paused
-                              ? strings.readerResume
-                              : strings.readerPause,
-                        ),
+                        onRender: canStart
+                            ? () => _start(_ReadMode.render)
+                            : null,
                       ),
-                  ],
-                  if (status != null) ...[
-                    Icon(
-                      _busy ? Icons.graphic_eq : Icons.multitrack_audio,
-                      size: 20,
-                      color: colors.primary,
+                row: status != null,
+                fold: done ? null : fold,
+                children: [
+                  if (_busy && !_retiringPlayer)
+                    ReadControls(
+                      onStop: _phase == _ReadPhase.stopping ? null : _stop,
+                      heard: !_silent,
+                      paused: _paused,
+                      onPause: _phase == _ReadPhase.active
+                          ? _togglePause
+                          : null,
                     ),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        status,
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ),
-                  ],
+                  if (done && !_kept)
+                    KeepReadButtons(onSave: _keep, onDiscard: _discard),
+                  if (status != null) ReaderStatus(status, busy: _busy),
                 ],
               ),
-              if (_busy && !_retiringPlayer && !_paused) ...[
-                const SizedBox(height: 10),
-                LinearProgressIndicator(
-                  value: _silent && _phase == _ReadPhase.active
-                      ? _piece / _pieces
-                      : null,
-                  semanticsLabel: _silent
-                      ? strings.readerRenderingAudio
-                      : strings.readerWorking,
-                ),
-              ],
-              if (_phase == _ReadPhase.completed)
+              if (done)
                 CompletedReadPlayer(
                   key: _player,
                   path: _fixturePath!,
                   enabled: !_busy,
                   createAudio: _createAudio,
+                  trailing: [fold],
+                ),
+              if (_phase == _ReadPhase.active && !_silent && _piece > 0) ...[
+                const SizedBox(height: 10),
+                Text(readProgress(_piece, _pieces, null, null, strings: strings)),
+              ] else if (_busy && !_retiringPlayer && !_paused)
+                ReaderProgressBar(
+                  share: _silent && _phase == _ReadPhase.active
+                      ? _piece / _pieces
+                      : null,
+                  label: _silent
+                      ? strings.readerRenderingAudio
+                      : strings.readerWorking,
                 ),
             ],
           ),

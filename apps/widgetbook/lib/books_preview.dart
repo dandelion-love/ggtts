@@ -8,7 +8,9 @@ import 'package:ggtts_app/book_reading_view.dart';
 import 'package:ggtts_app/chapter_picker.dart';
 import 'package:ggtts_app/completed_read_player.dart';
 import 'package:ggtts_app/export_format_picker.dart';
+import 'package:ggtts_app/read_progress.dart';
 import 'package:ggtts_app/reader_dock.dart';
+import 'package:ggtts_app/reader_focus_view.dart';
 import 'package:ggtts_app/reader_sheet.dart';
 
 import 'preview_audio.dart';
@@ -181,68 +183,88 @@ class _BooksPreviewState extends State<BooksPreview> {
     );
     final text = BookChapterView(text: book.chapters[_chapter].$2);
     final played = _reading == null && _audio.contains(_chapter);
-    final controls = _reading != null
-        ? Row(
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: _stop,
-                icon: const Icon(Icons.stop),
-                label: Text(strings.readerStop),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _silent
-                      ? strings.readerRenderPiece(_done + 1, _pieces)
-                      : strings.readerReadingStatus,
-                ),
-              ),
-            ],
+    final reading = _reading != null;
+    void speak() => setState(() => _begin(silent: false));
+    void render() => setState(() => _begin(silent: true));
+    final fold = FoldPlayerButton(onPressed: () {});
+    final player = played
+        ? CompletedReadPlayer(
+            key: _player,
+            path: _fixture,
+            enabled: true,
+            createAudio: () => PreviewAudio(failOpen: false),
+            trailing: [if (!_full) fold],
           )
-        : ReaderPlayButtons(
-            playLeads: played,
-            onSpeak: () => setState(() => _begin(silent: false)),
-            onRender: () => setState(() => _begin(silent: true)),
-          );
+        : null;
+    final characters = text.text.characters.length;
+    if (_full) {
+      return PreviewFrame(
+        child: ReaderFocusView(
+          text: text,
+          notices: [?player],
+          controls: played
+              ? null
+              : FocusControls(
+                  idle: !reading,
+                  onSpeak: speak,
+                  onRender: render,
+                  stops: reading,
+                  onStop: _stop,
+                ),
+          position: FocusPosition(
+            reading && !_silent
+                ? readProgress(_done, _pieces, null, null, strings: strings)
+                : strings.readerCharacters(characters),
+          ),
+          chapters: bar,
+          onLeave: () => setState(() => _full = false),
+        ),
+      );
+    }
     final bottom = ReaderDock(
       child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!_full || !played) controls,
-              if (played)
-                CompletedReadPlayer(
-                  key: _player,
-                  path: _fixture,
-                  enabled: true,
-                  createAudio: () => PreviewAudio(failOpen: false),
-                ),
-              if (_full)
-                Row(
-                  children: [
-                    Expanded(child: bar),
-                    IconButton(
-                      tooltip: strings.readerLeaveFocus,
-                      onPressed: () => setState(() => _full = false),
-                      icon: const Icon(Icons.fullscreen_exit),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ReaderActivity(
+              buttons: reading
+                  ? null
+                  : ReaderPlayButtons(
+                      playLeads: played,
+                      onSpeak: speak,
+                      onRender: render,
                     ),
-                  ],
-                ),
-            ],
-          ),
+              row: reading,
+              fold: fold,
+              children: [
+                if (reading) ...[
+                  ReadControls(onStop: _stop),
+                  ReaderStatus(
+                    _silent
+                        ? strings.readerRenderPiece(_done + 1, _pieces)
+                        : strings.readerReadingStatus,
+                    busy: true,
+                  ),
+                ],
+              ],
+            ),
+            ?player,
+            if (reading && _silent)
+              ReaderProgressBar(
+                share: _done / _pieces,
+                label: strings.readerRenderingAudio,
+              ),
+          ],
         ),
       ),
     );
     return PreviewFrame(
       child: Scaffold(
         backgroundColor: colors.surface,
-        appBar: _full ? null : previewAppBar(),
-        body: _full
-            ? Padding(padding: const EdgeInsets.all(16), child: text)
-            : SingleChildScrollView(
+        appBar: previewAppBar(),
+        body: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
                 child: BookReadingView(
                   title: book.title,
@@ -267,7 +289,12 @@ class _BooksPreviewState extends State<BooksPreview> {
                     onToEnd: (on) => setState(() => _toEnd = on),
                   ),
                   text: text,
-                  textHeight: 300,
+                  footer: Text(
+                    _toEnd
+                        ? strings.readerChapterCharacters(characters)
+                        : strings.readerCurrentChapterCharacters(characters),
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ),
               ),
         bottomNavigationBar: bottom,

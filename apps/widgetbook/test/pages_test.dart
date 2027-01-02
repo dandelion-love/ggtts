@@ -28,9 +28,7 @@ final _stories = <String, Widget>{
   for (final s in ReaderScenario.values) s.title: ReaderPreview(scenario: s),
   for (final s in BooksScenario.values) s.title: BooksPreview(scenario: s),
   for (final s in PhoneScenario.values) s.title: PhonePreview(scenario: s),
-  CloningScenario.picker.title: const CloningPreview(
-    scenario: CloningScenario.picker,
-  ),
+  for (final s in CloningScenario.values) s.title: CloningPreview(scenario: s),
 };
 
 Future<void> _open(
@@ -75,6 +73,41 @@ void main() {
       }
     }
   }
+
+  // Settings, Saved reads and full screen are pages of their own.
+  for (final title in [
+    SetupScenario.download.title,
+    ExportScenario.android.title,
+    ReaderScenario.input.title,
+    BooksScenario.open.title,
+    PhoneScenario.queue.title,
+    CloningScenario.picker.title,
+  ]) {
+    testWidgets('$title has the app\'s top bar', (tester) async {
+      await _open(tester, _stories[title]!);
+      expect(find.byType(ReaderAppBar), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('a finished download opens the reader\'s page', (tester) async {
+    await _open(tester, _stories[SetupScenario.download.title]!);
+    await tester.tap(find.text('Download model'));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.text('Download model'), findsNothing);
+    expect(find.text('Speak'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a finished read is kept or discarded', (tester) async {
+    await _open(tester, _stories[ReaderScenario.completedSpeak.title]!);
+    await tester.tap(find.text('Save read'));
+    await tester.pump();
+    expect(find.text('Save read'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('the setup card downloads, stops and says so', (tester) async {
     await _open(tester, _stories[SetupScenario.download.title]!);

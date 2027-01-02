@@ -159,8 +159,9 @@ The **Phone** stories show what the Android reader does with other apps and whil
 The reader screen uses a simulated session. It shows delivery states and
 advances a silent 20-second playback clock through the production player's
 audio interface. A temporary, non-audio file satisfies the player's file check.
-The top bar, play area, book page, setup card, Settings, format list and saved reads are the app's own widgets
-(#1564). What stands around them is simulated: no model is downloaded, and nothing is heard or exported.
+The top bar, play area, book page, full screen, setup card, Settings, format list and saved reads are the app's own
+widgets (#1564). The stories place them and say what they show. The box for typed text and its buttons are drawn for
+the stories. Nothing is real behind them: no model is downloaded, and nothing is heard or exported.
 
 `tool/check_site.py build/web` opens the built site in Chrome with every other host out of reach, and waits for its
 first frame. CI does so too, since some hosts are blocked for some readers (#1565).

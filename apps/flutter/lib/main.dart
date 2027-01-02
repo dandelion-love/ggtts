@@ -55,6 +55,7 @@ import 'model_labels.dart';
 import 'model_onboarding_card.dart';
 import 'reader_app_bar.dart';
 import 'reader_dock.dart';
+import 'reader_focus_view.dart';
 import 'reader_sheet.dart';
 import 'model_update.dart';
 import 'shared_model_binding.dart';
@@ -4072,72 +4073,31 @@ class _ReadPageState extends State<ReadPage>
     final idle = !_preparing && !_replayActive && !(_busy && _control != null);
     final canSpeak =
         !_busy && !_savingStreamChoice && _caps != null && _countedReadable;
-    final bar = Wrap(
-      key: const Key('focus_bar'),
-      spacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (idle) ...[
-          FilledButton.icon(
-            key: const Key('focus_speak'),
-            style: _playLeads
-                ? FilledButton.styleFrom(
-                    backgroundColor: colors.secondaryContainer,
-                    foregroundColor: colors.onSecondaryContainer,
-                  )
-                : null,
-            onPressed: canSpeak ? _speak : null,
-            icon: const Icon(Icons.volume_up_outlined),
-            label: Text(strings.readerSpeak),
-          ),
-          IconButton(
-            key: const Key('focus_render'),
-            tooltip: strings.readerRender,
-            onPressed: canSpeak ? () => _speak(silent: true) : null,
-            icon: const Icon(Icons.multitrack_audio),
-          ),
-        ],
-        if (_busy && _control != null && !_silentRead)
-          IconButton(
-            key: const Key('focus_pause'),
-            tooltip: _paused ? strings.readerResume : strings.readerPause,
-            onPressed:
-                _audioReady &&
-                    !_controlPending &&
-                    !_gate.stopRequested &&
-                    !_gate.terminal
-                ? _togglePause
-                : null,
-            icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-          ),
-        if (_busy && _control != null && _cancellable)
-          IconButton(
-            key: const Key('focus_stop'),
-            tooltip: strings.readerStop,
-            onPressed: _canStop ? () => _stopRead() : null,
-            icon: const Icon(Icons.stop),
-          ),
-        if (_replayActive)
-          IconButton(
-            key: const Key('focus_stop_replay'),
-            tooltip: strings.readerStop,
-            onPressed: _stopReplay,
-            icon: const Icon(Icons.stop),
-          ),
-      ],
+    final reading = _busy && _control != null;
+    final bar = FocusControls(
+      idle: idle,
+      playLeads: _playLeads,
+      onSpeak: canSpeak ? _speak : null,
+      onRender: canSpeak ? () => _speak(silent: true) : null,
+      pauses: reading && !_silentRead,
+      paused: _paused,
+      onPause:
+          _audioReady &&
+              !_controlPending &&
+              !_gate.stopRequested &&
+              !_gate.terminal
+          ? _togglePause
+          : null,
+      stops: reading && _cancellable,
+      onStop: _canStop ? () => _stopRead() : null,
+      onStopReplay: _replayActive ? _stopReplay : null,
     );
     // A chapter that has audio is played, not made again: its player takes the
     // place of Speak and Render (#1520).
     final played = book != null && _chapterPlayed && !_busy && !_benchmarking;
-    final exit = IconButton(
-      key: const Key('leave_focus'),
-      tooltip: strings.readerLeaveFocus,
-      onPressed: () => setState(() => _focusMode = false),
-      icon: const Icon(Icons.fullscreen_exit),
-    );
     final position = AnimatedBuilder(
       animation: _readTick,
-      builder: (context, _) => Text(
+      builder: (context, _) => FocusPosition(
         !_silentRead &&
                 _readLive &&
                 !_gate.stopRequested &&
@@ -4152,94 +4112,44 @@ class _ReadPageState extends State<ReadPage>
                 strings: strings,
               )
             : strings.readerCharacters(_countedCharacters),
-        key: const Key('focus_position'),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: type.bodySmall,
       ),
     );
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) setState(() => _focusMode = false);
-      },
-      child: Scaffold(
-        key: const Key('focus_mode'),
-        backgroundColor: colors.surface,
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Padding(
-                  key: const Key('focus_text'),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: text,
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHigh,
-                  border: Border(top: BorderSide(color: colors.outlineVariant)),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_completedRead case final read?)
-                        Offstage(
-                          offstage: _locked || _benchmarking || _readLost,
-                          child: CompletedReadPlayer(
-                            key: _completedPlayer,
-                            onLost: () => _loseRead(read),
-                            onEnded: _recordingEnded,
-                            notice: widget.readPlaybackNotice,
-                            createAudio: widget.completedAudioForTesting,
-                            path: read.path,
-                            language: read.language,
-                            enabled: !_locked && !_benchmarking,
-                            leads: _playLeads,
-                          ),
-                        ),
-                      if (_readLost && !_locked && !_benchmarking)
-                        _lostReadNotice(strings),
-                      if (_error != null)
-                        Text(
-                          _shownLanguageRefusal?.text(strings) ?? _error!,
-                          key: const Key('focus_error'),
-                          maxLines: _shownLanguageRefusal == null ? 2 : null,
-                          overflow: _shownLanguageRefusal == null
-                              ? TextOverflow.ellipsis
-                              : null,
-                          style: type.bodySmall?.copyWith(color: colors.error),
-                        ),
-                      ?_languageRefusalActions,
-                      if (!played)
-                        Row(
-                          children: [
-                            bar,
-                            const SizedBox(width: 8),
-                            Expanded(child: position),
-                            if (book == null) exit,
-                          ],
-                        ),
-                      if (book != null)
-                        Row(
-                          children: [
-                            Expanded(child: _chapterBar(book, quiet: true)),
-                            exit,
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+    return ReaderFocusView(
+      text: text,
+      notices: [
+        if (_completedRead case final read?)
+          Offstage(
+            offstage: _locked || _benchmarking || _readLost,
+            child: CompletedReadPlayer(
+              key: _completedPlayer,
+              onLost: () => _loseRead(read),
+              onEnded: _recordingEnded,
+              notice: widget.readPlaybackNotice,
+              createAudio: widget.completedAudioForTesting,
+              path: read.path,
+              language: read.language,
+              enabled: !_locked && !_benchmarking,
+              leads: _playLeads,
+            ),
           ),
-        ),
-      ),
+        if (_readLost && !_locked && !_benchmarking)
+          _lostReadNotice(strings),
+        if (_error != null)
+          Text(
+            _shownLanguageRefusal?.text(strings) ?? _error!,
+            key: const Key('focus_error'),
+            maxLines: _shownLanguageRefusal == null ? 2 : null,
+            overflow: _shownLanguageRefusal == null
+                ? TextOverflow.ellipsis
+                : null,
+            style: type.bodySmall?.copyWith(color: colors.error),
+          ),
+        ?_languageRefusalActions,
+      ],
+      controls: played ? null : bar,
+      position: position,
+      chapters: book == null ? null : _chapterBar(book, quiet: true),
+      onLeave: () => setState(() => _focusMode = false),
     );
   }
 
@@ -10685,11 +10595,8 @@ class _ReadPageState extends State<ReadPage>
     // One arrow folds the controls, on the right like the one that unfolds
     // them: in the finished read's player, or beside what is running. With
     // neither, the controls are one row and there is nothing to fold.
-    final fold = IconButton(
-      key: const Key('player_collapse'),
-      tooltip: strings.playerCollapse,
+    final fold = FoldPlayerButton(
       onPressed: () => _setPlayerCollapsed(true),
-      icon: const Icon(Icons.expand_more),
     );
     final foldHere =
         _busy ||
@@ -10780,49 +10687,24 @@ class _ReadPageState extends State<ReadPage>
                                                       .readerStopPreparation,
                                           ),
                                         ),
-                                      if (_busy && _control != null) ...[
-                                        if (_cancellable)
-                                          FilledButton.tonalIcon(
-                                            icon: const Icon(Icons.stop),
-                                            onPressed: _canStop
-                                                ? () => _stopRead()
-                                                : null,
-                                            label: Text(
-                                              strings.readerStop,
-                                            ),
-                                          ),
-                                        if (!_silentRead)
-                                          TextButton(
-                                            onPressed:
-                                                _audioReady &&
-                                                    !_controlPending &&
-                                                    !_gate
-                                                        .stopRequested &&
-                                                    !_gate.terminal
-                                                ? _togglePause
-                                                : null,
-                                            child: Text(
-                                              _paused
-                                                  ? strings.readerResume
-                                                  : strings.readerPause,
-                                            ),
-                                          ),
-                                        if (!_cancellable)
-                                          Tooltip(
-                                            message: strings
-                                                .readerStopUnsupported,
-                                            child: Text(
-                                              strings
-                                                  .readerStopUnavailable,
-                                            ),
-                                          ),
-                                      ],
-                                      if (_replayActive)
-                                        FilledButton.tonalIcon(
-                                          onPressed: _stopReplay,
-                                          icon: const Icon(Icons.stop),
-                                          label: Text(strings.readerStop),
+                                      if (_busy && _control != null)
+                                        ReadControls(
+                                          onStop: _canStop
+                                              ? () => _stopRead()
+                                              : null,
+                                          cancellable: _cancellable,
+                                          heard: !_silentRead,
+                                          paused: _paused,
+                                          onPause:
+                                              _audioReady &&
+                                                  !_controlPending &&
+                                                  !_gate.stopRequested &&
+                                                  !_gate.terminal
+                                              ? _togglePause
+                                              : null,
                                         ),
+                                      if (_replayActive)
+                                        ReadControls(onStop: _stopReplay),
                                       if (_replayed && !_replayActive)
                                         TextButton(
                                           onPressed:
@@ -10844,48 +10726,21 @@ class _ReadPageState extends State<ReadPage>
                                           ),
                                         ),
                                       if (_pendingToken != null &&
-                                          !_replayActive) ...[
-                                        // Play leads, in the player below.
-                                        if (!_readLost)
-                                          FilledButton.tonal(
-                                            onPressed: _locked
-                                                ? null
-                                                : _saveRead,
-                                            child: Text(
-                                              strings.readerSaveRead,
-                                            ),
-                                        ),
-                                        TextButton(
-                                          onPressed: _locked
+                                          !_replayActive)
+                                        KeepReadButtons(
+                                          lost: _readLost,
+                                          onSave: _locked ? null : _saveRead,
+                                          onDiscard: _locked
                                               ? null
                                               : _discardRead,
-                                          child: Text(
-                                            strings.readerDiscardRead,
-                                          ),
                                         ),
-                                      ],
                                       if (_error == null &&
                                           !_firstSharedDownload &&
                                           (_status != 'Model ready.' ||
                                               _queue.visible)) ...[
-                                        if (_busy)
-                                          Icon(
-                                            Icons.graphic_eq,
-                                            size: 20,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary,
-                                          ),
-                                        Semantics(
-                                          key: const Key('status'),
-                                          container: true,
-                                          liveRegion: true,
-                                          child: Text(
-                                            _displayReaderStatus(),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall,
-                                          ),
+                                        ReaderStatus(
+                                          _displayReaderStatus(),
+                                          busy: _busy,
                                         ),
                                         if (_preparing &&
                                             _downloadProgress !=
@@ -11016,47 +10871,23 @@ class _ReadPageState extends State<ReadPage>
                                               ),
                                         ),
                                     ];
-                                    return Column(
-                                      key: const Key('activity_controls'),
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        // The render queue gives way
-                                        // to a read.
-                                        if (!_preparing &&
-                                            !_replayActive &&
-                                            (!(_busy &&
-                                                    _control != null) ||
-                                                (_laterNow != null &&
-                                                    _laterTakeover ==
-                                                        null)))
-                                          _readButtons(strings, language),
-                                        if (others.isNotEmpty ||
-                                            foldHere ||
-                                            _error != null)
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        top: 8,
-                                                      ),
-                                                  child: Wrap(
-                                                    spacing: 8,
-                                                    runSpacing: 8,
-                                                    crossAxisAlignment:
-                                                        WrapCrossAlignment
-                                                            .center,
-                                                    children: others,
-                                                  ),
-                                                ),
-                                              ),
-                                              if (foldHere || !player)
-                                                fold,
-                                            ],
-                                          ),
-                                      ],
+                                    return ReaderActivity(
+                                      // The render queue gives way to a read.
+                                      buttons:
+                                          !_preparing &&
+                                              !_replayActive &&
+                                              (!(_busy &&
+                                                      _control != null) ||
+                                                  (_laterNow != null &&
+                                                      _laterTakeover == null))
+                                          ? _readButtons(strings, language)
+                                          : null,
+                                      row:
+                                          others.isNotEmpty ||
+                                          foldHere ||
+                                          _error != null,
+                                      fold: foldHere || !player ? fold : null,
+                                      children: others,
                                     );
                                   },
                                 ),
@@ -11124,10 +10955,8 @@ class _ReadPageState extends State<ReadPage>
                                   ] else if (_busy &&
                                       !_paused &&
                                       !_replayed) ...[
-                                    const SizedBox(height: 10),
-                                    LinearProgressIndicator(
-                                      key: const Key('activity_progress'),
-                                      value:
+                                    ReaderProgressBar(
+                                      share:
                                           _preparing &&
                                               _downloadProgress != null
                                           ? _downloadProgress!.percent /
@@ -11140,7 +10969,7 @@ class _ReadPageState extends State<ReadPage>
                                                     _plannedPieces!)
                                                 .clamp(0.0, 1.0)
                                           : null,
-                                      semanticsLabel:
+                                      label:
                                           _preparing &&
                                               _downloadProgress != null
                                           ? _downloadProgress!.whole

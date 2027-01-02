@@ -5,11 +5,12 @@ import 'package:ggtts_app/app_strings.dart';
 import 'package:ggtts_app/model_onboarding_card.dart';
 
 import 'preview_frame.dart';
+import 'reader_preview.dart';
 
 part 'setup.g.dart';
 
 /// The reader before its first voice. Download counts up to a voice that is
-/// ready, and Stop shows what the card says then.
+/// ready, which opens the reader's page, and Stop shows what the card says then.
 class SetupPreview extends StatefulWidget {
   const SetupPreview({super.key, required this.scenario});
   final SetupScenario scenario;
@@ -56,6 +57,8 @@ class _SetupPreviewState extends State<SetupPreview> {
 
   @override
   Widget build(BuildContext context) {
+    // With a voice the card has done its work, and the reader's page is there.
+    if (_ready) return const ReaderPreview(scenario: ReaderScenario.input);
     final strings = appStrings(context);
     final percent = _percent;
     return PreviewFrame(
@@ -69,11 +72,7 @@ class _SetupPreviewState extends State<SetupPreview> {
               child: ModelOnboardingCard(
                 model: 'Qwen3-TTS 1.7B',
                 size: strings.readerModelSize('1.82'),
-                notice: _ready
-                    ? strings.readerReady
-                    : _stopped
-                    ? strings.readerSetupStopped
-                    : null,
+                notice: _stopped ? strings.readerSetupStopped : null,
                 progress: percent == null
                     ? null
                     : (

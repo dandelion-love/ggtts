@@ -27,6 +27,10 @@ class LicencePage extends StatelessWidget {
             AppBuildHeader(load: loadBuild),
             const _Notice(title: 'ggtts · MIT', file: 'LICENSE'),
             const _Notice(title: 'Apache-2.0', file: 'Apache-2.0.txt'),
+            const _Notice(
+              title: 'Chiron GoRound TC · OFL-1.1',
+              file: 'chiron-go-round-tc-OFL-1.1.txt',
+            ),
             _Notice(title: strings.licenceThirdParty, file: 'THIRD_PARTY.md'),
             ListTile(
               title: Text(strings.licencePackages),

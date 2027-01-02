@@ -1,5 +1,6 @@
 {
   "@@locale": "en",
+  "appTitle": "ggtts",
   "settingsTitle": "Settings",
   "settingsDisplayLanguage": "Display language",
   "settingsLanguageEnglish": "English",

@@ -76,6 +76,11 @@ flutter:
     - assets/licences/
     - assets/feedback-page.html
     - assets/benchmark/live-read-1.json
+  fonts:
+    - family: ChironGoRoundTC
+      fonts:
+        - asset: assets/fonts/ChironGoRoundTC-700B-subset.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:
